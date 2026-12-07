@@ -67,4 +67,55 @@ public sealed class FirstInstallFixTests
         sim.Open(3248, 7900, FullAccess);
         Assert.Equal(25, sim.Score(3248));
     }
+
+    // ===================================================== Windows' own tools reading LSASS
+
+    private const int Lsass = 700;
+    private const string TaskMgr = @"C:\Windows\System32\Taskmgr.exe";
+    private const string Mrt = @"C:\Windows\System32\MRT.exe";
+
+    [Theory]
+    [InlineData("aggressive")]
+    [InlineData("neutral")]
+    public void Task_Manager_and_the_removal_tool_reading_LSASS_are_not_credential_dumps(string profile)
+    {
+        var sim = new Sim(profile == "neutral" ? Neutral : Aggressive);
+        sim.Names[Lsass] = "lsass.exe";
+        sim.Start(5100, 900, "Taskmgr.exe", TaskMgr, SignedAdmin("Microsoft Windows", TaskMgr), "Taskmgr.exe /4", trusted: true);
+        sim.Open(5100, Lsass, 0x1410);
+        sim.Start(8948, 8304, "MRT.exe", Mrt, SignedAdmin("Microsoft Windows", Mrt), "MRT.exe /Q /W", trusted: true, serviceAccount: true);
+        sim.Open(8948, Lsass, 0x1410);
+        sim.Open(8948, Lsass, 0x0418);
+        sim.Net(8948, "48.211.71.201");
+
+        Assert.Equal(0, sim.Score(5100));               // was 60
+        Assert.Equal(0, sim.Score(8948));               // was 200
+    }
+
+    [Fact]
+    public void A_copy_of_Task_Manager_elsewhere_or_the_removal_tool_run_by_a_user_still_scores()
+    {
+        const string Copy = @"C:\Users\lab\AppData\Local\Temp\Taskmgr.exe";
+        var sim = new Sim(Aggressive);
+        sim.Names[Lsass] = "lsass.exe";
+        sim.Start(5100, 900, "Taskmgr.exe", Copy, Unsigned(false, Copy));
+        sim.Open(5100, Lsass, 0x1410);
+        Assert.Equal(70, sim.Score(5100));
+        Assert.Equal("Q", sim.VerdictOf(5100, out _, out _));
+
+        // Not under a service account: not the instance Windows Update runs.
+        sim.Start(8948, 900, "MRT.exe", Mrt, SignedAdmin("Microsoft Windows", Mrt), "MRT.exe", trusted: true);
+        sim.Open(8948, Lsass, 0x1410);
+        Assert.Equal(70, sim.Score(8948));
+    }
+
+    [Fact]
+    public void Genuine_Task_Manager_asking_LSASS_for_rights_that_change_it_is_still_scored()
+    {
+        var sim = new Sim(Aggressive);
+        sim.Names[Lsass] = "lsass.exe";
+        sim.Start(5100, 900, "Taskmgr.exe", TaskMgr, SignedAdmin("Microsoft Windows", TaskMgr), trusted: true);
+        sim.Open(5100, Lsass, 0x0C3A);                  // CREATE_THREAD | VM_OPERATION | VM_WRITE | VM_READ
+        Assert.True(sim.Score(5100) >= 60);
+    }
 }

@@ -757,8 +757,11 @@ public sealed class DetectionEngine
             // WMI and the Defender engine read LSASS as part of their work (0x410, GENERIC_READ), and
             // the access mask is the same one a dumper asks for. What tells them apart is whose code
             // asks: a read from the genuine component, at its own location in a folder no standard user
-            // can write, is the system working. Any right that changes LSASS is scored whoever asks.
-            if (!changesTarget && Security.PlatformImages.ReadsLsass(PlatformOf(p))) return;
+            // can write, is the system working. The removal tool's scan also asks for VM_OPERATION (0x418), which
+            // lets it query and protect pages but neither write into LSASS nor start a thread there. Any other right
+            // that changes LSASS is scored whoever asks.
+            bool writesTarget = Monitoring.MonitorSupport.IsInjectionCapableAccess(s.DesiredAccess & ~ProcessVmOperation);
+            if (!writesTarget && Security.PlatformImages.ReadsLsass(PlatformOf(p))) return;
             // Once for reading it and once for rights that change it, however many handles are opened.
             if (Repeats(p, "builtin-lsass-access", changesTarget ? "change" : "read"))
                 Observe(p, 60, $"Opened LSASS with memory-access rights (mask 0x{s.DesiredAccess:X})",
@@ -790,6 +793,7 @@ public sealed class DetectionEngine
 
     private const int MaxChangedTargets = 3;
     private const int SystemPid = 4;
+    private const uint ProcessVmOperation = 0x0008;
     private const int MaxFlaggedEgress = 3;
 
     /// <summary>

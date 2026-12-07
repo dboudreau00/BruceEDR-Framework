@@ -596,10 +596,10 @@ public sealed class EnforceFalsePositiveTests
     }
 
     [Fact]
-    public void Only_WMI_and_Defender_read_LSASS()
+    public void Only_WMI_Defender_Task_Manager_and_the_removal_tool_read_LSASS()
     {
         var readers = PlatformImages.Names.Where(PlatformImages.ReadsLsass).OrderBy(n => n).ToArray();
-        Assert.Equal(new[] { "msmpeng.exe", "nissrv.exe", "wmiprvse.exe" }, readers);
+        Assert.Equal(new[] { "mrt.exe", "msmpeng.exe", "nissrv.exe", "taskmgr.exe", "wmiprvse.exe" }, readers);
         Assert.False(PlatformImages.ReadsLsass(null));
         Assert.False(PlatformImages.ReadsLsass("csrss.exe"));
     }
