@@ -58,11 +58,13 @@ public sealed class RuleEngine
 
     /// <summary>
     /// Regex match budget. A catastrophically backtracking pattern in a community rule must
-    /// degrade one evaluation, not wedge the detection thread; 250 ms is far above any
-    /// legitimate pattern on a command line or script body and far below a stall an operator
-    /// would notice.
+    /// degrade one evaluation, not wedge the detection thread. Every shipped pattern finishes in
+    /// well under a millisecond on a command line or script body; at 250 ms one bad pattern cost a
+    /// quarter of a second on the single detection thread for every signal it was run on (fifty of
+    /// them made the agent answer two signals a second), so the budget is a tenth of that: still
+    /// far above any legitimate pattern, and a timeout skips the rule for that signal.
     /// </summary>
-    internal static readonly TimeSpan RegexBudget = TimeSpan.FromMilliseconds(250);
+    internal static readonly TimeSpan RegexBudget = TimeSpan.FromMilliseconds(25);
 
     private static readonly string[] Severities =
         { "informational", "low", "medium", "high", "critical" };
@@ -143,6 +145,7 @@ public sealed class RuleEngine
     {
         var rules = new List<DetectionRule>();
         var errors = new List<RuleValidationError>();
+        int rejected = 0;
 
         void Record(RuleValidationError e)
         {
@@ -186,11 +189,13 @@ public sealed class RuleEngine
             catch (Exception ex)
             {
                 Record(new RuleValidationError("", $"{name}: cannot read file ({ex.Message})"));
+                rejected++;
                 continue;
             }
 
             var set = ParseJson(text, name);
             foreach (var e in set.Errors) Record(e);
+            rejected += set.RejectedRules;
 
             foreach (var rule in set.Rules)
             {
@@ -198,6 +203,7 @@ public sealed class RuleEngine
                 {
                     Record(new RuleValidationError(rule.Id,
                         $"duplicate rule id, already defined in {first}; the copy in {name} was dropped"));
+                    rejected++;
                     continue;
                 }
                 owners[rule.Id] = name;
@@ -205,7 +211,7 @@ public sealed class RuleEngine
             }
         }
 
-        return new RuleSet(rules, errors);
+        return new RuleSet(rules, errors) { RejectedRules = rejected };
     }
 
     /// <summary>
@@ -219,12 +225,13 @@ public sealed class RuleEngine
     {
         var rules = new List<DetectionRule>();
         var errors = new List<RuleValidationError>();
+        int rejected = 0;
         source = string.IsNullOrWhiteSpace(source) ? "(inline)" : source;
 
         if (string.IsNullOrWhiteSpace(json))
         {
             errors.Add(new RuleValidationError("", $"{source}: file is empty"));
-            return new RuleSet(rules, errors);
+            return new RuleSet(rules, errors) { RejectedRules = 1 };
         }
 
         JsonDocument doc;
@@ -240,7 +247,7 @@ public sealed class RuleEngine
         catch (Exception ex)
         {
             errors.Add(new RuleValidationError("", $"{source}: invalid JSON ({ex.Message})"));
-            return new RuleSet(rules, errors);
+            return new RuleSet(rules, errors) { RejectedRules = 1 };
         }
 
         using (doc)
@@ -265,7 +272,7 @@ public sealed class RuleEngine
             {
                 errors.Add(new RuleValidationError("",
                     $"{source}: expected an object with a \"rules\" array, a bare array of rules, or a single rule object"));
-                return new RuleSet(rules, errors);
+                return new RuleSet(rules, errors) { RejectedRules = 1 };
             }
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -276,6 +283,7 @@ public sealed class RuleEngine
                 {
                     errors.Add(new RuleValidationError("",
                         $"{source}: rules[{i}] is {el.ValueKind}, expected an object"));
+                    rejected++;
                     continue;
                 }
 
@@ -292,8 +300,11 @@ public sealed class RuleEngine
                     shape.Add(new RuleValidationError("", $"{source}: rules[{i}] could not be read ({ex.Message})"));
                 }
 
-                errors.AddRange(shape);
-                if (rule is null) continue;
+                // Every message names the file it came from, so a rejected rule can be found.
+                foreach (var e in shape)
+                    errors.Add(e.Message.Contains(source, StringComparison.Ordinal)
+                        ? e : new RuleValidationError(e.RuleId, $"{e.Message} ({source})"));
+                if (rule is null) { rejected++; continue; }
 
                 bool blocked = false;
                 foreach (var e in Validate(rule))
@@ -301,19 +312,20 @@ public sealed class RuleEngine
                     errors.Add(new RuleValidationError(e.RuleId, $"{e.Message} ({source})"));
                     if (e.IsBlocking) blocked = true;
                 }
-                if (blocked) continue;
+                if (blocked) { rejected++; continue; }
 
                 if (!seen.Add(rule.Id))
                 {
                     errors.Add(new RuleValidationError(rule.Id,
                         $"duplicate rule id within {source}; the later copy was dropped"));
+                    rejected++;
                     continue;
                 }
                 rules.Add(rule);
             }
         }
 
-        return new RuleSet(rules, errors);
+        return new RuleSet(rules, errors) { RejectedRules = rejected };
     }
 
     // ------------------------------------------------------------------ validation
@@ -378,6 +390,13 @@ public sealed class RuleEngine
                     errors.Add(new RuleValidationError(id,
                         $"detection[{i}] has no 'all' conditions; a clause built only from 'none' matches every signal on the endpoint"));
                 }
+                else if (clause.All.All(c => c is not null &&
+                             c.Op is MatchOp.NotEquals or MatchOp.NotContains or MatchOp.NotIn or MatchOp.NotExists))
+                {
+                    errors.Add(new RuleValidationError(id, RuleValidationError.NotePrefix +
+                        $"detection[{i}] has only negative conditions, so it matches nearly every signal; " +
+                        "add a condition that says what to look for"));
+                }
                 for (int j = 0; j < clause.All.Count; j++)
                     ValidateCondition(id, $"detection[{i}].all[{j}]", clause.All[j], errors);
                 for (int j = 0; j < clause.None.Count; j++)
@@ -432,12 +451,28 @@ public sealed class RuleEngine
                 {
                     // Parse-only here. Emitting IL for every pattern twice (once to validate,
                     // once to compile) would double an already noticeable rule-load cost.
-                    _ = BuildRegex(c, compiled: false);
+                    var rx = BuildRegex(c, compiled: false);
+                    if (MatchesEverything(rx))
+                        errors.Add(new RuleValidationError(ruleId,
+                            $"{where} regex '{c.Value}' matches any text (it even matches an empty string), so it matches " +
+                            "every signal; give it something to find"));
                 }
                 catch (ArgumentException ex)
                 {
                     errors.Add(new RuleValidationError(ruleId, $"{where} regex does not compile: {ex.Message}"));
                 }
+                break;
+
+            case MatchOp.Equals:
+            case MatchOp.NotEquals:
+                // "notEquals" with nothing to compare to is true of every field that has any text, and the usual
+                // cause is a mistyped key ("vlaue") that left the value empty. An empty "equals" can only ever
+                // match a field with no text in it, which is never what a rule is for.
+                if (string.IsNullOrEmpty(c.Value))
+                    errors.Add(new RuleValidationError(ruleId,
+                        $"{where} uses {c.Op.ToString().ToLowerInvariant()} with no value" +
+                        (c.Op == MatchOp.NotEquals ? ", which matches every signal" : ", which can only match an empty field") +
+                        " (is the key spelled 'value'?)"));
                 break;
 
             case MatchOp.In:
@@ -480,6 +515,27 @@ public sealed class RuleEngine
         }
     }
 
+    /// <summary>
+    /// Text a pattern that finds nothing in particular still matches: nothing at all, one letter, one digit,
+    /// words, and a command line. A real pattern fails at least one of them.
+    /// </summary>
+    private static readonly string[] AnythingProbes = { "", "a", "0", "zzzz zzzz", @"C:\Windows\System32\cmd.exe /c" };
+
+    /// <summary>
+    /// True for <c>.*</c>, <c>|</c>, <c>^</c>, <c>(?:)</c>, <c>a*</c> and the like: patterns that match any text, so a
+    /// rule built on one fires on every signal. Written as a rule they look like detections and load clean.
+    /// </summary>
+    private static bool MatchesEverything(Regex rx)
+    {
+        try
+        {
+            foreach (var probe in AnythingProbes)
+                if (!rx.IsMatch(probe)) return false;
+            return true;
+        }
+        catch (RegexMatchTimeoutException) { return false; }   // slow, not empty: the match budget deals with it
+    }
+
     private static IEnumerable<string> EnumerateOperands(RuleCondition c)
     {
         if (c.Values.Count > 0)
@@ -509,7 +565,7 @@ public sealed class RuleEngine
         List<RuleMatch>? hits = null;
         var kind = signal.Kind;
 
-        // The 250 ms Regex timeout is PER MATCH. A pack with many regex rules -- or one
+        // The Regex timeout (RegexBudget) is PER MATCH. A pack with many regex rules -- or one
         // pathological pattern hit by many rules -- could therefore burn seconds on a single
         // signal, and this runs on the single detection thread, so telemetry backs up and the
         // bounded queue starts dropping events. Bound the whole evaluation instead: once the
@@ -864,6 +920,9 @@ public sealed class RuleEngine
             case MatchOp.Regex:
                 if (string.IsNullOrEmpty(c.Value)) return null;
                 rx = BuildRegex(c);   // throws on a bad pattern; TryCompile turns that into a drop
+                // The first match of a compiled pattern also pays to JIT it, and the match budget is short (25 ms), so
+                // pay that here, at load, rather than on the detection thread where it would time a rule out.
+                try { rx.IsMatch(""); } catch (RegexMatchTimeoutException) { }
                 break;
 
             case MatchOp.CidrIn:
@@ -991,26 +1050,68 @@ public sealed class RuleEngine
     private static string ReadString(JsonElement obj, string name, string fallback = "")
         => TryGetProp(obj, name, out var el) ? (ScalarText(el) ?? fallback) : fallback;
 
-    private static bool ReadBool(JsonElement obj, string name, bool fallback)
+    /// <summary>
+    /// A true/false field. Absent means <paramref name="fallback"/>; present but not true, false, "true", "false" or a
+    /// whole number is an error, not the fallback: <c>"enabled": "no"</c> used to leave the rule switched ON.
+    /// The caller drops the rule when this reports one.
+    /// </summary>
+    private static bool ReadBool(JsonElement obj, string name, bool fallback, string label, List<RuleValidationError> errors)
     {
         if (!TryGetProp(obj, name, out var el)) return fallback;
-        return el.ValueKind switch
+        switch (el.ValueKind)
         {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.String => bool.TryParse(el.GetString(), out bool b) ? b : fallback,
-            JsonValueKind.Number => el.TryGetInt64(out long n) && n != 0,
-            _ => fallback
-        };
+            case JsonValueKind.True: return true;
+            case JsonValueKind.False: return false;
+            case JsonValueKind.String when bool.TryParse(el.GetString(), out bool b): return b;
+            case JsonValueKind.Number when el.TryGetInt64(out long n): return n != 0;
+        }
+        errors.Add(new RuleValidationError(label, $"'{name}' must be true or false, found {Describe(el)}"));
+        return fallback;
     }
 
-    private static int ReadInt(JsonElement obj, string name, int fallback)
+    /// <summary>
+    /// A whole-number field. Absent means <paramref name="fallback"/>; present but not a whole number that fits is an
+    /// error: <c>"score": "abc"</c>, <c>50.5</c> and <c>1e2</c> used to load as a rule worth 0 points.
+    /// </summary>
+    private static int ReadInt(JsonElement obj, string name, int fallback, string label, List<RuleValidationError> errors, string expected)
     {
         if (!TryGetProp(obj, name, out var el)) return fallback;
         if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int v)) return v;
         if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(),
                 NumberStyles.Integer, CultureInfo.InvariantCulture, out int s)) return s;
+        errors.Add(new RuleValidationError(label, $"'{name}' must be {expected}, found {Describe(el)}"));
         return fallback;
+    }
+
+    private static string Describe(JsonElement el)
+    {
+        string text = el.ValueKind == JsonValueKind.String ? $"'{el.GetString()}'" : el.GetRawText();
+        return text.Length <= 40 ? text : text[..40] + "...";
+    }
+
+    private static readonly string[] RuleFieldNames =
+    {
+        "id", "title", "description", "author", "severity", "score", "techniques", "references", "enabled",
+        "oncePerProcess", "kinds", "detection", "falsePositives"
+    };
+    private static readonly string[] ClauseFieldNames = { "all", "none" };
+    private static readonly string[] ConditionFieldNames = { "field", "op", "value", "values", "caseSensitive" };
+
+    /// <summary>
+    /// Notes a field the reader does not use. A mistyped one ("scoree", "caseSensitve", "vlaue") is otherwise dropped
+    /// without a word, and the rule loads as if it had not been written. A note, not a rejection: a pack may carry
+    /// fields of its own for its own tooling.
+    /// </summary>
+    private static void NoteUnknownFields(JsonElement obj, string label, string where, string[] known, List<RuleValidationError> errors)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return;
+        foreach (var p in obj.EnumerateObject())
+        {
+            if (Array.Exists(known, k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            string? near = BruceEDR.Configuration.ConfigKeyCheck.Nearest(p.Name, known);
+            errors.Add(new RuleValidationError(label, RuleValidationError.NotePrefix +
+                $"{where}has an unknown field '{p.Name}', which is ignored" + (near is null ? "" : $" (did you mean '{near}'?)")));
+        }
     }
 
     /// <summary>Reads an array of scalars, tolerating a single scalar in place of a one-item array.</summary>
@@ -1037,11 +1138,19 @@ public sealed class RuleEngine
     {
         string id = ReadString(el, "id").Trim();
         string label = id.Length > 0 ? id : $"{source}: rules[{index}]";
+        int before = errors.Count;
+        NoteUnknownFields(el, label, "the rule ", RuleFieldNames, errors);
 
         var detection = ReadDetection(el, label, errors);
         if (detection is null) return null;   // a condition we could not read; dropping the whole
                                               // rule is the only safe answer, because dropping a
                                               // single condition would silently WIDEN the match.
+
+        int score = ReadInt(el, "score", 0, label, errors, "a whole number from -100 to 100");
+        bool enabled = ReadBool(el, "enabled", true, label, errors);
+        bool oncePerProcess = ReadBool(el, "oncePerProcess", false, label, errors);
+        // A setting that could not be read is not guessed at: the rule is dropped, with the reason on record.
+        if (errors.Skip(before).Any(e => e.IsBlocking)) return null;
 
         return new DetectionRule
         {
@@ -1050,11 +1159,11 @@ public sealed class RuleEngine
             Description = ReadString(el, "description"),
             Author = ReadString(el, "author"),
             Severity = ReadString(el, "severity", "medium").Trim().ToLowerInvariant(),
-            Score = ReadInt(el, "score", 0),
+            Score = score,
             Techniques = ReadStringList(el, "techniques"),
             References = ReadStringList(el, "references"),
-            Enabled = ReadBool(el, "enabled", true),
-            OncePerProcess = ReadBool(el, "oncePerProcess", false),
+            Enabled = enabled,
+            OncePerProcess = oncePerProcess,
             Kinds = ReadStringList(el, "kinds"),
             Detection = detection,
             FalsePositives = ReadStringList(el, "falsePositives")
@@ -1119,6 +1228,7 @@ public sealed class RuleEngine
             return new RuleClause { All = new[] { only } };
         }
 
+        NoteUnknownFields(el, label, $"detection[{index}] ", ClauseFieldNames, errors);
         var all = hasAll ? ReadConditions(allEl, label, $"detection[{index}].all", errors) : Array.Empty<RuleCondition>();
         if (all is null) return null;
         var none = hasNone ? ReadConditions(noneEl, label, $"detection[{index}].none", errors) : Array.Empty<RuleCondition>();
@@ -1194,13 +1304,18 @@ public sealed class RuleEngine
         if (op is not (MatchOp.In or MatchOp.NotIn or MatchOp.CidrIn) && value.Length == 0 && values.Count == 1)
             value = values[0];
 
+        int before = errors.Count;
+        NoteUnknownFields(el, label, where + " ", ConditionFieldNames, errors);
+        bool caseSensitive = ReadBool(el, "caseSensitive", false, label, errors);
+        if (errors.Skip(before).Any(e => e.IsBlocking)) return null;
+
         return new RuleCondition
         {
             Field = field,
             Op = op,
             Value = value,
             Values = values,
-            CaseSensitive = ReadBool(el, "caseSensitive", false)
+            CaseSensitive = caseSensitive
         };
     }
 }

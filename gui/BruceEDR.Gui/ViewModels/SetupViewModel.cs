@@ -174,6 +174,10 @@ public sealed class SetupViewModel : ViewModelBase
     private readonly ICollectionView _baselineView;
     private UiState? _ui;
     private bool _syncingPublishers;
+    // The publishers the first-start scan put in the box, kept on screen across a replay, Stop and reopening set-up
+    // until the user saves them or takes them out.
+    private readonly PublisherProposal _proposal = new();
+    private bool _loadingPublishers;
 
     public SetupViewModel(string configPath)
     {
@@ -229,17 +233,23 @@ public sealed class SetupViewModel : ViewModelBase
         {
             var c = ConfigLoader.Load(_configPath);
             Enforce = _loadedEnforce = c.Response.IsEnforcing;
-            Publishers = _loadedPublishers = string.Join(Environment.NewLine, c.Allowlist.Publishers);
+            _loadingPublishers = true;
+            try { Publishers = _loadedPublishers = string.Join(Environment.NewLine, c.Allowlist.Publishers); }
+            finally { _loadingPublishers = false; }
+            // What the scan proposed and the user has not saved yet stays in the box, still unsaved.
+            if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
             WarnThreshold = _loadedWarn = c.Detection.WarnThreshold;
             QuarantineThreshold = _loadedQuarantine = c.Detection.QuarantineThreshold;
             Profile = _loadedProfile = MonitoringProfiles.Normalize(c.Detection.Profile);
             detection = c.Detection;
             watchlistEntries = c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>();
             LoadError = "";
+            ConfigNotes = string.Join(Environment.NewLine, c.Issues.Select(i => "- " + i.Message));
         }
         catch (Exception ex)
         {
             LoadError = "bruce.config.json could not be read: " + ex.Message;
+            ConfigNotes = "";
             return;
         }
 
@@ -297,12 +307,10 @@ public sealed class SetupViewModel : ViewModelBase
     {
         if (autoPrepopulatePublishers)
         {
-            MergeVerifiedPublishers(result.Publishers);
-            if (_ui is not null && !_ui.BaselineInitialized)
-            {
-                _ui.BaselineInitialized = true;
-                _ui.Save();
-            }
+            // Shown in the box and kept there until saved; the first start is over only once they are (or there were none).
+            _proposal.Propose(result.Publishers.Where(p => p.VerifiedAdminInstall).Select(p => p.Name), Publishers);
+            if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
+            else MarkBaselineInitialized();
         }
 
         var activePubs = new HashSet<string>(SplitLines(Publishers), StringComparer.OrdinalIgnoreCase);
@@ -317,9 +325,11 @@ public sealed class SetupViewModel : ViewModelBase
             BaselineItems.Add(new BaselineItemRow(entry, choice, OnBaselineItemChanged));
         }
 
-        int unsignedCount = result.Entries.Count(e => !e.Signed);
+        int unsignedCount = result.Entries.Count(e => !e.Signed && !e.SignatureUnverified);
+        int unverifiedCount = result.Entries.Count(e => e.SignatureUnverified);
         BaselineSummary = $"{result.Entries.Count} unique programs ({result.RunningProcessCount} live processes, " +
-                          $"{result.InstalledAppCount} installed apps, {unsignedCount} unsigned) · " +
+                          $"{result.InstalledAppCount} installed apps, {unsignedCount} unsigned" +
+                          (unverifiedCount > 0 ? $", {unverifiedCount} whose signature could not be verified" : "") + ") · " +
                           $"{result.Publishers.Count} signing authorit{(result.Publishers.Count == 1 ? "y" : "ies")}.";
 
         OnPropertyChanged(nameof(HasBaselineItems));
@@ -329,24 +339,11 @@ public sealed class SetupViewModel : ViewModelBase
         CommandManager.InvalidateRequerySuggested();
     }
 
-    private void MergeVerifiedPublishers(IReadOnlyList<BaselinePublisher> publishers)
+    private void MarkBaselineInitialized()
     {
-        var list = SplitLines(Publishers).ToList();
-        var seen = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
-        bool addedAny = false;
-
-        foreach (var p in publishers)
-        {
-            if (!p.VerifiedAdminInstall) continue;
-            if (seen.Add(p.Name))
-            {
-                list.Add(p.Name);
-                addedAny = true;
-            }
-        }
-
-        if (addedAny)
-            Publishers = string.Join(Environment.NewLine, list);
+        if (_ui is null || _ui.BaselineInitialized) return;
+        _ui.BaselineInitialized = true;
+        _ui.Save();
     }
 
     private void TrustAllVerifiedPublishers()
@@ -500,12 +497,19 @@ public sealed class SetupViewModel : ViewModelBase
             }
 
             ConfigLoader.Save(onDisk, _configPath);
+            // The scan's publishers are in the config now, as the user saw them: the first start is over.
+            if (_proposal.Saved(onDisk.Allowlist.Publishers)) MarkBaselineInitialized();
             Load();   // show any clamping the save applied
             return LoadError.Length == 0;
         }
         catch (Exception ex)
         {
-            Message = "Could not save the settings: " + ex.Message;
+            // A broken file used to surface as the loader's whole refusal text; say what is
+            // wrong with it and the two ways out.
+            Message = ex.InnerException is System.Text.Json.JsonException json
+                ? $"bruce.config.json is not valid JSON ({json.Message}). Fix it with Open config file, or delete it " +
+                  "to start from defaults. Nothing was saved."
+                : "Could not save the settings: " + ex.Message;
             return false;
         }
     }
@@ -557,17 +561,25 @@ public sealed class SetupViewModel : ViewModelBase
         string dir = Path.IsPathRooted(d.RulesPath) ? d.RulesPath : Path.Combine(AppContext.BaseDirectory, d.RulesPath);
         int packs = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json", SearchOption.AllDirectories).Length : 0;
         RulesMissing = packs == 0;
+        string? loadError = null;
         if (packs > 0)
         {
             try { Rules = RuleEngine.LoadDirectory(dir); }
-            catch { Rules = null; }
+            catch (Exception ex) { Rules = null; loadError = ex.Message; }
         }
         int rules = Rules?.Rules.Count ?? 0;
+        int rejected = Rules?.RejectedRules ?? 0;
+        string refused = rejected > 0 ? $" {rejected} rule{(rejected == 1 ? " was" : "s were")} refused and will not run; the event feed says why." : "";
+        // A refused rule is a detection that is not running: show the line as a caution, not as good news.
+        if (rejected > 0) RulesMissing = true;
         RulesSummary = packs == 0
             ? $"No detection rule packs were found in {dir}. Only built-in detections will run."
-            : rules > 0
-                ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}."
-                : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found.";
+            : loadError is not null
+                ? $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found, but they could not be loaded: {loadError}"
+                : rules > 0
+                    ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}." + refused
+                    : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found, but no rule in them could be loaded." +
+                      (rejected > 0 ? refused : " Run BruceEDR.exe --selftest to see why.");
     }
 
     /// <summary>Rules as the engine would load them, for the coverage view before going live.</summary>
@@ -640,8 +652,10 @@ public sealed class SetupViewModel : ViewModelBase
         get => _publishers;
         set
         {
-            if (Set(ref _publishers, value))
-                SyncPublisherChips();
+            if (!Set(ref _publishers, value)) return;
+            // A proposed publisher the user took out of the box (or unticked) is not put back.
+            if (!_loadingPublishers) _proposal.UserEdited(value);
+            SyncPublisherChips();
         }
     }
 
@@ -749,6 +763,18 @@ public sealed class SetupViewModel : ViewModelBase
         }
     }
     public bool HasLoadError => _loadError.Length > 0;
+
+    private string _configNotes = "";
+    /// <summary>
+    /// What the loader changed or ignored in a config it could read: a mistyped setting, a value that was
+    /// out of range, a null section. One line each. Empty for a clean file. It does not block Start.
+    /// </summary>
+    public string ConfigNotes
+    {
+        get => _configNotes;
+        set { if (Set(ref _configNotes, value)) OnPropertyChanged(nameof(HasConfigNotes)); }
+    }
+    public bool HasConfigNotes => _configNotes.Length > 0;
     public bool CanStart => _loadError.Length == 0;
 
     private string _message = "";

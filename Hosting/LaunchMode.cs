@@ -14,7 +14,12 @@ public enum LaunchMode
     /// <summary>Open BruceEDR.Gui.exe and exit. Never monitors.</summary>
     DesktopApp,
     /// <summary>Run the live agent in this console. Only ever reached through --console.</summary>
-    Console
+    Console,
+    /// <summary>
+    /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
+    /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
+    /// </summary>
+    Invalid
 }
 
 public static class LaunchModes
@@ -28,6 +33,10 @@ public static class LaunchModes
     public static LaunchMode Resolve(IReadOnlyList<string> args, bool runningAsService)
     {
         if (Has(args, "--help") || Has(args, "-h")) return LaunchMode.Help;
+        // A mistyped option used to open the desktop app as if nothing was wrong (--consle, --instal, --self-test),
+        // and a command given twice over ran whichever came first. The service host is exempt: the SCM owns its
+        // arguments and there is nobody to read an error.
+        if (!runningAsService && Problem(args) is not null) return LaunchMode.Invalid;
         if (Has(args, "--selftest")) return LaunchMode.SelfTest;
         if (Has(args, "--install")) return LaunchMode.Install;
         if (Has(args, "--uninstall")) return LaunchMode.Uninstall;
@@ -35,6 +44,47 @@ public static class LaunchModes
         if (Has(args, "--cleanup")) return LaunchMode.Cleanup;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
+    }
+
+    private static readonly string[] Commands = { "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty" };
+    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios" };
+
+    /// <summary>
+    /// What is wrong with <paramref name="args"/>, in a sentence for the person who typed them, or null when every
+    /// argument is one BruceEDR knows. An unknown one names the nearest option that exists.
+    /// </summary>
+    public static string? Problem(IReadOnlyList<string> args)
+    {
+        var all = Commands.Concat(Switches).Concat(OptionsWithValue).ToArray();
+        var commands = new List<string>();
+        for (int i = 0; i < args.Count; i++)
+        {
+            string a = args[i];
+            if (OptionsWithValue.Any(o => string.Equals(o, a, StringComparison.OrdinalIgnoreCase)))
+            {
+                // The next word is this option's value unless it is another option, so "--rules --scenarios x" is a
+                // missing value rather than a rules folder called "--scenarios".
+                if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                    return $"'{a}' needs a value after it, for example {a} <path>";
+                i++;
+                continue;
+            }
+            if (Commands.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
+                continue;
+            }
+            if (Switches.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase))) continue;
+
+            int equals = a.IndexOf('=');
+            string? near = BruceEDR.Configuration.ConfigKeyCheck.Nearest(equals > 0 ? a[..equals] : a, all);
+            return $"'{a}' is not an option BruceEDR has" +
+                   (equals > 0 && near is not null && OptionsWithValue.Contains(near, StringComparer.OrdinalIgnoreCase)
+                       ? $"; write the value after a space: {near} <path>"
+                       : near is not null ? $" (did you mean '{near}'?)" : "");
+        }
+        return commands.Count > 1 ? $"{commands[0]} and {commands[1]} cannot be used together; run one at a time" : null;
     }
 
     private static bool Has(IReadOnlyList<string> args, string flag)

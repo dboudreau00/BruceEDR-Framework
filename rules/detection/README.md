@@ -146,7 +146,7 @@ cover files, registry keys, pipes and domains at once.
 | `equals`, `notEquals` | Case-insensitive by default. |
 | `contains`, `notContains` | Substring. |
 | `startsWith`, `endsWith` | |
-| `regex` | .NET syntax, compiled once, 250 ms match timeout. A timeout skips the rule for that signal; it never throws. |
+| `regex` | .NET syntax, compiled once, 25 ms match timeout. A timeout skips the rule for that signal; it never throws. |
 | `in`, `notIn` | Use `values` (an array) instead of `value`. |
 | `greaterThan`, `lessThan` | Numeric. Use for `remotePort`, `score`, `desiredAccess`. |
 | `exists`, `notExists` | Field is present and non-empty. |
@@ -197,10 +197,19 @@ is dropped and the rest of the pack still loads:
 - a `regex` that does not compile
 - `in`/`notIn` with an empty `values` array
 - an unknown signal kind in `kinds`
+- a rule that would fire on every signal: a `regex` that matches any text (`.*`, `|`, `^`,
+  `(?:)`), or `equals`/`notEquals` with no `value` (usually a mistyped key)
+- a `score` that is not a whole number from -100 to 100 (`"abc"`, `50.5`, `1e2`, `null`), or an
+  `enabled`/`oncePerProcess`/`caseSensitive` that is not `true` or `false`
+
+A rejected rule is a warning in the event feed that names the file, the rule id and the reason,
+and the dashboard's rule count shows how many were rejected.
 
 An ATT&CK id that this build's catalogue does not recognise is reported as a **note**, not
 an error — new technique ids appear faster than the bundled table, and a rule should not be
-disabled for being current.
+disabled for being current. So is a field the loader does not read (`scoree`, `caseSensitve`),
+with the nearest name it does read, and a clause made only of negative conditions
+(`notEquals`, `notContains`, `notIn`, `notExists`), which matches nearly every signal.
 
 ---
 

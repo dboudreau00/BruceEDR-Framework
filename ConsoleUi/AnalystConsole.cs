@@ -33,6 +33,9 @@ public sealed class AnalystConsole
         _api = composition is null ? null : new ApiStudioConsole(composition, log);
     }
 
+    /// <summary>True when <see cref="Run"/> ended because input ran out (stdin closed or not a terminal), not on 'quit'.</summary>
+    public bool EndedByEndOfInput { get; private set; }
+
     public void Run()
     {
         PrintHelp();
@@ -41,8 +44,8 @@ public sealed class AnalystConsole
             Console.Write("bruce> ");
             string? line;
             try { line = Console.ReadLine(); }
-            catch { break; }
-            if (line is null) break;
+            catch { EndedByEndOfInput = true; break; }
+            if (line is null) { EndedByEndOfInput = true; break; }
 
             line = line.Trim();
             if (line.Length == 0) continue;

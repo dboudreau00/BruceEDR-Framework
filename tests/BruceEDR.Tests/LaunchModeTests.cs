@@ -31,7 +31,9 @@ public class LaunchModeTests
 
     [Fact]
     public void Unknown_arguments_never_fall_through_to_the_live_agent()
-        => Assert.Equal(LaunchMode.DesktopApp, Resolve("--run", "--start", "-c", "console"));
+        // Refused outright now (they used to open the desktop app as though nothing was wrong); either way
+        // nothing is monitored.
+        => Assert.Equal(LaunchMode.Invalid, Resolve("--run", "--start", "-c", "console"));
 
     [Fact]
     public void The_service_host_is_unaffected_by_the_console_gate()

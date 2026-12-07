@@ -190,6 +190,21 @@
                         </StackPanel>
                     </Border>
 
+                    <Border Style="{StaticResource SectionCard}" Background="{StaticResource Brush.WatchDim}"
+                            BorderBrush="{StaticResource Brush.Watch}"
+                            Visibility="{Binding Setup.HasConfigNotes, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" Foreground="{StaticResource Brush.Watch}" Margin="0,0,8,0"/>
+                                <TextBlock Text="BruceEDR changed or ignored part of the configuration" Style="{StaticResource Text.Title}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Setup.ConfigNotes}" Style="{StaticResource Text.Body}"
+                                       TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <TextBlock Text="BruceEDR runs with what is described above. To change that, fix bruce.config.json and reopen BruceEDR."
+                                       Style="{StaticResource Caption}"/>
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
@@ -311,7 +326,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Aggressive" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
                                     <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                               Text="Flags anything unusual, including a program reading its own data (warn at 40, contain at 70). How BruceEDR has always behaved. Expect more to review."/>
+                                               Text="Flags anything unusual, including an unsigned program reading its own data (warn at 40, contain at 70). Expect more to review."/>
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton GroupName="profile" Style="{StaticResource ModeOption}" IsChecked="{Binding Setup.IsNeutral}"
@@ -319,7 +334,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Neutral" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
                                     <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                               Text="A program reading a folder named after itself, such as an app's own cookies, is not flagged. Scores need a little more evidence before they list (warn at 50, contain at 80)."/>
+                                               Text="A program reading a folder named after itself, such as an app's own cookies, is not flagged. Scores need a little more evidence before they list (warn at 50, contain at 80). A new install starts here."/>
                                 </StackPanel>
                             </RadioButton>
                             <Grid>

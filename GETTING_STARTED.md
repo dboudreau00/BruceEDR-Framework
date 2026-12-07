@@ -227,14 +227,14 @@ monitoring**. **Stop monitoring** in the status bar returns to set-up, and offer
 any process BruceEDR suspended (stopping never resumes them by itself).
 
 Step 3 of the set-up screen is the **monitoring profile**: **Aggressive** (warn at 40, contain at
-70; flags a program even for reading its own cookies or settings, as BruceEDR always did) or
+70; flags an unsigned program even for reading its own cookies or settings) or
 **Neutral** (warn at 50, contain at 80; a program reading a folder named after itself, such as
 `AppData\Roaming\Example Bot\Network\Cookies` for `Example Bot.exe`, is not flagged). Choosing one fills the
 two scores, which you can still edit. Neutral still flags that program for reading a browser's or
 another app's cookies.
 
 **Set up again** (bottom bar) is for starting over without uninstalling. It asks first, then puts
-the response mode (monitor), profile (aggressive), scores (40 and 70) and trusted publishers back to a fresh
+the response mode (monitor), profile (neutral), scores (50 and 80) and trusted publishers back to a fresh
 install's, scans what is installed again as on a first start, and saves the config you had as
 `bruce.config.json.bak-<date>-<time>` beside it. **Yes** keeps the programs you marked trusted or
 untrusted (and the watchlist rules you wrote); **No** also clears those marks. Telemetry, the
@@ -470,8 +470,10 @@ Key settings:
   host. Default `false`.
 - `detection.warnThreshold` / `quarantineThreshold` - scoring cutoffs: the warn score and the
   contain score (the key keeps its old name; it has nothing to do with the quarantine vault).
-- `detection.profile` - `"aggressive"` (default) or `"neutral"`: under neutral a program reading a
-  folder named after itself is not flagged (rules use the `ownStore` field). The set-up screen fills
+- `detection.profile` - `"neutral"` (what a new install ships with) or `"aggressive"` (what a config
+  without the setting gets, so an existing config keeps its behaviour): under neutral a program reading a
+  folder named after itself is not flagged (rules use the `ownStore` field, which under both profiles is
+  also true for a validly signed program reading the store that belongs where it is installed). The set-up screen fills
   the two cutoffs from the profile; the engine reads only this setting, live.
 - `detection.autoKill` - `false` = a contain verdict suspends and you decide (recommended for
   beta); `true` ends the process instead. The playbook can still order an end by itself (section 0).

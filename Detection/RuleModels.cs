@@ -25,7 +25,7 @@ public enum MatchOp
     NotContains,
     StartsWith,
     EndsWith,
-    /// <summary>.NET regular expression, compiled once at load with a 250 ms match timeout.</summary>
+    /// <summary>.NET regular expression, compiled once at load with a 25 ms match timeout.</summary>
     Regex,
     /// <summary>Set membership against <see cref="RuleCondition.Values"/>.</summary>
     In,
@@ -181,6 +181,14 @@ public sealed record RuleSet(IReadOnlyList<DetectionRule> Rules, IReadOnlyList<R
     public static readonly RuleSet Empty =
         new(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
 
+    /// <summary>
+    /// How many rules were refused and so are not in <see cref="Rules"/>: one that failed validation, was a duplicate or
+    /// could not be read, plus one for each file that could not be read at all (how many rules it held is unknown).
+    /// It is what "N rejected" means wherever the loaded count is shown; <see cref="Errors"/> can hold several
+    /// problems for one rule, and advisory notes besides.
+    /// </summary>
+    public int RejectedRules { get; init; }
+
     /// <summary>Errors that actually cost you a rule, i.e. excluding advisory notes.</summary>
     public IEnumerable<RuleValidationError> BlockingErrors => Errors.Where(e => e.IsBlocking);
 
@@ -239,9 +247,15 @@ public sealed record RuleContext
 
     /// <summary>
     /// True under the neutral monitoring profile: the <c>ownStore</c> field is then "true" for a file in a folder named
-    /// after the process. Under the aggressive profile it is always "false", so a rule that skips own stores skips none.
+    /// after the process. Used only when <see cref="OwnStoreLookup"/> is not set (a rule evaluated outside the engine).
     /// </summary>
     public bool OwnStoreExemption { get; init; }
+
+    /// <summary>
+    /// The engine's answer to "is this file the process's own store", which also looks at the signed image the process
+    /// runs (under both profiles). When set, the <c>ownStore</c> field asks it instead of the by-name check above.
+    /// </summary>
+    public Func<string?, bool>? OwnStoreLookup { get; init; }
 
     /// <summary>Context for a signal with no known process history.</summary>
     public static readonly RuleContext Empty = new();
@@ -411,7 +425,10 @@ internal static class RuleFields
             case RuleField.Platform:
                 return FieldValues.One(ctx.Platform.Length > 0 ? ctx.Platform : ctx.PlatformLookup?.Invoke() ?? "");
             case RuleField.OwnStore:
-                return FieldValues.One(ctx.OwnStoreExemption && OwnStores.IsOwn(ctx.ProcessName, ctx.ImagePath, s.FilePath) ? "true" : "false");
+                bool own = ctx.OwnStoreLookup is { } lookup
+                    ? lookup(s.FilePath)
+                    : ctx.OwnStoreExemption && OwnStores.IsOwn(ctx.ProcessName, ctx.ImagePath, s.FilePath);
+                return FieldValues.One(own ? "true" : "false");
             default: return FieldValues.None;
         }
     }

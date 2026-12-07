@@ -32,18 +32,35 @@ if (mode == LaunchMode.Help)
     return 0;
 }
 
+// An option that does not exist is an error, not a bare launch: --consle used to open the desktop app and
+// exit 0 as if it had worked.
+if (mode == LaunchMode.Invalid)
+{
+    Console.Error.WriteLine("BruceEDR: " + LaunchModes.Problem(args) + ".");
+    Console.Error.WriteLine("Run BruceEDR.exe --help for the options.");
+    return 2;
+}
+
 // Offline verification: validate the shipped rule packs and replay every detection
 // scenario. Needs no elevation and starts no monitor, so it is safe in CI and is the
 // inner loop for anyone authoring a rule.
 if (mode == LaunchMode.SelfTest)
     return BruceEDR.Hosting.SelfTest.Run(
         OptionValue(args, "--rules"),
-        OptionValue(args, "--scenarios"));
+        OptionValue(args, "--scenarios"),
+        configPath: OptionValue(args, "--config"));
 
 if (mode == LaunchMode.Install)
 {
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
-    int rc = ServiceControl.Install(ConfigLoader.Load(configPath), configPath);
+    // A service registered against a config that is not there would start on defaults, or not at all.
+    if (OptionValue(args, "--config") is { } named && !File.Exists(named))
+    {
+        Console.Error.WriteLine($"The config '{named}' does not exist, so no service was installed. Check the path after --config.");
+        WaitForKeyIfOwnConsole();
+        return 1;
+    }
+    int rc = ServiceControl.Install(ConfigLoader.Load(configPath, m => Console.Error.WriteLine("config: " + m)), configPath);
     WaitForKeyIfOwnConsole();
     return rc;
 }
@@ -75,7 +92,16 @@ if (mode == LaunchMode.Cleanup)
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
 {
-    var svcCfg = ConfigLoader.Load(configPath);
+    // An empty, truncated or mistyped config used to throw here, outside any handler: the
+    // process crashed, and the SCM reported only a 30 s "did not respond in a timely fashion".
+    // Say why in the event log and exit at once with a failing code.
+    BruceConfig svcCfg;
+    try { svcCfg = ConfigLoader.Load(configPath); }
+    catch (Exception ex)
+    {
+        ReportServiceStartFailure($"BruceEDR did not start: {ex.Message}");
+        return 1;
+    }
     Host.CreateDefaultBuilder(args)
         .UseWindowsService(o => o.ServiceName = svcCfg.Service.ServiceName)
         .ConfigureServices(services =>
@@ -85,7 +111,9 @@ if (mode == LaunchMode.Service)
         })
         .Build()
         .Run();
-    return 0;
+    // BruceWorker sets a failing code when it refuses to start or no monitor starts, so the
+    // SCM's recovery actions and anyone reading the exit status see a failure, not a success.
+    return Environment.ExitCode;
 }
 
 // A bare launch (a double-click in Explorer) never starts monitoring. It opens the
@@ -142,12 +170,21 @@ AppDomain.CurrentDomain.ProcessExit += (_, _) => Shutdown();
 
 try
 {
-    composition = Composition.Build(configPath);
+    try { composition = Composition.BuildForMonitoring(configPath, BruceEDR.Core.EngineHolder.Console); }
+    catch (EngineStartRefusedException refused)
+    {
+        // Another engine on this PC, or a config a standard user could change: a plain reason,
+        // not a stack trace.
+        Console.Error.WriteLine(refused.Message);
+        Shutdown();
+        WaitForKeyIfOwnConsole();
+        return 2;
+    }
     composition.SessionDirectory = composition.ConfiguredSessionDirectory;
 
     if (!composition.Host.Start())
     {
-        Console.Error.WriteLine("No monitor could be started; nothing to do. Exiting.");
+        Console.Error.WriteLine(composition.Host.StartProblem + " Nothing to do; exiting.");
         Shutdown();
         WaitForKeyIfOwnConsole();
         return 2;
@@ -166,6 +203,12 @@ try
     console.Run();
 
     Shutdown();
+    if (console.EndedByEndOfInput && Console.IsInputRedirected)
+    {
+        Console.Error.WriteLine("Input ended: stdin is not a terminal, so the console agent stopped. It needs an " +
+                                "interactive window; for unattended monitoring install the service (--install).");
+        return 1;
+    }
     return 0;
 }
 catch (Exception ex)
@@ -180,6 +223,15 @@ catch (Exception ex)
 }
 
 // -------------------------------------------------------------------- locals
+// Before the service host exists there is no logger, so the reason goes straight to the
+// Application event log under the source the service host itself writes with.
+static void ReportServiceStartFailure(string message)
+{
+    try { EventLog.WriteEntry("BruceEDR", message, EventLogEntryType.Error, 1000); }
+    catch { /* the event log itself unavailable; the failing exit code still tells the SCM */ }
+    try { Console.Error.WriteLine(message); } catch { }
+}
+
 static string ResolveConfigPath(string[] args)
     => OptionValue(args, "--config") ?? Path.Combine(AppContext.BaseDirectory, "bruce.config.json");
 

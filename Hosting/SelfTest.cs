@@ -1,13 +1,16 @@
+using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Detection;
 using BruceEDR.Replay;
+using BruceEDR.Response;
 
 namespace BruceEDR.Hosting;
 
 /// <summary>
 /// Everything BruceEDR can verify about itself without Administrator rights, a live
-/// ETW session or a real threat: the shipped detection rule packs parse and validate, and
-/// every replay scenario still produces the verdicts it is supposed to.
+/// ETW session or a real threat: the configuration file and the safe-process lists load
+/// without a finding, the shipped detection rule packs parse and validate, and every replay
+/// scenario still produces the verdicts it is supposed to.
 ///
 /// This is what <c>tools/verify.ps1</c> and CI run, and it is the loop a rule author uses
 /// while iterating: edit a JSON rule, run <c>BruceEDR.exe --selftest</c>, see whether
@@ -23,15 +26,18 @@ public static class SelfTest
     /// self-test that validated nothing must not report PASS, because CI and
     /// <c>tools/verify.ps1</c> read that exit code as "the shipped content is good". The
     /// same switch is honoured as <c>--allow-empty</c> on the process command line, since
-    /// the argument dispatcher forwards only the two path options.
+    /// the argument dispatcher forwards only the path options.
     /// </param>
     /// <param name="verbose">
     /// Also print, for every scenario, the replay summary and the reasons that scored each process, with the id of
     /// the rule behind each. Without it a rule author sees only PASS or FAIL, and cannot tell whether the rule they
     /// wrote is the one that fired. Honoured as <c>--verbose</c> on the command line too.
     /// </param>
+    /// <param name="configPath">The config file to check; null looks for bruce.config.json beside the exe.</param>
+    /// <param name="safeProcessesPath">The safe-process list folder to check; null looks for safe-processes beside the exe.</param>
     public static int Run(string? rulesPath = null, string? scenariosPath = null,
-        TextWriter? outWriter = null, bool allowEmpty = false, bool verbose = false)
+        TextWriter? outWriter = null, bool allowEmpty = false, bool verbose = false,
+        string? configPath = null, string? safeProcessesPath = null)
     {
         var w = outWriter ?? Console.Out;
         int failures = 0;
@@ -42,8 +48,14 @@ public static class SelfTest
         w.WriteLine("=======================");
         w.WriteLine();
 
+        failures += CheckConfig(configPath, ResolveFile(configPath, "bruce.config.json"), w, allow);
+
+        w.WriteLine();
         var rulesDir = Resolve(rulesPath, "rules/detection");
         failures += CheckRules(rulesDir, w, allow);
+
+        w.WriteLine();
+        failures += CheckSafeProcesses(Resolve(safeProcessesPath, "safe-processes"), w, allow);
 
         w.WriteLine();
         var scenarioDir = Resolve(scenariosPath, "Replay/scenarios");
@@ -68,11 +80,55 @@ public static class SelfTest
         return false;
     }
 
+    // ------------------------------------------------------------------ config
+
+    /// <summary>
+    /// Loads the config the way the agent does and lists every finding. Any finding is a problem here, a
+    /// warning as much as an error: this is the check that a shipped or an operator's file is clean, and a
+    /// mistyped key that "only" warns is exactly what it exists to catch.
+    /// </summary>
+    private static int CheckConfig(string? explicitPath, string? file, TextWriter w, bool allowEmpty)
+    {
+        w.WriteLine("[1] configuration");
+        if (file is null)
+        {
+            if (explicitPath is not null)
+            {
+                w.WriteLine($"    FAIL: config '{explicitPath}' not found, so no setting was checked.");
+                return 1;
+            }
+            if (allowEmpty)
+            {
+                w.WriteLine("    no bruce.config.json found; skipped (--allow-empty)");
+                return 0;
+            }
+            w.WriteLine("    FAIL: no bruce.config.json found, so no setting was checked.");
+            w.WriteLine("          Point --config at the file, or pass --allow-empty to accept this.");
+            return 1;
+        }
+
+        w.WriteLine($"    file      : {file}");
+        BruceConfig cfg;
+        try { cfg = ConfigLoader.Load(file); }
+        catch (Exception ex)
+        {
+            w.WriteLine("    FAIL: " + ex.Message);
+            return 1;
+        }
+
+        w.WriteLine($"    mode      : {(cfg.Response.IsEnforcing ? "enforce" : "monitor")}");
+        w.WriteLine($"    findings  : {(cfg.Issues.Count == 0 ? "none" : cfg.Issues.Count.ToString())}");
+        foreach (var issue in cfg.Issues.Take(25))
+            w.WriteLine($"      - {(issue.IsError ? "error" : "warning")}: {issue.Message}");
+        if (cfg.Issues.Count > 25) w.WriteLine($"      ... and {cfg.Issues.Count - 25} more");
+        return cfg.Issues.Count;
+    }
+
     // ------------------------------------------------------------------- rules
 
     private static int CheckRules(string? dir, TextWriter w, bool allowEmpty)
     {
-        w.WriteLine("[1] detection rule packs");
+        w.WriteLine("[2] detection rule packs");
         if (dir is null)
         {
             if (allowEmpty)
@@ -134,11 +190,57 @@ public static class SelfTest
         return failures;
     }
 
+    // ----------------------------------------------------------- safe processes
+
+    /// <summary>
+    /// Loads the safe-process lists and counts every note as a problem: a list that did not load, or an entry
+    /// that was ignored, is a program enforce mode will suspend. The administrator-only check on the folder is a
+    /// run-time one (a source tree is writable by its developer) and is not made here.
+    /// </summary>
+    private static int CheckSafeProcesses(string? dir, TextWriter w, bool allowEmpty)
+    {
+        w.WriteLine("[3] safe-process lists");
+        if (dir is null)
+        {
+            if (allowEmpty)
+            {
+                w.WriteLine("    no safe-processes directory found; skipped (--allow-empty)");
+                return 0;
+            }
+            w.WriteLine("    FAIL: no safe-processes directory found, so no list was checked.");
+            w.WriteLine("          Point at it with the config, or pass --allow-empty to accept this.");
+            return 1;
+        }
+
+        var problems = new List<string>();
+        SafeProcesses safe;
+        try { safe = SafeProcesses.Load(dir, _ => null, problems.Add); }
+        catch (Exception ex)
+        {
+            w.WriteLine("    FAIL: " + ex.Message);
+            return 1;
+        }
+
+        w.WriteLine($"    directory : {dir}");
+        w.WriteLine($"    programs  : {safe.Count}");
+        w.WriteLine($"    problems  : {(problems.Count == 0 ? "none" : problems.Count.ToString())}");
+        foreach (var p in problems.Take(25)) w.WriteLine($"      - {p}");
+        if (problems.Count > 25) w.WriteLine($"      ... and {problems.Count - 25} more");
+
+        int failures = problems.Count;
+        if (safe.Count == 0)
+        {
+            w.WriteLine("    FAIL: the folder produced no safe program, so enforce mode would have no exemptions");
+            failures++;
+        }
+        return failures;
+    }
+
     // --------------------------------------------------------------- scenarios
 
     private static int CheckScenarios(string? dir, string? rulesDir, TextWriter w, bool allowEmpty, bool verbose)
     {
-        w.WriteLine("[2] replay scenarios");
+        w.WriteLine("[4] replay scenarios");
         if (dir is null)
         {
             if (allowEmpty)
@@ -184,26 +286,33 @@ public static class SelfTest
                 continue;
             }
 
+            // A line the parser dropped is a step that never ran, so a scenario that "passes" with dropped lines
+            // proves less than it says; each one is a problem.
+            foreach (var warning in warnings.Take(10))
+                w.WriteLine($"    {Path.GetFileName(file),-32} warning: {warning}");
+            if (warnings.Count > 10) w.WriteLine($"        ... and {warnings.Count - 10} more line(s) dropped");
+            failures += warnings.Count;
+
             var replay = new TraceReplay(clock => new DetectionReplayEngine(clock, rules));
             var result = replay.Run(scenario);
 
-            // A file whose every line failed to parse replays nothing and meets no expectation, and used to report
-            // "0 signals" with three unmet lines about a pid and no word about why. Its warnings say which line and why.
-            bool nothingRead = scenario.Events.Count == 0;
-            bool ok = result.Success && !nothingRead;
+            // Nothing fed means nothing was tested, however the expectations came out. A file whose every line failed
+            // to parse replays nothing and meets no expectation; the warnings printed above say which line and why.
+            bool nothingFed = result.SignalsFed == 0;
+            bool ok = result.Success && !nothingFed;
 
             w.WriteLine($"    {Path.GetFileName(file),-32} {(ok ? "PASS" : "FAIL")} " +
                         $"({result.SignalsFed} signals, {result.Verdicts.Count} verdict(s))");
-
-            // Always shown, never only on failure: a skipped line changes what the scenario asserts.
-            foreach (var warning in warnings)
-                w.WriteLine($"        warning: {warning}");
-            if (nothingRead)
-                w.WriteLine("        no signal was read from this file, so nothing was replayed. Read the warnings above: " +
-                            "a backslash in a JSON string must be doubled (\"C:\\\\Windows\\\\cmd.exe\").");
+            if (nothingFed)
+            {
+                w.WriteLine("        unmet: the scenario fed no signal to the engine, so it tested nothing");
+                if (scenario.Events.Count == 0)
+                    w.WriteLine("        no signal was read from this file, so nothing was replayed. Read the warnings above: " +
+                                "a backslash in a JSON string must be doubled (\"C:\\\\Windows\\\\cmd.exe\").");
+            }
 
             // Nothing was replayed, so a summary would only say "0 signals" again, and might say PASS beside a FAIL.
-            if (verbose && !nothingRead) WriteVerbose(w, result);
+            if (verbose && !nothingFed) WriteVerbose(w, result);
 
             if (ok) continue;
 
@@ -338,6 +447,24 @@ public static class SelfTest
     /// because a SYSTEM-level service walking up from C:\Program Files\ would happily load a
     /// rule pack planted by a standard user.
     /// </summary>
+    /// <summary>
+    /// Like <see cref="Resolve"/> for one file: an explicit path must exist, otherwise the file beside the
+    /// executable, otherwise the repository copy found by walking up (developer use only, as with directories).
+    /// </summary>
+    internal static string? ResolveFile(string? explicitPath, string name)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitPath))
+            return File.Exists(explicitPath) ? Path.GetFullPath(explicitPath) : null;
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int depth = 0; depth < 8 && dir is not null; depth++, dir = dir.Parent)
+        {
+            var probe = Path.Combine(dir.FullName, name);
+            if (File.Exists(probe)) return Path.GetFullPath(probe);
+        }
+        return null;
+    }
+
     internal static string? Resolve(string? explicitPath, string relative)
     {
         if (!string.IsNullOrWhiteSpace(explicitPath))

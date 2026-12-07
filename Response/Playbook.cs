@@ -142,6 +142,27 @@ public sealed class Playbook
                 PlaybookAction.FirewallBlock, PlaybookAction.QuarantineFiles, PlaybookAction.NotifyWebhook
             }
         },
+        // A script host is signed by Microsoft whatever script it runs, so "untrusted" never held for the stealer the
+        // docs demonstrate (encoded PowerShell reading browser password and cookie stores): it was only logged and
+        // firewall-blocked. At the contain score with credential-store access it is suspended, that one process only,
+        // which an analyst can resume. No firewall block: a block is on the program's path, so it would cut every
+        // PowerShell on the machine off the network, and the suspended process sends nothing anyway.
+        new PlaybookRule
+        {
+            Name = "script-host-credential-theft",
+            MinScore = 70,
+            RequiredTechniques = new[] { "T1555" },
+            ProcessNameGlobs = new[]
+            {
+                "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe",
+                "mshta.exe", "rundll32.exe", "regsvr32.exe"
+            },
+            Actions = new[]
+            {
+                PlaybookAction.Log, PlaybookAction.Suspend, PlaybookAction.CollectTriage, PlaybookAction.NotifyWebhook
+            },
+            Stop = true
+        },
         new PlaybookRule
         {
             Name = "scripting-host-suspicious",
@@ -413,6 +434,16 @@ public sealed class Playbook
         name = name.Trim();
         label = $"rule[{index}] '{name}'";
 
+        // A key nothing reads is a rule that does less than it says. "action" for "actions" used to load as a rule
+        // with nothing to do and no message.
+        string[] known = { "name", "minScore", "requiredTechniques", "processNameGlobs", "requireUntrusted", "actions", "stop" };
+        foreach (var field in element.EnumerateObject())
+        {
+            if (Array.Exists(known, k => string.Equals(k, field.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            string? near = BruceEDR.Configuration.ConfigKeyCheck.Nearest(field.Name, known);
+            errs.Add($"{label}: unknown field '{field.Name}' is ignored" + (near is null ? "" : $" (did you mean '{near}'?)"));
+        }
+
         if (seenNames.Contains(name))
         {
             // Duplicates are rejected so PlaybookDecision.MatchedRule stays unambiguous
@@ -493,6 +524,14 @@ public sealed class Playbook
                 }
                 if (!actions.Contains(parsed)) actions.Add(parsed);
             }
+        }
+
+        // A rule that orders nothing and does not stop the ones after it can never change what happens.
+        if (actions.Count == 0 && !stop)
+        {
+            errs.Add($"{label}: it has no actions and does not stop the rules after it, so it can never do anything " +
+                     "(is 'actions' spelled right?); rule skipped");
+            return null;
         }
 
         return new PlaybookRule

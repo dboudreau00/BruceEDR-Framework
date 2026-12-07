@@ -102,10 +102,10 @@ public sealed class ThreatRow : ViewModelBase
     /// <summary>The same reasons as <see cref="Reasons"/>, each openable to show the check's own explanation. Kept between refreshes so an opened one stays open.</summary>
     public ObservableCollection<ReasonRow> ReasonRows { get; } = new();
 
-    public ThreatRow(ProfileSnapshot s, int containAt, ReasonExplainer? explainer = null)
+    public ThreatRow(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null)
     {
         Pid = s.Pid;
-        Update(s, containAt, explainer);
+        Update(s, containAt, monitorOnly, explainer);
     }
 
     /// <summary>
@@ -131,7 +131,12 @@ public sealed class ThreatRow : ViewModelBase
             ReasonRows.Add(new ReasonRow(detail.Explain(log[i])));
     }
 
-    public void Update(ProfileSnapshot s, int containAt, ReasonExplainer? explainer = null)
+    /// <param name="monitorOnly">
+    /// A verdict whose containment was skipped "would" be contained in monitor mode; in enforce
+    /// mode it was flagged and NOT contained (the playbook only logged or blocked the network, or
+    /// the guard refused), and the row must say so rather than "Would contain".
+    /// </param>
+    public void Update(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null)
     {
         Name = s.ProcessName;
         Score = s.Score;
@@ -161,7 +166,7 @@ public sealed class ThreatRow : ViewModelBase
         }
         State = s.Terminated ? "Terminated"
               : s.SuspendedByAnalyst ? "Suspended"
-              : s.Contained ? (s.ContainmentSkipped ? "Would contain" : "Contained")
+              : s.Contained ? (!s.ContainmentSkipped ? "Contained" : monitorOnly ? "Would contain" : "Not contained")
               : "Flagged";
         Severity = s.Terminated ? "safe"
                  : s.Contained ? "threat"

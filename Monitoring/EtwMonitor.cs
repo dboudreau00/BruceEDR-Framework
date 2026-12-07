@@ -9,13 +9,14 @@ namespace BruceEDR.Monitoring;
 /// process starts (with command line), image loads, file creates, and outbound TCP
 /// connects. Requires Administrator and x64 Win8+.
 ///
-/// Hardening: clears a leaked session from a prior crash before starting, disposes
-/// the session if wiring fails (so the host can fall back to WMI), guards every
-/// event handler so one malformed event cannot tear down the pump, and logs if the
-/// pump stops unexpectedly. If FileName is ever empty on your build, also enable
+/// Hardening: clears a leaked session from a prior crash before starting (only ever
+/// under the host's one-engine guard, so it can never be another live engine's session),
+/// disposes the session if wiring fails (so the host can fall back to WMI), guards every
+/// event handler so one malformed event cannot tear down the pump, and restarts the
+/// pump, a bounded number of times, when it stops (see EtwPump). If FileName is ever empty on your build, also enable
 /// KernelTraceEventParser.Keywords.FileIO so name-rundown events are captured.
 /// </summary>
-public sealed class EtwMonitor : IDisposable
+public sealed class EtwMonitor : IDisposable, IMonitorHealth
 {
     private const string SessionName = "BruceEDR-Kernel";
 
@@ -24,15 +25,17 @@ public sealed class EtwMonitor : IDisposable
     private TraceEventSession? _session;
     private Thread? _pump;
     private volatile bool _disposed;
-    private int _restarts;
-    private const int MaxRestarts = 5;
+    private readonly EtwPump _pumpState;
     private readonly FileNameCache _fileNames = new();
 
     public EtwMonitor(Action<Signal> emit, Logger log)
     {
         _emit = emit;
         _log = log;
+        _pumpState = new EtwPump($"Kernel event session '{SessionName}' (process, image, file, network)", log, core: true);
     }
+
+    public MonitorHealth Health => _pumpState.Health;
 
     public void Start()
     {
@@ -159,35 +162,18 @@ public sealed class EtwMonitor : IDisposable
         });
     }
 
+    // A pump that returns while the monitor is live means the session was stopped from outside;
+    // it is a failure and restarted, the same as one that throws (see EtwPump).
     private void PumpEvents()
+        => _pumpState.Run(() => _session?.Source.Process(), () => _disposed, Restart);
+
+    private void Restart()
     {
-        try
-        {
-            _session?.Source.Process();
-        }
-        catch (Exception ex)
-        {
-            if (_disposed) return;
-            int n = Interlocked.Increment(ref _restarts);
-            if (n > MaxRestarts)
-            {
-                _log.Error($"ETW pump stopped and will NOT be restarted ({MaxRestarts} restarts exhausted); " +
-                           "kernel telemetry is DOWN until the agent restarts", ex);
-                return;
-            }
-            _log.Error($"ETW pump stopped; restarting in 5s (attempt {n}/{MaxRestarts})", ex);
-            Thread.Sleep(5000);
-            if (_disposed) return;
-            try
-            {
-                var old = _session;
-                _session = null;
-                try { old?.Dispose(); } catch { }
-                Start();
-                _log.Info("ETW pump restarted");
-            }
-            catch (Exception ex2) { _log.Error("ETW restart failed; kernel telemetry is DOWN", ex2); }
-        }
+        var old = _session;
+        _session = null;
+        try { old?.Dispose(); } catch { }
+        Start();
+        if (_disposed) Dispose();   // stopped while restarting: do not leave the new session behind
     }
 
     private void Guard(Action action)

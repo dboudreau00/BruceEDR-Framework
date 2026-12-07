@@ -22,7 +22,8 @@ public class FalsePositiveRegressionTests
     private const int Warn = 40;
     private const int Quarantine = 70;
 
-    private static DetectionEngine Engine(bool trusted = false) => new(
+    /// <param name="publisher">Who validly signed every image, or null for nobody (a test seam: nothing on this machine is read).</param>
+    private static DetectionEngine Engine(bool trusted = false, string? publisher = null) => new(
         new EngineOptions
         {
             WarnThreshold = Warn,
@@ -30,7 +31,11 @@ public class FalsePositiveRegressionTests
             CorrelationWindow = TimeSpan.FromSeconds(30),
             TrustDiscount = 30
         },
-        _ => trusted);
+        _ => trusted,
+        new EngineDependencies
+        {
+            Standing = publisher is null ? null : (_, path) => new Security.ImageStanding(true, publisher, true, false, path),
+        });
 
     private static Signal Start(int pid, string name, string image) => new()
     {
@@ -51,7 +56,8 @@ public class FalsePositiveRegressionTests
     [Fact]
     public void A_Browser_Reading_Its_Own_Profile_Is_Never_Contained()
     {
-        var engine = Engine();
+        // The genuine browser: Google's signature on the file that runs. A chrome.exe nobody signed is not it.
+        var engine = Engine(publisher: "Google LLC");
         const int pid = 4242;
         const string root = @"C:\Users\u\AppData\Local\Google\Chrome\User Data\";
 
@@ -81,14 +87,14 @@ public class FalsePositiveRegressionTests
     }
 
     [Theory]
-    [InlineData("msedge.exe", @"C:\Users\u\AppData\Local\Microsoft\Edge\User Data\Default\Login Data")]
-    [InlineData("firefox.exe", @"C:\Users\u\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\key4.db")]
-    [InlineData("firefox.exe", @"C:\Users\u\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\logins.json")]
-    [InlineData("exodus.exe", @"C:\Users\u\AppData\Roaming\Exodus\wallet.dat")]
-    [InlineData("discord.exe", @"C:\Users\u\AppData\Roaming\discord\Local Storage\leveldb\000003.log")]
-    public void The_Owner_Application_Is_Not_Scored_For_Its_Own_Store(string process, string path)
+    [InlineData("msedge.exe", @"C:\Users\u\AppData\Local\Microsoft\Edge\User Data\Default\Login Data", "Microsoft Corporation")]
+    [InlineData("firefox.exe", @"C:\Users\u\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\key4.db", "Mozilla Corporation")]
+    [InlineData("firefox.exe", @"C:\Users\u\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\logins.json", "Mozilla Corporation")]
+    [InlineData("exodus.exe", @"C:\Users\u\AppData\Roaming\Exodus\wallet.dat", "Exodus Movement, Inc.")]
+    [InlineData("discord.exe", @"C:\Users\u\AppData\Roaming\discord\Local Storage\leveldb\000003.log", "Discord Inc.")]
+    public void The_Owner_Application_Is_Not_Scored_For_Its_Own_Store(string process, string path, string publisher)
     {
-        var engine = Engine();
+        var engine = Engine(publisher: publisher);
         const int pid = 900;
         engine.Ingest(Start(pid, process, @"C:\Program Files\" + process));
         engine.Ingest(File(pid, path));

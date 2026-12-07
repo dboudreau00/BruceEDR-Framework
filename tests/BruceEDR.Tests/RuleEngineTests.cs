@@ -555,12 +555,16 @@ public class RuleEngineTests
     ///
     /// Adding to this list must be a conscious decision, which is the point of pinning it
     /// in a test: at score 70 a single heuristic suspends a live process with no
-    /// corroboration. <c>lsass-handle-with-vm-read</c> was deliberately moved below the
-    /// line because its own falsePositives note lists Defender, Windows Error Reporting
-    /// and Task Manager — shipping it at 70 would suspend the user's antivirus by default.
+    /// corroboration. <c>lsass-handle-with-vm-read</c> was once moved below the line because
+    /// its own falsePositives note lists Defender, Windows Error Reporting and Task Manager,
+    /// but the built-in LSASS check scored the same handle again (60 + 65), so a read reached
+    /// contain anyway. Now that one observation scores once, the rule carries the weight
+    /// itself, at 70: genuine WMI and Defender are excluded by verified image, a protected
+    /// antivirus is never scored, and what is left opening LSASS for its memory is the case.
     /// </summary>
     private static readonly HashSet<string> MayQuarantineAlone = new(StringComparer.OrdinalIgnoreCase)
     {
+        "lsass-handle-with-vm-read",
         "lsass-handle-with-write-or-inject",
         "ntds-database-access"
     };
