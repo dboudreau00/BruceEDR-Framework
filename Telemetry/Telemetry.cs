@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -50,11 +51,89 @@ public interface IEventSink : IDisposable
     void Emit(BruceEvent e);
 }
 
+/// <summary>
+/// Whether a sink is delivering. Sinks used to swallow every failure (a full disk, an ACL, a
+/// SIEM answering 401): the local event log or the SIEM simply stopped receiving events and
+/// nothing said so. A sink reports each write here; <see cref="Changed"/> fires once when it
+/// starts failing and once when it works again, never per event.
+/// </summary>
+public sealed class SinkHealth
+{
+    private readonly object _gate = new();
+    private volatile bool _failing;
+    private string _lastError = "";
+    private DateTime? _failingSinceUtc;
+    private long _failures;
+
+    public SinkHealth(string name) => Name = name;
+
+    /// <summary>What the sink writes to, without secrets (a webhook shows its origin only).</summary>
+    public string Name { get; }
+    public bool Failing => _failing;
+    public long Failures => Interlocked.Read(ref _failures);
+    public string LastError { get { lock (_gate) return _lastError; } }
+    public DateTime? FailingSinceUtc { get { lock (_gate) return _failingSinceUtc; } }
+
+    /// <summary>(sink, error) when it starts failing, (sink, null) when it works again. Called on the writing thread.</summary>
+    public Action<SinkHealth, string?>? Changed { get; set; }
+
+    /// <summary>One line for a status display, or null while the sink works.</summary>
+    public string? Problem
+    {
+        get
+        {
+            lock (_gate)
+                return !_failing ? null
+                    : $"{Name} is failing since {_failingSinceUtc?.ToLocalTime():HH:mm} ({Failures} event(s) lost): {_lastError}";
+        }
+    }
+
+    public void Ok()
+    {
+        if (!_failing) return;   // the common case costs one volatile read
+        lock (_gate)
+        {
+            if (!_failing) return;
+            _failing = false;
+            _failingSinceUtc = null;
+        }
+        Notify(null);
+    }
+
+    public void Fail(string error)
+    {
+        Interlocked.Increment(ref _failures);
+        bool started;
+        lock (_gate)
+        {
+            started = !_failing;
+            _failing = true;
+            _lastError = error;
+            if (started) _failingSinceUtc = DateTime.UtcNow;
+        }
+        if (started) Notify(error);
+    }
+
+    private void Notify(string? error)
+    {
+        try { Changed?.Invoke(this, error); } catch { /* a report must never break the sink */ }
+    }
+}
+
+/// <summary>A sink that reports whether it is delivering.</summary>
+public interface IHasSinkHealth
+{
+    SinkHealth Health { get; }
+}
+
 /// <summary>Fans an event out to many sinks, isolating per-sink failures.</summary>
 public sealed class CompositeSink : IEventSink
 {
     private readonly IEventSink[] _sinks;
     public CompositeSink(IEnumerable<IEventSink> sinks) => _sinks = sinks.ToArray();
+
+    /// <summary>The health of every sink that reports one.</summary>
+    public IReadOnlyList<SinkHealth> Health => _sinks.OfType<IHasSinkHealth>().Select(s => s.Health).ToArray();
 
     public void Emit(BruceEvent e)
     {
@@ -130,18 +209,29 @@ public sealed class RingBufferSink : IEventSink
 }
 
 /// <summary>Appends each event as one JSON line.</summary>
-public sealed class JsonlSink : IEventSink
+public sealed class JsonlSink : IEventSink, IHasSinkHealth
 {
     private readonly object _gate = new();
     private readonly string _path;
-    public JsonlSink(string path) => _path = path;
+    public JsonlSink(string path)
+    {
+        _path = path;
+        Health = new SinkHealth("event log " + path);
+    }
+
+    public SinkHealth Health { get; }
 
     public void Emit(BruceEvent e)
     {
         var line = Json.Event(e);
         lock (_gate)
         {
-            try { File.AppendAllText(_path, line + Environment.NewLine); } catch { }
+            try
+            {
+                File.AppendAllText(_path, line + Environment.NewLine);
+                Health.Ok();
+            }
+            catch (Exception ex) { Health.Fail($"{ex.GetType().Name}: {ex.Message}"); }
         }
     }
 
@@ -149,7 +239,7 @@ public sealed class JsonlSink : IEventSink
 }
 
 /// <summary>Base for network sinks: never blocks Emit; a worker drains a bounded queue.</summary>
-public abstract class AsyncSinkBase : IEventSink
+public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
 {
     private readonly BlockingCollection<BruceEvent> _queue = new(boundedCapacity: 4096);
     private readonly Thread _worker;
@@ -157,15 +247,24 @@ public abstract class AsyncSinkBase : IEventSink
 
     public long Errors => Interlocked.Read(ref _errors);
 
-    protected AsyncSinkBase(string name)
+    /// <summary>Whether events reach the destination; set by the derived sink's name.</summary>
+    public SinkHealth Health { get; }
+
+    protected AsyncSinkBase(string name, string? destination = null)
     {
+        Health = new SinkHealth(destination ?? name);
         _worker = new Thread(Loop) { IsBackground = true, Name = name };
         _worker.Start();
     }
 
     public void Emit(BruceEvent e)
     {
-        try { if (!_queue.TryAdd(e)) Interlocked.Increment(ref _errors); }
+        try
+        {
+            if (_queue.TryAdd(e)) return;
+            Interlocked.Increment(ref _errors);
+            Health.Fail("the send queue is full, so events are being dropped (the destination is too slow or unreachable)");
+        }
         catch (InvalidOperationException) { /* shutting down */ }
     }
 
@@ -175,7 +274,12 @@ public abstract class AsyncSinkBase : IEventSink
         {
             foreach (var e in _queue.GetConsumingEnumerable())
             {
-                try { Send(e); } catch { Interlocked.Increment(ref _errors); }
+                try { Send(e); Health.Ok(); }
+                catch (Exception ex)
+                {
+                    Interlocked.Increment(ref _errors);
+                    Health.Fail(ex is InvalidOperationException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}");
+                }
             }
         }
         catch { /* ignore */ }
@@ -205,7 +309,8 @@ public sealed class SyslogSink : AsyncSinkBase
     /// native shape. Null keeps the historical compact-JSON payload.
     /// </param>
     public SyslogSink(string host, int port, string protocol, string appName,
-        Func<BruceEvent, string>? render = null) : base("Syslog")
+        Func<BruceEvent, string>? render = null)
+        : base("Syslog", $"syslog {(string.Equals(protocol, "tcp", StringComparison.OrdinalIgnoreCase) ? "tcp" : "udp")} {host}:{port}")
     {
         _host = host;
         _port = port;
@@ -261,28 +366,88 @@ public sealed class SyslogSink : AsyncSinkBase
     }
 }
 
-/// <summary>POSTs each event as JSON to a SIEM/webhook endpoint.</summary>
+/// <summary>
+/// POSTs each event as JSON to a SIEM/webhook endpoint. Sends go through the agent's single
+/// outbound client, <see cref="BruceEDR.Api.ApiClient"/>, with a policy that admits only the
+/// configured host: no redirects, no other host, the same DNS and address checks as every other
+/// outbound request. This sink used to own a second HttpClient that bypassed all of that.
+/// </summary>
 public sealed class WebhookSink : AsyncSinkBase
 {
-    private static readonly HttpClient Http =
-        new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly IReadOnlyDictionary<string, string> NoVariables = new Dictionary<string, string>();
+    private static readonly TimeSpan PinFor = TimeSpan.FromMinutes(5);
+
     private readonly string _url;
+    private readonly Uri? _uri;
     private readonly Func<BruceEvent, string> _render;
     private readonly string _contentType;
+    private readonly Func<string, IPAddress[]> _resolve;
+    private BruceEDR.Api.ApiClient? _client;   // worker thread only
+    private DateTime _pinnedUntilUtc;
 
     public WebhookSink(string url, Func<BruceEvent, string>? render = null,
-        string contentType = "application/json") : base("Webhook")
+        string contentType = "application/json")
+        : this(url, render, contentType, host => Dns.GetHostAddresses(host)) { }
+
+    /// <summary>Test seam: <paramref name="resolve"/> stands in for DNS.</summary>
+    internal WebhookSink(string url, Func<BruceEvent, string>? render, string contentType, Func<string, IPAddress[]> resolve)
+        : base("Webhook", "webhook " + Origin(url))
     {
         _url = url;
+        _uri = Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) ? u : null;
         _render = render ?? Json.Event;
         _contentType = contentType;
+        _resolve = resolve;
+    }
+
+    /// <summary>The URL's origin only: a webhook URL often carries a token in its path or query.</summary>
+    private static string Origin(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "(not a valid URL)";
+
+    /// <summary>
+    /// Only the configured host. Its own addresses are allowed even when internal (a SIEM on the
+    /// LAN is the normal case, and the admin-only config named it); they are looked up again
+    /// every few minutes, so a name that later points somewhere else is refused, not followed.
+    /// </summary>
+    internal BruceEDR.Api.ApiSafetyPolicy Policy()
+    {
+        var uri = _uri ?? throw new InvalidOperationException("the webhook URL is not a valid http(s) URL");
+        var allowed = new List<string> { uri.Host };
+        try { allowed.AddRange(_resolve(uri.IdnHost).Select(a => a.ToString())); }
+        catch { /* DNS down: the client reports the failure when it resolves for itself */ }
+        return new BruceEDR.Api.ApiSafetyPolicy
+        {
+            AllowedHosts = allowed,
+            AllowMutatingMethods = true,
+            AllowInsecureHttp = uri.Scheme == Uri.UriSchemeHttp,
+            MaxRequestsPerSecond = 0,
+            MaxResponseBytes = 64 * 1024,
+        };
     }
 
     protected override void Send(BruceEvent e)
     {
-        using var content = new StringContent(_render(e), Encoding.UTF8, _contentType);
-        using var resp = Http.PostAsync(_url, content).GetAwaiter().GetResult();
-        resp.EnsureSuccessStatusCode();
+        if (_client is null || DateTime.UtcNow >= _pinnedUntilUtc)
+        {
+            _client = new BruceEDR.Api.ApiClient(Policy());
+            _pinnedUntilUtc = DateTime.UtcNow + PinFor;
+        }
+        var request = new BruceEDR.Api.ApiRequest
+        {
+            Method = "POST",
+            Url = _url,
+            Body = new BruceEDR.Api.ApiBody { Kind = BruceEDR.Api.ApiBodyKind.Raw, Text = _render(e), ContentType = _contentType },
+            TimeoutSeconds = 10,
+            FollowRedirects = false,
+        };
+        var r = _client.SendAsync(request, NoVariables).GetAwaiter().GetResult();
+        if (r.Error.Length > 0)
+        {
+            _pinnedUntilUtc = DateTime.MinValue;   // look the host up again before the next send
+            throw new InvalidOperationException(r.Error);
+        }
+        if (r.StatusCode is < 200 or > 299)
+            throw new InvalidOperationException($"HTTP {r.StatusCode} {r.ReasonPhrase}".TrimEnd());
     }
 }
 
@@ -313,12 +478,21 @@ public sealed class WebhookSink : AsyncSinkBase
 ///    reconciling the local chain against that remote head. The local chain is evidence,
 ///    not a guarantee, against an attacker who already owns the host.
 /// </summary>
-public sealed class AuditLogSink : IEventSink
+public sealed class AuditLogSink : IEventSink, IHasSinkHealth
 {
     private const string Genesis = "0000000000000000000000000000000000000000000000000000000000000000";
 
     private readonly object _gate = new();
     private readonly string _path;
+
+    /// <summary>Whether records are being committed. A failing audit log is evidence being lost.</summary>
+    public SinkHealth Health { get; }
+
+    // Bytes of the file that hold whole records. An append that fails part-way (a full disk)
+    // leaves a torn line, and the next record appended after it turned the chain "TAMPERED"
+    // for good; the tail is cut back to this length before anything else is written.
+    private long _validLength;
+    private bool _tornTail;
     private readonly string _anchorPath;
     private readonly byte[] _key;
     private string _prevHash;
@@ -358,6 +532,7 @@ public sealed class AuditLogSink : IEventSink
     {
         _path = path;
         _anchorPath = path + ".anchor";
+        Health = new SinkHealth("audit log " + path);
         _key = LoadOrCreateKey(path + ".key");
 
         // Read the anchor BEFORE recovering the tail. The anchor is the only surviving
@@ -379,6 +554,7 @@ public sealed class AuditLogSink : IEventSink
         }
 
         (_seq, _prevHash) = RecoverTail(path);
+        try { _validLength = File.Exists(path) ? new FileInfo(path).Length : 0; } catch { _validLength = 0; }
 
         // _seq is the NEXT seq to write, so the last committed record is _seq - 1.
         long lastSeq = _seq - 1;
@@ -432,15 +608,38 @@ public sealed class AuditLogSink : IEventSink
                 Hash = mac,
                 Event = e
             };
+            string text = JsonSerializer.Serialize(record, Json.Compact) + Environment.NewLine;
             try
             {
-                File.AppendAllText(_path, JsonSerializer.Serialize(record, Json.Compact) + Environment.NewLine);
+                if (_tornTail) CutTornTail();
+                File.AppendAllText(_path, text);
+                _validLength += Encoding.UTF8.GetByteCount(text);
                 _prevHash = mac;
                 _seq++;
                 WriteAnchor(record.Seq, mac);   // best-effort truncation anchor
+                Health.Ok();
             }
-            catch { /* best effort */ }
+            catch (Exception ex)
+            {
+                // The record is not committed (seq and hash stay put, so the chain continues
+                // from the last good one), and whatever part of it reached the disk goes.
+                _tornTail = true;
+                try { CutTornTail(); } catch { /* retried before the next append */ }
+                Health.Fail($"{ex.GetType().Name}: {ex.Message}");
+            }
         }
+    }
+
+    /// <summary>Cuts the file back to its last whole record. Caller holds <c>_gate</c>.</summary>
+    private void CutTornTail()
+    {
+        using (var fs = new FileStream(_path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+        {
+            // Never extend: a file SHORTER than expected was truncated by someone else, and
+            // that is evidence for Verify and the anchor, not something to paper over.
+            if (fs.Length > _validLength) fs.SetLength(_validLength);
+        }
+        _tornTail = false;
     }
 
     public void Dispose() { }
@@ -464,14 +663,19 @@ public sealed class AuditLogSink : IEventSink
             long count = 0;
             long lastSeq = -1;
             string lastHash = Genesis;
+            // An unparsable line is tampering only if a record follows it. As the LAST line it is
+            // a write that failed part-way (a full disk, a crash) and was never committed: the
+            // head anchor below still proves no committed record is missing.
+            long? tornAt = null;
 
             foreach (var line in File.ReadLines(path))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
+                if (tornAt is { } torn) { error = $"unparsable record at seq {torn}"; return false; }
                 AuditRecord? rec;
                 try { rec = JsonSerializer.Deserialize<AuditRecord>(line); }
-                catch { error = $"unparsable record at seq {expectedSeq}"; return false; }
-                if (rec is null) { error = $"unparsable record at seq {expectedSeq}"; return false; }
+                catch { tornAt = expectedSeq; continue; }
+                if (rec is null) { tornAt = expectedSeq; continue; }
                 if (rec.Seq != expectedSeq) { error = $"seq gap: expected {expectedSeq}, got {rec.Seq}"; return false; }
                 if (rec.PrevHash != prev) { error = $"broken link at seq {rec.Seq}"; return false; }
 
@@ -506,6 +710,9 @@ public sealed class AuditLogSink : IEventSink
             }
             // lastSeq > anchorSeq is tolerated: a concurrent Emit appended records after the
             // anchor was last written; each is HMAC-verified above, so it is not forged.
+            if (tornAt is { } incomplete)
+                error = $"the last line (seq {incomplete}) is an incomplete write, for example from a full disk or a " +
+                        "crash, and was not counted; this is not tampering, the head anchor confirms every committed record";
             return true;
         }
         catch (Exception ex) { error = ex.Message; return false; }

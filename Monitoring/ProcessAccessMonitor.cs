@@ -32,7 +32,7 @@ namespace BruceEDR.Monitoring;
 /// another process, or by a kernel driver, do not appear at all. And an implant that
 /// injects via an already-open handle inherited at creation produces no event here.
 /// </summary>
-public sealed class ProcessAccessMonitor : IDisposable
+public sealed class ProcessAccessMonitor : IDisposable, IMonitorHealth
 {
     private const string SessionName = "BruceEDR-ProcAccess";
 
@@ -76,6 +76,10 @@ public sealed class ProcessAccessMonitor : IDisposable
     private readonly int _selfPid;
     private TraceEventSession? _session;
     private Thread? _pump;
+    private volatile bool _disposed;
+    private readonly EtwPump _pumpState;
+
+    public MonitorHealth Health => _pumpState.Health;
 
     // Touched only from the single pump thread.
     private int _unparseable;
@@ -89,6 +93,7 @@ public sealed class ProcessAccessMonitor : IDisposable
         _emit = emit;
         _log = log;
         _dedupe = new SignalDeduplicator(clock ?? SystemClock.Instance, DedupeWindow);
+        _pumpState = new EtwPump($"Process-access event session '{SessionName}'", log);
         _selfPid = Environment.ProcessId;
     }
 
@@ -240,21 +245,26 @@ public sealed class ProcessAccessMonitor : IDisposable
     {
         if (++_unparseable < UnparseableBudget) return;
         _degraded = true;
-        _log.Info(
-            "process-access monitor disabled: Kernel-Audit-API-Calls payload fields " +
-            "were not recognised on this Windows build (no target PID / access mask)");
+        // A coverage gap the operator must be able to see, not an INFO line: the dashboard
+        // shows it through the monitor's health.
+        const string problem = "process-access monitoring is off: this Windows build's Kernel-Audit-API-Calls " +
+                               "events could not be read (no target pid or access mask), so one process opening " +
+                               "another is not seen";
+        _pumpState.MarkDown(problem);
+        _log.Warn(problem);
     }
 
+    // A pump that returns while the monitor is live was stopped from outside: restart it (EtwPump).
     private void PumpEvents()
+        => _pumpState.Run(() => _session?.Source.Process(), () => _disposed, Restart);
+
+    private void Restart()
     {
-        try
-        {
-            _session?.Source.Process();
-        }
-        catch (Exception ex)
-        {
-            _log.Error("process-access ETW pump stopped", ex);
-        }
+        var old = _session;
+        _session = null;
+        try { old?.Dispose(); } catch { }
+        Start();
+        if (_disposed) Dispose();
     }
 
     private void Guard(Action action)
@@ -265,6 +275,7 @@ public sealed class ProcessAccessMonitor : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         try { _session?.Dispose(); } catch { }
         _session = null;
     }

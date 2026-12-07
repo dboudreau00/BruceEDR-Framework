@@ -8,17 +8,23 @@ namespace BruceEDR.Monitoring;
 /// process starts (command line + parent PID) via WMI. No file or network events,
 /// so the exfil-chain correlation is limited. Every callback is guarded.
 /// </summary>
-public sealed class WmiProcessMonitor : IDisposable
+public sealed class WmiProcessMonitor : IDisposable, IMonitorHealth
 {
+    private const string Name = "WMI process watcher (fallback for the kernel session)";
+
     private readonly Action<Signal> _emit;
     private readonly Logger _log;
     private ManagementEventWatcher? _watcher;
+    private volatile bool _disposed;
+    private volatile MonitorHealth _health = new(Name, MonitorState.Running, "", null, Core: true);
 
     public WmiProcessMonitor(Action<Signal> emit, Logger log)
     {
         _emit = emit;
         _log = log;
     }
+
+    public MonitorHealth Health => _health;
 
     public void Start()
     {
@@ -29,6 +35,9 @@ public sealed class WmiProcessMonitor : IDisposable
 
         _watcher = new ManagementEventWatcher(query);
         _watcher.EventArrived += OnArrived;
+        // A WMI service restart ends the subscription; without this the fallback source went
+        // silent with nothing said.
+        _watcher.Stopped += OnWatcherStopped;
         _watcher.Start();
 
         // Deletions too, so the fallback source also drives pid lifecycle.
@@ -42,6 +51,15 @@ public sealed class WmiProcessMonitor : IDisposable
     }
 
     private ManagementEventWatcher? _stopWatcher;
+
+    private void OnWatcherStopped(object sender, StoppedEventArgs e)
+    {
+        if (_disposed || _health.State == MonitorState.Down) return;
+        var at = DateTime.UtcNow;
+        _health = new MonitorHealth(Name, MonitorState.Down,
+            $"{Name} stopped at {at.ToLocalTime():HH:mm} ({e.Status}); process starts are no longer seen", at, Core: true);
+        _log.Error($"{Name} stopped ({e.Status}); process starts are no longer seen until BruceEDR is stopped and started again");
+    }
 
     private void OnStopped(object sender, EventArrivedEventArgs e)
     {
@@ -94,6 +112,7 @@ public sealed class WmiProcessMonitor : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         if (_stopWatcher is not null)
         {
             try { _stopWatcher.EventArrived -= OnStopped; _stopWatcher.Stop(); } catch { }

@@ -502,7 +502,12 @@ public sealed class SetupViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            Message = "Could not save the settings: " + ex.Message;
+            // A broken file used to surface as the loader's whole refusal text; say what is
+            // wrong with it and the two ways out.
+            Message = ex.InnerException is System.Text.Json.JsonException json
+                ? $"bruce.config.json is not valid JSON ({json.Message}). Fix it with Open config file, or delete it " +
+                  "to start from defaults. Nothing was saved."
+                : "Could not save the settings: " + ex.Message;
             return false;
         }
     }
@@ -554,17 +559,23 @@ public sealed class SetupViewModel : ViewModelBase
         string dir = Path.IsPathRooted(d.RulesPath) ? d.RulesPath : Path.Combine(AppContext.BaseDirectory, d.RulesPath);
         int packs = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json", SearchOption.AllDirectories).Length : 0;
         RulesMissing = packs == 0;
+        string? loadError = null;
         if (packs > 0)
         {
             try { Rules = RuleEngine.LoadDirectory(dir); }
-            catch { Rules = null; }
+            catch (Exception ex) { Rules = null; loadError = ex.Message; }
         }
         int rules = Rules?.Rules.Count ?? 0;
+        int rejected = Rules?.Errors.Count(e => e.IsBlocking) ?? 0;
         RulesSummary = packs == 0
             ? $"No detection rule packs were found in {dir}. Only built-in detections will run."
-            : rules > 0
-                ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}."
-                : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found.";
+            : loadError is not null
+                ? $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found, but they could not be loaded: {loadError}"
+                : rules > 0
+                    ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}." +
+                      (rejected > 0 ? $" {rejected} rule(s) were rejected; run BruceEDR.exe --selftest to see why." : "")
+                    : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found, but no rule in them could be loaded; " +
+                      "run BruceEDR.exe --selftest to see why.";
     }
 
     /// <summary>Rules as the engine would load them, for the coverage view before going live.</summary>

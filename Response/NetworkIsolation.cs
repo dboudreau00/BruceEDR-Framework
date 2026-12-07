@@ -140,12 +140,8 @@ public sealed class NetworkIsolation
         {
             if (RunNetsh(commands[i], out string detail, out _)) continue;
 
-            string what = string.Join(" ", commands[i]);
             _log.Action($"isolation aborted at step {i + 1}/{commands.Count}: {detail}");
-            return ActionResult.Fail(
-                $"isolation aborted at step {i + 1}/{commands.Count} ('{what}'): {detail}. " +
-                "Network access was NOT blocked; any allow rules already added are harmless " +
-                "and are removed by Release().");
+            return ActionResult.Fail(AbortMessage(commands, i, detail));
         }
 
         lock (_gate)
@@ -282,6 +278,21 @@ public sealed class NetworkIsolation
     /// The caller is responsible for validating the addresses; this function does not
     /// re-check them.
     /// </summary>
+    /// <summary>
+    /// What an isolation that stopped at step <paramref name="failedAt"/> left behind. The step
+    /// that switches the Windows Firewall on may already have run: it stays on, a change to the
+    /// machine the operator did not get isolation for, so the message says so.
+    /// </summary>
+    internal static string AbortMessage(IReadOnlyList<string[]> commands, int failedAt, string detail)
+    {
+        string what = string.Join(" ", commands[failedAt]);
+        bool firewallTurnedOn = commands.Take(failedAt).Any(c => c.Contains("state") && c.Contains("on"));
+        return $"isolation aborted at step {failedAt + 1}/{commands.Count} ('{what}'): {detail}. " +
+               "Network access was NOT blocked; any allow rules already added are harmless " +
+               "and are removed by Release()." +
+               (firewallTurnedOn ? " The Windows Firewall was switched on before the failure and was left on." : "");
+    }
+
     internal static IReadOnlyList<string[]> BuildIsolateCommands(IReadOnlyList<string> allowed)
     {
         var list = new List<string[]>();
@@ -499,7 +510,7 @@ public sealed class NetworkIsolation
     /// Split(char, int, StringSplitOptions) overload, because the options enum converts
     /// to int, which would split on '\r' only and cap the result at 10 parts.
     /// </summary>
-    private static string Collapse(string text)
+    internal static string Collapse(string text)
     {
         string one = string.Join(" ", text.Split(new[] { '\r', '\n' },
                                                  StringSplitOptions.RemoveEmptyEntries |

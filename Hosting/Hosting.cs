@@ -19,6 +19,16 @@ namespace BruceEDR.Hosting;
 public sealed record WorkerOptions(string ConfigPath);
 
 /// <summary>
+/// The engine was not started, for a reason the operator can act on (another engine holds the
+/// machine, or the config is one a standard user could change). The message is written for the
+/// person reading it, so callers show it as it is.
+/// </summary>
+public sealed class EngineStartRefusedException : InvalidOperationException
+{
+    public EngineStartRefusedException(string message) : base(message) { }
+}
+
+/// <summary>
 /// Composition root: builds every component from a BruceConfig and wires hot
 /// reload. Used by both the interactive console mode and the Windows Service.
 /// </summary>
@@ -119,19 +129,82 @@ public sealed class Composition : IDisposable
         ApiPolicy = apiPolicy;
     }
 
+    /// <summary>The one-engine lock this composition holds; released last in <see cref="Dispose"/>.</summary>
+    private EngineGuard? _engineGuard;
+
+    /// <summary>
+    /// Builds a composition whose host may start monitors: the service, the console agent and the
+    /// desktop app's Start all come through here, so they refuse the same things the same way.
+    /// The machine-wide engine guard is taken FIRST, before the audit log or any other sink is
+    /// opened, because a second engine writing to the same audit chain breaks it for good. Then a
+    /// config a standard user could change is refused, in every mode, with advice that works.
+    /// Throws <see cref="EngineStartRefusedException"/> for both.
+    /// </summary>
+    public static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink = null)
+        => BuildForMonitoring(configPath, holder, extraSink, EngineGuard.MachineWideName, p => ConfigLoader.TrustProblem(p));
+
+    /// <summary>Test seam: a guard name of the test's own and a stand-in for the ACL check.</summary>
+    internal static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink,
+        string guardName, Func<string, string?> trustProblem)
+    {
+        var guard = EngineGuard.TryAcquire(holder, out string refusal, guardName)
+                    ?? throw new EngineStartRefusedException(refusal);
+        try
+        {
+            if (trustProblem(configPath) is { } trust)
+                throw new EngineStartRefusedException(ConfigTrustRefusal(configPath, trust));
+            var comp = Build(configPath, extraSink);
+            comp._engineGuard = guard;
+            comp.Host.EngineGuard = guard;
+            comp.ConfigTrustCheck = trustProblem;
+            return comp;
+        }
+        catch
+        {
+            guard.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The refusal for a config a standard user can change. It used to say "move the config under
+    /// Program Files and reinstall", which did nothing for a file already there (the installer
+    /// never rewrites the config's permissions). The fix is to take the write permission away.
+    /// </summary>
+    internal static string ConfigTrustRefusal(string configPath, string problem)
+    {
+        string full;
+        try { full = Path.GetFullPath(configPath); } catch { full = configPath; }
+        return $"BruceEDR did not start: {problem}. Whoever can change that file can switch this agent off or " +
+               "drive it, so it only runs on a config that only administrators can change. To fix it, from an " +
+               $"administrator prompt run:  icacls \"{full}\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:R  " +
+               "(SYSTEM and Administrators keep full control, users can only read it). If the problem named is the " +
+               "folder, not the file, move bruce.config.json into a folder only administrators can change, such as " +
+               "the BruceEDR folder under Program Files, and point --config at it.";
+    }
+
     public static Composition Build(string configPath, IEventSink? extraSink = null)
     {
         var log = new Logger();
-        // The service refuses such a file before getting here (BruceWorker); an interactive or
-        // desktop run is the operator's choice, but should say so.
+        // Nothing can be logged to a sink before the sinks exist, and the sinks need the config.
+        // These lines used to reach the console only, so a service started on defaults because
+        // its config was missing left no trace anywhere: they are held and replayed below.
+        var early = new List<string>();
+        // Every mode that starts monitors refuses such a file first (BuildForMonitoring); a
+        // composition built without monitors should still say so.
         if (ConfigLoader.TrustProblem(configPath) is { } trust)
-            log.Info($"config: WARNING {trust}; anyone who can change it can change this agent's policy");
-        var cfg = ConfigLoader.Load(configPath, m => log.Info("config: " + m));
+            early.Add($"config: {trust}; anyone who can change it can change this agent's policy");
+        var cfg = ConfigLoader.Load(configPath, m => early.Add("config: " + m +
+            (m.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? ". The watchlist, playbook, response mode and kernel settings are the built-in defaults (monitor mode)"
+                : "")));
         var clock = SystemClock.Instance;
 
         var events = new RingBufferSink(512);
         var sink = BuildSink(cfg.Telemetry, log, extraSink, events, out var auditSink);
         log.SetSink(sink);
+        WatchSinks(sink, log);
+        foreach (var line in early) log.Warn(line);
 
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
         if (!cfg.Allowlist.CheckRevocation)
@@ -206,6 +279,11 @@ public sealed class Composition : IDisposable
         {
             try { vault = new QuarantineVault(ResolvePath(cfg.Response.QuarantineVaultPath), clock); }
             catch (Exception ex) { log.Error("quarantine vault unavailable; falling back to plain moves", ex); }
+            // A torn or hand-edited manifest row hides a vaulted item (or brings back a purged
+            // one); the count used to be kept and never shown.
+            if (vault is { MalformedManifestLines: > 0 } v)
+                log.Warn($"quarantine vault: {v.MalformedManifestLines} manifest line(s) could not be read and were " +
+                         "skipped, so the vault list may be missing an item or show one that was purged");
         }
 
         var isolation = new NetworkIsolation(log, clock);
@@ -247,12 +325,17 @@ public sealed class Composition : IDisposable
 
         host.ExtendedAction = comp.RunExtendedAction;
         host.ImageAnalyzer = deps.AnalyzeImage;
+        host.SinkProblems = comp.SinkProblems;
         comp._configWatcher = ConfigLoader.Watch(configPath, comp.ApplyIfTrusted, m => log.Info("config: " + m));
         comp.ConnectMinifilter(cfg);
         comp.StartControlServer(cfg);
 
-        log.Info($"detection rules: {ruleSet.Rules.Count} loaded" +
-                 (ruleSet.Errors.Count == 0 ? "" : $", {ruleSet.Errors.Count} rejected"));
+        string ruleLine = $"detection rules: {ruleSet.Rules.Count} loaded" +
+                          (ruleSet.Errors.Count == 0 ? "" : $", {ruleSet.Errors.Count} rejected");
+        if (cfg.Detection.EnableRuleEngine && (ruleSet.Rules.Count == 0 || ruleSet.Errors.Any(e => e.IsBlocking)))
+            log.Warn(ruleLine);
+        else
+            log.Info(ruleLine);
         if (feed.Count > 0) log.Info($"indicator feeds: {feed.Count} indicator(s) loaded");
         return comp;
     }
@@ -282,12 +365,13 @@ public sealed class Composition : IDisposable
         var dir = ResolveContentDir(d.RulesPath, "rules", log);
         if (dir is null)
         {
-            log.Info("rules: running with builtin detections only");
+            log.Warn("rules: running with builtin detections only (no rule pack is loaded)");
             return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
         }
         var set = RuleEngine.LoadDirectory(dir, m => log.Info("rules: " + m));
+        // A rejected rule is detection the operator believes they have and do not.
         foreach (var e in set.Errors.Where(e => e.IsBlocking).Take(20))
-            log.Info($"rules: rejected [{e.RuleId}] {e.Message}");
+            log.Warn($"rules: rejected [{e.RuleId}] {e.Message}");
         return set;
     }
 
@@ -363,14 +447,14 @@ public sealed class Composition : IDisposable
             dir = Path.GetFullPath(Path.Combine(baseDir, configured));
             if (!IsUnder(baseDir, dir))
             {
-                log.Info($"{what}: '{configured}' resolves outside the agent directory; refused");
+                log.Warn($"{what}: '{configured}' resolves outside the agent directory; refused");
                 return null;
             }
         }
 
         if (!Directory.Exists(dir))
         {
-            log.Info($"{what}: '{dir}' not found");
+            log.Warn($"{what}: '{dir}' not found");
             return null;
         }
         log.Info($"{what}: loading from '{dir}'");
@@ -394,11 +478,11 @@ public sealed class Composition : IDisposable
             var path = ResolvePath(r.PlaybookPath);
             if (!File.Exists(path))
             {
-                log.Info($"playbook '{path}' not found; using the default playbook");
+                log.Warn($"playbook '{path}' not found; using the default playbook");
                 return Playbook.Default();
             }
             var pb = Playbook.FromJson(File.ReadAllText(path), out var errors);
-            foreach (var e in errors) log.Info("playbook: " + e);
+            foreach (var e in errors) log.Warn("playbook: " + e);
             return pb;
         }
         catch (Exception ex)
@@ -559,6 +643,9 @@ public sealed class Composition : IDisposable
     }
 
     internal void SetKernelStores(IReadOnlyList<KernelGuard> stores) => _kernelStores = stores;
+
+    /// <summary>True while the BruceFilter driver is connected, so kernel blocking can take effect at all.</summary>
+    public bool KernelConnected => _kernel?.Current is { Connected: true };
 
     /// <summary>
     /// One driver refusal, twice over: a signal for the detection engine (see
@@ -804,8 +891,11 @@ public sealed class Composition : IDisposable
         var mf = _kernel?.Current;
         if (mf is null || !mf.Connected)
         {
-            Log.Info($"detection.kernelBlocking={(enabled ? "true" : "false")} not applied: minifilter not connected" +
-                     (_kernel is null ? "" : "; the agent applies it when it reconnects"));
+            // A setting the operator believes is protecting something: a warning, not INFO.
+            Log.Warn($"detection.kernelBlocking={(enabled ? "true" : "false")} not applied: minifilter not connected" +
+                     (_kernel is null
+                         ? " (the BruceFilter driver is not loaded, or it refused this process: it only admits the BruceEDR service)"
+                         : "; the agent applies it when it reconnects"));
             return;
         }
         try
@@ -901,8 +991,29 @@ public sealed class Composition : IDisposable
     /// used when opening the audit log is used when checking it.</summary>
     public string VerifyAudit()
         => AuditLogSink.Verify(ResolvePath(Config.Telemetry.AuditPath), out var err)
-            ? "audit chain intact (local integrity only; an equal-privilege attacker with the key could re-forge it — off-box sinks are the true anchor)"
+            ? "audit chain intact (local integrity only; an equal-privilege attacker with the key could re-forge it, so off-box sinks are the true anchor)" +
+              (err.Length > 0 ? ". Note: " + err : "")
             : "AUDIT LOG TAMPERED/BROKEN: " + err;
+
+    /// <summary>One line per telemetry sink that is failing (event log, audit log, syslog, webhook); empty while all deliver.</summary>
+    public IReadOnlyList<string> SinkProblems()
+        => _sink.Health.Select(h => h.Problem).OfType<string>().ToArray();
+
+    /// <summary>
+    /// Says, once per change, when a sink starts failing and when it works again: as an ERROR
+    /// event to every sink still working (the desktop app's feed, the ring buffer, the off-box
+    /// sinks) and in the host's stats. Reported from the thread pool, so a sink that fails while
+    /// it writes is never re-entered by its own report.
+    /// </summary>
+    private static void WatchSinks(CompositeSink sink, Logger log)
+    {
+        foreach (var health in sink.Health)
+            health.Changed = (h, error) => ThreadPool.QueueUserWorkItem(_ =>
+            {
+                if (error is null) log.Info($"{h.Name} is working again");
+                else log.Error($"{h.Name} is failing, so events are NOT reaching it: {error}");
+            });
+    }
 
     /// <summary>Runs playbook actions the host does not implement itself. Response worker thread.</summary>
     internal void RunExtendedAction(PlaybookAction action, ProfileSnapshot snapshot)
@@ -974,8 +1085,16 @@ public sealed class Composition : IDisposable
             Log.Info($"session saved: {path} ({snapshot.Processes.Count} processes, {snapshot.Files.Count} files)");
             return path;
         }
-        catch (Exception ex) { Log.Error("session not saved", ex); return null; }
+        catch (Exception ex)
+        {
+            Log.Error("session not saved", ex);
+            LastSessionSaveError = ex.Message;
+            return null;
+        }
     }
+
+    /// <summary>Why the last <see cref="SaveSession"/> failed, or null. The desktop app says it after Stop.</summary>
+    public string? LastSessionSaveError { get; private set; }
 
     public void Dispose()
     {
@@ -994,6 +1113,9 @@ public sealed class Composition : IDisposable
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }
         if (_scanner is IDisposable d) { try { d.Dispose(); } catch { } }
+        // Last: the sessions are stopped and the audit log is closed, so the next engine may start.
+        try { _engineGuard?.Dispose(); } catch { }
+        _engineGuard = null;
     }
 }
 
@@ -1163,22 +1285,28 @@ public sealed class BruceWorker : BackgroundService
     {
         // The service runs as SYSTEM on whatever this file says. One a standard user can write
         // (or create) would let them disarm it or arm its control plane with their own token,
-        // so refuse to start on it. The Windows Service logger writes this to the event log.
-        if (ConfigLoader.TrustProblem(_options.ConfigPath) is { } trust)
+        // so BuildForMonitoring refuses it, as it refuses a second engine on this PC. The Windows
+        // Service logger writes the reason to the event log, and the failing exit code makes the
+        // SCM report an error instead of "the service did not report an error".
+        try
+        {
+            _composition = Composition.BuildForMonitoring(_options.ConfigPath, EngineHolder.Service);
+        }
+        catch (Exception ex)
         {
             Microsoft.Extensions.Logging.LoggerExtensions.LogCritical(_logger,
-                "BruceEDR refused to start: {Problem}. Move the config under Program Files or ProgramData\\BruceEDR " +
-                "with an admin-only ACL and reinstall.", trust);
+                ex is EngineStartRefusedException ? "{Reason}" : "BruceEDR could not start: {Reason}", ex.Message);
+            Environment.ExitCode = 1;
             _lifetime.StopApplication();
             return;
         }
-
-        _composition = Composition.Build(_options.ConfigPath);
-        _composition.ConfigTrustCheck = p => ConfigLoader.TrustProblem(p);
         _composition.SessionDirectory = _composition.ConfiguredSessionDirectory;
         if (!_composition.Host.Start())
         {
-            _composition.Log.Error("startup", new InvalidOperationException("no monitor could start"));
+            string problem = _composition.Host.StartProblem;
+            _composition.Log.Error("startup", new InvalidOperationException(problem));
+            Microsoft.Extensions.Logging.LoggerExtensions.LogCritical(_logger, "BruceEDR did not start: {Reason}", problem);
+            Environment.ExitCode = 1;
             _lifetime.StopApplication();
             return;
         }
@@ -1191,9 +1319,24 @@ public sealed class BruceWorker : BackgroundService
 
         try
         {
+            bool paused = false;
             while (!stoppingToken.IsCancellationRequested)
             {
-                if (heartbeat is not null) WriteHeartbeat(heartbeat, _composition.Log);
+                // The heartbeat says "this agent is monitoring", not "this process is alive". A
+                // service whose detection thread died, or whose kernel session was stopped for
+                // good, used to keep it fresh, so the watchdog never noticed a blind agent.
+                string? blind = _composition.Host.NotMonitoringReason();
+                if (blind is null)
+                {
+                    if (paused) { log.Info("monitoring again; heartbeat resumed"); paused = false; }
+                    if (heartbeat is not null) WriteHeartbeat(heartbeat, _composition.Log);
+                }
+                else if (!paused)
+                {
+                    paused = true;
+                    log.Error($"heartbeat paused: {blind}. Nothing is being monitored; the watchdog restarts the " +
+                              "service once the heartbeat is stale.");
+                }
                 await Task.Delay(interval, stoppingToken).ConfigureAwait(false);
             }
         }
@@ -1378,14 +1521,41 @@ public static class ServiceControl
         Sc("description", svc, "User-mode behavioural EDR agent for RAT / infostealer IOCs");
         Sc("failure", svc, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/5000");
 
-        // Register the watchdog as a SYSTEM scheduled task that starts at boot.
-        RunTool("schtasks", "/Create", "/TN", WatchdogTask,
+        // Register the watchdog as a SYSTEM scheduled task that starts at boot, and start it
+        // now: an ONSTART task alone left the PC with no watchdog until the next reboot.
+        int task = RunTool("schtasks", "/Create", "/TN", WatchdogTask,
             "/TR", $"\"{exe}\" --watchdog --config \"{fullConfig}\"",
             "/SC", "ONSTART", "/RL", "HIGHEST", "/RU", "SYSTEM", "/F");
+        int taskRun = task == 0 ? RunTool("schtasks", "/Run", "/TN", WatchdogTask) : task;
 
-        Sc("start", svc);
-        Console.WriteLine(rc == 0 ? $"Service '{svc}' installed and started." : "Install completed with warnings.");
+        int start = Sc("start", svc);
+        bool running = start == 0 && WaitForState(svc, StateRunning, TimeSpan.FromSeconds(30));
+        Console.WriteLine(InstallSummary(svc, rc, running, start, task, taskRun));
+        if (rc == 0 && !running) rc = start != 0 ? start : 1;
+        if (rc == 0 && taskRun != 0) rc = taskRun;
         return rc;
+    }
+
+    /// <summary>
+    /// What --install really achieved. It used to print "installed and started" whatever sc start
+    /// said, so a service that refused its config looked installed and running.
+    /// </summary>
+    internal static string InstallSummary(string svc, int createRc, bool running, int startRc, int taskRc, int taskRunRc)
+    {
+        if (createRc != 0) return "Install completed with warnings: the service could not be created (see the sc output above).";
+        var lines = new List<string>
+        {
+            running
+                ? $"Service '{svc}' installed and running."
+                : $"Service '{svc}' installed but NOT running (sc start exit {startRc}). The reason is in Event Viewer > " +
+                  "Windows Logs > Application, source BruceEDR. Fix it, then run: sc start " + svc
+        };
+        lines.Add(taskRc != 0
+            ? $"The watchdog task could not be created (schtasks exit {taskRc}); nothing restarts the service if it stops."
+            : taskRunRc != 0
+                ? $"The watchdog task was created but could not be started now (schtasks exit {taskRunRc}); it starts at the next boot."
+                : "The watchdog task is created and running.");
+        return string.Join(Environment.NewLine, lines);
     }
 
     /// <summary>
