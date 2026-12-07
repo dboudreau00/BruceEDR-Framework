@@ -178,8 +178,11 @@ public sealed class WatchlistEntryConfig
     public string Match { get; set; } = "name";
     /// <summary>The process name, path fragment, SHA-256 or command-line fragment to look for.</summary>
     public string Value { get; set; } = "";
-    /// <summary><c>quarantine</c> | <c>warn</c> | <c>score</c>.</summary>
-    public string Action { get; set; } = "quarantine";
+    /// <summary>
+    /// <c>quarantine</c> | <c>warn</c> | <c>score</c> | <c>allow</c>. Required: an entry with no action is
+    /// rejected, never assumed to be <c>quarantine</c>.
+    /// </summary>
+    public string Action { get; set; } = "";
     /// <summary>Points added when <see cref="Action"/> is <c>score</c>.</summary>
     public int Score { get; set; } = 50;
     /// <summary>Why this is on the list. Carried into the alert and the audit log.</summary>

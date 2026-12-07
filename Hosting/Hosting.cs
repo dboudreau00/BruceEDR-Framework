@@ -297,7 +297,8 @@ public sealed class Composition : IDisposable
     internal static Watchlist LoadWatchlist(WatchlistConfig w, Logger log)
     {
         if (!w.Enabled) return Watchlist.Empty;
-        var list = Watchlist.Compile(w.Entries, m => log.Info("watchlist: " + m), w.AlertOnEveryHit);
+        // A WARN, not an Info line: an entry that was not armed is a protection the operator thinks they have.
+        var list = Watchlist.Compile(w.Entries, m => log.Warn("watchlist: " + m), w.AlertOnEveryHit);
         if (list.Count > 0)
         {
             int contain = list.Entries.Count(e => e.Action == WatchAction.Quarantine);
