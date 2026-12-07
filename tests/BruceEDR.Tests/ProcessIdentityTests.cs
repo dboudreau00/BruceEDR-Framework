@@ -386,4 +386,83 @@ public sealed class ProcessIdentityTests
         live.Ingest(Start(70063, "powershell.exe", T0.AddMinutes(3), ppid: 70061));
         Assert.Contains(live.SnapshotOne(70063)!.Reasons, r => r.Contains("Unusual parent/child: winword.exe -> powershell.exe"));
     }
+    // ------------------------------------------------------------ finding 8: what a SIEM gets for a detection
+
+    private sealed class EventSink : IEventSink
+    {
+        public readonly List<BruceEvent> Events = new();
+        public void Emit(BruceEvent e) { lock (Events) Events.Add(e); }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void P9_A_Detection_Event_Carries_The_Incident_Parent_Command_Line_Lineage_Rules_Hash_And_Start()
+    {
+        const int pid = 70021;
+        var clock = new ManualClock(T0);
+        var tree = new ProcessTree(clock);
+        var engine = new DetectionEngine(
+            new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70, TrustDiscount = 30 }, _ => false,
+            new EngineDependencies { Clock = clock, Tree = tree, ImageHash = _ => new string('a', 64) });
+        var sink = new EventSink();
+        var log = new Logger(sink);
+        string key = "AKIA" + "IOSFODNN7EXAMPLE";
+        engine.Ingest(Start(70023, "parent.exe", T0));
+        engine.Ingest(Start(pid, "stealer.exe", T0.AddSeconds(1), ppid: 70023) with
+        {
+            ImagePath = @"C:\Temp\stealer.exe", CommandLine = "stealer.exe --aws-key " + key
+        });
+        engine.Ingest(LoginData(pid, T0.AddSeconds(2)));
+        var r = engine.Ingest(Loot(pid, T0.AddSeconds(3))).First();
+        log.Quarantine(r);
+
+        var e = sink.Events.Single();
+        Assert.Equal(r.Snapshot.IncidentId, e.IncidentId);
+        Assert.NotEqual("", e.IncidentId);
+        Assert.Equal(70023, e.ParentPid);
+        Assert.StartsWith("stealer.exe --aws-key ", e.CommandLine);
+        Assert.DoesNotContain(key, e.CommandLine);
+        Assert.Equal(new[] { "parent.exe (70023)" }, e.Ancestry);
+        Assert.Equal(r.Snapshot.Techniques, e.Techniques);
+        Assert.NotEmpty(e.RuleIds);
+        Assert.Equal(new string('a', 64), e.Sha256);
+        Assert.Equal(T0.AddSeconds(1), e.ProcessStartUtc);
+
+        string ecs = new EcsFormatter("host1").Format(e);
+        Assert.Contains("\"start\":\"2026-12-07T10:00:01.000Z\"", ecs);
+        Assert.Contains("\"entity_id\":\"", ecs);
+        Assert.Contains("\"parent\":{\"pid\":70023}", ecs);
+        Assert.Contains("\"incident_id\":\"" + e.IncidentId + "\"", ecs);
+        Assert.DoesNotContain(key, ecs);
+
+        // The same pid with another start is another entity; the same process is always the same one.
+        string again = new EcsFormatter("host1").Format(e);
+        string other = new EcsFormatter("host1").Format(e with { ProcessStartUtc = T0.AddMinutes(5) });
+        Assert.Equal(EntityId(ecs), EntityId(again));
+        Assert.NotEqual(EntityId(ecs), EntityId(other));
+        Assert.Contains("\"uid\":\"" + EntityId(ecs) + "\"", new OcsfFormatter("host1").Format(e));
+    }
+
+    private static string EntityId(string json)
+    {
+        int i = json.IndexOf("\"entity_id\":\"", StringComparison.Ordinal) + "\"entity_id\":\"".Length;
+        return json[i..json.IndexOf('"', i)];
+    }
+
+    [Fact]
+    public void An_Event_With_No_Known_Start_Serialises_As_It_Always_Did_So_Old_Audit_Chains_Still_Verify()
+    {
+        var e = new BruceEvent { Level = "INFO", Message = "x", TimeUtc = T0 };
+        Assert.DoesNotContain("ProcessStartUtc", System.Text.Json.JsonSerializer.Serialize(e));
+        Assert.Contains("ProcessStartUtc", System.Text.Json.JsonSerializer.Serialize(e with { ProcessStartUtc = T0 }));
+    }
+
+    [Fact]
+    public void An_Event_Command_Line_Is_Capped()
+    {
+        string huge = "powershell.exe -c " + new string('x', 20_000);
+        string sent = Logger.EventCommandLine(huge);
+        Assert.True(sent.Length < Logger.MaxEventCommandLine + 40);
+        Assert.EndsWith("chars]", sent);
+    }
 }

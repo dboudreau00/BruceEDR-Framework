@@ -241,6 +241,9 @@ public sealed record ProfileSnapshot
     /// </summary>
     public bool StartSeen { get; init; }
 
+    /// <summary>SHA-256 of the image, when it has been computed (for an indicator feed, a hash watchlist entry, or a verdict).</summary>
+    public string Sha256 { get; init; } = "";
+
     /// <summary>
     /// The process had exited. A verdict on an exited process comes from telemetry that was
     /// still queued behind its stop: there is nothing left to contain, and its pid may
@@ -357,6 +360,10 @@ public sealed class ThreatProfile
     /// process's own start. The start names the process, and this becomes its path if the names agree.
     /// </summary>
     public string MainImageCandidate { get; set; } = "";
+    /// <summary>SHA-256 of <see cref="ImagePath"/> once computed; "" until then.</summary>
+    public string Sha256 { get; set; } = "";
+    /// <summary>The image was hashed, or could not be, for a verdict: it is not tried again.</summary>
+    public bool Sha256Tried { get; set; }
     /// <summary>Whether <see cref="PlatformName"/> has been looked up; it is resolved once, when a rule first needs it.</summary>
     public bool PlatformChecked { get; set; }
     /// <summary>Canonical name of the Windows component this process really is (verified by image location), or null.</summary>

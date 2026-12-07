@@ -1218,6 +1218,7 @@ public sealed class DetectionEngine
             if (sha is not null)
             {
                 p.HashChecked = true;
+                p.Sha256 = sha;
                 if (feed.MatchHash(sha) is { } hit && p.FiredOnce.Add("intel-hash"))
                     Score(p, _opt.IntelHitScore, $"Indicator feed match on image hash ({hit.Label})",
                           "intel-hash", Tech("T1204.002"), s.TimestampUtc);
@@ -1557,6 +1558,7 @@ public sealed class DetectionEngine
         if (list.NeedsHash && p.ImagePath.Length > 0 && _deps.ImageHash is { } hasher)
         {
             try { hash = hasher(p.ImagePath); } catch { hash = null; }
+            if (hash is not null) p.Sha256 = hash;
         }
 
         string fingerprint = p.ProcessName + "|" + p.ImagePath + "|" + (hash ?? "") + "|" + p.CommandLine;
@@ -1707,11 +1709,23 @@ public sealed class DetectionEngine
         }
 
         if (p.IncidentId.Length == 0) p.IncidentId = NewIncidentId(p, nowUtc);
+        HashForVerdict(p);
         if (v == Verdict.Quarantine) p.Contained = true;
         // Nothing is left to contain: the verdict is a report, and the row stays prunable.
         if (v == Verdict.Quarantine && p.Exited) p.ContainmentSkipped = true;
         p.ReportedTechniques = p.Techniques.Count;
         return new DetectionResult { Verdict = v, Trigger = trigger, Snapshot = ToSnapshot(p) };
+    }
+
+    /// <summary>
+    /// The image's SHA-256 for the alert, so a SOC can look the file up. Once per flagged process, and only for a
+    /// full path: the host's hasher is cached and skips files over 64 MB.
+    /// </summary>
+    private void HashForVerdict(ThreatProfile p)
+    {
+        if (p.Sha256.Length > 0 || p.Sha256Tried || _deps.ImageHash is not { } hasher || !Path.IsPathFullyQualified(p.ImagePath)) return;
+        p.Sha256Tried = true;
+        try { p.Sha256 = hasher(p.ImagePath) ?? ""; } catch { p.Sha256 = ""; }
     }
 
     /// <summary>
@@ -1752,6 +1766,7 @@ public sealed class DetectionEngine
         Generation = p.Generation,
         StartedUtc = p.StartedUtc,
         StartSeen = p.StartSeen,
+        Sha256 = p.Sha256,
         Exited = p.Exited,
         Signature = p.Standing is { } standing && !ReferenceEquals(standing, Security.ImageStanding.Unknown)
             ? standing.Describe() : ""

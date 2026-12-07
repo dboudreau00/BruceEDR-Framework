@@ -44,6 +44,15 @@ public sealed record BruceEvent
     public IReadOnlyList<string> Domains { get; init; } = Array.Empty<string>();
     /// <summary>SHA-256 of the subject image, when it has been computed.</summary>
     public string Sha256 { get; init; } = "";
+
+    /// <summary>
+    /// When the subject process started, when its own start was seen. A pid is reused by Windows soon after a process
+    /// exits; pid and start time together name one process (ECS writes them as process.start and process.entity_id).
+    /// Left out of the JSON when unknown, so the canonical form of every event recorded before it existed, which the
+    /// audit chain verifies, is unchanged.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? ProcessStartUtc { get; init; }
 }
 
 public interface IEventSink : IDisposable
