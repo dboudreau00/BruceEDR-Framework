@@ -38,6 +38,12 @@ internal sealed class ControlBackend : IControlBackend
             uptimeSeconds = (int)(DateTime.UtcNow - _startedUtc).TotalSeconds,
             machine = Environment.MachineName,
             monitors = host.ActiveMonitors,
+            // What the agent is NOT seeing, so a dashboard reading this never shows healthy over a blind agent.
+            engineAlive = host.EngineAlive,
+            notMonitoring = host.NotMonitoringReason(),
+            monitorProblems = host.GetMonitorHealth().Where(h => !h.Alive).Select(h => h.Problem).ToArray(),
+            coverageGaps = host.CoverageGaps,
+            sinkProblems = _composition.SinkProblems(),
             trackedProcesses = host.TrackedProcesses(),
             detectionRules = _composition.Rules.Rules.Count,
             ruleErrors = _composition.Rules.Errors.Count(e => e.IsBlocking),

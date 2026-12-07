@@ -15,8 +15,9 @@ namespace BruceEDR.Core;
 /// <see cref="Raw"/> stays console-only on purpose -- it echoes interactive analyst-console
 /// output that is already derived from events the sink has seen.
 ///
-/// LIMITATION: sink failures are swallowed, so a broken sink degrades to console-only
-/// silently. Anything that must not be lost also needs an off-box sink (syslog/webhook).
+/// Sink failures never reach the caller. Each sink reports them through its SinkHealth, and
+/// the composition turns a change of state into one ERROR line and a line in the host's stats.
+/// Anything that must not be lost also needs an off-box sink (syslog/webhook).
 ///
 /// The console echo is rate limited (<see cref="ConsoleLinesPerSecond"/>); the sink never
 /// is. A flood of lines is unreadable, and every console write happens under the lock
@@ -86,6 +87,13 @@ public sealed class Logger
     {
         WriteLine(ConsoleColor.Yellow, "[WARN] " + message, always: true);
         Emit(new BruceEvent { Level = "WARN", Category = "system", Message = message });
+    }
+
+    /// <summary>An agent failure with no exception behind it, such as a telemetry source that stopped on its own.</summary>
+    public void Error(string message)
+    {
+        WriteLine(ConsoleColor.Magenta, "[ERR] " + message, always: true);
+        Emit(new BruceEvent { Level = "ERROR", Category = "system", Message = message });
     }
 
     public void Error(string context, Exception ex)

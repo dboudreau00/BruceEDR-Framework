@@ -36,7 +36,7 @@ namespace BruceEDR.Monitoring;
 /// <c>winword.exe</c>, not the child the macro later spawns.</description></item>
 /// </list>
 /// </summary>
-public sealed class AmsiMonitor : IDisposable
+public sealed class AmsiMonitor : IDisposable, IMonitorHealth
 {
     private const string SessionName = "BruceEDR-Amsi";
 
@@ -62,6 +62,10 @@ public sealed class AmsiMonitor : IDisposable
     private readonly SignalDeduplicator _dedupe;
     private TraceEventSession? _session;
     private Thread? _pump;
+    private volatile bool _disposed;
+    private readonly EtwPump _pumpState;
+
+    public MonitorHealth Health => _pumpState.Health;
 
     /// <param name="emit">Sink for produced signals. Called on the ETW pump thread.</param>
     /// <param name="log">Diagnostics.</param>
@@ -71,6 +75,7 @@ public sealed class AmsiMonitor : IDisposable
         _emit = emit;
         _log = log;
         _dedupe = new SignalDeduplicator(clock ?? SystemClock.Instance, DedupeWindow);
+        _pumpState = new EtwPump($"AMSI event session '{SessionName}'", log);
     }
 
     /// <summary>
@@ -182,16 +187,17 @@ public sealed class AmsiMonitor : IDisposable
         return oddTotal > 0 && oddZeros > oddTotal * 0.7;
     }
 
+    // A pump that returns while the monitor is live was stopped from outside: restart it (EtwPump).
     private void PumpEvents()
+        => _pumpState.Run(() => _session?.Source.Process(), () => _disposed, Restart);
+
+    private void Restart()
     {
-        try
-        {
-            _session?.Source.Process();
-        }
-        catch (Exception ex)
-        {
-            _log.Error("AMSI ETW pump stopped", ex);
-        }
+        var old = _session;
+        _session = null;
+        try { old?.Dispose(); } catch { }
+        Start();
+        if (_disposed) Dispose();
     }
 
     private void Guard(Action action)
@@ -202,6 +208,7 @@ public sealed class AmsiMonitor : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         try { _session?.Dispose(); } catch { }
         _session = null;
     }
