@@ -133,6 +133,9 @@ public sealed class Composition : IDisposable
         var clock = SystemClock.Instance;
 
         var events = new RingBufferSink(512);
+        // What the sinks say while they are being built (a log file that cannot be opened, an audit chain that
+        // failed its check) goes to the event feed rather than only to a console nobody is watching.
+        log.SetSink(extraSink is null ? events : new CompositeSink(new IEventSink[] { events, extraSink }));
         var sink = BuildSink(cfg.Telemetry, log, extraSink, events, out var auditSink);
         log.SetSink(sink);
         LogConfigIssues(log, cfg);
@@ -677,10 +680,14 @@ public sealed class Composition : IDisposable
         var jsonlPath = ResolvePath(t.JsonlPath);
         var auditPath = ResolvePath(t.AuditPath);
 
-        var sinks = new List<IEventSink>
+        var sinks = new List<IEventSink>();
+        try
         {
-            native ? new JsonlSink(jsonlPath) : new FormattingSink(jsonlPath, formatter)
-        };
+            // A path that cannot be written is found now, not after the first incident has been lost to it.
+            JsonlSink.CheckWritable(jsonlPath);
+            sinks.Add(native ? new JsonlSink(jsonlPath) : new FormattingSink(jsonlPath, formatter));
+        }
+        catch (Exception ex) { log.Error("incident log unavailable; incidents are NOT being written to a file (check telemetry.jsonlPath)", ex); }
 
         // Open the audit log defensively: if its file is genuinely unreadable (locked,
         // permissions), disable the audit sink LOUDLY and keep the agent running rather
