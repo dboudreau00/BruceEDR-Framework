@@ -34,7 +34,9 @@ public sealed class KernelRefusalFeed
     {
         if (denial.ProcessId <= 0) return false;
         if (denial.Operation is KernelOperation.ProcessHandle or KernelOperation.ThreadHandle) return false;
-        if (!_throttle.Admit($"{denial.ProcessId}|{store}", nowUtc, out _)) return false;
+        // The image is part of the key: a pid is reused within moments, and a relaunched stealer that got the same pid
+        // was refused by the kernel but held back here, so never scored.
+        if (!_throttle.Admit($"{denial.ProcessId}|{image}|{store}", nowUtc, out _)) return false;
         _submit(ToSignal(denial, store, path, image, nowUtc));
         return true;
     }

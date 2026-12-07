@@ -722,7 +722,7 @@ public sealed class Composition : IDisposable
             ? stores[denial.StoreIndex].Name
             : null;
         _kernelRefusals.Offer(denial, storeName, path, image, DateTime.UtcNow);
-        if (!_kernelDenials.Admit($"{denial.ProcessId}|{(int)denial.Operation}|{path}", DateTime.UtcNow, out int held)) return;
+        if (!_kernelDenials.Admit($"{denial.ProcessId}|{image}|{(int)denial.Operation}|{path}", DateTime.UtcNow, out int held)) return;
 
         string store = storeName ?? "a name it could not resolve";
         string operation = denial.Operation switch

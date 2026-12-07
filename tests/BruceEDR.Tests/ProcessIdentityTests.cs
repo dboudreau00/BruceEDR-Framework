@@ -670,4 +670,20 @@ public sealed class ProcessIdentityTests
         Assert.Contains("ProcessCreatedUtc = CreationOf(target)", wmi);
         Assert.Contains("TimestampUtc = created ?? EventTime(ev)", wmi);
     }
+    // ------------------------------------------------------------ finding 12: throttles keyed by pid alone
+
+    [Fact]
+    public void A_Refusal_From_Another_Program_That_Got_The_Same_Pid_Is_Not_Held_Back()
+    {
+        var sent = new List<Signal>();
+        var feed = new BruceEDR.Driver.KernelRefusalFeed(sent.Add);
+        string store = @"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\Login Data";
+        var first = new BruceEDR.Driver.KernelDenial(BruceEDR.Driver.KernelOperation.Open, 70091, 0, store, @"C:\Temp\stealer.exe");
+        var again = first with { Image = @"C:\Temp\stealer2.exe" };
+
+        Assert.True(feed.Offer(first, "chrome", store, @"C:\Temp\stealer.exe", T0));
+        Assert.False(feed.Offer(first, "chrome", store, @"C:\Temp\stealer.exe", T0.AddSeconds(5)));
+        Assert.True(feed.Offer(again, "chrome", store, @"C:\Temp\stealer2.exe", T0.AddSeconds(6)));
+        Assert.Equal(2, sent.Count);
+    }
 }
