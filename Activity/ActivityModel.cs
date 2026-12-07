@@ -50,6 +50,7 @@ public sealed class ActivityModel
         public string Level = "info", State = "";
         public bool Trusted;
         public IReadOnlyList<string> Reasons = Array.Empty<string>(), Techniques = Array.Empty<string>();
+        public IReadOnlyList<ReasonEntry> ReasonLog = Array.Empty<ReasonEntry>();
         public readonly int[] Counts = new int[ActivityKinds.Count];
     }
 
@@ -598,6 +599,7 @@ public sealed class ActivityModel
                 p.PeakScore = Math.Max(p.PeakScore, Math.Max(s.PeakScore, s.Score));
                 p.Trusted = s.Trusted;
                 p.Reasons = s.Reasons.TakeLast(8).ToArray();
+                p.ReasonLog = s.ReasonLog.TakeLast(8).ToArray();
                 p.Techniques = s.Techniques;
                 p.State = s.Terminated ? "Terminated" : s.SuspendedByAnalyst ? "Suspended"
                         : s.Contained ? (s.ContainmentSkipped ? "Would contain" : "Contained") : s.Score > 0 ? "Flagged" : "";
@@ -636,7 +638,7 @@ public sealed class ActivityModel
                 Id = p.Id, Pid = p.Pid, ParentPid = p.ParentPid, ParentId = p.ParentId, Name = p.Name, Image = p.Image,
                 CommandLine = p.CommandLine, User = p.User, StartUtc = p.Start, ExitUtc = p.Exit, PreExisting = p.PreExisting,
                 Score = p.Score, PeakScore = p.PeakScore, Level = p.Level, State = p.State, Trusted = p.Trusted,
-                Reasons = p.Reasons, Techniques = p.Techniques, Counts = (int[])p.Counts.Clone()
+                Reasons = p.Reasons, ReasonLog = p.ReasonLog, Techniques = p.Techniques, Counts = (int[])p.Counts.Clone()
             }).ToArray();
 
             var files = _files.Values.Where(Worth).OrderBy(t => t.First).Select(t => new FileTrail

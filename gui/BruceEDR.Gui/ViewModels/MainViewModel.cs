@@ -294,12 +294,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _ = RefreshAsync();
     }
 
+    /// <summary>What each reason's rule says about itself; rebuilt whenever the rules are (re)loaded.</summary>
+    private ReasonExplainer _explainer = new(null);
+
     /// <summary>Rule coverage is fixed until a reload, so it is computed once, not per refresh.</summary>
     private void ApplyRuleCoverage(RuleSet? rules, int indicators)
     {
         try
         {
             _ruleCoverage = rules is null ? new Dictionary<string, int>() : new RuleEngine(rules).TechniqueCoverage();
+            _explainer = new ReasonExplainer(rules);
+            ProcessMap.Explainer = _explainer;
             RuleCount = rules?.Rules.Count ?? 0;
             IndicatorCount = indicators;
             CoveredTechniqueCount = _ruleCoverage.Count;
@@ -1145,8 +1150,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             foreach (var s in snaps)
             {
                 var row = Threats.FirstOrDefault(r => r.Pid == s.Pid);
-                if (row is null) Threats.Add(new ThreatRow(s, ContainAt));
-                else row.Update(s, ContainAt);
+                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, _explainer));
+                else row.Update(s, ContainAt, _explainer);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
                 if (!snaps.Any(s => s.Pid == Threats[i].Pid))

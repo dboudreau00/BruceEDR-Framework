@@ -1,4 +1,7 @@
+using System.Collections.ObjectModel;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Input;
 using BruceEDR.Core;
 using BruceEDR.Detection;
 using BruceEDR.Telemetry;
@@ -7,6 +10,56 @@ namespace BruceEDR.Gui.ViewModels;
 
 /// <summary>An ATT&amp;CK id with its catalogue name, for detail chips.</summary>
 public sealed record TechniqueChip(string Id, string Name, string Url);
+
+/// <summary>
+/// One reason under "why it flagged": its points and the engine's words, and, when opened, the check's own
+/// explanation: why the behaviour is suspicious and what a harmless program doing the same thing looks like.
+/// </summary>
+public sealed class ReasonRow : ViewModelBase
+{
+    private static readonly Regex RenderedLine = new(@"^\[([+-]?\d+)\]\s*(.*)$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    private readonly Action<bool>? _onToggle;
+    private bool _isOpen;
+
+    public ReasonDetail Detail { get; }
+
+    public ReasonRow(ReasonDetail detail, bool isOpen = false, Action<bool>? onToggle = null)
+    {
+        Detail = detail;
+        _isOpen = isOpen;
+        _onToggle = onToggle;
+        ToggleCommand = new RelayCommand(() => IsOpen = !IsOpen);
+    }
+
+    /// <summary>A reason that only exists as the rendered "[+45] text" line: no rule id, so nothing to explain.</summary>
+    public static ReasonRow FromRendered(string line)
+    {
+        var m = RenderedLine.Match(line ?? "");
+        int points = m.Success && int.TryParse(m.Groups[1].Value, out int p) ? p : 0;
+        return new ReasonRow(new ReasonDetail { Points = points, Text = m.Success ? m.Groups[2].Value : line ?? "" });
+    }
+
+    public string Points => Detail.PointsText;
+    public string Text => Detail.Text;
+    /// <summary>Where the points came from: "rule  lolbin-office-parent", "built-in  builtin-unusual-parent", ...</summary>
+    public string Origin => Detail.RuleId.Length == 0 ? "" : (Detail.Source.Length == 0 ? Detail.RuleId : Detail.Source + "  " + Detail.RuleId);
+    public bool HasExplanation => Detail.HasExplanation;
+    public string Description => Detail.Description.Length > 0
+        ? Detail.Description
+        : "No description is available for this reason: its rule is not loaded.";
+    public bool HasFalsePositives => Detail.FalsePositives.Count > 0;
+    public string FalsePositives => string.Join(Environment.NewLine, Detail.FalsePositives.Select(f => "- " + f));
+    public string ToggleHint => _isOpen ? "Hide why" : "Show why";
+
+    public bool IsOpen
+    {
+        get => _isOpen;
+        set { if (Set(ref _isOpen, value)) { OnPropertyChanged(nameof(ToggleHint)); _onToggle?.Invoke(value); } }
+    }
+
+    public ICommand ToggleCommand { get; }
+}
 
 /// <summary>One process in the ancestry chain; the last one is the flagged process itself.</summary>
 public sealed record LineageStep(string Name, bool IsSubject);
@@ -46,13 +99,39 @@ public sealed class ThreatRow : ViewModelBase
     public bool HasTechniques => Techniques.Count > 0;
     public bool HasIncident => IncidentId.Length > 0;
 
-    public ThreatRow(ProfileSnapshot s, int containAt)
+    /// <summary>The same reasons as <see cref="Reasons"/>, each openable to show the check's own explanation. Kept between refreshes so an opened one stays open.</summary>
+    public ObservableCollection<ReasonRow> ReasonRows { get; } = new();
+
+    public ThreatRow(ProfileSnapshot s, int containAt, ReasonExplainer? explainer = null)
     {
         Pid = s.Pid;
-        Update(s, containAt);
+        Update(s, containAt, explainer);
     }
 
-    public void Update(ProfileSnapshot s, int containAt)
+    /// <summary>
+    /// A process's reason log only grows, so a refresh adds rows for what is new. A shorter log, or a different first
+    /// reason, means the pid now belongs to another process, and the rows start again.
+    /// </summary>
+    private void SyncReasonRows(ProfileSnapshot s, ReasonExplainer? explainer)
+    {
+        var log = s.ReasonLog;
+        if (log.Count == 0)
+        {
+            if (ReasonRows.Count != s.Reasons.Count || !ReasonRows.Select(r => r.Text).SequenceEqual(s.Reasons.Select(r => ReasonRow.FromRendered(r).Text)))
+            {
+                ReasonRows.Clear();
+                foreach (var line in s.Reasons) ReasonRows.Add(ReasonRow.FromRendered(line));
+            }
+            return;
+        }
+        if (log.Count < ReasonRows.Count || (ReasonRows.Count > 0 && ReasonRows[0].Text != log[0].Text))
+            ReasonRows.Clear();
+        var detail = explainer ?? new ReasonExplainer(null);
+        for (int i = ReasonRows.Count; i < log.Count; i++)
+            ReasonRows.Add(new ReasonRow(detail.Explain(log[i])));
+    }
+
+    public void Update(ProfileSnapshot s, int containAt, ReasonExplainer? explainer = null)
     {
         Name = s.ProcessName;
         Score = s.Score;
@@ -64,6 +143,7 @@ public sealed class ThreatRow : ViewModelBase
         IncidentId = s.IncidentId;
         FirstSeen = s.FirstSeenUtc.ToLocalTime().ToString("HH:mm:ss");
         Reasons = s.Reasons;
+        SyncReasonRows(s, explainer);
         StagedArchives = s.StagedArchives;
         if (!Techniques.SequenceEqual(s.Techniques))
         {

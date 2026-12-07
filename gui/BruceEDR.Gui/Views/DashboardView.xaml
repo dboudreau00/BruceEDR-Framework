@@ -772,22 +772,10 @@
                                 </StackPanel>
 
                                 <TextBlock Text="WHY IT FLAGGED" Style="{StaticResource DetailLabel}" Margin="0,10,0,6"/>
-                                <ItemsControl ItemsSource="{Binding Reasons}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="0,0,0,8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Border Width="6" Height="6" CornerRadius="3" Margin="1,5,9,0"
-                                                        VerticalAlignment="Top" Background="{StaticResource Brush.Watch}"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
-                                                           FontSize="11.5" Foreground="{StaticResource Brush.Mist}"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                <TextBlock Text="Click a reason to see why it is suspicious and what a harmless program doing the same thing looks like."
+                                           Style="{StaticResource Text.Body}" FontSize="10.5" Foreground="{StaticResource Brush.Faint}"
+                                           TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <v:ReasonList Items="{Binding ReasonRows}"/>
                             </StackPanel>
                         </ScrollViewer>
                     </DockPanel>
