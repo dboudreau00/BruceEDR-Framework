@@ -28,7 +28,7 @@ public class ReplayStoryTests
         Assert.True(warnings.Count == 0, file + ": " + string.Join(" | ", warnings));
         Assert.Contains("What to look at:", s.Description);
         Assert.True(s.Description.Length < 1200, $"{file}: a banner paragraph, not a chapter");
-        Assert.DoesNotContain("—", s.Description);
+        Assert.DoesNotContain(((char)0x2014).ToString(), s.Description);
     }
 
     [Fact]

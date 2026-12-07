@@ -230,7 +230,7 @@ public class DocsExampleTests
         {
             string name = Path.GetFileName(path);
             string text = File.ReadAllText(path);
-            if (text.Contains('—')) bad.Add($"{name}: an em dash");
+            if (text.Contains((char)0x2014)) bad.Add($"{name}: an em dash");
             foreach (Match m in Regex.Matches(text, @"[A-Za-z]:\\Users\\(?!<|%)[^\s\\]+"))
                 bad.Add($"{name}: a user-profile path '{m.Value}'");
             foreach (var needle in new[] { "cfagent", "vmwar", "\\Backups\\", "Desktop\\" })

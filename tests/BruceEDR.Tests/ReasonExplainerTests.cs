@@ -46,7 +46,7 @@ public class ReasonExplainerTests
             Assert.True(e.Description.Length >= 60, $"{id}: the description is too thin to teach anything");
             Assert.NotEmpty(e.FalsePositives);
             Assert.All(e.FalsePositives, f => Assert.False(string.IsNullOrWhiteSpace(f), id));
-            Assert.DoesNotContain("—", e.Description + string.Concat(e.FalsePositives));   // no em dash anywhere
+            Assert.DoesNotContain(((char)0x2014).ToString(), e.Description + string.Concat(e.FalsePositives));   // no em dash anywhere
         }
     }
 

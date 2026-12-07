@@ -522,7 +522,7 @@ BruceEDR.sln              Console + GUI + Tests (VS2022, x64)
 The highest-leverage contributions need no C# at all:
 
 1. **A detection rule** plus a replay scenario that proves it fires (assert it with `rule:<id>`, so
-   the scenario cannot pass on some other rule's points) — and, ideally, an addition to
+   the scenario cannot pass on some other rule's points), and, ideally, an addition to
    `benign-developer-day.jsonl` proving it doesn't fire on ordinary work.
 2. **A false positive you hit in the real world**, as a scenario. Those are worth more than new
    detections.
