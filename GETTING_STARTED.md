@@ -205,10 +205,13 @@ order and `Ctrl+,` opens Settings.
 
 ### Analyst conveniences
 
-- **Incident detail** — the selected process shows its ATT&CK technique chips,
-  command line, ancestry chain, peak score and reason timeline; **Copy report**
-  puts a plain-text hand-off on the clipboard, **Open location** reveals the image
-  in Explorer (both also on the row's right-click menu).
+- **Incident detail** - the selected process shows its score and why it was flagged
+  first, then its parent, start time, image, command line (all selectable, so a pid or a
+  path can be copied), ancestry chain and ATT&CK technique chips. **Suspend**, **Release**
+  (only for a process BruceEDR suspended) and **End** are pinned at the bottom, and the
+  result of the last one stays beside them. The **...** button and the row's right-click
+  menu hold **Allow**, **Copy report** (a plain-text hand-off for the clipboard) and
+  **Open location** (reveals the image in Explorer).
 - **Live events** — search box, severity filter chips with live counts,
   **Pause/Resume** (buffered while paused), **Export** to CSV/JSON, per-row copy.
 - **API surface** — search, an *only beaconing* switch, CSV export.

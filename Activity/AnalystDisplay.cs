@@ -1,0 +1,109 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace BruceEDR.Activity;
+
+/// <summary>How an analyst action ended, in the three ways a person has to be told apart.</summary>
+public enum NoticeLevel
+{
+    /// <summary>It did what was asked.</summary>
+    Done,
+    /// <summary>It did what was asked, but something that went with it did not (a firewall block that stayed, a child that kept running).</summary>
+    Warning,
+    /// <summary>It did not do what was asked.</summary>
+    Failed,
+}
+
+/// <summary>
+/// What the desktop app says after Suspend, Release or End. The host answers with a success flag and a sentence; a
+/// success that carries a warning in its sentence ("resumed; WARNING: the firewall block could not be removed") used
+/// to be drawn as plain success, so the part that did not work was easy to miss. The words are read here, once, and
+/// the screen styles the level.
+/// </summary>
+public static class ActionNotice
+{
+    // What the host writes when the main step worked and a side step did not (Response/ResponseManager.cs, Core/BruceHost.cs).
+    private static readonly string[] PartialMarkers =
+    {
+        "WARNING", "could not be", "NOT removed", "still running", "still has no network",
+    };
+
+    public static NoticeLevel Classify(bool ok, string? message)
+    {
+        if (!ok) return NoticeLevel.Failed;
+        message ??= "";
+        foreach (var marker in PartialMarkers)
+            if (message.Contains(marker, StringComparison.Ordinal)) return NoticeLevel.Warning;
+        return NoticeLevel.Done;
+    }
+
+    /// <summary>One line that says when, which process and what happened: "11:42:07  chrome.exe: pid 4400 suspended".</summary>
+    public static string Line(DateTime localTime, string process, string? message)
+    {
+        string text = (message ?? "").Trim();
+        string who = string.IsNullOrWhiteSpace(process) ? "" : process.Trim() + ": ";
+        return localTime.ToString("HH:mm:ss", CultureInfo.CurrentCulture) + "  " + who + text;
+    }
+
+    /// <summary>
+    /// Release only makes sense for a process BruceEDR is holding. Suspend and End need one that is not already
+    /// suspended (Suspend) or ended (both). The row's state word is the one the dashboard shows.
+    /// </summary>
+    public static bool CanRelease(string state) => state == "Suspended";
+
+    public static bool CanSuspend(string state) => state is not ("Suspended" or "Terminated" or "Ended");
+
+    public static bool CanEnd(string state) => state is not ("Terminated" or "Ended");
+}
+
+/// <summary>The words that tell a reader why an event row is there.</summary>
+public static class EventReason
+{
+    private static readonly Regex Rendered = new(@"^\[(?<pts>[+-]?\d+)\]\s*(?<text>.*?)(?:\s*\{[^}]*\})?\s*$",
+        RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    /// <summary>
+    /// The reason an event row should show: for a verdict, the one that added the most points; for a later update,
+    /// the newest one, because that is what changed. The engine's rendered "[+45] text {T1059}" line becomes
+    /// "text (+45)" so the technique id and the brackets do not crowd the row. "" when the event carries no reasons.
+    /// </summary>
+    public static string Top(IReadOnlyList<string>? reasons, bool isUpdate)
+    {
+        if (reasons is null || reasons.Count == 0) return "";
+        string? pick = null;
+        int best = int.MinValue;
+        for (int i = 0; i < reasons.Count; i++)
+        {
+            if (!Parse(reasons[i], out int points, out _)) continue;
+            // Ties go to the later reason.
+            if (isUpdate || points >= best) { best = points; pick = reasons[i]; }
+        }
+        if (pick is null) return "";
+        Parse(pick, out int p, out string text);
+        return $"{text} ({(p >= 0 ? "+" : "")}{p.ToString(CultureInfo.InvariantCulture)})";
+    }
+
+    private static bool Parse(string line, out int points, out string text)
+    {
+        points = 0;
+        text = "";
+        var m = Rendered.Match(line ?? "");
+        if (!m.Success || m.Groups["text"].Value.Length == 0) return false;
+        if (!int.TryParse(m.Groups["pts"].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out points)) return false;
+        text = m.Groups["text"].Value;
+        return true;
+    }
+
+    private static readonly Regex LeadingPid = new(@"^pid (?<pid>\d{1,10})\b", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The pid an event is about: its own, or, for an action line that names the process only in its sentence
+    /// ("pid 4816: monitor mode, nothing done"), the one that sentence starts with. 0 when there is none.
+    /// </summary>
+    public static int PidOf(int eventPid, string? message)
+    {
+        if (eventPid > 0) return eventPid;
+        var m = LeadingPid.Match(message ?? "");
+        return m.Success && int.TryParse(m.Groups["pid"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) && pid > 0 ? pid : 0;
+    }
+}

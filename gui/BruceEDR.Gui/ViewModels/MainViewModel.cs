@@ -121,9 +121,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ReviewSettingsCommand = new RelayCommand(ReviewSettings);
         ExploreHistoryCommand = new RelayCommand(ExploreHistory, () => !IsLive);
 
-        ReleaseCommand = new RelayCommand(() => Act(p => _host!.Resume(p)), () => HasSelection && IsRunning && !IsReplay);
-        SuspendCommand = new RelayCommand(() => Act(p => _host!.Suspend(p)), () => HasSelection && IsRunning && !IsReplay);
-        EndCommand     = new RelayCommand(EndSelected,                      () => HasSelection && IsRunning && !IsReplay);
+        ReleaseCommand = new RelayCommand(() => Act(p => _host!.Resume(p)), () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanRelease);
+        SuspendCommand = new RelayCommand(() => Act(p => _host!.Suspend(p)), () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanSuspend);
+        EndCommand     = new RelayCommand(EndSelected,                      () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanEnd);
         AllowCommand   = new RelayCommand(AllowSelected,
             () => HasSelection && !IsReplay && Path.IsPathFullyQualified(SelectedThreat?.ImagePath ?? ""));
         RefreshCommand = new RelayCommand(() => _ = RefreshAsync());
@@ -584,6 +584,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             SelectedThreat = null;
             Threats.Clear();
+            ActionNoticeText = "";
             Surface.Clear();
             Markers.Clear();
             ContainedCount = FlaggedCount = 0;
@@ -773,7 +774,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (res != MessageBoxResult.Yes) return;
 
             var (ok, message) = WatchlistEditor.AllowProgram(row.ImagePath, row.Name);
-            LastMessage = message;
+            ShowActionNotice(row.Name, ok, message);
             if (!ok) return;
             // Off the list now; the engine drops it too once the reloaded watchlist reaches it.
             _justAllowed[row.ImagePath] = DateTime.UtcNow;
@@ -781,7 +782,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 Threats.Remove(other);
             SelectedThreat = null;
         }
-        catch (Exception ex) { AppLog.Error("allow program", ex); LastMessage = "Not allowed: " + ex.Message; }
+        catch (Exception ex) { AppLog.Error("allow program", ex); ShowActionNotice(row.Name, false, "Not allowed: " + ex.Message); }
     }
 
     private void EndSelected()
@@ -809,6 +810,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             return;
         }
         int pid = row.Pid;
+        string name = row.Name;
 
         _ = Task.Run(() =>
         {
@@ -820,7 +822,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             {
                 try
                 {
-                    LastMessage = r.Ok ? r.Message : "Error: " + r.Message;
+                    ShowActionNotice(name, r.Ok, r.Message);
                     _ = RefreshAsync();
                 }
                 catch (Exception ex) { AppLog.Error("action-continuation", ex); }
@@ -1365,6 +1367,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     if (ReferenceEquals(Threats[i], SelectedThreat)) SelectedThreat = null;
                     Threats.RemoveAt(i);
                 }
+            // A row's state can change under the selection (suspended, released, ended): the buttons follow it.
+            CommandManager.InvalidateRequerySuggested();
         }
         catch (Exception ex) { AppLog.Error("merge", ex); }
     }
@@ -1849,8 +1853,35 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private string _statusLevel = "off";   // off (nothing live) | none (all clear) | watch | threat
     public string StatusLevel { get => _statusLevel; set => Set(ref _statusLevel, value); }
 
+    // ---- the result of the last analyst action ----
+    // A toast for 3.5 s was drawn over the very buttons that were just pressed, and a partial failure looked like
+    // success. The result is kept on screen beside the buttons until the next action replaces it.
+    private string _actionNoticeText = "";
+    /// <summary>When, which process and what happened, for the last Suspend, Release, End or Allow. "" before the first.</summary>
+    public string ActionNoticeText
+    {
+        get => _actionNoticeText;
+        private set { if (Set(ref _actionNoticeText, value)) OnPropertyChanged(nameof(HasActionNotice)); }
+    }
+    public bool HasActionNotice => _actionNoticeText.Length > 0;
+
+    private string _actionNoticeLevel = "done";
+    /// <summary>done | warning | failed: how the notice is drawn.</summary>
+    public string ActionNoticeLevel { get => _actionNoticeLevel; private set => Set(ref _actionNoticeLevel, value); }
+
+    private void ShowActionNotice(string process, bool ok, string message)
+    {
+        ActionNoticeLevel = ActionNotice.Classify(ok, message) switch
+        {
+            NoticeLevel.Failed => "failed",
+            NoticeLevel.Warning => "warning",
+            _ => "done",
+        };
+        ActionNoticeText = ActionNotice.Line(DateTime.Now, process, message);
+    }
+
     private string _lastMessage = "";
-    /// <summary>Outcome of the last analyst action; shown as a toast.</summary>
+    /// <summary>Outcome of a small action (copy, export, open); shown as a toast. Analyst actions use <see cref="ActionNoticeText"/>.</summary>
     public string LastMessage
     {
         get => _lastMessage;
