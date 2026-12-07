@@ -91,7 +91,17 @@ public static class MapLayout
     /// <summary>Where a parent's connector leaves an outline row: the centre of its disc.</summary>
     public const double OutlineTrunk = 22;
 
-    public static MapBounds Arrange(MapShape shape, MapNode root, Func<MapNode, (double Width, double Height)> measure) => shape switch
+    /// <summary>
+    /// Radial puts every leaf on one ring, so its world grows with the leaves: 3,000 files make a picture 183,000 px
+    /// across, which nothing can fit on a screen or draw quickly. Above this many nodes a radial map is laid out as an outline.
+    /// </summary>
+    public const int RadialMaxNodes = 300;
+
+    /// <summary>The shape a map of <paramref name="nodeCount"/> nodes is really laid out in.</summary>
+    public static MapShape EffectiveShape(MapShape shape, int nodeCount)
+        => shape == MapShape.Radial && nodeCount > RadialMaxNodes ? MapShape.Outline : shape;
+
+    public static MapBounds Arrange(MapShape shape, MapNode root, Func<MapNode, (double Width, double Height)> measure) => EffectiveShape(shape, root.Walk().Count()) switch
     {
         MapShape.Outline => Outline(root, measure),
         MapShape.Radial => Radial(root, measure),
@@ -273,5 +283,18 @@ public static class MapLayout
             t = Math.Min(t, n.Y - n.Height / 2); b = Math.Max(b, n.Y + n.Height / 2);
         }
         return l > r ? MapBounds.Empty : new MapBounds(l, t, r, b);
+    }
+}
+
+/// <summary>The sentences a map's banner adds on top of what its builder says.</summary>
+public static class MapNotes
+{
+    /// <summary>Says so when a Radial map was drawn as an outline for being too big for one (see <see cref="MapLayout.RadialMaxNodes"/>).</summary>
+    public static string WithRadialLimit(string note, MapShape shape, MapNode root)
+    {
+        int nodes = root.Walk().Count();
+        if (MapLayout.EffectiveShape(shape, nodes) == shape) return note;
+        string said = $"Radial is off above {MapLayout.RadialMaxNodes:N0} nodes (this map has {nodes:N0}), so it is drawn as an outline.";
+        return note.Length == 0 ? said : note + " " + said;
     }
 }

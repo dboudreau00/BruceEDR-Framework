@@ -278,7 +278,7 @@ public sealed class ProcessMapViewModel : ViewModelBase
             Filter = _filter, Search = _search, AtUtc = AtUtc, Collapsed = _collapsed, Expanded = _expanded
         });
         Root = result.Root;
-        Note = result.Note;
+        Note = MapNotes.WithRadialLimit(result.Note, _shape, result.Root);
         Summary = IsEmpty ? ""
             : $"{result.Shown:N0} of {result.Total:N0} process{(result.Total == 1 ? "" : "es")} shown" +
               (_snap.Processes.Count(p => p.Flagged) is var f and > 0 ? $"  ·  {f} flagged" : "");

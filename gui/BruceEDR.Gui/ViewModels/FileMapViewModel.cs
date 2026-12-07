@@ -267,7 +267,7 @@ public sealed class FileMapViewModel : ViewModelBase
             GroupBy = _groupBy, Filter = _filter, ShowNoise = _showNoise, Search = _search, FocusProcessId = _focusId, Expanded = _expanded, Collapsed = _folded
         });
         Root = result.Root;
-        Note = result.Note;
+        Note = MapNotes.WithRadialLimit(result.Note, _shape, result.Root);
         Summary = IsEmpty ? "" : $"{result.Shown:N0} file{(result.Shown == 1 ? "" : "s")} shown";
         UpdateSelected();
     }
