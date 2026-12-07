@@ -109,6 +109,7 @@ public sealed class BruceHost : IDisposable
     private sealed class KillDoneCommand : Command
     {
         public required int Pid { get; init; }
+        public long Generation { get; init; }
         public required TaskCompletionSource<ActionResult> Result { get; init; }
         public required ActionResult Outcome { get; init; }
     }
@@ -822,7 +823,10 @@ public sealed class BruceHost : IDisposable
                 break;
 
             case KillDoneCommand kd:
-                if (kd.Outcome.Ok) _engine.SetTerminated(kd.Pid);
+                // Only the profile that was ended: its pid can have passed on while the kill ran.
+                if (kd.Outcome.Ok && (kd.Generation == 0 || _engine.SnapshotOne(kd.Pid)?.Generation == kd.Generation))
+                    _engine.SetTerminated(kd.Pid);
+                ReportAnalystAction(ActionKind.Kill, kd.Pid, kd.Generation, kd.Outcome);
                 kd.Result.TrySetResult(kd.Outcome);
                 break;
 
@@ -859,34 +863,84 @@ public sealed class BruceHost : IDisposable
     {
         if (ac.Kind != ActionKind.Kill)
         {
-            ac.Result.TrySetResult(ExecuteAction(ac.Kind, ac.Pid, ac.Generation));
+            var result = ExecuteAction(ac.Kind, ac.Pid, ac.Generation);
+            if (ac.Kind != ActionKind.Info) ReportAnalystAction(ac.Kind, ac.Pid, ac.Generation, result);
+            ac.Result.TrySetResult(result);
             return;
         }
 
         var tcs = ac.Result;
         int pid = ac.Pid;
+        long generation = ac.Generation;
         // A row can outlive its process: the pid may already belong to something else.
-        if (ResolveTarget(pid, ac.Generation, "end", out var snap) is { } stale)
+        if (ResolveTarget(pid, generation, "end", out var snap) is { } stale)
         {
+            ReportAnalystAction(ActionKind.Kill, pid, generation, stale);
             tcs.TrySetResult(stale);
             return;
         }
         if (_refuseContainment(pid) is { } refusal)
         {
-            tcs.TrySetResult(ActionResult.Fail($"refused: {refusal}"));
+            var refused = ActionResult.Fail($"refused: {refusal}");
+            ReportAnalystAction(ActionKind.Kill, pid, generation, refused);
+            tcs.TrySetResult(refused);
             return;
         }
         var expected = ProcessIdentity.Of(snap);
+        long target = snap?.Generation ?? 0;
         bool scheduled = EnqueueResponse(() =>
         {
             var r = ResponseManager.KillProcess(pid, expected);
             // If the follow-up cannot be queued the engine's Terminated flag stays unset,
             // but the analyst still gets the real outcome instead of a 10s timeout.
-            if (!TryPost(new KillDoneCommand { Pid = pid, Result = tcs, Outcome = r }))
+            if (!TryPost(new KillDoneCommand { Pid = pid, Generation = target, Result = tcs, Outcome = r }))
+            {
+                ReportAnalystAction(ActionKind.Kill, pid, generation, r, snap);
                 tcs.TrySetResult(r);
+            }
         });
         if (!scheduled)
-            tcs.TrySetResult(ActionResult.Fail("response queue full; kill not scheduled"));
+        {
+            var dropped = ActionResult.Fail("response queue full; kill not scheduled");
+            ReportAnalystAction(ActionKind.Kill, pid, generation, dropped);
+            tcs.TrySetResult(dropped);
+        }
+    }
+
+    /// <summary>Trigger of the ACTION event for an analyst action that did what was asked.</summary>
+    public const string AnalystActionTrigger = "Analyst action";
+    /// <summary>Trigger of the ACTION event for an analyst action that did part of what was asked: show it as a warning.</summary>
+    public const string AnalystActionIncompleteTrigger = "Analyst action incomplete";
+    /// <summary>Trigger of the ACTION event for an analyst action that was refused or failed: show it as an error.</summary>
+    public const string AnalystActionFailedTrigger = "Analyst action failed";
+
+    /// <summary>
+    /// One ACTION event for every Suspend, Release and End a person asked for, whatever came of it, so the Live
+    /// events feed, the event log and the SIEM say who did what to which process and when. Before this the result
+    /// was only a few-second toast in the desktop app. The subject is the process the person meant (the profile
+    /// of the generation they acted on), not whatever holds the pid now.
+    /// </summary>
+    private void ReportAnalystAction(ActionKind kind, int pid, long generation, ActionResult r, ProfileSnapshot? subject = null)
+    {
+        try
+        {
+            subject ??= generation != 0 ? _engine.SnapshotOf(pid, generation) : _engine.SnapshotOne(pid);
+            string verb = kind switch { ActionKind.Resume => "release", ActionKind.Suspend => "suspend", _ => "end" };
+            string who = subject is null || subject.ProcessName.Length == 0 ? $"pid {pid}" : $"pid {pid} ({subject.ProcessName})";
+            _log.Action(new BruceEvent
+            {
+                Pid = pid,
+                Process = subject?.ProcessName ?? "",
+                Image = subject?.ImagePath ?? "",
+                Score = subject?.Score ?? 0,
+                IncidentId = subject?.IncidentId ?? "",
+                Trigger = !r.Ok ? AnalystActionFailedTrigger : r.Incomplete ? AnalystActionIncompleteTrigger : AnalystActionTrigger,
+                Message = !r.Ok ? $"analyst {verb} of {who} FAILED: {r.Message}"
+                        : r.Incomplete ? $"analyst {verb} of {who} only partly done: {r.Message}"
+                        : $"analyst {verb} of {who}: {r.Message}"
+            });
+        }
+        catch (Exception ex) { _log.Error("report analyst action", ex); }
     }
 
     /// <summary>
@@ -1214,7 +1268,7 @@ public sealed class BruceHost : IDisposable
                         ? $"pid {pid}: {unblock.Message}"
                         : $"pid {pid}: firewall block NOT removed -- {unblock.Message}");
                     if (r.Ok && !unblock.Ok)
-                        return ActionResult.Success(
+                        return ActionResult.Partial(
                             r.Message + "; WARNING: the outbound firewall block could not be " +
                             "removed, so this binary still has no network access");
                 }

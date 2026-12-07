@@ -112,9 +112,16 @@ public readonly struct ActionResult
 {
     public bool Ok { get; }
     public string Message { get; }
-    private ActionResult(bool ok, string message) { Ok = ok; Message = message; }
+    /// <summary>
+    /// The main step worked but a later one did not (a process resumed whose firewall block could not be lifted).
+    /// <see cref="Ok"/> is true, and the message says what is still left to do: show it as a warning, not a success.
+    /// </summary>
+    public bool Incomplete { get; }
+    private ActionResult(bool ok, string message, bool incomplete = false) { Ok = ok; Message = message; Incomplete = incomplete; }
     public static ActionResult Success(string message = "ok") => new(true, message);
     public static ActionResult Fail(string message) => new(false, message);
+    /// <summary>Done in part: see <see cref="Incomplete"/>.</summary>
+    public static ActionResult Partial(string message) => new(true, message, incomplete: true);
 }
 
 /// <summary>

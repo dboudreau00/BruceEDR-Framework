@@ -46,9 +46,17 @@ public sealed class AnalystActionIdentityTests : IDisposable
         return child;
     }
 
-    private BruceHost NewHost()
+    private sealed class Sink : BruceEDR.Telemetry.IEventSink
     {
-        var log = new Logger();
+        private readonly List<BruceEDR.Telemetry.BruceEvent> _events = new();
+        public void Emit(BruceEDR.Telemetry.BruceEvent e) { lock (_events) _events.Add(e); }
+        public List<BruceEDR.Telemetry.BruceEvent> All() { lock (_events) return _events.ToList(); }
+        public void Dispose() { }
+    }
+
+    private BruceHost NewHost(Sink? sink = null)
+    {
+        var log = new Logger(sink);
         var response = new ResponseManager(log, new AuthenticodeVerifier(new AllowlistConfig()));
         var engine = new DetectionEngine(
             new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70, TrustDiscount = 30 },
@@ -263,5 +271,46 @@ public sealed class AnalystActionIdentityTests : IDisposable
         var right = ResponseManager.SuspendProcess(child.Id, new ProcessIdentity("PING.EXE", started));
         Assert.True(right.Ok, right.Message);
         Assert.True(ResponseManager.ResumeProcess(child.Id, new ProcessIdentity("PING.EXE", started)).Ok);
+    }
+    [Fact]
+    public void Every_analyst_action_writes_what_came_of_it_to_the_event_feed()
+    {
+        // Suspend, Release and End used to leave nothing in Live events: the only trace was a toast.
+        var child = StartBystander();
+        var sink = new Sink();
+        var host = NewHost(sink);
+        var started = StartOf(child.Id);
+        Track(host, child.Id, "PING.EXE", started);
+        var row = Flag(host, child.Id, started);
+
+        Assert.True(host.Suspend(child.Id, row.Generation).Ok);
+        Assert.True(host.Resume(child.Id, row.Generation).Ok);
+        Assert.False(host.Kill(child.Id, row.Generation + 1000).Ok);
+
+        var actions = sink.All().Where(e => e.Trigger.StartsWith("Analyst action", StringComparison.Ordinal)).ToList();
+        Assert.Contains(actions, e => e.Level == "ACTION" && e.Trigger == BruceHost.AnalystActionTrigger && e.Pid == child.Id &&
+                                      e.Message.StartsWith($"analyst suspend of pid {child.Id} (PING.EXE): ", StringComparison.Ordinal) &&
+                                      e.IncidentId == row.IncidentId);
+        // Without administrator rights netsh cannot be asked about the firewall block, and the release says it is incomplete.
+        Assert.Contains(actions, e => (e.Trigger == BruceHost.AnalystActionTrigger &&
+                                       e.Message.StartsWith($"analyst release of pid {child.Id} (PING.EXE): ", StringComparison.Ordinal)) ||
+                                      (e.Trigger == BruceHost.AnalystActionIncompleteTrigger &&
+                                       e.Message.StartsWith($"analyst release of pid {child.Id} (PING.EXE) only partly done: ", StringComparison.Ordinal)));
+        Assert.Contains(actions, e => e.Trigger == BruceHost.AnalystActionFailedTrigger &&
+                                      e.Message.Contains($"analyst end of pid {child.Id} FAILED: ", StringComparison.Ordinal));
+        Assert.False(child.WaitForExit(300), "the bystander process was killed");
+    }
+
+    [Fact]
+    public void A_release_that_left_the_firewall_block_in_place_is_reported_as_incomplete_not_as_success()
+    {
+        var partial = ActionResult.Partial("pid 1 resumed; WARNING: the outbound firewall block could not be removed");
+        Assert.True(partial.Ok);
+        Assert.True(partial.Incomplete);
+        Assert.False(ActionResult.Success("pid 1 resumed").Incomplete);
+
+        string host = File.ReadAllText(ProcessIdentityTests.RepoFile("Core", "BruceHost.cs"));
+        Assert.Contains("return ActionResult.Partial(", host);
+        Assert.Contains("r.Incomplete ? AnalystActionIncompleteTrigger", host);
     }
 }
