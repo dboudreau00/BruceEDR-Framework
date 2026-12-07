@@ -32,6 +32,15 @@ if (mode == LaunchMode.Help)
     return 0;
 }
 
+// An option that does not exist is an error, not a bare launch: --consle used to open the desktop app and
+// exit 0 as if it had worked.
+if (mode == LaunchMode.Invalid)
+{
+    Console.Error.WriteLine("BruceEDR: " + LaunchModes.Problem(args) + ".");
+    Console.Error.WriteLine("Run BruceEDR.exe --help for the options.");
+    return 2;
+}
+
 // Offline verification: validate the shipped rule packs and replay every detection
 // scenario. Needs no elevation and starts no monitor, so it is safe in CI and is the
 // inner loop for anyone authoring a rule.
@@ -44,6 +53,13 @@ if (mode == LaunchMode.SelfTest)
 if (mode == LaunchMode.Install)
 {
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
+    // A service registered against a config that is not there would start on defaults, or not at all.
+    if (OptionValue(args, "--config") is { } named && !File.Exists(named))
+    {
+        Console.Error.WriteLine($"The config '{named}' does not exist, so no service was installed. Check the path after --config.");
+        WaitForKeyIfOwnConsole();
+        return 1;
+    }
     int rc = ServiceControl.Install(ConfigLoader.Load(configPath, m => Console.Error.WriteLine("config: " + m)), configPath);
     WaitForKeyIfOwnConsole();
     return rc;
