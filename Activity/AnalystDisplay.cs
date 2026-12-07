@@ -107,3 +107,22 @@ public static class EventReason
         return m.Success && int.TryParse(m.Groups["pid"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) && pid > 0 ? pid : 0;
     }
 }
+
+/// <summary>What the set-up screen says when the BruceEDR Windows service is already monitoring this PC.</summary>
+public static class ServiceNotice
+{
+    /// <summary>
+    /// "Nothing is being monitored yet" is true of the app on its own and false of the PC when the service runs: an upgrade
+    /// that puts the service back, or one started by hand, leaves it monitoring while the set-up screen says otherwise.
+    /// "" when the service is not running.
+    /// </summary>
+    public static string Describe(bool serviceRunning, bool configIsEnforce, string serviceName = "BruceEDR")
+        => !serviceRunning ? ""
+         : $"The {serviceName} Windows service is running and monitoring this PC (its config says {(configIsEnforce ? "enforce" : "monitor")} mode). " +
+           "Only one engine can run at a time, so Start here is refused while it runs. To monitor from this app, stop the service first " +
+           $"(sc stop {serviceName} as Administrator); replaying a recorded attack needs no engine and works now.";
+
+    /// <summary>The line under the title of the set-up screen.</summary>
+    public static string Headline(bool serviceRunning, string serviceName = "BruceEDR")
+        => serviceRunning ? $"The {serviceName} service is already monitoring this PC." : "Nothing is being monitored yet.";
+}

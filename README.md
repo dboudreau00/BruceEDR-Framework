@@ -137,7 +137,7 @@ tool that overstates itself is worse than one that admits its edges.
 Grab `BruceEDR-v<version>-win-x64.msi` from the
 [latest release](https://github.com/dboudreau00/BruceEDR-Framework/releases/latest) and run it.
 It installs to `C:\Program Files\BruceEDR` and adds a **BruceEDR** shortcut to the Start Menu
-and the desktop. Installing starts nothing. The app opens on a **set-up screen** (response mode,
+and the desktop. A fresh install starts nothing. The app opens on a **set-up screen** (response mode,
 trusted publishers, a monitoring profile and its scores) and only goes live when you press **Start monitoring**; **Stop
 monitoring** in the status bar takes it back to set-up, and offers to resume anything BruceEDR
 suspended. **Replay a recorded attack** on the same screen runs a shipped trace through the real
@@ -157,12 +157,17 @@ engine with no monitors and every action off, which is the safe way to see the a
 - **Set up again** on the set-up screen puts the mode, profile, scores and trusted publishers back to
   a fresh install's and scans again, without uninstalling. The config is copied to a dated backup
   first, and your telemetry, Assistant, API and watchlist rules are left alone.
-- The installer never installs the Windows service. Uninstalling removes every firewall block
-  BruceEDR added (and the service, if you installed it), and leaves your config, logs and
-  quarantine vault in the install folder.
+- The installer never installs the Windows service on a fresh install. Uninstalling removes every
+  firewall block BruceEDR added (and the service, if you installed it), and leaves your config, logs
+  and quarantine vault in the install folder.
 - Upgrades keep `bruce.config.json`. Everything else the installer put there is replaced, so
   edits to the shipped rule packs or feeds are reset (files you added are kept). Put your own
-  rules in a separate pack file.
+  rules in a separate pack file. The same holds when you install the MSI over a copy that came from
+  the zip: the shipped rule packs, safe-process lists and scenarios are replaced by name (Windows
+  Installer alone would keep an older one that had been modified), and the old framework-dependent
+  files (`BruceEDR.dll`, `*.deps.json`, `*.runtimeconfig.json`) are removed. The old runtime DLLs of
+  an earlier layout are left in place; delete the folder (keeping `bruce.config.json`) first if you
+  want them gone.
 - Prefer a zip? `BruceEDR-v<version>-win-x64.zip` has the same files: run `BruceEDR.Gui.exe`.
   Double-clicking `BruceEDR.exe` opens the desktop app too; it never starts monitoring by itself.
 
@@ -210,7 +215,11 @@ Administrator:
 
 The service runs whatever `response.mode` the config says, so it is monitor-only unless you
 chose enforce. Upgrading or uninstalling with the MSI removes the service first, so none of its
-files is in use when it is replaced: run `--install` again after an upgrade.
+files is in use when it is replaced. An upgrade of an install that had the service then puts it
+back, with its watchdog task, from the new files and starts it on your config, so the PC stays
+monitored; the finish page says so. Check with `sc query BruceEDR`. An uninstall leaves it removed.
+While the service runs the app's own Start is refused (one engine per PC), and the set-up screen
+says so.
 
 ### Firewall rules outlive the agent
 
