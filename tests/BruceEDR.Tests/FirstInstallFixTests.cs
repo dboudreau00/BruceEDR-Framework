@@ -254,4 +254,48 @@ public sealed class FirstInstallFixTests
         trusted.Open(8776, 2000, FullAccess);           // writing into another program: a DLL planted beside it could
         Assert.Equal(25, trusted.Score(8776));
     }
+
+    // ===================================================== modelled: hosting platforms, paste sites, COM registration
+
+    [Fact]
+    public void A_browser_installed_per_user_is_not_scored_for_GitHub_and_web_hosting_names()
+    {
+        const string Chrome = @"C:\Users\lab\AppData\Local\Google\Chrome\Application\chrome.exe";
+        var sim = new Sim(Aggressive);
+        sim.Start(1000, 900, "chrome.exe", Chrome, SignedUser("Google LLC", Chrome));
+        foreach (var d in new[] { "raw.githubusercontent.com", "avatars.githubusercontent.com", "camo.githubusercontent.com",
+                                  "my-portfolio.vercel.app", "docs-site.netlify.app", "status-page.herokuapp.com",
+                                  "api.workers.dev", "blog.pages.dev", "app.onrender.com" })
+            sim.Dns(1000, d);
+        Assert.Equal(0, sim.Score(1000));               // was 180: 20 for each as "dynamic DNS"
+
+        sim.Dns(1000, "c2-node.duckdns.org");           // a real dynamic-DNS name still is one
+        Assert.True(sim.Score(1000) >= 20);
+    }
+
+    [Fact]
+    public void An_installed_browser_resolving_a_paste_site_again_and_again_scores_it_once()
+    {
+        const string Chrome = @"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        var sim = new Sim(Aggressive);
+        sim.Start(1000, 900, "chrome.exe", Chrome, SignedAdmin("Google LLC", Chrome));
+        for (int i = 0; i < 4; i++) { sim.At(i * 75); sim.Dns(1000, "pastebin.com"); }
+        Assert.Equal(40, sim.Score(1000));              // was 160: 40 per lookup
+    }
+
+    [Fact]
+    public void A_per_user_updater_registering_COM_servers_is_scored_once_and_not_for_creating_keys()
+    {
+        const string Updater = @"C:\Users\lab\AppData\Local\Google\Update\GoogleUpdate.exe";
+        var sim = new Sim(Aggressive);
+        sim.Start(1000, 900, "GoogleUpdate.exe", Updater, SignedUser("Google LLC", Updater));
+        for (int i = 0; i < 3; i++)
+        {
+            string key = $@"HKCU\Software\Classes\CLSID\{{0000000{i}-1111-2222-3333-444444444444}}\LocalServer32";
+            sim.Reg(1000, key, null, "create-key");
+            Assert.Equal(i == 0 ? 0 : 50, sim.Score(1000));
+            sim.Reg(1000, key, "", "set-value");
+        }
+        Assert.Equal(50, sim.Score(1000));              // was 300: 50 for every key created and every value set
+    }
 }

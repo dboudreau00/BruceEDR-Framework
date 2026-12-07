@@ -192,6 +192,11 @@ public static class DomainAnalysis
     /// This is emphatically NOT a badness list. Home labs, self-hosters, IoT cameras and
     /// every developer who has ever demoed a webhook use exactly these services. It is a
     /// context flag that should raise the weight of OTHER signals, nothing more.
+    ///
+    /// Web hosting platforms (githubusercontent.com, pages.dev, workers.dev, vercel.app,
+    /// netlify.app, herokuapp.com, onrender.com, repl.co, replit.dev, glitch.me) are not on it:
+    /// a GitHub README's images and every site deployed to them are ordinary browsing, and
+    /// scoring them put a per-user browser at contain on a developer's day.
     /// </summary>
     private static readonly HashSet<string> DynamicDnsSuffixes = new(StringComparer.Ordinal)
     {
@@ -209,9 +214,7 @@ public static class DomainAnalysis
         "cloudns.nz", "cloudns.cc", "cloudns.club", "dnsdynamic.org", "freemyip.com",
         "ngrok.io", "ngrok-free.app", "ngrok.app", "ngrok.dev",
         "trycloudflare.com", "loca.lt", "localtunnel.me", "serveo.net", "pagekite.me",
-        "portmap.io", "telebit.io", "tunnelto.dev", "localhost.run", "bore.pub",
-        "githubusercontent.com", "pages.dev", "workers.dev", "vercel.app", "netlify.app",
-        "onrender.com", "repl.co", "replit.dev", "glitch.me", "herokuapp.com"
+        "portmap.io", "telebit.io", "tunnelto.dev", "localhost.run", "bore.pub"
     };
 
     /// <summary>

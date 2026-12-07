@@ -295,17 +295,20 @@
       "techniques": ["T1546.015", "T1546", "T1112"],
       "references": ["https://attack.mitre.org/techniques/T1546/015/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["RegistryWrite"],
       "detection": [
         {
           "all": [
             { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32)" }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
           ]
         }
       ],
       "falsePositives": [
-        "Per-user application installs (Office add-ins, some Electron apps and per-user Chrome) legitimately register COM servers in the user hive.",
+        "Per-user application installs (Office add-ins, some Electron apps and per-user Chrome) legitimately register COM servers in the user hive, several at a time. The rule therefore scores a program once however many servers it registers, and only for a value written: creating the key is how every registration starts.",
         "The rule requires the key path to start with HKCU as the monitor spells it; a monitor that reports the native \\REGISTRY\\USER\\<SID> form will not match, and the pattern needs adjusting for that telemetry source."
       ]
     },
