@@ -68,6 +68,10 @@ public class HonestStatusGuiTests
     }
 
     [Fact]
+    public void Lost_Telemetry_Is_In_The_Banner()
+        => Assert.Contains("foreach (var p in stats.SinkProblems) lines.Add(\"Events are being lost: \"", MainViewModel);
+
+    [Fact]
     public void A_Dead_Or_Partial_Source_Changes_The_Status()
     {
         string vm = MainViewModel;

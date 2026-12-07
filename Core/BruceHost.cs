@@ -274,6 +274,18 @@ public sealed class BruceHost : IDisposable
     public Action<PlaybookAction, ProfileSnapshot>? ExtendedAction { get; set; }
 
     /// <summary>
+    /// Telemetry sinks that are failing, one line each, so the stats and status show lost
+    /// evidence. Set by the composition root, which owns the sinks; null reports none.
+    /// </summary>
+    public Func<IReadOnlyList<string>>? SinkProblems { get; set; }
+
+    private IReadOnlyList<string> CurrentSinkProblems()
+    {
+        try { return SinkProblems?.Invoke() ?? Array.Empty<string>(); }
+        catch { return Array.Empty<string>(); }
+    }
+
+    /// <summary>
     /// Supplies the PE analyzer used by <see cref="ScheduleImageAnalysis"/>. Set by the
     /// composition root; null disables static image analysis entirely.
     /// </summary>
@@ -612,6 +624,7 @@ public sealed class BruceHost : IDisposable
             MonitorHealth = GetMonitorHealth(),
             EngineAlive = _ownerAlive,
             NotMonitoringReason = NotMonitoringReason(),
+            SinkProblems = CurrentSinkProblems(),
         };
     }
 
@@ -630,7 +643,8 @@ public sealed class BruceHost : IDisposable
                $"p95={m.LatencyP95Ms:F2}ms " +
                $"autoKill={_autoKill} monitors=[{ActiveMonitors}]" +
                string.Concat(GetMonitorHealth().Where(h => !h.Alive).Select(h => $"\n  MONITOR {h.State.ToString().ToUpperInvariant()}: {h.Problem}")) +
-               string.Concat(CoverageGaps.Select(g => "\n  limited monitoring: " + g));
+               string.Concat(CoverageGaps.Select(g => "\n  limited monitoring: " + g)) +
+               string.Concat(CurrentSinkProblems().Select(p => "\n  TELEMETRY: " + p));
     }
 
     // ------------------------------------------------- owner-thread read queries
@@ -1308,4 +1322,6 @@ public sealed record HostStats
     public bool EngineAlive { get; init; }
     /// <summary>Non-null when the agent sees nothing at all (see <see cref="BruceHost.NotMonitoringReason"/>).</summary>
     public string? NotMonitoringReason { get; init; }
+    /// <summary>One line per telemetry sink that is failing; events are being lost there.</summary>
+    public IReadOnlyList<string> SinkProblems { get; init; } = Array.Empty<string>();
 }

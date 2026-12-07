@@ -1210,6 +1210,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
             var down = stats.MonitorHealth.Where(h => !h.Alive && (stats.NotMonitoringReason is null || !h.Core)).ToList();
             foreach (var h in down) lines.Add(h.Problem + ".");
+            // Detection still works, but what it finds is not being kept: a learner looking at an
+            // empty incidents.jsonl or SIEM must be able to see why.
+            foreach (var p in stats.SinkProblems) lines.Add("Events are being lost: " + p + ".");
             if (_coverageGaps.Count > 0)
                 lines.Add("Limited monitoring: " + string.Join("; ", _coverageGaps) + ".");
 

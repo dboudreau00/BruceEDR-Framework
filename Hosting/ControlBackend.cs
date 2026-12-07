@@ -43,6 +43,7 @@ internal sealed class ControlBackend : IControlBackend
             notMonitoring = host.NotMonitoringReason(),
             monitorProblems = host.GetMonitorHealth().Where(h => !h.Alive).Select(h => h.Problem).ToArray(),
             coverageGaps = host.CoverageGaps,
+            sinkProblems = _composition.SinkProblems(),
             trackedProcesses = host.TrackedProcesses(),
             detectionRules = _composition.Rules.Rules.Count,
             ruleErrors = _composition.Rules.Errors.Count(e => e.IsBlocking),

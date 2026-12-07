@@ -203,6 +203,7 @@ public sealed class Composition : IDisposable
         var events = new RingBufferSink(512);
         var sink = BuildSink(cfg.Telemetry, log, extraSink, events, out var auditSink);
         log.SetSink(sink);
+        WatchSinks(sink, log);
         foreach (var line in early) log.Warn(line);
 
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
@@ -317,6 +318,7 @@ public sealed class Composition : IDisposable
 
         host.ExtendedAction = comp.RunExtendedAction;
         host.ImageAnalyzer = deps.AnalyzeImage;
+        host.SinkProblems = comp.SinkProblems;
         comp._configWatcher = ConfigLoader.Watch(configPath, comp.ApplyIfTrusted, m => log.Info("config: " + m));
         comp.ConnectMinifilter(cfg);
         comp.StartControlServer(cfg);
@@ -976,8 +978,29 @@ public sealed class Composition : IDisposable
     /// used when opening the audit log is used when checking it.</summary>
     public string VerifyAudit()
         => AuditLogSink.Verify(ResolvePath(Config.Telemetry.AuditPath), out var err)
-            ? "audit chain intact (local integrity only; an equal-privilege attacker with the key could re-forge it — off-box sinks are the true anchor)"
+            ? "audit chain intact (local integrity only; an equal-privilege attacker with the key could re-forge it, so off-box sinks are the true anchor)" +
+              (err.Length > 0 ? ". Note: " + err : "")
             : "AUDIT LOG TAMPERED/BROKEN: " + err;
+
+    /// <summary>One line per telemetry sink that is failing (event log, audit log, syslog, webhook); empty while all deliver.</summary>
+    public IReadOnlyList<string> SinkProblems()
+        => _sink.Health.Select(h => h.Problem).OfType<string>().ToArray();
+
+    /// <summary>
+    /// Says, once per change, when a sink starts failing and when it works again: as an ERROR
+    /// event to every sink still working (the desktop app's feed, the ring buffer, the off-box
+    /// sinks) and in the host's stats. Reported from the thread pool, so a sink that fails while
+    /// it writes is never re-entered by its own report.
+    /// </summary>
+    private static void WatchSinks(CompositeSink sink, Logger log)
+    {
+        foreach (var health in sink.Health)
+            health.Changed = (h, error) => ThreadPool.QueueUserWorkItem(_ =>
+            {
+                if (error is null) log.Info($"{h.Name} is working again");
+                else log.Error($"{h.Name} is failing, so events are NOT reaching it: {error}");
+            });
+    }
 
     /// <summary>Runs playbook actions the host does not implement itself. Response worker thread.</summary>
     internal void RunExtendedAction(PlaybookAction action, ProfileSnapshot snapshot)
