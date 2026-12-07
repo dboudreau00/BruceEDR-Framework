@@ -920,6 +920,9 @@ public sealed class RuleEngine
             case MatchOp.Regex:
                 if (string.IsNullOrEmpty(c.Value)) return null;
                 rx = BuildRegex(c);   // throws on a bad pattern; TryCompile turns that into a drop
+                // The first match of a compiled pattern also pays to JIT it, and the match budget is short (25 ms), so
+                // pay that here, at load, rather than on the detection thread where it would time a rule out.
+                try { rx.IsMatch(""); } catch (RegexMatchTimeoutException) { }
                 break;
 
             case MatchOp.CidrIn:
