@@ -283,9 +283,15 @@ use when writing rules:
 BruceEDR.exe --selftest
 ```
 
-It validates every JSON rule pack (reporting rule count and ATT&CK coverage) and replays
-every scenario in `Replay\scenarios\` through a real detection engine on a simulated
-clock. It starts no monitors and needs no elevation, so it is safe to run anywhere.
+It runs four checks, numbered 1 to 4 in its output: the configuration (`bruce.config.json`
+beside the exe, or the one `--config` names: any setting it had to change or ignore counts as
+a problem), every JSON rule pack (reporting rule count and ATT&CK coverage), the safe-process
+lists, and every scenario in `Replay\scenarios\` replayed through a real detection engine on a
+simulated clock. A scenario that feeds the engine no signal fails. It prints `self-test PASSED`
+and exits 0, or `self-test FAILED with N problem(s)` and exits 1; a check whose folder or file
+is missing fails too, unless you pass `--allow-empty`. `--verbose` also prints, for every
+scenario, each reason with its points and the rule behind it. It reads your config and rule
+files but starts no monitors and needs no elevation, so it is safe to run anywhere.
 
 ---
 
