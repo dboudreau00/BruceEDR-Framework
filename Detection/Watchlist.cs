@@ -259,8 +259,10 @@ public sealed class Watchlist
                 Pattern = pattern,
                 RawPattern = raw,
                 Action = action,
-                // A Score entry with no points would be a silent no-op; give it a sane default.
-                Score = action == WatchAction.Score ? (c.Score > 0 ? c.Score : 50) : action == WatchAction.Allow ? 0 : c.Score,
+                // The points are what the entry says, 0 included (a hit that is only reported, as the watchlist
+                // editor tells the operator). They used to be replaced by 50 in silence; a missing score is
+                // already 50 in the config, and one out of range is clamped and reported when the config loads.
+                Score = action == WatchAction.Score ? Math.Clamp(c.Score, 0, 100) : action == WatchAction.Allow ? 0 : c.Score,
                 Note = (c.Note ?? "").Trim(),
                 RuleId = $"watchlist:{kind.ToString().ToLowerInvariant()}:{pattern}",
                 Techniques = (c.Techniques ?? Array.Empty<string>())
