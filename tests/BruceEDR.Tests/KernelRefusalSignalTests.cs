@@ -51,14 +51,14 @@ public sealed class KernelRefusalSignalTests : IDisposable
         public IReadOnlyList<string> Scan(int pid) => Array.Empty<string>();
     }
 
-    private BruceHost NewHost(RecordingSink sink, bool monitorOnly)
+    private BruceHost NewHost(RecordingSink sink, bool monitorOnly, Func<int, string, ImageStanding>? standing = null)
     {
         var log = new Logger(sink);
         var response = new ResponseManager(log, new AuthenticodeVerifier(new AllowlistConfig()));
         var engine = new DetectionEngine(
             new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70, TrustDiscount = 30 },
             _ => false,
-            new EngineDependencies { ResolveProcessName = null });
+            new EngineDependencies { ResolveProcessName = null, Standing = standing });
         var host = new BruceHost(engine, response, new NullScanner(), log, new BruceHostOptions
         {
             StartMonitors = false,
@@ -166,10 +166,12 @@ public sealed class KernelRefusalSignalTests : IDisposable
     [Fact]
     public void A_copy_named_like_the_owner_is_still_scored_because_the_kernel_judged_its_path()
     {
-        // The file rules excuse chrome.exe reading Chrome's own store by name. The driver refused
-        // THIS chrome.exe by path, so the engine must not take the name on trust.
+        // The file rules excuse the genuine, Google-signed Chrome reading Chrome's own store. The driver
+        // refused THIS chrome.exe by path, so the engine must not take the name on trust.
         const int pid = 880_104, honest = 880_105;
-        var host = NewHost(new RecordingSink(), monitorOnly: true);
+        const string Genuine = @"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        var host = NewHost(new RecordingSink(), monitorOnly: true,
+            standing: (p, known) => p == honest ? new ImageStanding(true, "Google LLC", true, false, Genuine) : ImageStanding.Unknown);
         var feed = new KernelRefusalFeed(host.Submit);
 
         Start(host, pid, "chrome.exe");

@@ -1121,18 +1121,22 @@ public static class EventFormatters
 /// detection, which is the same trade-off <see cref="JsonlSink"/> makes. Check
 /// <see cref="Errors"/> if you need to alert on a silently broken sink.
 /// </summary>
-public sealed class FormattingSink : IEventSink
+public sealed class FormattingSink : IEventSink, IHasSinkHealth
 {
     private readonly object _gate = new();
     private readonly string _path;
     private readonly IEventFormatter _formatter;
     private long _errors;
 
+    /// <summary>Whether lines reach the file; a counter nobody read used to be the only trace.</summary>
+    public SinkHealth Health { get; }
+
     /// <summary>Creates a sink writing <paramref name="path"/> in the given schema.</summary>
     public FormattingSink(string path, IEventFormatter formatter)
     {
         _path = path ?? throw new ArgumentNullException(nameof(path));
         _formatter = formatter ?? throw new ArgumentNullException(nameof(formatter));
+        Health = new SinkHealth("event log " + path);
         try
         {
             string? dir = Path.GetDirectoryName(_path);
@@ -1169,8 +1173,16 @@ public sealed class FormattingSink : IEventSink
 
         lock (_gate)
         {
-            try { File.AppendAllText(_path, line + Environment.NewLine); }
-            catch { Interlocked.Increment(ref _errors); }
+            try
+            {
+                File.AppendAllText(_path, line + Environment.NewLine);
+                Health.Ok();
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Increment(ref _errors);
+                Health.Fail($"{ex.GetType().Name}: {ex.Message}");
+            }
         }
     }
 

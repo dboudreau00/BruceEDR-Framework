@@ -447,7 +447,9 @@ public class BehaviourDomainAnalysisTests
     [InlineData("x.ddns.net", true)]
     [InlineData("demo.ngrok.io", true)]
     [InlineData("something.trycloudflare.com", true)]
-    [InlineData("app.herokuapp.com", true)]
+    [InlineData("app.herokuapp.com", false)]       // web hosting, not dynamic DNS
+    [InlineData("raw.githubusercontent.com", false)]
+    [InlineData("my-portfolio.vercel.app", false)]
     [InlineData("evilduckdns.org", false)]
     [InlineData("example.com", false)]
     [InlineData("notngrok.io.example.com", false)]

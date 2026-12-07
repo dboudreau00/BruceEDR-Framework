@@ -142,6 +142,27 @@ public sealed class Playbook
                 PlaybookAction.FirewallBlock, PlaybookAction.QuarantineFiles, PlaybookAction.NotifyWebhook
             }
         },
+        // A script host is signed by Microsoft whatever script it runs, so "untrusted" never held for the stealer the
+        // docs demonstrate (encoded PowerShell reading browser password and cookie stores): it was only logged and
+        // firewall-blocked. At the contain score with credential-store access it is suspended, that one process only,
+        // which an analyst can resume. No firewall block: a block is on the program's path, so it would cut every
+        // PowerShell on the machine off the network, and the suspended process sends nothing anyway.
+        new PlaybookRule
+        {
+            Name = "script-host-credential-theft",
+            MinScore = 70,
+            RequiredTechniques = new[] { "T1555" },
+            ProcessNameGlobs = new[]
+            {
+                "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe",
+                "mshta.exe", "rundll32.exe", "regsvr32.exe"
+            },
+            Actions = new[]
+            {
+                PlaybookAction.Log, PlaybookAction.Suspend, PlaybookAction.CollectTriage, PlaybookAction.NotifyWebhook
+            },
+            Stop = true
+        },
         new PlaybookRule
         {
             Name = "scripting-host-suspicious",

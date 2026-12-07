@@ -25,7 +25,8 @@ namespace BruceEDR.Security;
 /// the instance counts too (<see cref="IsWindowsInstance"/>): a service component only under a
 /// service account, svchost only when services.exe started it. The user's own shell programs
 /// (conhost, explorer, sihost and the like) run as the user, so a hollowed copy of one still
-/// passes for the rules that consult this table. An administrator who can run code inside one of these processes
+/// passes for the rules that consult this table. Task Manager is one of those: an administrator who starts it and
+/// hollows it out can read LSASS without the read rules scoring it. An administrator who can run code inside one of these processes
 /// (a WMI provider DLL loaded into WmiPrvSE, an injected svchost) inherits its exemption for
 /// the rules that consult this table; injecting into it is still scored against the injector.
 /// </summary>
@@ -68,6 +69,10 @@ public static class PlatformImages
         // Microsoft Defender: the engine and the network inspection service.
         new("msmpeng.exe", new[] { @"%pd%\Microsoft\Windows Defender\Platform\*", @"%pf%\Windows Defender" }, ReadsLsass: true),
         new("nissrv.exe", new[] { @"%pd%\Microsoft\Windows Defender\Platform\*", @"%pf%\Windows Defender" }, ReadsLsass: true),
+        // Task Manager reads every process's details, LSASS's included (0x1410), and the Malicious Software Removal
+        // Tool, which Windows Update runs as SYSTEM, scans LSASS's memory. Neither may open it with rights that change it.
+        new("taskmgr.exe", new[] { @"%win%\System32", @"%win%\SysWOW64" }, ReadsLsass: true),
+        new("mrt.exe", System32, ReadsLsass: true),
         // The WebView2 runtime that Widgets, Search and the Start menu host their pages in.
         new("msedgewebview2.exe", new[] { @"%pf86%\Microsoft\EdgeWebView\Application\*", @"%pf%\Microsoft\EdgeWebView\Application\*" }),
         new("widgets.exe", new[] { @"%pf%\WindowsApps\MicrosoftWindows.Client.WebExperience_*\Dashboard" }),
@@ -121,6 +126,8 @@ public static class PlatformImages
     {
         "conhost.exe", "sihost.exe", "ctfmon.exe", "runtimebroker.exe", "explorer.exe", "searchhost.exe",
         "startmenuexperiencehost.exe", "msedgewebview2.exe", "widgets.exe",
+        // Runs as whoever opened it; reading LSASS at all already takes an administrator's token.
+        "taskmgr.exe",
     };
 
     /// <summary>

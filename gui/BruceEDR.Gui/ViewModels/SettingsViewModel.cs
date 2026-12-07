@@ -332,9 +332,16 @@ public sealed class SettingsViewModel : ViewModelBase
             // reflect any clamping the save applied
             _config = onDisk;
             LoadFrom(_config);
+            // Kernel blocking only "applies live" when this engine has the driver: it admits the
+            // BruceEDR service only, so from the desktop app it never does.
+            bool kernelLive = KernelConnected?.Invoke() == true;
             SaveMessage = declined
                 ? "Saved, still in monitor mode: enforce mode was not turned on."
-                : "Saved. Response mode, thresholds, kernel blocking and allowlist apply live; scan engine and telemetry take effect on restart.";
+                : KernelBlocking && !kernelLive
+                    ? "Saved. Response mode, thresholds and allowlist apply live; scan engine and telemetry take effect on restart. " +
+                      "Kernel blocking is NOT active here: the BruceFilter driver is not connected to this engine (it only " +
+                      "talks to the BruceEDR service, and must be loaded)."
+                    : "Saved. Response mode, thresholds, kernel blocking and allowlist apply live; scan engine and telemetry take effect on restart.";
         }
         catch (Exception ex)
         {
@@ -355,6 +362,9 @@ public sealed class SettingsViewModel : ViewModelBase
     private bool _autoKill; public bool AutoKill { get => _autoKill; set => Set(ref _autoKill, value); }
     private bool _useYara; public bool UseYara { get => _useYara; set => Set(ref _useYara, value); }
     private bool _kernelBlocking; public bool KernelBlocking { get => _kernelBlocking; set => Set(ref _kernelBlocking, value); }
+
+    /// <summary>Whether the running engine has the BruceFilter driver; null while nothing runs. Set by the main view model.</summary>
+    public Func<bool>? KernelConnected { get; set; }
 
     private string _publishers = ""; public string Publishers { get => _publishers; set => Set(ref _publishers, value); }
     private string _thumbprints = ""; public string Thumbprints { get => _thumbprints; set => Set(ref _thumbprints, value); }

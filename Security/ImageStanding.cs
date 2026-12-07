@@ -16,19 +16,21 @@ namespace BruceEDR.Security;
 /// is their job. Malware can be signed too, with a stolen certificate, but it then also needs an
 /// administrator to have put it in Program Files, by which point it has the machine anyway.
 /// </summary>
-public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly, bool Protected, string ImagePath = "")
+public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly, bool Protected, string ImagePath = "",
+                                   bool SignatureUnverified = false)
 {
     public static readonly ImageStanding Unknown = new(false, "", false, false);
 
     /// <summary>Signed by a publisher and installed where only administrators can write, or run protected.</summary>
     public bool Installed => Protected || (Signed && AdminOnly);
 
-    /// <summary>One line for the analyst: who signed the image, or that nobody did.</summary>
+    /// <summary>One line for the analyst: who signed the image, that its signature could not be verified, or that nobody signed it.</summary>
     public string Describe() => Protected && !Signed ? "protected process"
         : Signed ? "signed by " + Publisher
+        : SignatureUnverified ? "signature could not be verified"
         : "unsigned";
 
-    private static readonly ConcurrentDictionary<string, (string? Publisher, bool AdminOnly, long Tick)> Cache =
+    private static readonly ConcurrentDictionary<string, (string? Publisher, bool AdminOnly, bool Unverified, long Tick)> Cache =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly long CacheTtlMs = (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
     private const int CacheLimit = 1024;
@@ -54,20 +56,21 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
                 path = knownImagePath;
             if (string.IsNullOrEmpty(path)) return isProtected ? new ImageStanding(false, "", false, true) : Unknown;
 
-            var (publisher, adminOnly) = FileStanding(path);
-            return new ImageStanding(publisher is not null, publisher ?? "", adminOnly, isProtected, path);
+            var (publisher, adminOnly, unverified) = FileStanding(path);
+            return new ImageStanding(publisher is not null, publisher ?? "", adminOnly, isProtected, path, unverified);
         }
         catch { return Unknown; }
     }
 
-    private static (string? Publisher, bool AdminOnly) FileStanding(string path)
+    private static (string? Publisher, bool AdminOnly, bool Unverified) FileStanding(string path)
     {
         long now = Environment.TickCount64;
-        if (Cache.TryGetValue(path, out var hit) && now - hit.Tick < CacheTtlMs) return (hit.Publisher, hit.AdminOnly);
-        string? publisher = AuthenticodeVerifier.PublisherOf(path);
+        if (Cache.TryGetValue(path, out var hit) && now - hit.Tick < CacheTtlMs) return (hit.Publisher, hit.AdminOnly, hit.Unverified);
+        var (state, publisher) = AuthenticodeVerifier.Inspect(path);
+        bool unverified = state == SignatureState.Unverified;
         bool adminOnly = KernelPolicy.WriteRisk(path) is null;
         if (Cache.Count >= CacheLimit) Cache.Clear();
-        Cache[path] = (publisher, adminOnly, now);
-        return (publisher, adminOnly);
+        Cache[path] = (publisher, adminOnly, unverified, now);
+        return (publisher, adminOnly, unverified);
     }
 }

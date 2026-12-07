@@ -34,6 +34,8 @@ public sealed class BaselineEntry
     public int ParentPid { get; init; }
     public string ParentName { get; init; } = "";
     public bool Signed { get; init; }
+    /// <summary>The file carries a signature that did not verify, or could not be read to check: not the same as unsigned.</summary>
+    public bool SignatureUnverified { get; init; }
     public string Publisher { get; init; } = "";
     public bool AdminOnly { get; init; }
     public bool ProtectedSystem { get; init; }
@@ -52,8 +54,8 @@ public sealed class BaselineEntry
             ? $"PID {SamplePid} ← {ParentName} ({ParentPid})"
             : SamplePid > 0 ? $"PID {SamplePid}" : "Running";
 
-    public string SignatureSummary => Signed
-        ? $"signed by {Publisher}"
+    public string SignatureSummary => Signed ? $"signed by {Publisher}"
+        : SignatureUnverified ? "signature could not be verified"
         : "unsigned";
 }
 
@@ -204,7 +206,7 @@ public static class BaselineScanner
         }
 
         // 3. Evaluate Authenticode signature + folder write-risk once per unique executable path.
-        var standingByPath = new ConcurrentDictionary<string, (string? Publisher, bool AdminOnly)>(StringComparer.OrdinalIgnoreCase);
+        var standingByPath = new ConcurrentDictionary<string, (string? Publisher, bool AdminOnly, SignatureState State)>(StringComparer.OrdinalIgnoreCase);
         var uniquePaths = byPath.Keys.ToArray();
         Parallel.ForEach(
             uniquePaths,
@@ -216,11 +218,12 @@ public static class BaselineScanner
             path =>
             {
                 if (ct.IsCancellationRequested) return;
-                string? pub = null;
+                // A check that failed is kept apart from a file with no signature: the first is not "unsigned".
+                (SignatureState State, string? Publisher) sig = (SignatureState.Unverified, null);
                 bool adminOnly = false;
-                try { pub = AuthenticodeVerifier.PublisherOf(path); } catch { }
+                try { sig = AuthenticodeVerifier.Inspect(path); } catch { }
                 try { adminOnly = KernelPolicy.WriteRisk(path) is null; } catch { }
-                standingByPath[path] = (pub, adminOnly);
+                standingByPath[path] = (sig.Publisher, adminOnly, sig.State);
             });
 
         // 4. Materialise entries and aggregate discovered signing authorities.
@@ -230,7 +233,8 @@ public static class BaselineScanner
 
         foreach (var acc in byPath.Values)
         {
-            standingByPath.TryGetValue(acc.ImagePath, out var st);
+            // A path the parallel pass never reached (a cancelled scan) was not checked, which is not "unsigned".
+            if (!standingByPath.TryGetValue(acc.ImagePath, out var st)) st = (null, false, SignatureState.Unverified);
             string pub = (st.Publisher ?? "").Trim();
             bool signed = pub.Length > 0;
             bool adminOnly = st.AdminOnly;
@@ -248,6 +252,7 @@ public static class BaselineScanner
                 ParentPid = acc.ParentPid,
                 ParentName = acc.ParentName,
                 Signed = signed,
+                SignatureUnverified = !signed && st.State != SignatureState.NotSigned,
                 Publisher = pub,
                 AdminOnly = adminOnly,
                 ProtectedSystem = protectedSys,

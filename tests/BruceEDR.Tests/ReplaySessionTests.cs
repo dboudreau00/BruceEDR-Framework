@@ -159,8 +159,8 @@ public sealed class ReplaySessionTests : IDisposable
         var expected = Assert.Single(inOrder.ListProfiles(onlyContained: false), p => p.Pid == 4816);
         var actual = Assert.Single(burst.ListProfiles(onlyContained: false), p => p.Pid == 4816);
         Assert.Equal(expected.Score, actual.Score);
-        Assert.Contains(actual.Reasons, r => r.Contains("Unusual parent/child: winword.exe -> powershell.exe"));
-        Assert.Contains(actual.Reasons, r => r.Contains("Command-line IOC '-enc'"));
+        Assert.Contains(actual.Reasons, r => r.Contains("LOLBin launched by an Office application"));
+        Assert.Contains(actual.Reasons, r => r.Contains("PowerShell invoked with a base64 -EncodedCommand payload"));
         Assert.Equal(expected.Reasons, actual.Reasons);
         Assert.True(actual.Exited);
         Assert.True(actual.ContainmentSkipped, "a replayed verdict was treated as a real containment");

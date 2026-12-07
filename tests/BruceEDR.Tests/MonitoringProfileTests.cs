@@ -90,6 +90,30 @@ public sealed class MonitoringProfileTests
         finally { try { Directory.Delete(dir, recursive: true); } catch { } }
     }
 
+    /// <summary>The bruce.config.json at the root of the repository: what the installer and the release zip ship.</summary>
+    private static string ShippedConfigPath()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; i < 10 && dir is not null; i++, dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "BruceEDR.sln")))
+                return Path.Combine(dir.FullName, "bruce.config.json");
+        }
+        throw new InvalidOperationException("the repository root was not found");
+    }
+
+    [Fact]
+    public void A_new_install_starts_on_neutral_with_its_scores()
+    {
+        // A new install gets the shipped config; an upgrade keeps the operator's file (the installer never overwrites it),
+        // and a file that names no profile stays aggressive (the test above).
+        var shipped = ConfigLoader.Load(ShippedConfigPath()).Detection;
+        Assert.Equal(MonitoringProfiles.Neutral, shipped.Profile);
+        Assert.Equal(MonitoringProfiles.NewInstall.Id, shipped.Profile);
+        Assert.Equal((MonitoringProfiles.NeutralPreset.WarnAt, MonitoringProfiles.NeutralPreset.ContainAt),
+                     (shipped.WarnThreshold, shipped.QuarantineThreshold));
+    }
+
     // ===================================================== what the engine does with them
 
     private static RuleEngine ShippedRules()

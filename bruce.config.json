@@ -1,7 +1,8 @@
 {
   "detection": {
-    "warnThreshold": 40,
-    "quarantineThreshold": 70,
+    "profile": "neutral",
+    "warnThreshold": 50,
+    "quarantineThreshold": 80,
     "correlationWindowSeconds": 30,
     "autoKill": false,
     "trustDiscount": 30,

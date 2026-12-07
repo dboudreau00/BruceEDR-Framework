@@ -48,7 +48,8 @@ public sealed class EnforceFalsePositiveTests
         public readonly List<DetectionResult> Verdicts = new();
         private int _tick;
 
-        public Box(Dictionary<int, string>? platform = null, int self = 0, bool rules = true)
+        public Box(Dictionary<int, string>? platform = null, int self = 0, bool rules = true,
+                   Func<int, string, Security.ImageStanding>? standing = null)
         {
             Engine = new DetectionEngine(new EngineOptions(), _ => false, new EngineDependencies
             {
@@ -56,6 +57,7 @@ public sealed class EnforceFalsePositiveTests
                 ResolveProcessName = pid => pid == LsassPid ? "lsass" : "notepad",
                 IdentifyPlatform = platform is null ? null : pid => platform.GetValueOrDefault(pid),
                 SelfPid = self,
+                Standing = standing,
             });
         }
 
@@ -289,7 +291,9 @@ public sealed class EnforceFalsePositiveTests
     [Fact]
     public void The_browser_owner_exclusion_holds_when_the_name_came_from_the_registry_monitor()
     {
-        var box = new Box(rules: false);
+        // The owner is the signed image that runs; the name the monitor reported only has to not get in the way.
+        const string Edge = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        var box = new Box(rules: false, standing: (_, _) => new Security.ImageStanding(true, "Microsoft Corporation", true, false, Edge));
         box.Registry(900, "msedge", @"HKCU\Software\Microsoft\Edge\Foo", null, "set-value");
         box.File(900, @"C:\Users\u\AppData\Local\Microsoft\Edge\User Data\Default\Login Data");
         Assert.Equal(0, box.Score(900));
@@ -318,7 +322,8 @@ public sealed class EnforceFalsePositiveTests
     {
         var box = new Box();
         box.Registry(900, "dropper", key, value, action);
-        Assert.True(box.Score(900) >= 65, box.Why(900));   // builtin 40 + rule pack 25
+        // One value, one observation: the built-in (40) and run-key-write (25) describe it, the heavier counts.
+        Assert.Equal(40, box.Score(900));
     }
 
     [Fact]
@@ -326,8 +331,10 @@ public sealed class EnforceFalsePositiveTests
     {
         var box = new Box();
         box.Registry(900, "powershell", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Updater", "Updater", "set-value");
-        Assert.True(box.Score(900) >= 115, box.Why(900));   // 40 + 25 + 50
-        Assert.True(box.Quarantined(900));
+        // Counted once, at the lolbin rule's weight (it was 40 + 25 + 50 for the one value).
+        Assert.Equal(50, box.Score(900));
+        Assert.Contains(box.Engine.SnapshotOne(900)!.ReasonLog, r => r.RuleId == "run-key-write-from-lolbin");
+        Assert.True(box.Flagged(900));
     }
 
     // ===================================================== Startup folder and Tasks folder opens
@@ -593,10 +600,10 @@ public sealed class EnforceFalsePositiveTests
     }
 
     [Fact]
-    public void Only_WMI_and_Defender_read_LSASS()
+    public void Only_WMI_Defender_Task_Manager_and_the_removal_tool_read_LSASS()
     {
         var readers = PlatformImages.Names.Where(PlatformImages.ReadsLsass).OrderBy(n => n).ToArray();
-        Assert.Equal(new[] { "msmpeng.exe", "nissrv.exe", "wmiprvse.exe" }, readers);
+        Assert.Equal(new[] { "mrt.exe", "msmpeng.exe", "nissrv.exe", "taskmgr.exe", "wmiprvse.exe" }, readers);
         Assert.False(PlatformImages.ReadsLsass(null));
         Assert.False(PlatformImages.ReadsLsass("csrss.exe"));
     }
@@ -733,7 +740,7 @@ public sealed class EnforceFalsePositiveTests
         Assert.False(box.Flagged(4256));
         Assert.True(box.Quarantined(7001), box.Why(7001));
         Assert.True(box.Quarantined(7002), box.Why(7002));
-        Assert.True(box.Score(7003) >= 65, box.Why(7003));
+        Assert.True(box.Score(7003) >= 40, box.Why(7003));
         Assert.True(box.Score(7004) >= 45, box.Why(7004));
     }
 }

@@ -29,7 +29,7 @@ namespace BruceEDR.Monitoring;
 /// is read by name with fallbacks and a last-resort name scan.</description></item>
 /// </list>
 /// </summary>
-public sealed class DnsMonitor : IDisposable
+public sealed class DnsMonitor : IDisposable, IMonitorHealth
 {
     private const string SessionName = "BruceEDR-Dns";
 
@@ -63,6 +63,10 @@ public sealed class DnsMonitor : IDisposable
     private readonly string _machineName;
     private TraceEventSession? _session;
     private Thread? _pump;
+    private volatile bool _disposed;
+    private readonly EtwPump _pumpState;
+
+    public MonitorHealth Health => _pumpState.Health;
 
     /// <param name="emit">Sink for produced signals. Called on the ETW pump thread.</param>
     /// <param name="log">Diagnostics.</param>
@@ -72,6 +76,7 @@ public sealed class DnsMonitor : IDisposable
         _emit = emit;
         _log = log;
         _dedupe = new SignalDeduplicator(clock ?? SystemClock.Instance, DedupeWindow);
+        _pumpState = new EtwPump($"DNS event session '{SessionName}'", log);
 
         // Captured once. Reading it per event would be a syscall on the hot path, and
         // the machine name cannot change while the agent is running.
@@ -169,16 +174,17 @@ public sealed class DnsMonitor : IDisposable
         catch { return ""; }
     }
 
+    // A pump that returns while the monitor is live was stopped from outside: restart it (EtwPump).
     private void PumpEvents()
+        => _pumpState.Run(() => _session?.Source.Process(), () => _disposed, Restart);
+
+    private void Restart()
     {
-        try
-        {
-            _session?.Source.Process();
-        }
-        catch (Exception ex)
-        {
-            _log.Error("DNS ETW pump stopped", ex);
-        }
+        var old = _session;
+        _session = null;
+        try { old?.Dispose(); } catch { }
+        Start();
+        if (_disposed) Dispose();
     }
 
     private void Guard(Action action)
@@ -189,6 +195,7 @@ public sealed class DnsMonitor : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         try { _session?.Dispose(); } catch { }
         _session = null;
     }

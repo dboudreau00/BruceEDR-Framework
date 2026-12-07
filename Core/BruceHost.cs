@@ -53,6 +53,9 @@ public sealed class BruceHostOptions
     /// logged once and the observer carries on), and must not change what the engine sees.
     /// </summary>
     public Action<Signal>? SignalObserver { get; init; }
+
+    /// <summary>Test seam for the automatic, identity-checked suspend. Null uses <see cref="ResponseManager.SuspendProcess(int, string)"/>.</summary>
+    internal Func<int, string, ActionResult>? SuspendProcess { get; init; }
 }
 
 /// <summary>
@@ -74,7 +77,8 @@ public sealed class BruceHost : IDisposable
     private sealed class ListCommand : Command
     {
         public required bool OnlyContained { get; init; }
-        public required TaskCompletionSource<IReadOnlyList<ProfileSnapshot>> Result { get; init; }
+        /// <summary>Null result: the engine failed on the request (not "no profiles").</summary>
+        public required TaskCompletionSource<IReadOnlyList<ProfileSnapshot>?> Result { get; init; }
     }
 
     private enum ActionKind { Resume, Suspend, Kill, Info }
@@ -195,8 +199,69 @@ public sealed class BruceHost : IDisposable
     private long _responsesDropped;
     private long _scansDropped;
     private int _stopped;
+    private volatile bool _ownerAlive;
+    private readonly List<IMonitorHealth> _extraHealth = new();   // test seam; guarded by itself
 
     public string ActiveMonitors { get; private set; } = "none";
+
+    /// <summary>
+    /// False once the detection thread has ended (Stop, or a fault that killed it). Nothing that
+    /// thread owns is being updated any more, so an empty answer from it is not "no threats".
+    /// </summary>
+    public bool EngineAlive => _ownerAlive;
+
+    /// <summary>The health of every monitor this host started, read at call time.</summary>
+    public IReadOnlyList<MonitorHealth> GetMonitorHealth()
+    {
+        var list = new List<MonitorHealth>();
+        foreach (IMonitorHealth? m in new IMonitorHealth?[] { _etw, _wmi, _registry, _dns, _amsi, _procAccess })
+        {
+            if (m is null) continue;
+            try { list.Add(m.Health); } catch { }
+        }
+        lock (_extraHealth) list.AddRange(_extraHealth.Select(m => m.Health));
+        return list;
+    }
+
+    /// <summary>Test seam: a monitor whose health the host reports as if it had started it.</summary>
+    internal void AddMonitorForHealth(IMonitorHealth monitor)
+    {
+        lock (_extraHealth) _extraHealth.Add(monitor);
+    }
+
+    /// <summary>
+    /// Null while the engine is doing its job; otherwise why it is not. Only the detection thread
+    /// and the process source count here, because without either nothing is seen at all; a lost
+    /// extended monitor is a coverage gap, reported through <see cref="GetMonitorHealth"/>. The
+    /// service writes its heartbeat only while this is null, so the watchdog restarts a service
+    /// that is running but blind.
+    /// </summary>
+    public string? NotMonitoringReason()
+    {
+        if (!_ownerAlive && Volatile.Read(ref _stopped) == 0 && _ownerThread is not null)
+            return "the detection engine thread has stopped";
+        var core = GetMonitorHealth().Where(h => h.Core).ToList();
+        if (core.Count > 0 && core.All(h => h.State == MonitorState.Down))
+            return core.First(h => h.State == MonitorState.Down).Problem;
+        return null;
+    }
+
+    /// <summary>
+    /// The machine-wide one-engine lock (see <see cref="Core.EngineGuard"/>). Starting monitors
+    /// without it is refused: two engines on one PC blind each other. The composition that takes
+    /// it owns and releases it; the host only checks that it is there.
+    /// </summary>
+    internal EngineGuard? EngineGuard { get; set; }
+
+    /// <summary>Why <see cref="Start"/> returned false, in words a person can act on. Empty after a successful start.</summary>
+    public string StartProblem { get; private set; } = "";
+
+    /// <summary>
+    /// What a successful start could NOT watch, one plain sentence per gap (the kernel session
+    /// failed and only the WMI fallback runs, an extended monitor was unavailable). Empty when
+    /// every configured source started.
+    /// </summary>
+    public IReadOnlyList<string> CoverageGaps { get; private set; } = Array.Empty<string>();
 
     /// <summary>Counters and latency percentiles, safe to read from any thread.</summary>
     public BruceMetrics Metrics { get; }
@@ -207,6 +272,18 @@ public sealed class BruceHost : IDisposable
     /// is built around the host and cannot be passed into its constructor.
     /// </summary>
     public Action<PlaybookAction, ProfileSnapshot>? ExtendedAction { get; set; }
+
+    /// <summary>
+    /// Telemetry sinks that are failing, one line each, so the stats and status show lost
+    /// evidence. Set by the composition root, which owns the sinks; null reports none.
+    /// </summary>
+    public Func<IReadOnlyList<string>>? SinkProblems { get; set; }
+
+    private IReadOnlyList<string> CurrentSinkProblems()
+    {
+        try { return SinkProblems?.Invoke() ?? Array.Empty<string>(); }
+        catch { return Array.Empty<string>(); }
+    }
 
     /// <summary>
     /// Supplies the PE analyzer used by <see cref="ScheduleImageAnalysis"/>. Set by the
@@ -238,7 +315,10 @@ public sealed class BruceHost : IDisposable
         Metrics = options.Metrics ?? new BruceMetrics();
         ExtendedAction = options.ExtendedAction;
         _refuseContainment = options.RefuseContainment ?? ContainmentGuard.Refusal;
+        _suspend = options.SuspendProcess ?? ResponseManager.SuspendProcess;
     }
+
+    private readonly Func<int, string, ActionResult> _suspend;
 
     /// <summary>True while automatic response is off (response.mode = monitor).</summary>
     public bool MonitorOnly => _monitorOnly;
@@ -284,13 +364,26 @@ public sealed class BruceHost : IDisposable
 
     public bool Start()
     {
+        // Fail closed: every monitor clears "leaked" sessions of its fixed name on start, which
+        // is only safe when no other engine on this machine can own a session of that name.
+        if (_options.StartMonitors && EngineGuard is null)
+        {
+            StartProblem = "BruceEDR did not start its monitors: the one-engine-per-PC lock was not taken first. " +
+                           "This is a bug in how this mode starts the engine; please report it.";
+            _log.Error("startup", new InvalidOperationException(StartProblem));
+            return false;
+        }
+
         _ownerThread = new Thread(OwnerLoop) { IsBackground = true, Name = "Bruce-Owner" };
+        _ownerAlive = true;
         _ownerThread.Start();
 
         _responseThread = new Thread(ResponseLoop) { IsBackground = true, Name = "Bruce-Response" };
         _responseThread.Start();
 
         var active = new List<string>();
+        var gaps = new List<string>();
+        string? firstError = null;
 
         if (!_options.StartMonitors)
         {
@@ -310,17 +403,22 @@ public sealed class BruceHost : IDisposable
         catch (Exception ex)
         {
             _log.Error("ETW start failed; trying WMI fallback", ex);
+            firstError = ex.Message;
             SafeDispose(ref _etw);
             try
             {
                 _wmi = new WmiProcessMonitor(EnqueueSignal, _log);
                 _wmi.Start();
                 active.Add("WMI(process)");
+                gaps.Add($"the kernel event session could not start ({ex.Message}), so only process starts are seen " +
+                         "(through WMI): file, image-load and network activity are NOT watched");
             }
             catch (Exception ex2)
             {
                 _log.Error("WMI start failed", ex2);
                 SafeDispose(ref _wmi);
+                gaps.Add($"no process source could start (kernel session: {ex.Message}; WMI: {ex2.Message}), so " +
+                         "process starts, file, image-load and network activity are NOT watched");
             }
         }
 
@@ -333,6 +431,8 @@ public sealed class BruceHost : IDisposable
         catch (Exception ex)
         {
             _log.Error("file monitor start failed (continuing)", ex);
+            firstError ??= ex.Message;
+            gaps.Add($"the staged-archive file watcher could not start ({ex.Message})");
             SafeDispose(ref _files);
         }
 
@@ -342,30 +442,40 @@ public sealed class BruceHost : IDisposable
         // rather than degrading the agent as a whole.
         if (_options.EnableExtendedMonitors)
         {
-            TryStartMonitor(active, "Registry",
+            TryStartMonitor(active, gaps, "Registry", "registry persistence and defence-evasion writes",
                 () => { _registry = new RegistryMonitor(EnqueueSignal, _log); _registry.Start(); },
                 () => SafeDispose(ref _registry));
-            TryStartMonitor(active, "DNS",
+            TryStartMonitor(active, gaps, "DNS", "DNS lookups",
                 () => { _dns = new DnsMonitor(EnqueueSignal, _log); _dns.Start(); },
                 () => SafeDispose(ref _dns));
-            TryStartMonitor(active, "AMSI",
+            TryStartMonitor(active, gaps, "AMSI", "script content (AMSI)",
                 () => { _amsi = new AmsiMonitor(EnqueueSignal, _log); _amsi.Start(); },
                 () => SafeDispose(ref _amsi));
-            TryStartMonitor(active, "ProcessAccess",
+            TryStartMonitor(active, gaps, "ProcessAccess", "one process opening another (credential theft, injection)",
                 () => { _procAccess = new ProcessAccessMonitor(EnqueueSignal, _log); _procAccess.Start(); },
                 () => SafeDispose(ref _procAccess));
         }
 
         ActiveMonitors = active.Count > 0 ? string.Join(", ", active) : "none";
-        return active.Count > 0;
+        CoverageGaps = gaps;
+        if (active.Count == 0)
+        {
+            StartProblem = "No telemetry source could start" + (firstError is null ? "" : $": {firstError}") +
+                           ". The usual cause is running without administrator rights.";
+            return false;
+        }
+        foreach (var gap in gaps) _log.Warn("limited monitoring: " + gap);
+        return true;
     }
 
-    private void TryStartMonitor(List<string> active, string name, Action start, Action cleanup)
+    private void TryStartMonitor(List<string> active, List<string> gaps, string name, string watches,
+        Action start, Action cleanup)
     {
         try { start(); active.Add(name); }
         catch (Exception ex)
         {
             _log.Error($"{name} monitor unavailable (continuing without it)", ex);
+            gaps.Add($"the {name} monitor could not start ({ex.Message}), so BruceEDR does not see {watches}");
             try { cleanup(); } catch { }
         }
     }
@@ -443,13 +553,29 @@ public sealed class BruceHost : IDisposable
 
     // ----------------------------------------------------- console-facing API
 
+    /// <summary>
+    /// The engine's profiles, or an empty list when the engine did not answer. Callers that
+    /// show a status must use <see cref="TryListProfiles"/>: "no profiles" and "no answer"
+    /// look the same here, and an engine that stalled was shown as "All clear".
+    /// </summary>
     public IReadOnlyList<ProfileSnapshot> ListProfiles(bool onlyContained)
+        => TryListProfiles(onlyContained, out var profiles) ? profiles : Array.Empty<ProfileSnapshot>();
+
+    /// <summary>
+    /// The engine's profiles. False when the request could not be queued, the detection thread
+    /// did not answer within 10 s, or it failed on the request: then <paramref name="profiles"/>
+    /// is empty and means nothing, and the caller must say the engine is not answering.
+    /// </summary>
+    public bool TryListProfiles(bool onlyContained, out IReadOnlyList<ProfileSnapshot> profiles)
     {
-        var tcs = new TaskCompletionSource<IReadOnlyList<ProfileSnapshot>>(
+        profiles = Array.Empty<ProfileSnapshot>();
+        var tcs = new TaskCompletionSource<IReadOnlyList<ProfileSnapshot>?>(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!TryPost(new ListCommand { OnlyContained = onlyContained, Result = tcs }))
-            return Array.Empty<ProfileSnapshot>();
-        return Wait(tcs.Task, Array.Empty<ProfileSnapshot>());
+        if (!TryPost(new ListCommand { OnlyContained = onlyContained, Result = tcs })) return false;
+        var answer = Wait<IReadOnlyList<ProfileSnapshot>?>(tcs.Task, null);
+        if (answer is null) return false;
+        profiles = answer;
+        return true;
     }
 
     public ActionResult Resume(int pid) => PostAction(ActionKind.Resume, pid);
@@ -495,6 +621,10 @@ public sealed class BruceHost : IDisposable
             LatencyP95Ms = m.LatencyP95Ms,
             AutoKill = _autoKill,
             Monitors = ActiveMonitors,
+            MonitorHealth = GetMonitorHealth(),
+            EngineAlive = _ownerAlive,
+            NotMonitoringReason = NotMonitoringReason(),
+            SinkProblems = CurrentSinkProblems(),
         };
     }
 
@@ -511,7 +641,10 @@ public sealed class BruceHost : IDisposable
                $"scansDropped={Interlocked.Read(ref _scansDropped)} " +
                $"warns={m.Warns} quarantines={m.Quarantines} " +
                $"p95={m.LatencyP95Ms:F2}ms " +
-               $"autoKill={_autoKill} monitors=[{ActiveMonitors}]";
+               $"autoKill={_autoKill} monitors=[{ActiveMonitors}]" +
+               string.Concat(GetMonitorHealth().Where(h => !h.Alive).Select(h => $"\n  MONITOR {h.State.ToString().ToUpperInvariant()}: {h.Problem}")) +
+               string.Concat(CoverageGaps.Select(g => "\n  limited monitoring: " + g)) +
+               string.Concat(CurrentSinkProblems().Select(p => "\n  TELEMETRY: " + p));
     }
 
     // ------------------------------------------------- owner-thread read queries
@@ -561,7 +694,9 @@ public sealed class BruceHost : IDisposable
         var tcs = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!TryPost(new ActionCommand { Kind = kind, Pid = pid, Result = tcs }))
             return ActionResult.Fail("agent is busy or shutting down; command not queued");
-        return Wait(tcs.Task, ActionResult.Fail("timed out waiting for the engine"));
+        return Wait(tcs.Task, ActionResult.Fail(
+            "The engine did not answer within 10 s (it may be busy containing something). The action may still " +
+            "finish: refresh in a few seconds to see the result."));
     }
 
     /// <summary>
@@ -614,6 +749,7 @@ public sealed class BruceHost : IDisposable
             }
         }
         catch (Exception ex) { _log.Error("owner loop terminated", ex); }
+        finally { _ownerAlive = false; }
     }
 
     private bool _observerFailed;
@@ -773,13 +909,16 @@ public sealed class BruceHost : IDisposable
         });
     }
 
+    private const string EngineFailedOnRequest =
+        "The detection engine failed on this request; the ERROR line in the event feed says why.";
+
     private static void FailCommand(Command cmd)
     {
         switch (cmd)
         {
-            case ListCommand lc: lc.Result.TrySetResult(Array.Empty<ProfileSnapshot>()); break;
-            case ActionCommand ac: ac.Result.TrySetResult(ActionResult.Fail("engine error")); break;
-            case KillDoneCommand kd: kd.Result.TrySetResult(ActionResult.Fail("engine error")); break;
+            case ListCommand lc: lc.Result.TrySetResult(null); break;
+            case ActionCommand ac: ac.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
+            case KillDoneCommand kd: kd.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
             case QueryCommand qc: qc.Result.TrySetResult(null); break;
         }
     }
@@ -863,7 +1002,9 @@ public sealed class BruceHost : IDisposable
         if (actions.Count == 0)
         {
             // The playbook chose not to contain a behavioural verdict. Say so plainly:
-            // Contained stays set (it gates the incident-update path) but nothing froze.
+            // Contained stays set (it gates the incident-update path) but nothing froze, so the
+            // snapshot says containment was skipped and no surface shows it as contained.
+            _engine.MarkContainmentSkipped(snap.Pid);
             _log.Action($"pid {snap.Pid}: playbook '{matched}' selected no containment action; " +
                         "the process is NOT frozen (verdict recorded, incident updates continue)");
             return;
@@ -883,18 +1024,32 @@ public sealed class BruceHost : IDisposable
                 _log.Action($"pid {snap.Pid}: {string.Join(", ", reportOnly)} DROPPED (response queue full)");
             return;
         }
-        _log.Action($"pid {snap.Pid}: playbook '{matched}' -> " + string.Join(", ", actions));
+        bool freezes = actions.Contains(PlaybookAction.Suspend);
+        _log.Action($"pid {snap.Pid}: playbook '{matched}' -> " + string.Join(", ", actions) +
+                    (freezes ? "" : " (no Suspend: the process is NOT frozen)"));
+        // Auto-kill and Kill only act on a frozen process (see Contain), so without Suspend this
+        // response cannot contain anything: a Log-only or firewall-only rule must not leave the
+        // profile reading "Contained" while the process keeps running.
+        if (!freezes) _engine.MarkContainmentSkipped(snap.Pid);
 
         // Suspend runs inline on the owner thread, exactly as it did in v1: freezing the
         // target first is what makes every later step safe against PID reuse. Everything
         // slower is handed to the response worker.
         bool alreadySuspended = false;
-        if (actions.Contains(PlaybookAction.Suspend))
+        if (freezes && _engine.SnapshotOne(snap.Pid) is { SuspendedByAnalyst: true, Terminated: false })
+        {
+            // Already frozen by an earlier verdict on the same process (one watchlist hit used to
+            // produce two). A second suspend would need a second resume to thaw it, and "resume"
+            // then left it frozen while saying it had resumed.
+            alreadySuspended = true;
+            _log.Action($"pid {snap.Pid} is already suspended by BruceEDR; not suspended again");
+        }
+        else if (freezes)
         {
             // Identity-checked: the pid must still belong to the process the verdict was
             // about. Between the verdict and this call the pid can be recycled, and a
             // suspend by number alone would freeze whatever now runs under it.
-            var suspend = ResponseManager.SuspendProcess(snap.Pid, snap.ProcessName);
+            var suspend = _suspend(snap.Pid, snap.ProcessName);
             alreadySuspended = suspend.Ok;
             _engine.SetSuspendedByAnalyst(snap.Pid, suspend.Ok);
             _log.Action(suspend.Ok
@@ -943,7 +1098,9 @@ public sealed class BruceHost : IDisposable
         bool queued = EnqueueResponse(() =>
         {
             RunExtendedActions(beforeContain, snap, extendedAction);
-            _response.Contain(snap, alreadySuspended, kill, firewall, quarantineFiles);
+            var outcome = _response.Contain(snap, alreadySuspended, kill, firewall, quarantineFiles);
+            // A step the playbook ordered that did not happen is a response error, not a success.
+            if (outcome.FailedSteps > 0) _responseStepFailed = true;
             RunExtendedActions(afterContain, snap, extendedAction);
         });
         if (!queued)
@@ -974,7 +1131,7 @@ public sealed class BruceHost : IDisposable
         foreach (var a in actions)
         {
             try { handler(a, snap); }
-            catch (Exception ex) { _log.Error($"playbook action {a}", ex); }
+            catch (Exception ex) { _log.Error($"playbook action {a}", ex); _responseStepFailed = true; }
         }
     }
 
@@ -1024,7 +1181,7 @@ public sealed class BruceHost : IDisposable
                     return ActionResult.Success($"pid {pid} already suspended");
                 if (_refuseContainment(pid) is { } refusal)
                     return ActionResult.Fail($"refused: {refusal}");
-                var r = ResponseManager.SuspendProcess(pid, snap?.ProcessName ?? "");
+                var r = _suspend(pid, snap?.ProcessName ?? "");
                 if (r.Ok) _engine.SetSuspendedByAnalyst(pid, true);
                 return r;
             }
@@ -1039,7 +1196,7 @@ public sealed class BruceHost : IDisposable
     {
         var sb = new StringBuilder();
         sb.AppendLine($"pid {s.Pid}  {s.ProcessName}  score={s.Score}");
-        sb.AppendLine($"  trusted={s.Trusted} contained={(s.ContainmentSkipped ? "no (skipped: monitor mode, refused, or already exited)" : s.Contained.ToString())} " +
+        sb.AppendLine($"  trusted={s.Trusted} contained={(s.ContainmentSkipped ? "no (skipped: monitor mode, refused, the playbook did not freeze it, or already exited)" : s.Contained.ToString())} " +
                       $"suspended={s.SuspendedByAnalyst} terminated={s.Terminated}");
         sb.AppendLine($"  image: {s.ImagePath}");
         if (s.StagedArchives.Count > 0)
@@ -1115,9 +1272,19 @@ public sealed class BruceHost : IDisposable
         catch (Exception ex) { _log.Error("response loop terminated", ex); }
     }
 
+    // Set by a response task whose ordered step failed without throwing. Response worker only.
+    private bool _responseStepFailed;
+
     private void RunResponse(Action work)
     {
-        try { work(); Interlocked.Increment(ref _responsesRun); Metrics.IncResponses(true); }
+        _responseStepFailed = false;
+        try
+        {
+            work();
+            Interlocked.Increment(ref _responsesRun);
+            if (_responseStepFailed) { Interlocked.Increment(ref _responseErrors); Metrics.IncResponses(false); }
+            else Metrics.IncResponses(true);
+        }
         catch (Exception ex)
         {
             Interlocked.Increment(ref _responseErrors);
@@ -1149,4 +1316,12 @@ public sealed record HostStats
     public double LatencyP95Ms { get; init; }
     public bool AutoKill { get; init; }
     public string Monitors { get; init; } = "";
+    /// <summary>Every started monitor's health at the time of the snapshot.</summary>
+    public IReadOnlyList<MonitorHealth> MonitorHealth { get; init; } = Array.Empty<MonitorHealth>();
+    /// <summary>False once the detection thread has ended.</summary>
+    public bool EngineAlive { get; init; }
+    /// <summary>Non-null when the agent sees nothing at all (see <see cref="BruceHost.NotMonitoringReason"/>).</summary>
+    public string? NotMonitoringReason { get; init; }
+    /// <summary>One line per telemetry sink that is failing; events are being lost there.</summary>
+    public IReadOnlyList<string> SinkProblems { get; init; } = Array.Empty<string>();
 }
