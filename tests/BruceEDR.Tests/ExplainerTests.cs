@@ -77,6 +77,23 @@ public class ExplainerTests
         Assert.DoesNotContain("Dynamic DNS", text);
     }
 
+    [Fact]
+    public void A_Beacon_Is_Explained_As_A_Beacon_And_Does_Not_Hand_Over_A_Bundle_That_Was_Never_Made()
+    {
+        var run = TeachingFixtures.Replay(TeachingFixtures.RepoFile("Replay", "scenarios", "rat-beacon.jsonl"), TeachingFixtures.ShippedRules());
+        var c = IncidentCase.From(run.Engine.SnapshotOne(6620)!, "Replay", true, run.Scenario.StartUtc, containAt: 70, monitorOnly: true);
+        var beacon = c.Steps.First(s => s.Evidence.Any(e => e.Contains("median cadence")));
+
+        string teacher = Explain(c, "teacher").Steps[beacon.Number];
+        Assert.Contains("steady rhythm", teacher);
+        Assert.Contains("Update checkers and telemetry agents look the same", teacher);
+
+        var mom = Explain(c, "mom");
+        Assert.Contains("steady beat", mom.Steps[beacon.Number]);
+        // This trace stages no archive, so no step may talk about handing one over.
+        Assert.DoesNotContain(mom.Steps.Values, s => s.Contains("bundle"));
+    }
+
     private static readonly Regex AdvisesEnforce = new(@"(?i)enforce mode|enforcement|active blocking", RegexOptions.CultureInvariant);
 
     [Fact]

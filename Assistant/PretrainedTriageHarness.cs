@@ -66,6 +66,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         ArchiveStage,
         Persistence,
         NetworkExfil,
+        Beacon,
         Dns,
         StaticOrMemory,
         TrustDiscount,
@@ -85,6 +86,9 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             joined.Contains("local state") || joined.Contains("wallet") || joined.Contains("leveldb") ||
             techs.Any(t => t.StartsWith("T1555", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1539", StringComparison.OrdinalIgnoreCase)))
             return StepKind.CredentialStore;
+        // A beacon is many connections at a steady rhythm, which is not the same lesson as one upload.
+        if (joined.Contains("median cadence") || joined.Contains("check-in") || joined.Contains("beacon"))
+            return StepKind.Beacon;
         // The engine words its exfil reason "Outbound to <endpoint> shortly after staging an archive",
         // so it names an archive too. The connection is what the step is about: ask this before the
         // archive test below, or the step that sends the data out is explained as the one that packed it.
@@ -255,7 +259,11 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             StepKind.Persistence =>
                 "It tried leaving a hidden spare key in Windows startup settings so it could wake back up after a restart.",
             StepKind.NetworkExfil =>
-                "After that, it tried connecting over the internet to hand that bundle off to an outside server.",
+                c.StagedArchives.Count > 0
+                    ? "After that, it tried connecting over the internet to hand that bundle off to an outside server."
+                    : "After that, it tried connecting over the internet to an outside server.",
+            StepKind.Beacon =>
+                "It kept calling the same outside address again and again at a steady beat, like checking a mailbox for instructions.",
             StepKind.Dns =>
                 "It looked up an unusual internet address to find out where its outside controller was waiting.",
             StepKind.StaticOrMemory =>
@@ -291,6 +299,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 (step.Evidence.Any(e => e.Contains("staging an archive", StringComparison.OrdinalIgnoreCase))
                     ? $"It came shortly after an archive was staged, which is the collect, stage, exfiltrate pattern: this connection is the moment the data could leave ({firstTechName})."
                     : $"Notice how BruceEDR connects earlier local clues with outbound traffic to spot data exfiltration ({firstTechName})."),
+            StepKind.Beacon =>
+                $"The process kept contacting the same address at a steady rhythm ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Malware \"beacons\" like this to ask its operator for orders, and a little random delay (jitter) is meant to hide the rhythm. Update checkers and telemetry agents look the same, so check who owns the destination and whether this program should be talking to it.",
             StepKind.Dns =>
                 $"The process looked up an unusual domain name ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). {DnsLesson(DnsFlavourOf(step))}",
             StepKind.TrustDiscount =>
@@ -313,6 +323,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         {
             StepKind.NetworkExfil =>
                 $"Outbound transport activity recorded ({rawSummary}), pushing score to {step.ScoreAfter}; correlate destination IP:port against firewall/proxy session logs and byte-volume spikes.",
+            StepKind.Beacon =>
+                $"Periodic connections to one destination ({rawSummary}), score {step.ScoreAfter}; look for the same interval and byte sizes in proxy or NetFlow logs, and check the destination's owner and age before blocking it, because update checkers keep the same rhythm.",
             StepKind.Dns when DnsFlavourOf(step).HasFlag(DnsFlavour.Dynamic) =>
                 $"Lookup of a dynamic-DNS name ({rawSummary}), score {step.ScoreAfter}; check who owns the provider zone, how old the record is and its TTL, and whether any other host resolved the name.",
             StepKind.Dns =>
@@ -341,6 +353,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 "The program attempted to register itself to restart automatically on the workstation.",
             StepKind.NetworkExfil or StepKind.Dns =>
                 "The program initiated external network communication consistent with sending data off-host.",
+            StepKind.Beacon =>
+                "The program repeatedly contacted the same outside address on a regular schedule, which is how remote-control software checks in for instructions.",
             StepKind.TrustDiscount =>
                 "BruceEDR verified vendor code-signing credentials while continuing to evaluate behavioral risk.",
             _ =>
