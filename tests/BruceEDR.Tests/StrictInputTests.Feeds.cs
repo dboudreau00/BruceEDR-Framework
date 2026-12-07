@@ -93,10 +93,37 @@ public sealed partial class StrictInputTests
 
         Assert.Equal(0, feed.Count);
         var events = sink.Snapshot();
-        Assert.True(events.Count(e => e.Message.StartsWith("intel: feed.csv:")) <= 20, "more than 20 lines reached the sinks");
-        var more = Assert.Single(events, e => e.Level == "WARN" && e.Message.Contains("more problem(s)"));
-        Assert.Contains("4981 more problem(s)", more.Message);
-        Assert.Contains("one indicator per line", more.Message);
+        Assert.True(events.Count(e => e.Message.StartsWith("intel: feed.csv:")) <= 23, "a line per bad indicator reached the sinks");
+        Assert.Contains(events, e => e.Message.Contains("feed.csv: 4981 more unrecognised line(s)"));
+        Assert.Contains(events, e => e.Message.Contains("a .csv feed is read as one indicator per line"));
+    }
+
+    [Fact]
+    public void A_feed_file_lists_its_first_twenty_bad_lines_and_counts_the_rest_whoever_is_listening()
+    {
+        string dir = TempDir();
+        File.WriteAllText(Path.Combine(dir, "noisy.txt"), string.Join("\n", Enumerable.Range(0, 5000).Select(i => "not an indicator " + i)));
+        var warnings = new List<string>();
+
+        BruceEDR.Intel.IocFeed.LoadDirectory(dir, warnings.Add);
+
+        Assert.Equal(IocFeedWarningsPerFile + 1, warnings.Count);
+        Assert.EndsWith("4980 more unrecognised line(s) in this file were not listed", warnings[^1]);
+    }
+
+    private const int IocFeedWarningsPerFile = 20;
+
+    [Fact]
+    public void A_csv_feed_is_told_it_is_read_as_one_indicator_per_line()
+    {
+        string dir = TempDir();
+        File.WriteAllText(Path.Combine(dir, "feed.csv"), "indicator,type\n1.2.3.4,ip\nevil.example.com,domain\n");
+        var warnings = new List<string>();
+
+        var feed = BruceEDR.Intel.IocFeed.LoadDirectory(dir, warnings.Add);
+
+        Assert.Equal(0, feed.Count);
+        Assert.Contains(warnings, w => w.Contains(".csv") && w.Contains("one indicator per line"));
     }
 
     [Fact]

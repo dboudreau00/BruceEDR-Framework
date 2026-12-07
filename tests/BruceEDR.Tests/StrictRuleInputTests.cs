@@ -152,6 +152,7 @@ public sealed class StrictRuleInputTests : IDisposable
     [Theory]
     [InlineData("\"no\"")]
     [InlineData("\"off\"")]
+    [InlineData("\"0\"")]
     [InlineData("null")]
     [InlineData("1.5")]
     [InlineData("[]")]

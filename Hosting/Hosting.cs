@@ -371,19 +371,13 @@ public sealed class Composition : IDisposable
         if (!i.Enabled) return new IocFeed();
         var dir = ResolveContentDir(i.FeedPath, "intel", log);
         if (dir is null) return new IocFeed();
-        // One line per bad indicator used to reach every sink, the incident log and the audit chain included: a
-        // 200,000-line feed in the wrong format wrote 200,000 records. The first few say what is wrong; the rest are counted.
-        const int Shown = 20;
+        // Each file lists its first few bad lines and counts the rest (IocFeed.WarningsPerFile). Many files each
+        // in the wrong format are held to a total as well, since every line reaches every sink.
+        const int Shown = 100;
         int problems = 0;
-        bool csv = false;
-        var feed = IocFeed.LoadDirectory(dir, m =>
-        {
-            if (++problems <= Shown) log.Info("intel: " + m);
-            csv |= m.Contains(".csv:", StringComparison.OrdinalIgnoreCase);
-        });
+        var feed = IocFeed.LoadDirectory(dir, m => { if (++problems <= Shown) log.Info("intel: " + m); });
         if (problems > Shown)
-            log.Warn($"intel: {problems - Shown} more problem(s) in the indicator feeds were not shown" +
-                     (csv ? "; a .csv feed is read as one indicator per line, not as columns" : ""));
+            log.Warn($"intel: {problems - Shown} more problem(s) in the indicator feeds were not shown");
         return feed;
     }
 
