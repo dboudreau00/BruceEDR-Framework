@@ -341,19 +341,27 @@ public sealed class DetectionEngine
             return results;
         }
 
-        switch (s.Kind)
+        // The built-in rules' points for this signal are held until the rule packs have looked at the same signal,
+        // so that one observation that both describe is counted once (see EvaluateDeclarativeRules).
+        _held.Clear();
+        _holding = p;
+        try
         {
-            case SignalKind.ProcessStart:   RuleProcessStart(p, s); break;
-            case SignalKind.ImageLoad:      RuleImageLoad(p, s);    break;
-            case SignalKind.FileCreate:     RuleFileCreate(p, s);   break;
-            case SignalKind.NetworkConnect: RuleNetwork(p, s);      break;
-            case SignalKind.RegistryWrite:  RuleRegistry(p, s);     break;
-            case SignalKind.DnsQuery:       RuleDns(p, s);          break;
-            case SignalKind.ProcessAccess:  RuleProcessAccess(p, s, targetName); break;
-            case SignalKind.ScriptContent:  RuleScript(p, s);       break;
-            case SignalKind.NamedPipe:      RuleNamedPipe(p, s);    break;
-            case SignalKind.KernelRefusal:  RuleKernelRefusal(p, s); break;
+            switch (s.Kind)
+            {
+                case SignalKind.ProcessStart:   RuleProcessStart(p, s); break;
+                case SignalKind.ImageLoad:      RuleImageLoad(p, s);    break;
+                case SignalKind.FileCreate:     RuleFileCreate(p, s);   break;
+                case SignalKind.NetworkConnect: RuleNetwork(p, s);      break;
+                case SignalKind.RegistryWrite:  RuleRegistry(p, s);     break;
+                case SignalKind.DnsQuery:       RuleDns(p, s);          break;
+                case SignalKind.ProcessAccess:  RuleProcessAccess(p, s, targetName); break;
+                case SignalKind.ScriptContent:  RuleScript(p, s);       break;
+                case SignalKind.NamedPipe:      RuleNamedPipe(p, s);    break;
+                case SignalKind.KernelRefusal:  RuleKernelRefusal(p, s); break;
+            }
         }
+        finally { _holding = null; }
 
         EvaluateDeclarativeRules(p, s);
         MatchIndicators(p, s);
@@ -513,23 +521,24 @@ public sealed class DetectionEngine
         if (childIsLolBin && IocDatabase.UnusualParents.Contains(parentName))
         {
             p.SuspiciousSpawnUtc = s.TimestampUtc;
-            Score(p, 45, $"Unusual parent/child: {parentName} -> {name}", "builtin-unusual-parent",
-                  Tech("T1059", "T1204.002"), s.TimestampUtc);
+            Observe(p, 45, $"Unusual parent/child: {parentName} -> {name}", "builtin-unusual-parent",
+                    Tech("T1059", "T1204.002"), s.TimestampUtc);
         }
 
         foreach (var ioc in IocDatabase.CommandLineIocs)
             if (CommandLineContains(cmd, ioc))
-                Score(p, 15, $"Command-line IOC '{ioc}'", "builtin-cmdline-ioc",
-                      CommandLineTechniques(ioc), s.TimestampUtc);
+                Observe(p, 15, $"Command-line IOC '{ioc}'", "builtin-cmdline-ioc",
+                        CommandLineTechniques(ioc), s.TimestampUtc);
     }
 
     private void RuleImageLoad(ThreatProfile p, Signal s)
     {
         string file = (s.FilePath ?? "").ToLowerInvariant();
+        // Once per fragment: a program loading its own vnc*.dll five times is one remote-control module, not five.
         foreach (var frag in IocDatabase.SuspiciousModuleFragments)
-            if (file.Contains(frag))
-                Score(p, 50, $"Loaded remote-control/injection module '{frag}'", "builtin-rat-module",
-                      Tech("T1219", "T1055"), s.TimestampUtc);
+            if (file.Contains(frag) && Repeats(p, "builtin-rat-module", frag))
+                Observe(p, 50, $"Loaded remote-control/injection module '{frag}'", "builtin-rat-module",
+                        Tech("T1219", "T1055"), s.TimestampUtc);
     }
 
     private void RuleFileCreate(ThreatProfile p, Signal s)
@@ -548,8 +557,8 @@ public sealed class DetectionEngine
             && p.FiredOnce.Add("credstore:" + artifact))
         {
             p.CredentialAccessUtc = s.TimestampUtc;
-            Score(p, 35, $"Touched sensitive credential/secret store ({artifact})",
-                  "builtin-credential-store", Tech("T1555.003", "T1539"), s.TimestampUtc);
+            Observe(p, 35, $"Touched sensitive credential/secret store ({artifact})",
+                    "builtin-credential-store", Tech("T1555.003", "T1539"), s.TimestampUtc);
         }
 
         string ext = Path.GetExtension(file);
@@ -558,15 +567,19 @@ public sealed class DetectionEngine
         // Gate the whole block on the de-dup insert so a repeated notification of the
         // SAME archive (e.g. two overlapping FileSystemWatchers, or ETW + watcher) can't
         // score the process twice. Read-only opens (ETW Detail == "open") of an existing
-        // archive in Temp are not archive creation/staging.
+        // archive in Temp are not archive creation/staging. Every staged archive is recorded,
+        // so containment can still vault them all, but only the first few score: an installer
+        // unpacking six cabinets is staging once, not six times.
         if (isArchive && inStaging && !string.Equals(s.Detail, "open", StringComparison.Ordinal)
             && p.StagedArchives.Add(file))
         {
             p.ArchiveStagedUtc = s.TimestampUtc;
-            Score(p, 30, "Created archive in a staging directory", "builtin-archive-staged",
-                  Tech("T1560", "T1074.001"), s.TimestampUtc);
+            if (Repeats(p, "builtin-archive-staged", file))
+                Observe(p, 30, "Created archive in a staging directory", "builtin-archive-staged",
+                        Tech("T1560", "T1074.001"), s.TimestampUtc);
 
-            if (p.CredentialAccessUtc is { } c && s.TimestampUtc - c <= _window)
+            if (p.CredentialAccessUtc is { } c && s.TimestampUtc - c <= _window
+                && Repeats(p, "builtin-collect-then-stage", file))
                 Score(p, 25, "Archive staged shortly after reading secrets", "builtin-collect-then-stage",
                       Tech("T1005", "T1074.001"), s.TimestampUtc);
         }
@@ -620,8 +633,12 @@ public sealed class DetectionEngine
         p.RemoteEndpoints.Add(endpoint);
 
         if (p.ArchiveStagedUtc is { } t && s.TimestampUtc - t <= _window)
-            Score(p, 45, $"Outbound to {endpoint} shortly after staging an archive (collect->exfil)",
-                  "builtin-exfil-chain", Tech("T1041", "T1567"), s.TimestampUtc);
+        {
+            // Once per address and for a few addresses: every connection in the window used to add 45.
+            if (Repeats(p, "builtin-exfil-chain", s.RemoteAddress ?? ""))
+                Score(p, 45, $"Outbound to {endpoint} shortly after staging an archive (collect->exfil)",
+                      "builtin-exfil-chain", Tech("T1041", "T1567"), s.TimestampUtc);
+        }
         // Once per address and for a few addresses only. Scored per connection, a browser that one false
         // positive had flagged climbed 15 points with every page it loaded, into the thousands.
         else if (p.Score >= _warn && p.FlaggedEgressScored < MaxFlaggedEgress &&
@@ -643,24 +660,36 @@ public sealed class DetectionEngine
         if (key.Length == 0) return;
 
         // ETW gives KCB-relative names that can be partial, so these are substring tests
-        // rather than exact paths. See Monitoring/MonitorSupport.IsPersistenceKey.
+        // rather than exact paths. See Monitoring/MonitorSupport.IsPersistenceKey. Each one scores once
+        // per key and value, for a few of them: a program rewriting its own Run value at every start
+        // persisted once.
+        string target = key + "|" + (s.RegistryValue ?? "").ToLowerInvariant();
         if (Monitoring.MonitorSupport.IsRunKeyPath(key) || key.Contains(@"\explorer\shell folders\startup"))
         {
             // Opening or deleting the key is not persistence; a value written into it is.
-            if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail))
-                Score(p, 40, $"Wrote an autostart registry key: {Trim(s.RegistryKey)}",
-                      "builtin-run-key", Tech("T1547.001"), s.TimestampUtc);
+            if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail) && Repeats(p, "builtin-run-key", target))
+                Observe(p, 40, $"Wrote an autostart registry key: {Trim(s.RegistryKey)}",
+                        "builtin-run-key", Tech("T1547.001"), s.TimestampUtc);
         }
         else if (key.Contains(@"\image file execution options\"))
-            Score(p, 45, $"Wrote an IFEO debugger hook: {Trim(s.RegistryKey)}",
-                  "builtin-ifeo", Tech("T1546.012"), s.TimestampUtc);
+        {
+            if (Repeats(p, "builtin-ifeo", target))
+                Observe(p, 45, $"Wrote an IFEO debugger hook: {Trim(s.RegistryKey)}",
+                        "builtin-ifeo", Tech("T1546.012"), s.TimestampUtc);
+        }
         else if (key.Contains(@"\services\") && key.Contains(@"\imagepath"))
-            Score(p, 40, $"Created or repointed a service image path: {Trim(s.RegistryKey)}",
-                  "builtin-service-persistence", Tech("T1543.003"), s.TimestampUtc);
+        {
+            if (Repeats(p, "builtin-service-persistence", target))
+                Observe(p, 40, $"Created or repointed a service image path: {Trim(s.RegistryKey)}",
+                        "builtin-service-persistence", Tech("T1543.003"), s.TimestampUtc);
+        }
         else if (key.Contains(@"\windows\currentversion\policies\system") ||
                  key.Contains(@"\windows defender\") || key.Contains(@"\policies\microsoft\windows defender"))
-            Score(p, 35, $"Modified a security policy key: {Trim(s.RegistryKey)}",
-                  "builtin-impair-defenses", Tech("T1562.001"), s.TimestampUtc);
+        {
+            if (Repeats(p, "builtin-impair-defenses", target))
+                Observe(p, 35, $"Modified a security policy key: {Trim(s.RegistryKey)}",
+                        "builtin-impair-defenses", Tech("T1562.001"), s.TimestampUtc);
+        }
     }
 
     private static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase)
@@ -690,18 +719,18 @@ public sealed class DetectionEngine
 
         var verdict = DomainAnalysis.Analyze(domain);
 
-        if (verdict.IsDynamicDns)
-            Score(p, 20, $"Resolved a dynamic-DNS host '{domain}'", "builtin-dyndns",
-                  Tech("T1568"), s.TimestampUtc);
+        if (verdict.IsDynamicDns && Repeats(p, "builtin-dyndns", domain))
+            Observe(p, 20, $"Resolved a dynamic-DNS host '{domain}'", "builtin-dyndns",
+                    Tech("T1568"), s.TimestampUtc);
 
-        if (verdict.LikelyDga)
-            Score(p, _opt.DgaScore,
-                  $"Resolved a likely algorithmically generated domain '{domain}' (score {verdict.DgaScore:F2})",
-                  "builtin-dga", Tech("T1568.002"), s.TimestampUtc);
+        if (verdict.LikelyDga && Repeats(p, "builtin-dga", domain))
+            Observe(p, _opt.DgaScore,
+                    $"Resolved a likely algorithmically generated domain '{domain}' (score {verdict.DgaScore:F2})",
+                    "builtin-dga", Tech("T1568.002"), s.TimestampUtc);
 
-        if (verdict.LooksLikeDnsTunnel)
-            Score(p, 40, $"DNS name '{Trim(domain)}' has the shape of DNS tunnelling",
-                  "builtin-dns-tunnel", Tech("T1071.004", "T1572"), s.TimestampUtc);
+        if (verdict.LooksLikeDnsTunnel && Repeats(p, "builtin-dns-tunnel", domain))
+            Observe(p, 40, $"DNS name '{Trim(domain)}' has the shape of DNS tunnelling",
+                    "builtin-dns-tunnel", Tech("T1071.004", "T1572"), s.TimestampUtc);
     }
 
     private void RuleProcessAccess(ThreatProfile p, Signal s, string targetName)
@@ -724,8 +753,10 @@ public sealed class DetectionEngine
             // asks: a read from the genuine component, at its own location in a folder no standard user
             // can write, is the system working. Any right that changes LSASS is scored whoever asks.
             if (!changesTarget && Security.PlatformImages.ReadsLsass(PlatformOf(p))) return;
-            Score(p, 60, $"Opened LSASS with memory-access rights (mask 0x{s.DesiredAccess:X})",
-                  "builtin-lsass-access", Tech("T1003.001"), s.TimestampUtc);
+            // Once for reading it and once for rights that change it, however many handles are opened.
+            if (Repeats(p, "builtin-lsass-access", changesTarget ? "change" : "read"))
+                Observe(p, 60, $"Opened LSASS with memory-access rights (mask 0x{s.DesiredAccess:X})",
+                        "builtin-lsass-access", Tech("T1003.001"), s.TimestampUtc);
         }
         // Any other target counts only for rights that put code or data into it. Read masks scored here
         // put WMI, Defrag and VMware Tools at quarantine on a clean lab VM within minutes, and handle
@@ -855,15 +886,17 @@ public sealed class DetectionEngine
         string script = s.ScriptText ?? "";
         if (script.Length == 0) return;
 
-        if (Monitoring.MonitorSupport.LooksObfuscatedScript(script))
-            Score(p, 35, "AMSI surfaced obfuscated script content", "builtin-obfuscated-script",
-                  Tech("T1027.010", "T1059.001"), s.TimestampUtc);
+        string body = TargetOf(s);
+        if (Monitoring.MonitorSupport.LooksObfuscatedScript(script) && Repeats(p, "builtin-obfuscated-script", body))
+            Observe(p, 35, "AMSI surfaced obfuscated script content", "builtin-obfuscated-script",
+                    Tech("T1027.010", "T1059.001"), s.TimestampUtc);
 
         string lower = script.ToLowerInvariant();
-        if (lower.Contains("downloadstring") || lower.Contains("invoke-webrequest") ||
-            lower.Contains("net.webclient") || lower.Contains("start-bitstransfer"))
-            Score(p, 30, "Script content downloads and runs remote code", "builtin-script-download",
-                  Tech("T1105", "T1059.001"), s.TimestampUtc);
+        if ((lower.Contains("downloadstring") || lower.Contains("invoke-webrequest") ||
+             lower.Contains("net.webclient") || lower.Contains("start-bitstransfer"))
+            && Repeats(p, "builtin-script-download", body))
+            Observe(p, 30, "Script content downloads and runs remote code", "builtin-script-download",
+                    Tech("T1105", "T1059.001"), s.TimestampUtc);
     }
 
     private void RuleNamedPipe(ThreatProfile p, Signal s)
@@ -875,17 +908,95 @@ public sealed class DetectionEngine
         // Operators change these trivially, so this catches the lazy case only -- which is
         // still worth catching, but it is not a reliable detection on its own.
         string[] known = { "msagent_", "postex_", "status_", "mojo_shared", "atctl", "interprocess" };
-        if (known.Any(pipe.Contains))
-            Score(p, 35, $"Created a named pipe matching a known C2 default: {Trim(pipe)}",
-                  "builtin-c2-pipe", Tech("T1071", "T1021"), s.TimestampUtc);
+        if (known.Any(pipe.Contains) && Repeats(p, "builtin-c2-pipe", pipe))
+            Observe(p, 35, $"Created a named pipe matching a known C2 default: {Trim(pipe)}",
+                    "builtin-c2-pipe", Tech("T1071", "T1021"), s.TimestampUtc);
     }
 
     // ------------------------------------------------------- optional analytics
 
+    /// <summary>
+    /// Scores the built-in rules' points held for this signal and the rule packs' matches, counting one observation once.
+    ///
+    /// A built-in heuristic and a pack rule that read the same signal and name a common ATT&amp;CK technique describe one
+    /// observation (a Run value, a browser store, an archive in Temp, a PowerShell command line): 3.4.6 added both, so
+    /// a Run value scored 40 + 25 and a stealer's first command line 190. Each such group now scores once, with its
+    /// heaviest member, a pack rule winning a tie because its explanation quotes the evidence. If a rule in the group
+    /// already counted this behaviour for this process (a once-per-process rule that fired before, or a repeating rule
+    /// past its cap), the group adds nothing. Correlations across signals and built-ins no rule describes score as
+    /// before, and with no rule packs loaded every built-in does.
+    ///
+    /// A rule that may fire more than once per process scores once per target (the file, registry value, name, address,
+    /// process or script body it matched) and for a few targets, as the built-ins do.
+    /// </summary>
     private void EvaluateDeclarativeRules(ThreatProfile p, Signal s)
     {
+        var matches = MatchRules(p, s);
+        int h = _held.Count, n = h + matches.Count;
+
+        // Whether each rule may score for this signal (once per process, or once per target and a few targets).
+        var fresh = new bool[matches.Count];
+        for (int j = 0; j < matches.Count; j++)
+            fresh[j] = matches[j].Rule.OncePerProcess ? p.FiredOnce.Add(matches[j].Rule.Id)
+                                                      : Repeats(p, matches[j].Rule.Id, TargetOf(s));
+
+        // Group each built-in observation with the rules that share a technique with it.
+        var root = new int[n];
+        for (int i = 0; i < n; i++) root[i] = i;
+        int Find(int x) { while (root[x] != x) x = root[x] = root[root[x]]; return x; }
+        for (int i = 0; i < h; i++)
+        {
+            if (!_held[i].Observation) continue;
+            for (int j = 0; j < matches.Count; j++)
+                if (SharesTechnique(matches[j].Rule.Techniques, _held[i].Techniques)) root[Find(i)] = Find(h + j);
+        }
+
+        // Per group: nothing if a rule in it already counted the behaviour, else its heaviest member.
+        var keep = new bool[n];
+        var best = new Dictionary<int, int>();
+        var spent = new HashSet<int>();
+        for (int k = 0; k < n; k++)
+        {
+            int g = Find(k);
+            if (k >= h && !fresh[k - h]) spent.Add(g);
+            int points = k < h ? _held[k].Points : matches[k - h].Rule.Score;
+            if (!best.TryGetValue(g, out int b)) { best[g] = k; continue; }
+            int bp = b < h ? _held[b].Points : matches[b - h].Rule.Score;
+            if (points > bp || (points == bp && k >= h && b < h)) best[g] = k;
+        }
+        foreach (var (g, k) in best) if (!spent.Contains(g)) keep[k] = true;
+
+        for (int i = 0; i < h; i++)
+        {
+            if (!keep[i]) continue;
+            var held = _held[i];
+            ScoreNow(p, held.Points, held.Reason, held.RuleId, held.Techniques, held.TimeUtc);
+        }
+        _held.Clear();
+
+        for (int j = 0; j < matches.Count; j++)
+        {
+            if (!keep[h + j]) continue;
+            var m = matches[j];
+            ScoreNow(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc);
+        }
+    }
+
+    private static bool SharesTechnique(IReadOnlyList<string> a, IReadOnlyList<string> b)
+    {
+        foreach (var x in a)
+            foreach (var y in b)
+                if (string.Equals(x, y, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private IReadOnlyList<RuleMatch> MatchRules(ThreatProfile p, Signal s)
+    {
         var engine = _deps.CurrentRules();
-        if (engine is null) return;
+        if (engine is null) return Array.Empty<RuleMatch>();
+
+        int heldPoints = 0;
+        foreach (var held in _held) heldPoints += held.Points;
 
         var ctx = new RuleContext
         {
@@ -898,22 +1009,47 @@ public sealed class DetectionEngine
             Ancestry = _deps.Tree is null || !OwnsPid(p)
                 ? Array.Empty<string>()
                 : _deps.Tree.Ancestors(p.Pid).Select(a => a.Name).ToArray(),
-            Score = p.Score,
+            // As before the built-ins' points were held: what this signal's built-in rules give it.
+            Score = p.Score + heldPoints,
             Trusted = p.Trusted,
             OwnStoreExemption = _deps.OwnStoreExemption?.Invoke() == true,
             PlatformLookup = () => PlatformOf(p)
         };
 
-        IReadOnlyList<RuleMatch> matches;
-        try { matches = engine.Evaluate(s, ctx); }
-        catch { return; }   // a rule pack must never be able to stop detection
-
-        foreach (var m in matches)
-        {
-            if (m.Rule.OncePerProcess && !p.FiredOnce.Add(m.Rule.Id)) continue;
-            Score(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc);
-        }
+        try { return engine.Evaluate(s, ctx); }
+        catch { return Array.Empty<RuleMatch>(); }   // a rule pack must never be able to stop detection
     }
+
+    /// <summary>What a repeating rule matched on this signal, so that it scores once for it.</summary>
+    internal static string TargetOf(Signal s) => s.Kind switch
+    {
+        SignalKind.FileCreate or SignalKind.ImageLoad => (s.FilePath ?? "").ToLowerInvariant(),
+        SignalKind.RegistryWrite => ((s.RegistryKey ?? "") + "|" + (s.RegistryValue ?? "")).ToLowerInvariant(),
+        SignalKind.DnsQuery => (s.Domain ?? "").Trim().ToLowerInvariant(),
+        SignalKind.NetworkConnect => s.RemoteAddress ?? "",
+        SignalKind.ProcessAccess => s.TargetPid.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        SignalKind.NamedPipe => (s.PipeName ?? "").ToLowerInvariant(),
+        // A script body can be megabytes; its length and hash name it well enough within one process's life.
+        SignalKind.ScriptContent => (s.ScriptText ?? "").Length + ":" + (s.ScriptText ?? "").GetHashCode(),
+        _ => s.Kind + ":" + (s.Detail ?? "")
+    };
+
+    /// <summary>
+    /// True when a behaviour may score again: once per target, and for at most <see cref="MaxRepeats"/> targets
+    /// per process, the way opening other processes and traffic from a flagged process are capped. A program
+    /// that writes ten Run values, unpacks ten cabinets or resolves a paste site every minute has done each
+    /// thing once as far as the score is concerned; the reasons it gave already say what it was.
+    /// </summary>
+    private static bool Repeats(ThreatProfile p, string ruleId, string target)
+    {
+        p.RepeatCounts.TryGetValue(ruleId, out int n);
+        if (n >= MaxRepeats) return false;
+        if (!p.FiredOnce.Add("repeat:" + ruleId + ":" + target)) return false;
+        p.RepeatCounts[ruleId] = n + 1;
+        return true;
+    }
+
+    private const int MaxRepeats = 3;
 
     private void MatchIndicators(ThreatProfile p, Signal s)
     {
@@ -964,7 +1100,7 @@ public sealed class DetectionEngine
         beacons.Observe(p.Pid, endpoint, whenUtc);
         var verdict = beacons.AnalyzeEndpoint(p.Pid, endpoint);
         if (verdict is null || !verdict.IsBeaconing) return;
-        if (!p.FiredOnce.Add("beacon:" + endpoint)) return;
+        if (!Repeats(p, "builtin-beacon", endpoint)) return;
 
         _deps.Surface?.MarkBeaconing(p.Pid, endpoint, verdict.Confidence);
         Score(p, _opt.BeaconScore, verdict.Explanation, "builtin-beacon",
@@ -994,6 +1130,7 @@ public sealed class DetectionEngine
 
         if (!best.StagedArchives.Add(file)) return;   // score each distinct archive once
         best.ArchiveStagedUtc = now;
+        if (!Repeats(best, "builtin-archive-correlation", file)) return;   // and a few of them at most
         Score(best, 25, $"Archive '{Path.GetFileName(s.FilePath)}' staged near flagged activity",
               "builtin-archive-correlation", Tech("T1074.001"), now);
 
@@ -1140,8 +1277,35 @@ public sealed class DetectionEngine
         return results;
     }
 
+    /// <summary>The process whose signal the built-in rules are reading now; their points are held for it until the packs have looked.</summary>
+    private ThreatProfile? _holding;
+    private readonly List<Held> _held = new();
+
+    private readonly record struct Held(int Points, string Reason, string RuleId, IReadOnlyList<string> Techniques,
+                                        DateTime TimeUtc, bool Observation);
+
+    /// <summary>
+    /// A built-in heuristic's reading of the signal itself (this file is a browser store, this value is a Run value). If a
+    /// rule pack describes the same signal with the same technique, only the rule is counted. Correlations across signals
+    /// (archive soon after a credential read, traffic soon after staging, a beacon) go through <see cref="Score"/>.
+    /// </summary>
+    private void Observe(ThreatProfile p, int points, string reason, string ruleId,
+                         IReadOnlyList<string> techniques, DateTime nowUtc)
+    {
+        if (ReferenceEquals(_holding, p)) _held.Add(new Held(points, reason, ruleId, techniques, nowUtc, Observation: true));
+        else ScoreNow(p, points, reason, ruleId, techniques, nowUtc);
+    }
+
     private void Score(ThreatProfile p, int points, string reason, string ruleId,
                        IReadOnlyList<string> techniques, DateTime nowUtc)
+    {
+        // Held in order with the observations, so the reasons read in the order the rules ran.
+        if (ReferenceEquals(_holding, p)) _held.Add(new Held(points, reason, ruleId, techniques, nowUtc, Observation: false));
+        else ScoreNow(p, points, reason, ruleId, techniques, nowUtc);
+    }
+
+    private void ScoreNow(ThreatProfile p, int points, string reason, string ruleId,
+                          IReadOnlyList<string> techniques, DateTime nowUtc)
     {
         // Nothing adds up for a program the operator allowed, or for a process Windows runs protected:
         // only Windows and signed security software can be one, and an antivirus writing into other

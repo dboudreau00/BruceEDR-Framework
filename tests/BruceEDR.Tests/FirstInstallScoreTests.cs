@@ -592,7 +592,7 @@ public sealed class FirstInstallScoreTests
         return sb.ToString();
     }
 
-    private sealed class ScenarioEngine : IReplayEngine
+    internal sealed class ScenarioEngine : IReplayEngine
     {
         private readonly DetectionEngine _engine;
         public ScenarioEngine(ManualClock clock)

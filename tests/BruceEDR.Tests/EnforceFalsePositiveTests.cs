@@ -318,7 +318,8 @@ public sealed class EnforceFalsePositiveTests
     {
         var box = new Box();
         box.Registry(900, "dropper", key, value, action);
-        Assert.True(box.Score(900) >= 65, box.Why(900));   // builtin 40 + rule pack 25
+        // One value, one observation: the built-in (40) and run-key-write (25) describe it, the heavier counts.
+        Assert.Equal(40, box.Score(900));
     }
 
     [Fact]
@@ -326,8 +327,10 @@ public sealed class EnforceFalsePositiveTests
     {
         var box = new Box();
         box.Registry(900, "powershell", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Updater", "Updater", "set-value");
-        Assert.True(box.Score(900) >= 115, box.Why(900));   // 40 + 25 + 50
-        Assert.True(box.Quarantined(900));
+        // Counted once, at the lolbin rule's weight (it was 40 + 25 + 50 for the one value).
+        Assert.Equal(50, box.Score(900));
+        Assert.Contains(box.Engine.SnapshotOne(900)!.ReasonLog, r => r.RuleId == "run-key-write-from-lolbin");
+        Assert.True(box.Flagged(900));
     }
 
     // ===================================================== Startup folder and Tasks folder opens
@@ -733,7 +736,7 @@ public sealed class EnforceFalsePositiveTests
         Assert.False(box.Flagged(4256));
         Assert.True(box.Quarantined(7001), box.Why(7001));
         Assert.True(box.Quarantined(7002), box.Why(7002));
-        Assert.True(box.Score(7003) >= 65, box.Why(7003));
+        Assert.True(box.Score(7003) >= 40, box.Why(7003));
         Assert.True(box.Score(7004) >= 45, box.Why(7004));
     }
 }

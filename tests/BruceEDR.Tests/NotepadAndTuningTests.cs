@@ -272,14 +272,16 @@ public sealed class NotepadAndTuningTests
             _ => false,
             new EngineDependencies { Rules = ShippedRules() });
 
-        // 1. Non-owner reading Discord Local Storage\leveldb scores builtin-credential-store; Discord PTB reading its own does not
+        // 1. Non-owner reading Discord Local Storage\leveldb scores (the built-in credential-store check and the chat-token
+        //    rule describe the one read, and it counts once, as the heavier rule); Discord PTB reading its own does not
         engine.Ingest(new Signal
         {
             Kind = SignalKind.FileCreate, Pid = 8001, ProcessName = "python.exe",
             FilePath = @"C:\Users\alice\AppData\Roaming\discord\Local Storage\leveldb\000005.ldb",
             Detail = "open", TimestampUtc = T0
         });
-        Assert.Contains(engine.SnapshotOne(8001)!.ReasonLog, r => r.RuleId == "builtin-credential-store");
+        Assert.Contains(engine.SnapshotOne(8001)!.ReasonLog, r => r.RuleId == "chat-app-token-store-access");
+        Assert.Equal(40, engine.SnapshotOne(8001)!.Score);
 
         engine.Ingest(new Signal
         {
