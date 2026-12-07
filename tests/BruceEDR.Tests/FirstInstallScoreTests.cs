@@ -67,6 +67,8 @@ public sealed class FirstInstallScoreTests
         public readonly Dictionary<int, string> Names = new();
         public readonly Dictionary<int, string> Images = new();
         public readonly HashSet<int> ServiceAccount = new();
+        /// <summary>The trusted-publisher box: the shipped config's two, as on a first install.</summary>
+        public readonly HashSet<string> TrustedPublishers = new(StringComparer.OrdinalIgnoreCase) { "Microsoft Windows", "Microsoft Corporation" };
         public readonly List<DetectionResult> Verdicts = new();
         private readonly ManualClock _clock = new(T0);
         private double _t;
@@ -94,6 +96,7 @@ public sealed class FirstInstallScoreTests
                     IdentifyPlatform = IdentifyPlatform,
                     IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
                     OwnStoreExemption = () => p.OwnStores,
+                    TrustedPublisher = pub => TrustedPublishers.Contains(pub),
                 });
         }
 

@@ -31,6 +31,17 @@ public sealed class AuthenticodeVerifier
 
     public void UpdateAllowlist(AllowlistConfig allow) => _allow = allow;
 
+    /// <summary>
+    /// True when <paramref name="publisher"/>, a name a valid signature carries, is on the trusted-publisher list and
+    /// subject matching is on. Says nothing about any file: the caller has verified the signature.
+    /// </summary>
+    public bool IsAllowlistedPublisher(string publisher)
+    {
+        var allow = _allow;
+        return allow.AllowSubjectMatch && !string.IsNullOrWhiteSpace(publisher) &&
+               allow.Publishers.Any(p => string.Equals(p, publisher, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Resolve the image for a PID and evaluate it against the policy.</summary>
     public bool IsTrusted(int pid)
     {

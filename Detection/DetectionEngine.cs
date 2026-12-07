@@ -109,6 +109,12 @@ public sealed class EngineDependencies
     public Func<int, string, Security.ImageStanding>? Standing { get; init; }
 
     /// <summary>
+    /// True when a publisher name is on the operator's trusted-publisher list (the set-up screen's box). Read when needed, so
+    /// an edited list applies live. Null, the default, trusts no publisher.
+    /// </summary>
+    public Func<string, bool>? TrustedPublisher { get; init; }
+
+    /// <summary>
     /// True under the neutral monitoring profile: a program reading a folder named after itself is not scored for it. Read on
     /// every signal, so a profile change applies live. Null, the default, is the aggressive profile.
     /// </summary>
@@ -838,6 +844,14 @@ public sealed class DetectionEngine
         return StandingOf(p).Signed;
     }
 
+    private bool SignedByTrustedPublisher(ThreatProfile p)
+    {
+        var standing = StandingOf(p);
+        if (!standing.Signed || standing.Publisher.Length == 0 || _deps.TrustedPublisher is not { } trusted) return false;
+        try { return trusted(standing.Publisher); }
+        catch { return false; }
+    }
+
     private static bool SameFile(string a, string b)
         => Path.IsPathFullyQualified(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -1247,9 +1261,13 @@ public sealed class DetectionEngine
 
         var now = _clock.UtcNow;
 
-        // Commercial software is packed and protected as a matter of course, and imports the same APIs.
+        // Commercial software is packed and protected as a matter of course, and imports the same APIs. The layout
+        // of a file whose valid signature names a publisher the operator trusts is that publisher's own, wherever the
+        // file was installed: Steam's web helper, in a folder Steam leaves writable to its users, scored 15 for its
+        // imports. Unlike opening other processes or memory strings, this looks at nothing a DLL planted beside the
+        // program could add, so a user-writable install keeps only this relief.
         bool wouldScore = analysis.PackerIndicators.Count > 0 || analysis.SuspiciousImports.Count >= 3;
-        if (wouldScore && StandingOf(p).Installed) return results;
+        if (wouldScore && (StandingOf(p).Installed || SignedByTrustedPublisher(p))) return results;
 
         if (analysis.PackerIndicators.Count > 0 && p.FiredOnce.Add("pe-packed"))
             Score(p, 20, "Image looks packed or obfuscated: " +

@@ -224,4 +224,34 @@ public sealed class FirstInstallFixTests
     [InlineData("cdn.kq3v9z7wxr.com")]                  // a generated registrable domain with a subdomain
     public void Generated_domains_and_generated_dynamic_DNS_names_still_are(string name)
         => Assert.True(Detection.DomainAnalysis.Analyze(name).LikelyDga);
+
+    // ===================================================== a trusted publisher's program in a folder users can write
+
+    private const string SteamWeb = @"C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe";
+
+    [Fact]
+    public void The_image_layout_of_a_trusted_publishers_program_is_its_own_wherever_it_is_installed()
+    {
+        var sim = new Sim(Aggressive);
+        sim.TrustedPublishers.Add("Valve Corp.");
+        sim.Start(8776, 1904, "steamwebhelper.exe", SteamWeb, SignedUser("Valve Corp.", SteamWeb));
+        sim.Imports(8776, "ReadProcessMemory", "CreateToolhelp32Snapshot", "WriteProcessMemory", "VirtualAllocEx");
+        Assert.Equal(0, sim.Score(8776));               // was 15: Steam's folder is writable by its users
+    }
+
+    [Fact]
+    public void Only_the_layout_relief_reaches_a_user_writable_folder_and_only_for_a_trusted_publisher()
+    {
+        var sim = new Sim(Aggressive);
+        sim.Start(8776, 1904, "steamwebhelper.exe", SteamWeb, SignedUser("Valve Corp.", SteamWeb));
+        sim.Imports(8776, "ReadProcessMemory", "CreateToolhelp32Snapshot", "WriteProcessMemory", "VirtualAllocEx");
+        Assert.Equal(15, sim.Score(8776));              // Valve is not on the list on a first install
+
+        var trusted = new Sim(Aggressive);
+        trusted.TrustedPublishers.Add("Valve Corp.");
+        trusted.Start(8776, 1904, "steamwebhelper.exe", SteamWeb, SignedUser("Valve Corp.", SteamWeb));
+        trusted.Start(2000, 4, "game.exe", @"D:\Games\game.exe", Unsigned(false, @"D:\Games\game.exe"));
+        trusted.Open(8776, 2000, FullAccess);           // writing into another program: a DLL planted beside it could
+        Assert.Equal(25, trusted.Score(8776));
+    }
 }

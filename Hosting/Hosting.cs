@@ -195,6 +195,8 @@ public sealed class Composition : IDisposable
             IdentifyPlatform = PlatformImages.Identify,
             IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
             Standing = ImageStanding.Of,
+            // The verifier's list is the one a config reload replaces, so the engine reads it live.
+            TrustedPublisher = verifier.IsAllowlistedPublisher,
             SelfPid = Environment.ProcessId
         };
 
