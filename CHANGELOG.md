@@ -113,6 +113,8 @@ pid was reused, and flagged ordinary software. This release fixes those, and mak
   seconds of clock difference between the ETW start time and the OS creation time.
 - A program that names itself after the folder it reads is still excused for that folder under Neutral. The melted-dropper replay
   still flags only one of its five malicious processes; `docs/FIRST_RULE.md` leaves the rename rule as the second exercise.
+- A service that is refused because the desktop app holds the engine lock exits with a failure code, and the watchdog task starts it again every heartbeat interval, logging a critical event each time. To hand the PC to the app, end the watchdog task first (`schtasks /End /TN BruceEDRWatchdog`, then `sc stop BruceEDR`).
+- The dashboard shows the raw score while the verdict uses the score minus the trust discount, and in monitor mode "Would contain" is also shown for a verdict that enforce would refuse or only log. `--cleanup` does not resume suspended processes. The `scripting-host-suspicious` playbook rule firewall-blocks the program path of PowerShell and cmd at score 40 and above in enforce mode, which cuts every PowerShell on the machine off the network.
 - The kernel driver is in neither package (lab-signed only), and its process-guard checks (lab rows 43 and 44, P13 and P17) have not been run.
 
 ## [3.4.6] - 2026-11-24
