@@ -76,7 +76,6 @@ public sealed class ThreatRow : ViewModelBase
     public long Generation { get; }
     /// <summary>The process has exited (or was ended): Suspend and End have nothing left to act on.</summary>
     public bool Ended { get; private set; }
-    public bool CanSuspendOrEnd => !Ended;
     public string Name { get; private set; } = "";
     public int Score { get; private set; }
     public int PeakScore { get; private set; }

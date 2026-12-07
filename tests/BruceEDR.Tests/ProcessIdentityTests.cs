@@ -73,7 +73,12 @@ public sealed class ProcessIdentityTests
         Assert.Contains("long generation = row.Generation;", vm);
         Assert.Contains("r = action(pid, generation);", vm);
         Assert.Contains("Act((p, g) => _host!.Kill(p, g))", vm);
-        Assert.Contains("SelectedThreat?.CanSuspendOrEnd == true", vm);
+        // An ended row (state "Ended" or "Terminated") offers neither Suspend nor End; Release stays for its firewall block.
+        Assert.Contains("SelectedThreat!.CanSuspend", vm);
+        Assert.Contains("SelectedThreat!.CanEnd", vm);
+        Assert.False(BruceEDR.Activity.ActionNotice.CanSuspend("Ended"));
+        Assert.False(BruceEDR.Activity.ActionNotice.CanEnd("Ended"));
+        Assert.True(BruceEDR.Activity.ActionNotice.CanRelease("Ended"));
         Assert.Contains("host.Resume(pid, generation)", vm);
 
         Assert.Contains(": s.Exited ? \"Ended\"", rows);

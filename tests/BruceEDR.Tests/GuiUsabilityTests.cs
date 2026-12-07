@@ -122,7 +122,7 @@ public class GuiUsabilityTests
     {
         string rows = Gui("ViewModels", "Rows.cs");
         Assert.Contains("Parent = s.Ancestry.Count > 0 ? s.Ancestry[0]", rows);
-        Assert.Contains("Started = StartedText(s.StartedUtc)", rows);
+        Assert.Contains("Started = s.StartSeen ? StartedText(s.StartedUtc) : \"before monitoring\"", rows);
         // The flagged process shows its own pid in the lineage, like each ancestor does.
         Assert.Contains("Append($\"{s.ProcessName} ({s.Pid})\")", rows);
     }
@@ -196,7 +196,7 @@ public class GuiUsabilityTests
     public void The_Result_Stays_Beside_The_Buttons_And_Is_Not_A_Toast_Over_Them()
     {
         string vm = Gui("ViewModels", "MainViewModel.cs");
-        string act = After(vm, "private void Act(Func<int, ActionResult> action)");
+        string act = After(vm, "private void Act(Func<int, long, ActionResult> action)");
         act = act[..act.IndexOf("private void CopyReport", StringComparison.Ordinal)];
         Assert.Contains("ShowActionNotice(name, r.Ok, r.Message)", act);
         Assert.DoesNotContain("LastMessage = r.Ok", act);
@@ -229,7 +229,7 @@ public class GuiUsabilityTests
     [Fact]
     public void A_Process_That_Was_Ended_Is_Grey_Not_Green()
     {
-        Assert.Contains("Severity = s.Terminated ? \"ended\"", Gui("ViewModels", "Rows.cs"));
+        Assert.Contains("Severity = s.Terminated || s.Exited ? \"ended\"", Gui("ViewModels", "Rows.cs"));
         string xaml = Gui("Views", "DashboardView.xaml");
         foreach (var style in new[] { "RowBadge", "SeverityFg", "SeverityFill", "ScoreMeter" })
         {
