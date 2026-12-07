@@ -94,8 +94,9 @@ public sealed class EngineGuard : IDisposable
         };
         string next = holder switch
         {
-            EngineHolder.Service => "To monitor from here instead, stop the service first (Services > BruceEDR > Stop, " +
-                                    "or 'sc stop BruceEDR' from an administrator prompt).",
+            EngineHolder.Service => "To monitor from here instead, stop the watchdog and then the service, from an administrator " +
+                                    "prompt: 'schtasks /End /TN BruceEDRWatchdog' then 'sc stop BruceEDR'. Stopping the service " +
+                                    "alone is not enough: the watchdog starts it again within about 30 seconds.",
             EngineHolder.Console => "Type quit in that console first.",
             EngineHolder.DesktopApp => "Press Stop monitoring in that window first.",
             _ => "Stop it first."

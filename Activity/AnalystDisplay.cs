@@ -134,8 +134,9 @@ public static class ServiceNotice
     public static string Describe(bool serviceRunning, bool configIsEnforce, string serviceName = "BruceEDR")
         => !serviceRunning ? ""
          : $"The {serviceName} Windows service is running and monitoring this PC (its config says {(configIsEnforce ? "enforce" : "monitor")} mode). " +
-           "Only one engine can run at a time, so Start here is refused while it runs. To monitor from this app, stop the service first " +
-           $"(sc stop {serviceName} as Administrator); replaying a recorded attack needs no engine and works now.";
+           "Only one engine can run at a time, so Start here is refused while it runs. To monitor from this app, stop the watchdog and then the service " +
+           $"(as Administrator: schtasks /End /TN BruceEDRWatchdog, then sc stop {serviceName}); stopping the service alone is not " +
+           "enough, because the watchdog starts it again within about 30 seconds; replaying a recorded attack needs no engine and works now.";
 
     /// <summary>The line under the title of the set-up screen.</summary>
     public static string Headline(bool serviceRunning, string serviceName = "BruceEDR")

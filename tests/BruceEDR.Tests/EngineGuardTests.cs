@@ -64,6 +64,8 @@ public sealed class EngineGuardTests : IDisposable
         Assert.Null(second);
         Assert.Contains("BruceEDR service is already monitoring this PC", refusal);
         Assert.Contains("sc stop BruceEDR", refusal);
+        // The watchdog starts a stopped service again within its stale window, so stopping only the service is advice that fails.
+        Assert.Contains("schtasks /End /TN BruceEDRWatchdog", refusal);
     }
 
     [Fact]
