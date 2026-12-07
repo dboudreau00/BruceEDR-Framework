@@ -376,6 +376,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             Activity.AttachLive(session.Activity);
             _detection = () => session.Config.Detection;
             ReplayName = pick.Title;
+            ReplayDescription = pick.Description;
             IsReplay = true;
             IsLive = true;
             IsMonitorOnly = true;
@@ -1418,6 +1419,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private string _replayName = "";
     public string ReplayName { get => _replayName; private set => Set(ref _replayName, value); }
+
+    private string _replayDescription = "";
+    /// <summary>The scenario's own paragraph: what happens in it and what to look at, shown in the replay banner.</summary>
+    public string ReplayDescription
+    {
+        get => _replayDescription;
+        private set { if (Set(ref _replayDescription, value)) OnPropertyChanged(nameof(HasReplayDescription)); }
+    }
+    public bool HasReplayDescription => _replayDescription.Length > 0;
 
     private string _replayDetail = "";
     public string ReplayDetail { get => _replayDetail; private set { if (Set(ref _replayDetail, value)) RaiseRail(); } }

@@ -195,12 +195,17 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="&#xE768;" Style="{StaticResource Icon}" FontSize="14"
                                Foreground="{StaticResource Brush.Accent}" Margin="0,0,11,0"/>
-                    <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                               Style="{StaticResource Text.Body}">
-                        <Run Text="Replaying" Foreground="{StaticResource Brush.Mist}"/>
-                        <Run Text="{Binding ReplayName, Mode=OneWay}" FontWeight="SemiBold"/>
-                        <Run Text="  Recorded trace. Nothing on this machine is monitored or touched." Foreground="{StaticResource Brush.Mist}"/>
-                    </TextBlock>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock TextTrimming="CharacterEllipsis" Style="{StaticResource Text.Body}">
+                            <Run Text="Replaying" Foreground="{StaticResource Brush.Mist}"/>
+                            <Run Text="{Binding ReplayName, Mode=OneWay}" FontWeight="SemiBold"/>
+                            <Run Text="  Recorded trace. Nothing on this machine is monitored or touched." Foreground="{StaticResource Brush.Mist}"/>
+                        </TextBlock>
+                        <!-- What happens in this scenario and what to look at, from the trace's own description. -->
+                        <TextBlock Text="{Binding ReplayDescription, Mode=OneWay}" TextWrapping="Wrap" Margin="0,5,0,0"
+                                   FontSize="11.5" Foreground="{StaticResource Brush.Mist}"
+                                   Visibility="{Binding HasReplayDescription, Converter={StaticResource BoolToVis}}"/>
+                    </StackPanel>
                     <ProgressBar Grid.Column="2" Style="{StaticResource Meter}" Margin="14,0" VerticalAlignment="Center"
                                  Value="{Binding ReplayProgress, Mode=OneWay}"/>
                     <Button Grid.Column="3" Content="{Binding StopLabel}" Style="{StaticResource Btn.Subtle}" Padding="12,4"
