@@ -65,12 +65,19 @@ public sealed class AnalystActionIdentityTests : IDisposable
         return host;
     }
 
-    private static void Track(BruceHost host, int pid, string name)
+    // The start time a kernel start event would carry for this process.
+    private static DateTime StartOf(int pid)
+    {
+        using var p = Process.GetProcessById(pid);
+        return p.StartTime.ToUniversalTime();
+    }
+
+    private static void Track(BruceHost host, int pid, string name, DateTime? startedUtc = null)
     {
         host.Submit(new Signal
         {
             Kind = SignalKind.ProcessStart, Pid = pid, ProcessName = name,
-            ImagePath = @"C:\t\" + name, TimestampUtc = DateTime.UtcNow,
+            ImagePath = @"C:\t\" + name, TimestampUtc = startedUtc ?? StartOf(pid),
         });
         var sw = Stopwatch.StartNew();
         while (!host.Info(pid).Ok && sw.ElapsedMilliseconds < 5000) Thread.Sleep(10);
@@ -118,5 +125,143 @@ public sealed class AnalystActionIdentityTests : IDisposable
 
         Assert.True(r.Ok, r.Message);
         Assert.True(child.WaitForExit(5000));
+    }
+    // Puts the tracked process on the verdict list (monitor mode only reports) and returns the row the
+    // analyst would see, with its generation.
+    private static ProfileSnapshot Flag(BruceHost host, int pid, DateTime at)
+    {
+        host.Submit(new Signal
+        {
+            Kind = SignalKind.FileCreate, Pid = pid, TimestampUtc = at.AddSeconds(1),
+            FilePath = @"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+        });
+        host.Submit(new Signal
+        {
+            Kind = SignalKind.FileCreate, Pid = pid, TimestampUtc = at.AddSeconds(2),
+            FilePath = @"C:\Users\u\AppData\Local\Temp\loot.zip",
+        });
+        ProfileSnapshot? row = null;
+        var sw = Stopwatch.StartNew();
+        while (row is null && sw.ElapsedMilliseconds < 5000)
+        {
+            row = host.ListProfiles(onlyContained: false).FirstOrDefault(s => s.Pid == pid);
+            if (row is null) Thread.Sleep(10);
+        }
+        Assert.NotNull(row);
+        return row!;
+    }
+
+    private static void WaitUntil(Func<bool> condition)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition() && sw.ElapsedMilliseconds < 5000) Thread.Sleep(10);
+        Assert.True(condition(), "the engine never got there");
+    }
+
+    [Fact]
+    public void A_stale_row_is_refused_once_its_pid_belongs_to_another_process_even_one_with_the_same_name()
+    {
+        // The row was PING.EXE; Windows then gave its pid to another PING.EXE. The 3.3.0 name check passed
+        // that, because it compared the live name with the engine's CURRENT profile, the new owner's.
+        var child = StartBystander();
+        var host = NewHost();
+        var started = StartOf(child.Id);
+        Track(host, child.Id, "PING.EXE", started);
+        var row = Flag(host, child.Id, started);
+
+        host.Submit(new Signal { Kind = SignalKind.ProcessStop, Pid = child.Id, ProcessName = "PING.EXE", TimestampUtc = started.AddSeconds(30) });
+        host.Submit(new Signal
+        {
+            Kind = SignalKind.ProcessStart, Pid = child.Id, ProcessName = "PING.EXE",
+            ImagePath = @"C:\t\PING.EXE", TimestampUtc = started.AddMinutes(1),
+        });
+        WaitUntil(() => host.Info(child.Id).Ok && !host.ListProfiles(false).Any(s => s.Generation == row.Generation && !s.Exited));
+
+        var byRow = new[] { host.Kill(child.Id, row.Generation), host.Suspend(child.Id, row.Generation), host.Resume(child.Id, row.Generation) };
+        foreach (var r in byRow)
+        {
+            Assert.False(r.Ok);
+            Assert.Contains($"pid {child.Id} now belongs to another process", r.Message);
+        }
+
+        // A bare pid goes to the process BruceEDR follows there now. That one claims to have started a
+        // minute after the real process did, so the handle check refuses it too, whatever the name.
+        var bare = host.Kill(child.Id);
+        Assert.False(bare.Ok);
+        Assert.Contains("pid reused", bare.Message);
+
+        Assert.False(child.WaitForExit(300), "the bystander process was killed");
+        Assert.NotEqual(true, ResponseManager.IsFrozen(child.Id));
+    }
+
+    [Fact]
+    public void A_row_whose_pid_BruceEDR_no_longer_follows_is_refused_instead_of_acting_unchecked()
+    {
+        var child = StartBystander();
+        var host = NewHost();
+
+        var r = host.Kill(child.Id, generation: 424242);
+
+        Assert.False(r.Ok);
+        Assert.Contains($"BruceEDR no longer follows pid {child.Id}", r.Message);
+        Assert.False(child.WaitForExit(300), "the bystander process was killed");
+    }
+
+    [Fact]
+    public void A_row_whose_process_has_ended_is_not_acted_on()
+    {
+        var child = StartBystander();
+        var host = NewHost();
+        var started = StartOf(child.Id);
+        Track(host, child.Id, "PING.EXE", started);
+        var row = Flag(host, child.Id, started);
+        host.Submit(new Signal { Kind = SignalKind.ProcessStop, Pid = child.Id, ProcessName = "PING.EXE", TimestampUtc = started.AddSeconds(30) });
+        WaitUntil(() => host.ListProfiles(false).Any(s => s.Generation == row.Generation && s.Exited));
+
+        var suspended = host.Suspend(child.Id, row.Generation);
+        var killed = host.Kill(child.Id, row.Generation);
+
+        Assert.False(suspended.Ok);
+        Assert.Contains("has already exited", suspended.Message);
+        Assert.False(killed.Ok);
+        Assert.False(child.WaitForExit(300), "the bystander process was killed");
+        Assert.NotEqual(true, ResponseManager.IsFrozen(child.Id));
+    }
+
+    [Fact]
+    public void The_rows_own_process_is_still_suspended_resumed_and_ended()
+    {
+        var child = StartBystander();
+        var host = NewHost();
+        var started = StartOf(child.Id);
+        Track(host, child.Id, "PING.EXE", started);
+        var row = Flag(host, child.Id, started);
+
+        var suspended = host.Suspend(child.Id, row.Generation);
+        Assert.True(suspended.Ok, suspended.Message);
+        var resumed = host.Resume(child.Id, row.Generation);
+        Assert.True(resumed.Ok, resumed.Message);
+        var killed = host.Kill(child.Id, row.Generation);
+        Assert.True(killed.Ok, killed.Message);
+        Assert.True(child.WaitForExit(5000));
+    }
+
+    [Fact]
+    public void The_response_checks_the_start_time_on_the_handle_it_acts_on()
+    {
+        // Same name, different process: only the creation time tells them apart.
+        var child = StartBystander();
+        var started = StartOf(child.Id);
+
+        var wrong = ResponseManager.SuspendProcess(child.Id, new ProcessIdentity("PING.EXE", started.AddMinutes(-5)));
+        Assert.False(wrong.Ok);
+        Assert.Contains("pid reused", wrong.Message);
+        Assert.NotEqual(true, ResponseManager.IsFrozen(child.Id));
+        Assert.False(ResponseManager.KillProcess(child.Id, new ProcessIdentity("PING.EXE", started.AddMinutes(-5))).Ok);
+        Assert.False(child.WaitForExit(300), "the bystander process was killed");
+
+        var right = ResponseManager.SuspendProcess(child.Id, new ProcessIdentity("PING.EXE", started));
+        Assert.True(right.Ok, right.Message);
+        Assert.True(ResponseManager.ResumeProcess(child.Id, new ProcessIdentity("PING.EXE", started)).Ok);
     }
 }

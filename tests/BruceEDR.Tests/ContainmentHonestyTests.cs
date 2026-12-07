@@ -45,7 +45,7 @@ public sealed class ContainmentHonestyTests : IDisposable
 
     private sealed class NullScanner : IMemoryScanner { public IReadOnlyList<string> Scan(int pid) => Array.Empty<string>(); }
 
-    private BruceHost NewHost(Playbook playbook, Sink sink, Func<int, string, ActionResult>? suspend = null,
+    private BruceHost NewHost(Playbook playbook, Sink sink, Func<int, ProcessIdentity, ActionResult>? suspend = null,
         Func<Watchlist>? watchlistProvider = null)
     {
         var log = new Logger(sink);

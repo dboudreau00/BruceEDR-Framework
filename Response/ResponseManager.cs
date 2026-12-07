@@ -116,52 +116,84 @@ public sealed class ResponseManager
 
     /// <summary>
     /// Suspends <paramref name="pid"/> only if the process running under it is still the
-    /// one named. A pid is a number Windows reuses within milliseconds of a process
+    /// one expected. A pid is a number Windows reuses within milliseconds of a process
     /// exiting; between the verdict and the freeze it can already belong to something
     /// else, and suspending by number alone would hit that bystander.
     /// </summary>
-    public static ActionResult SuspendProcess(int pid, string expectedName)
-    {
-        var identity = CheckIdentity(pid, expectedName);
-        return identity ?? SuspendProcess(pid);
-    }
+    public static ActionResult SuspendProcess(int pid, ProcessIdentity expected)
+        => Pinned(pid, expected, "suspend", () => SuspendProcess(pid));
 
-    /// <summary>Kill with the same identity check as <see cref="SuspendProcess(int, string)"/>.</summary>
-    public static ActionResult KillProcess(int pid, string expectedName)
-    {
-        var identity = CheckIdentity(pid, expectedName);
-        return identity ?? KillProcess(pid);
-    }
+    /// <summary>Kill with the same identity check as <see cref="SuspendProcess(int, ProcessIdentity)"/>.</summary>
+    public static ActionResult KillProcess(int pid, ProcessIdentity expected)
+        => Pinned(pid, expected, "end", () => KillProcess(pid));
 
-    /// <summary>Resume with the same identity check as <see cref="SuspendProcess(int, string)"/>.</summary>
-    public static ActionResult ResumeProcess(int pid, string expectedName)
+    /// <summary>Resume with the same identity check as <see cref="SuspendProcess(int, ProcessIdentity)"/>.</summary>
+    public static ActionResult ResumeProcess(int pid, ProcessIdentity expected)
+        => Pinned(pid, expected, "resume", () => ResumeProcess(pid));
+
+    /// <summary>
+    /// How far the creation time Windows reports may sit from the start time the telemetry gave. The
+    /// kernel's start event is written a few milliseconds after the process object is created, and the
+    /// event clock can drift from the system clock by a little over a long session.
+    /// </summary>
+    internal static readonly TimeSpan StartTolerance = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Opens ONE handle to <paramref name="pid"/>, checks the process behind it is the one expected (its
+    /// creation time when the start was seen, and its image name), and runs <paramref name="act"/> while
+    /// the handle is still open. Windows does not give a pid to another process while any handle to the
+    /// old one is open, so the action reaches exactly the process that was checked: there is no gap
+    /// between the check and the act in which the pid could change hands. With nothing expected (a bare
+    /// pid the caller typed, which BruceEDR does not follow) there is nothing to compare, and the action
+    /// goes to whatever runs under that pid, as asked.
+    /// </summary>
+    private static ActionResult Pinned(int pid, ProcessIdentity expected, string verb, Func<ActionResult> act)
     {
-        var identity = CheckIdentity(pid, expectedName);
-        return identity ?? ResumeProcess(pid);
+        if (expected.IsEmpty) return act();
+        IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return ActionResult.Fail(OpenFailure(verb, pid, Marshal.GetLastWin32Error()));
+        try { return CheckIdentity(h, pid, expected) ?? act(); }
+        finally { CloseHandle(h); }
     }
 
     /// <summary>
-    /// Null when the live process at <paramref name="pid"/> matches <paramref name="expectedName"/>
-    /// (or no name was known, or the name could not be read -- a protected process denies
-    /// the query, and refusing to contain it for that reason would be its own fail-open);
-    /// otherwise the failure to report.
+    /// Null when the process behind <paramref name="h"/> is the one expected; otherwise the refusal. The
+    /// start time is the stronger check: two processes with the same name (svchost, powershell, conhost)
+    /// can follow each other on one pid. A name that cannot be read is not held against the process (a
+    /// protected process may deny it, and refusing to contain for that would be its own fail-open), but a
+    /// start time that cannot be read when one is expected is: then nothing is done.
     /// </summary>
-    private static ActionResult? CheckIdentity(int pid, string expectedName)
+    private static ActionResult? CheckIdentity(IntPtr h, int pid, ProcessIdentity expected)
     {
-        if (string.IsNullOrWhiteSpace(expectedName)) return null;
-        string expected = Path.GetFileNameWithoutExtension(expectedName);
-        string actual;
-        try
+        string expectedName = expected.Name ?? "";
+        if (expected.StartedUtc is { } started)
         {
-            using var live = Process.GetProcessById(pid);
-            actual = live.ProcessName;
+            if (!GetProcessTimes(h, out long created, out _, out _, out _))
+                return ActionResult.Fail($"Could not read when pid {pid} started (Win32 error {Marshal.GetLastWin32Error()}), " +
+                                         "so BruceEDR cannot tell it is still the same process. Nothing was done.");
+            var createdUtc = DateTime.FromFileTimeUtc(created);
+            if ((createdUtc - started.ToUniversalTime()).Duration() > StartTolerance)
+                return ActionResult.Fail(
+                    $"pid {pid} now belongs to another process (pid reused): it started at {createdUtc.ToLocalTime():HH:mm:ss}, " +
+                    $"and the one BruceEDR saw{(expectedName.Length > 0 ? $" ({expectedName})" : "")} started at " +
+                    $"{started.ToLocalTime():HH:mm:ss}. Nothing was done.");
         }
-        catch (ArgumentException) { return ActionResult.Fail($"no process with pid {pid}"); }
-        catch { return null; }   // could not read the name; do not block containment on that
 
-        return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)
+        if (string.IsNullOrWhiteSpace(expectedName)) return null;
+        string? actual = ImageName(h);
+        if (actual is null) return null;   // could not read the name; do not block containment on that
+        return string.Equals(actual, Path.GetFileNameWithoutExtension(expectedName), StringComparison.OrdinalIgnoreCase)
             ? null
             : ActionResult.Fail($"pid {pid} is now '{actual}', not '{expectedName}' (pid reused); refusing to act on it");
+    }
+
+    /// <summary>The image file name, without its extension, of the process behind <paramref name="h"/>; null when it cannot be read.</summary>
+    private static string? ImageName(IntPtr h)
+    {
+        var buffer = new char[1024];
+        uint size = (uint)buffer.Length;
+        if (!QueryFullProcessImageNameW(h, 0, buffer, ref size) || size == 0) return null;
+        return Path.GetFileNameWithoutExtension(new string(buffer, 0, (int)size));
     }
 
     // NtSuspendProcess is COUNTED: every call adds one to every thread's suspend count, and one

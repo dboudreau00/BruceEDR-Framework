@@ -118,6 +118,21 @@ public readonly struct ActionResult
 }
 
 /// <summary>
+/// What the agent knows about the process it means to act on. A pid names a process only while it runs:
+/// Windows hands the number to the next process soon after, so a name and a start time are what tell the
+/// two apart. <see cref="StartedUtc"/> is set only when the process's own start was seen.
+/// </summary>
+public readonly record struct ProcessIdentity(string? Name, DateTime? StartedUtc)
+{
+    /// <summary>The identity of the process a snapshot describes; nothing for no snapshot.</summary>
+    public static ProcessIdentity Of(ProfileSnapshot? s)
+        => s is null ? default : new(s.ProcessName, s.StartSeen ? s.StartedUtc : null);
+
+    /// <summary>Nothing is known: the caller named a bare pid that BruceEDR does not follow.</summary>
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Name) && StartedUtc is null;
+}
+
+/// <summary>
 /// One scored observation, kept structured so alerts can carry ATT&amp;CK technique
 /// IDs and the originating rule instead of only a rendered sentence.
 /// </summary>
@@ -205,6 +220,13 @@ public sealed record ProfileSnapshot
 
     /// <summary>When the process started, as reported by the telemetry source.</summary>
     public DateTime StartedUtc { get; init; }
+
+    /// <summary>
+    /// True when the process's own start was seen, so <see cref="StartedUtc"/> is its real start. False for a
+    /// process that was already running when monitoring began: then <see cref="StartedUtc"/> is the time of
+    /// the first event seen from it.
+    /// </summary>
+    public bool StartSeen { get; init; }
 
     /// <summary>
     /// The process had exited. A verdict on an exited process comes from telemetry that was

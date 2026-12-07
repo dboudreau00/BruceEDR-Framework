@@ -121,9 +121,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ReviewSettingsCommand = new RelayCommand(ReviewSettings);
         ExploreHistoryCommand = new RelayCommand(ExploreHistory, () => !IsLive);
 
-        ReleaseCommand = new RelayCommand(() => Act(p => _host!.Resume(p)), () => HasSelection && IsRunning && !IsReplay);
-        SuspendCommand = new RelayCommand(() => Act(p => _host!.Suspend(p)), () => HasSelection && IsRunning && !IsReplay);
-        EndCommand     = new RelayCommand(EndSelected,                      () => HasSelection && IsRunning && !IsReplay);
+        // Every action names the row's process by pid AND generation: the engine refuses it once the pid belongs to
+        // another process. A row whose process has ended has nothing left to suspend or end.
+        ReleaseCommand = new RelayCommand(() => Act((p, g) => _host!.Resume(p, g)), () => HasSelection && IsRunning && !IsReplay);
+        SuspendCommand = new RelayCommand(() => Act((p, g) => _host!.Suspend(p, g)),
+            () => HasSelection && IsRunning && !IsReplay && SelectedThreat?.CanSuspendOrEnd == true);
+        EndCommand     = new RelayCommand(EndSelected,
+            () => HasSelection && IsRunning && !IsReplay && SelectedThreat?.CanSuspendOrEnd == true);
         AllowCommand   = new RelayCommand(AllowSelected,
             () => HasSelection && !IsReplay && Path.IsPathFullyQualified(SelectedThreat?.ImagePath ?? ""));
         RefreshCommand = new RelayCommand(() => _ = RefreshAsync());
@@ -522,16 +526,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         var host = _host;
         if (host is null) return true;
-        List<(int Pid, string Name)> frozen;
+        List<(int Pid, string Name, long Generation)> frozen;
         bool answered;
         try
         {
             answered = host.TryListProfiles(onlyContained: false, out var snaps);
             frozen = answered
-                ? snaps.Where(p => p.SuspendedByAnalyst && !p.Terminated).Select(p => (p.Pid, p.ProcessName)).ToList()
+                ? snaps.Where(p => p.SuspendedByAnalyst && !p.Terminated).Select(p => (p.Pid, p.ProcessName, p.Generation)).ToList()
                 // The engine did not answer: an empty list here is NOT "nothing is frozen". Fall
                 // back to what the dashboard last showed as suspended.
-                : Threats.Where(t => t.State == "Suspended").Select(t => (t.Pid, t.Name)).ToList();
+                : Threats.Where(t => t.State == "Suspended").Select(t => (t.Pid, t.Name, t.Generation)).ToList();
         }
         catch (Exception ex) { AppLog.Error("list suspended", ex); answered = false; frozen = new(); }
 
@@ -560,9 +564,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // Resume verifies the process really runs again; whatever stayed frozen is reported
             // here, not only in gui.log, so nobody is left with a hung program and no hint why.
             var stillFrozen = new List<string>();
-            foreach (var (pid, name) in frozen)
+            foreach (var (pid, name, generation) in frozen)
             {
-                var r = host.Resume(pid);
+                var r = host.Resume(pid, generation);
                 AppLog.Info($"resume pid {pid} before stopping: {(r.Ok ? r.Message : "FAILED: " + r.Message)}");
                 if (!r.Ok) stillFrozen.Add($"pid {pid} {name}: {r.Message}");
             }
@@ -793,12 +797,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             var res = MessageBox.Show(
                 $"End process pid {row.Pid} ({row.Name}) and its child tree?\nThis cannot be undone.",
                 "Confirm end process", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-            if (res == MessageBoxResult.Yes) Act(p => _host!.Kill(p));
+            if (res == MessageBoxResult.Yes) Act((p, g) => _host!.Kill(p, g));
         }
         catch (Exception ex) { AppLog.Error("confirm end", ex); }
     }
 
-    private void Act(Func<int, ActionResult> action)
+    private void Act(Func<int, long, ActionResult> action)
     {
         var row = SelectedThreat;
         var host = _host;
@@ -809,11 +813,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             return;
         }
         int pid = row.Pid;
+        long generation = row.Generation;
 
         _ = Task.Run(() =>
         {
             ActionResult r;
-            try { r = action(pid); }
+            try { r = action(pid, generation); }
             catch (Exception ex) { AppLog.Error("action", ex); r = ActionResult.Fail(ex.Message); }
 
             _dispatcher.BeginInvoke(() =>
@@ -1355,12 +1360,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
             foreach (var s in snaps)
             {
-                var row = Threats.FirstOrDefault(r => r.Pid == s.Pid);
+                // By generation, not pid: a pid that passed to another process is another row, and a process that
+                // ended keeps its own row (marked Ended) instead of turning into the next one.
+                var row = Threats.FirstOrDefault(r => r.Generation == s.Generation);
                 if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer));
                 else row.Update(s, ContainAt, IsMonitorOnly, _explainer);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
-                if (!snaps.Any(s => s.Pid == Threats[i].Pid))
+                if (!snaps.Any(s => s.Generation == Threats[i].Generation))
                 {
                     if (ReferenceEquals(Threats[i], SelectedThreat)) SelectedThreat = null;
                     Threats.RemoveAt(i);

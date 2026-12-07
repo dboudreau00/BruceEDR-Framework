@@ -856,6 +856,7 @@ internal sealed class ApiControlFakeBackend : IControlBackend
     public int? LastEventLimit { get; private set; }
     public string? LastActionVerb { get; private set; }
     public int? LastActionPid { get; private set; }
+    public long? LastActionGeneration { get; private set; }
 
     public string AgentVersion => Throw ? throw new InvalidOperationException(Secret) : VersionValue;
 
@@ -889,10 +890,11 @@ internal sealed class ApiControlFakeBackend : IControlBackend
         return Body("events");
     }
 
-    public (bool ok, string message) Action(string verb, int pid)
+    public (bool ok, string message) Action(string verb, int pid, long generation)
     {
         LastActionVerb = verb;
         LastActionPid = pid;
+        LastActionGeneration = generation;
         if (Throw) throw new InvalidOperationException(Secret);
         return ActionSucceeds ? (true, "done") : (false, "pid is already gone");
     }

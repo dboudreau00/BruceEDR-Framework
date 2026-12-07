@@ -87,6 +87,11 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
 
+    /// <summary>The process's creation time (and the others) as FILETIMEs. Needs PROCESS_QUERY_LIMITED_INFORMATION.</summary>
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetProcessTimes(IntPtr hProcess, out long creationTime, out long exitTime, out long kernelTime, out long userTime);
+
     // PROCESS_INFORMATION_CLASS.ProcessProtectionLevelInfo and PROTECTION_LEVEL_NONE (processthreadsapi.h)
     public const int ProcessProtectionLevelInfo = 7;
     public const uint PROTECTION_LEVEL_NONE = 0xFFFFFFFE;

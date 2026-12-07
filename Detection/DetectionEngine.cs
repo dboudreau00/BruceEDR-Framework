@@ -410,6 +410,16 @@ public sealed class DetectionEngine
     public ProfileSnapshot? SnapshotOne(int pid)
         => _profiles.TryGetValue(pid, out var p) ? ToSnapshot(p) : null;
 
+    /// <summary>
+    /// The process that held <paramref name="pid"/> as profile <paramref name="generation"/>, whether it
+    /// still holds the pid or has exited and been displaced; null when BruceEDR no longer keeps it.
+    /// </summary>
+    public ProfileSnapshot? SnapshotOf(int pid, long generation)
+    {
+        if (_profiles.TryGetValue(pid, out var p) && p.Generation == generation) return ToSnapshot(p);
+        return _tombstones.TryGetValue(pid, out var gone) && gone.Generation == generation ? ToSnapshot(gone) : null;
+    }
+
     private int _listedWatchlistVersion;
 
     /// <summary>
@@ -1663,6 +1673,7 @@ public sealed class DetectionEngine
         ContainmentSkipped = p.ContainmentSkipped,
         Generation = p.Generation,
         StartedUtc = p.StartedUtc,
+        StartSeen = p.StartSeen,
         Exited = p.Exited,
         Signature = p.Standing is { } standing && !ReferenceEquals(standing, Security.ImageStanding.Unknown)
             ? standing.Describe() : ""

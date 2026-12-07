@@ -68,6 +68,16 @@ public sealed record LineageStep(string Name, bool IsSubject);
 public sealed class ThreatRow : ViewModelBase
 {
     public int Pid { get; }
+    /// <summary>
+    /// Which process this row is about. A pid names a process only while it runs, and Windows gives it to the next
+    /// process soon after, so rows are matched and actions are sent by this, never by the pid alone.
+    /// </summary>
+    public long Generation { get; }
+    /// <summary>When the process started, local time; "before monitoring" for one that was already running.</summary>
+    public string Started { get; private set; } = "";
+    /// <summary>The process has exited (or was ended): Suspend and End have nothing left to act on.</summary>
+    public bool Ended { get; private set; }
+    public bool CanSuspendOrEnd => !Ended;
     public string Name { get; private set; } = "";
     public int Score { get; private set; }
     public int PeakScore { get; private set; }
@@ -105,6 +115,7 @@ public sealed class ThreatRow : ViewModelBase
     public ThreatRow(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null)
     {
         Pid = s.Pid;
+        Generation = s.Generation;
         Update(s, containAt, monitorOnly, explainer);
     }
 
@@ -147,6 +158,8 @@ public sealed class ThreatRow : ViewModelBase
         CommandLine = s.CommandLine;
         IncidentId = s.IncidentId;
         FirstSeen = s.FirstSeenUtc.ToLocalTime().ToString("HH:mm:ss");
+        Started = s.StartSeen ? s.StartedUtc.ToLocalTime().ToString("HH:mm:ss") : "before monitoring";
+        Ended = s.Terminated || s.Exited;
         Reasons = s.Reasons;
         SyncReasonRows(s, explainer);
         StagedArchives = s.StagedArchives;
@@ -165,6 +178,7 @@ public sealed class ThreatRow : ViewModelBase
             Lineage = chain.Select((n, i) => new LineageStep(n, i == chain.Length - 1)).ToArray();
         }
         State = s.Terminated ? "Terminated"
+              : s.Exited ? "Ended"
               : s.SuspendedByAnalyst ? "Suspended"
               : s.Contained ? (!s.ContainmentSkipped ? "Contained" : monitorOnly ? "Would contain" : "Not contained")
               : "Flagged";
@@ -190,7 +204,7 @@ public sealed class ThreatRow : ViewModelBase
     {
         var sb = new StringBuilder();
         sb.AppendLine($"BruceEDR incident report, {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"process   : {Name} (pid {Pid})");
+        sb.AppendLine($"process   : {Name} (pid {Pid}, started {Started})");
         if (IncidentId.Length > 0) sb.AppendLine($"incident  : {IncidentId}");
         sb.AppendLine($"state     : {State}   score {Score} (peak {PeakScore})   {Trust}");
         sb.AppendLine($"image     : {ImagePath}");

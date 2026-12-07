@@ -19,7 +19,9 @@ public sealed class AnalystConsole
     private readonly Func<string>? _verifyAudit;
     private readonly Composition? _composition;
     private readonly ApiStudioConsole? _api;
-    private List<int> _listing = new();
+    // Each entry keeps the generation of the profile that was listed, so 'kill 2' acts on the process the
+    // analyst saw and is refused once its pid belongs to another process.
+    private List<(int Pid, long Generation)> _listing = new();
 
     public AnalystConsole(BruceHost host, Logger log,
         Action? reloadConfig = null, Func<string>? verifyAudit = null,
@@ -70,9 +72,9 @@ public sealed class AnalystConsole
             case "help" or "?": PrintHelp(); return false;
             case "list" or "ls": RenderList(arg.Equals("all", StringComparison.OrdinalIgnoreCase)); return false;
             case "info": _log.Raw(_host.Info(ResolvePid(arg)).Message); return false;
-            case "resume": Report(_host.Resume(ResolvePid(arg))); return false;
-            case "suspend": Report(_host.Suspend(ResolvePid(arg))); return false;
-            case "kill": KillWithConfirm(ResolvePid(arg)); return false;
+            case "resume": { var (pid, gen) = ResolveTarget(arg); Report(_host.Resume(pid, gen)); return false; }
+            case "suspend": { var (pid, gen) = ResolveTarget(arg); Report(_host.Suspend(pid, gen)); return false; }
+            case "kill": { var (pid, gen) = ResolveTarget(arg); KillWithConfirm(pid, gen); return false; }
             case "stats": _log.Raw("  " + _host.Stats()); return false;
 
             case "reload":
@@ -122,7 +124,7 @@ public sealed class AnalystConsole
     private void RenderList(bool showAll)
     {
         var snaps = _host.ListProfiles(onlyContained: !showAll);
-        _listing = snaps.Select(s => s.Pid).ToList();
+        _listing = snaps.Select(s => (s.Pid, s.Generation)).ToList();
         if (_listing.Count == 0)
         {
             _log.Raw(showAll ? "  no flagged processes." : "  no contained processes.");
@@ -135,13 +137,14 @@ public sealed class AnalystConsole
             string state = s.Terminated ? "terminated"
                          : s.SuspendedByAnalyst ? "suspended"
                          : s.Contained ? (s.ContainmentSkipped ? "would contain" : "contained") : "flagged";
+            if (s.Exited && !s.Terminated) state = "ended";
             if (s.Trusted) state += "/trusted";
             _log.Raw($"  {i + 1,-3} {s.Pid,-7} {s.Score,-6} {state,-20} {s.ProcessName}");
         }
         _log.Raw("  (use: info N | resume N | suspend N | kill N)");
     }
 
-    private void KillWithConfirm(int pid)
+    private void KillWithConfirm(int pid, long generation)
     {
         Console.Write($"  terminate pid {pid} and its child tree? type 'yes': ");
         string? confirm;
@@ -151,16 +154,22 @@ public sealed class AnalystConsole
             _log.Raw("  cancelled.");
             return;
         }
-        Report(_host.Kill(pid));
+        Report(_host.Kill(pid, generation));
     }
 
-    private int ResolvePid(string arg)
+    private int ResolvePid(string arg) => ResolveTarget(arg).Pid;
+
+    /// <summary>
+    /// The pid an argument names, and the generation of the listed profile when it names a listing entry. A
+    /// bare pid:N has no generation (0): it means whatever BruceEDR follows under that pid now.
+    /// </summary>
+    private (int Pid, long Generation) ResolveTarget(string arg)
     {
         if (string.IsNullOrWhiteSpace(arg))
             throw new ConsoleInputException("missing number. run 'list', then e.g. 'kill 2'.");
         if (arg.StartsWith("pid:", StringComparison.OrdinalIgnoreCase))
         {
-            if (int.TryParse(arg.AsSpan(4), out int rawPid) && rawPid > 0) return rawPid;
+            if (int.TryParse(arg.AsSpan(4), out int rawPid) && rawPid > 0) return (rawPid, 0);
             throw new ConsoleInputException($"'{arg}' is not a valid pid.");
         }
         if (!int.TryParse(arg, out int index))
