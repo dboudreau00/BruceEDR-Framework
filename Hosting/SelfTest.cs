@@ -202,7 +202,8 @@ public static class SelfTest
                 w.WriteLine("        no signal was read from this file, so nothing was replayed. Read the warnings above: " +
                             "a backslash in a JSON string must be doubled (\"C:\\\\Windows\\\\cmd.exe\").");
 
-            if (verbose) WriteVerbose(w, result);
+            // Nothing was replayed, so a summary would only say "0 signals" again, and might say PASS beside a FAIL.
+            if (verbose && !nothingRead) WriteVerbose(w, result);
 
             if (ok) continue;
 

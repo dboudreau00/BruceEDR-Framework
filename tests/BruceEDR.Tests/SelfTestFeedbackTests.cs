@@ -203,6 +203,23 @@ public sealed class SelfTestFeedbackTests : IDisposable
     }
 
     [Fact]
+    public void Verbose_Does_Not_Print_A_Summary_For_A_File_That_Read_No_Signal()
+    {
+        // The summary of an empty replay can say RESULT: PASS (nothing was expected) beside a FAIL line.
+        string bad = "{\"meta\":{\"name\":\"bad\",\"expect\":[\"verdicts<=3\"]}}\n" +
+                     "{\"at\":0,\"kind\":\"ProcessStart\",\"pid\":4242,\"processName\":\"curl.exe\",\"imagePath\":\"C:\\Windows\\curl.exe\"}\n";
+        var s = Scratch(withMyRule: false, bad, "bad.jsonl");
+
+        var (exit, output) = RunSelfTest(s.Rules, s.Scenarios, verbose: true);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("FAIL (0 signals", output);
+        Assert.Contains("warning: line 2", output);
+        Assert.DoesNotContain("| Replay: bad", output);
+        Assert.DoesNotContain("RESULT: PASS", output);
+    }
+
+    [Fact]
     public void A_Warning_Is_Printed_Even_When_The_Scenario_Still_Passes()
     {
         string text = "{\"meta\":{\"name\":\"w\",\"expect\":[\"verdicts<=5\"]}}\n" +
