@@ -499,7 +499,7 @@ public sealed class NetworkIsolation
     /// Split(char, int, StringSplitOptions) overload, because the options enum converts
     /// to int, which would split on '\r' only and cap the result at 10 parts.
     /// </summary>
-    private static string Collapse(string text)
+    internal static string Collapse(string text)
     {
         string one = string.Join(" ", text.Split(new[] { '\r', '\n' },
                                                  StringSplitOptions.RemoveEmptyEntries |

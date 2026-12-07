@@ -53,6 +53,9 @@ public sealed class BruceHostOptions
     /// logged once and the observer carries on), and must not change what the engine sees.
     /// </summary>
     public Action<Signal>? SignalObserver { get; init; }
+
+    /// <summary>Test seam for the automatic, identity-checked suspend. Null uses <see cref="ResponseManager.SuspendProcess(int, string)"/>.</summary>
+    internal Func<int, string, ActionResult>? SuspendProcess { get; init; }
 }
 
 /// <summary>
@@ -300,7 +303,10 @@ public sealed class BruceHost : IDisposable
         Metrics = options.Metrics ?? new BruceMetrics();
         ExtendedAction = options.ExtendedAction;
         _refuseContainment = options.RefuseContainment ?? ContainmentGuard.Refusal;
+        _suspend = options.SuspendProcess ?? ResponseManager.SuspendProcess;
     }
+
+    private readonly Func<int, string, ActionResult> _suspend;
 
     /// <summary>True while automatic response is off (response.mode = monitor).</summary>
     public bool MonitorOnly => _monitorOnly;
@@ -674,7 +680,9 @@ public sealed class BruceHost : IDisposable
         var tcs = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!TryPost(new ActionCommand { Kind = kind, Pid = pid, Result = tcs }))
             return ActionResult.Fail("agent is busy or shutting down; command not queued");
-        return Wait(tcs.Task, ActionResult.Fail("timed out waiting for the engine"));
+        return Wait(tcs.Task, ActionResult.Fail(
+            "The engine did not answer within 10 s (it may be busy containing something). The action may still " +
+            "finish: refresh in a few seconds to see the result."));
     }
 
     /// <summary>
@@ -887,13 +895,16 @@ public sealed class BruceHost : IDisposable
         });
     }
 
+    private const string EngineFailedOnRequest =
+        "The detection engine failed on this request; the ERROR line in the event feed says why.";
+
     private static void FailCommand(Command cmd)
     {
         switch (cmd)
         {
             case ListCommand lc: lc.Result.TrySetResult(null); break;
-            case ActionCommand ac: ac.Result.TrySetResult(ActionResult.Fail("engine error")); break;
-            case KillDoneCommand kd: kd.Result.TrySetResult(ActionResult.Fail("engine error")); break;
+            case ActionCommand ac: ac.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
+            case KillDoneCommand kd: kd.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
             case QueryCommand qc: qc.Result.TrySetResult(null); break;
         }
     }
@@ -977,7 +988,9 @@ public sealed class BruceHost : IDisposable
         if (actions.Count == 0)
         {
             // The playbook chose not to contain a behavioural verdict. Say so plainly:
-            // Contained stays set (it gates the incident-update path) but nothing froze.
+            // Contained stays set (it gates the incident-update path) but nothing froze, so the
+            // snapshot says containment was skipped and no surface shows it as contained.
+            _engine.MarkContainmentSkipped(snap.Pid);
             _log.Action($"pid {snap.Pid}: playbook '{matched}' selected no containment action; " +
                         "the process is NOT frozen (verdict recorded, incident updates continue)");
             return;
@@ -997,18 +1010,32 @@ public sealed class BruceHost : IDisposable
                 _log.Action($"pid {snap.Pid}: {string.Join(", ", reportOnly)} DROPPED (response queue full)");
             return;
         }
-        _log.Action($"pid {snap.Pid}: playbook '{matched}' -> " + string.Join(", ", actions));
+        bool freezes = actions.Contains(PlaybookAction.Suspend);
+        _log.Action($"pid {snap.Pid}: playbook '{matched}' -> " + string.Join(", ", actions) +
+                    (freezes ? "" : " (no Suspend: the process is NOT frozen)"));
+        // Auto-kill and Kill only act on a frozen process (see Contain), so without Suspend this
+        // response cannot contain anything: a Log-only or firewall-only rule must not leave the
+        // profile reading "Contained" while the process keeps running.
+        if (!freezes) _engine.MarkContainmentSkipped(snap.Pid);
 
         // Suspend runs inline on the owner thread, exactly as it did in v1: freezing the
         // target first is what makes every later step safe against PID reuse. Everything
         // slower is handed to the response worker.
         bool alreadySuspended = false;
-        if (actions.Contains(PlaybookAction.Suspend))
+        if (freezes && _engine.SnapshotOne(snap.Pid) is { SuspendedByAnalyst: true, Terminated: false })
+        {
+            // Already frozen by an earlier verdict on the same process (one watchlist hit used to
+            // produce two). A second suspend would need a second resume to thaw it, and "resume"
+            // then left it frozen while saying it had resumed.
+            alreadySuspended = true;
+            _log.Action($"pid {snap.Pid} is already suspended by BruceEDR; not suspended again");
+        }
+        else if (freezes)
         {
             // Identity-checked: the pid must still belong to the process the verdict was
             // about. Between the verdict and this call the pid can be recycled, and a
             // suspend by number alone would freeze whatever now runs under it.
-            var suspend = ResponseManager.SuspendProcess(snap.Pid, snap.ProcessName);
+            var suspend = _suspend(snap.Pid, snap.ProcessName);
             alreadySuspended = suspend.Ok;
             _engine.SetSuspendedByAnalyst(snap.Pid, suspend.Ok);
             _log.Action(suspend.Ok
@@ -1057,7 +1084,9 @@ public sealed class BruceHost : IDisposable
         bool queued = EnqueueResponse(() =>
         {
             RunExtendedActions(beforeContain, snap, extendedAction);
-            _response.Contain(snap, alreadySuspended, kill, firewall, quarantineFiles);
+            var outcome = _response.Contain(snap, alreadySuspended, kill, firewall, quarantineFiles);
+            // A step the playbook ordered that did not happen is a response error, not a success.
+            if (outcome.FailedSteps > 0) _responseStepFailed = true;
             RunExtendedActions(afterContain, snap, extendedAction);
         });
         if (!queued)
@@ -1088,7 +1117,7 @@ public sealed class BruceHost : IDisposable
         foreach (var a in actions)
         {
             try { handler(a, snap); }
-            catch (Exception ex) { _log.Error($"playbook action {a}", ex); }
+            catch (Exception ex) { _log.Error($"playbook action {a}", ex); _responseStepFailed = true; }
         }
     }
 
@@ -1138,7 +1167,7 @@ public sealed class BruceHost : IDisposable
                     return ActionResult.Success($"pid {pid} already suspended");
                 if (_refuseContainment(pid) is { } refusal)
                     return ActionResult.Fail($"refused: {refusal}");
-                var r = ResponseManager.SuspendProcess(pid, snap?.ProcessName ?? "");
+                var r = _suspend(pid, snap?.ProcessName ?? "");
                 if (r.Ok) _engine.SetSuspendedByAnalyst(pid, true);
                 return r;
             }
@@ -1153,7 +1182,7 @@ public sealed class BruceHost : IDisposable
     {
         var sb = new StringBuilder();
         sb.AppendLine($"pid {s.Pid}  {s.ProcessName}  score={s.Score}");
-        sb.AppendLine($"  trusted={s.Trusted} contained={(s.ContainmentSkipped ? "no (skipped: monitor mode, refused, or already exited)" : s.Contained.ToString())} " +
+        sb.AppendLine($"  trusted={s.Trusted} contained={(s.ContainmentSkipped ? "no (skipped: monitor mode, refused, the playbook did not freeze it, or already exited)" : s.Contained.ToString())} " +
                       $"suspended={s.SuspendedByAnalyst} terminated={s.Terminated}");
         sb.AppendLine($"  image: {s.ImagePath}");
         if (s.StagedArchives.Count > 0)
@@ -1229,9 +1258,19 @@ public sealed class BruceHost : IDisposable
         catch (Exception ex) { _log.Error("response loop terminated", ex); }
     }
 
+    // Set by a response task whose ordered step failed without throwing. Response worker only.
+    private bool _responseStepFailed;
+
     private void RunResponse(Action work)
     {
-        try { work(); Interlocked.Increment(ref _responsesRun); Metrics.IncResponses(true); }
+        _responseStepFailed = false;
+        try
+        {
+            work();
+            Interlocked.Increment(ref _responsesRun);
+            if (_responseStepFailed) { Interlocked.Increment(ref _responseErrors); Metrics.IncResponses(false); }
+            else Metrics.IncResponses(true);
+        }
         catch (Exception ex)
         {
             Interlocked.Increment(ref _responseErrors);

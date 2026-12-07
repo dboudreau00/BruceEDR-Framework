@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using BruceEDR.Core;
 using BruceEDR.Security;
+using BruceEDR.Telemetry;
 using static BruceEDR.Native.NativeMethods;
 
 namespace BruceEDR.Response;
@@ -33,10 +34,24 @@ public sealed class ResponseManager
 
     public bool IsTrusted(int pid) => _verifier.IsTrusted(pid);
 
-    /// <summary>Slow containment steps. The initial suspend already ran on the owner thread.</summary>
-    public void Contain(ProfileSnapshot snap, bool alreadySuspended, bool autoKill,
+    /// <summary>Trigger of the ACTION event that closes a containment in which the process was frozen or ended.</summary>
+    public const string ContainedTrigger = "Process contained";
+    /// <summary>Trigger of the ACTION event that closes a containment in which the process kept running.</summary>
+    public const string NotContainedTrigger = "Process not contained";
+
+    /// <summary>
+    /// Slow containment steps. The initial suspend already ran on the owner thread. Returns what
+    /// was actually done, and ends with one ACTION line built from it: this line used to say
+    /// "contained; awaiting analyst" whatever happened, including for a process the playbook only
+    /// logged, one whose firewall block was skipped, and one whose files the vault refused.
+    /// </summary>
+    public ContainmentOutcome Contain(ProfileSnapshot snap, bool alreadySuspended, bool autoKill,
         bool firewall = true, bool quarantineFiles = true)
     {
+        var steps = new List<string>();
+        int failures = 0;
+        bool killed = false;
+
         // If the target was NOT frozen by the initial suspend, its PID may already have
         // been recycled by an unrelated process by the time this runs on the response
         // worker. Never resolve or kill by live PID in that case -- act only on the
@@ -46,26 +61,57 @@ public sealed class ResponseManager
             string? imagePath = alreadySuspended
                 ? ResolveImagePath(snap.Pid) ?? NullIfMissing(snap.ImagePath)
                 : NullIfMissing(snap.ImagePath);
-            if (imagePath is not null) AddOutboundFirewallBlock(imagePath, snap.Pid);
-            else _log.Action($"pid {snap.Pid}: no resolvable image path; skipped firewall block");
+            if (imagePath is null)
+            {
+                _log.Action($"pid {snap.Pid}: no resolvable image path; skipped firewall block");
+                steps.Add("outbound block NOT added (no image path to block)");
+                failures++;
+            }
+            else if (AddOutboundFirewallBlock(imagePath, snap.Pid)) steps.Add("outbound network blocked");
+            else { steps.Add("outbound block NOT added (netsh failed)"); failures++; }
         }
 
-        if (quarantineFiles) QuarantineArchives(snap);
+        if (quarantineFiles && snap.StagedArchives.Count > 0)
+        {
+            var (moved, total) = QuarantineArchives(snap);
+            if (total > 0)
+            {
+                steps.Add($"{moved} of {total} staged archive(s) quarantined");
+                if (moved < total) failures++;
+            }
+        }
 
         if (autoKill && alreadySuspended)
         {
             var k = KillProcess(snap.Pid);
             _log.Action(k.Ok ? $"pid {snap.Pid} terminated (auto-kill)"
                              : $"pid {snap.Pid} auto-kill failed: {k.Message}");
+            killed = k.Ok;
+            if (!k.Ok) { steps.Add("auto-kill FAILED"); failures++; }
         }
         else if (autoKill)
         {
             _log.Action($"pid {snap.Pid} not frozen (suspend failed); auto-kill skipped to avoid acting on a reused PID");
         }
-        else
+
+        bool contained = alreadySuspended || killed;
+        string state = killed ? "terminated" : alreadySuspended ? "frozen (suspended)" : "NOT frozen, still running";
+        string next = killed ? ""
+            : alreadySuspended ? "; awaiting an analyst (Release or End in the desktop app, resume or kill in the console)"
+            : "";
+        string summary = $"pid {snap.Pid} {snap.ProcessName}: {state}" +
+                         (steps.Count > 0 ? "; " + string.Join("; ", steps) : "") + next;
+        _log.Action(new BruceEvent
         {
-            _log.Action($"pid {snap.Pid} contained; awaiting analyst (resume/kill in console)");
-        }
+            Pid = snap.Pid,
+            Process = snap.ProcessName,
+            Image = snap.ImagePath,
+            Score = snap.Score,
+            IncidentId = snap.IncidentId,
+            Trigger = contained ? ContainedTrigger : NotContainedTrigger,
+            Message = summary
+        });
+        return new ContainmentOutcome(contained, killed, failures, summary);
     }
 
     /// <summary>
@@ -118,30 +164,103 @@ public sealed class ResponseManager
             : ActionResult.Fail($"pid {pid} is now '{actual}', not '{expectedName}' (pid reused); refusing to act on it");
     }
 
+    // NtSuspendProcess is COUNTED: every call adds one to every thread's suspend count, and one
+    // NtResumeProcess takes one away. Two suspends of the same process (two verdicts from one
+    // watchlist hit did this) needed two resumes, so "resume" left it frozen and said "resumed".
+    // Every suspend this agent makes is counted here, and a resume gives all of them back.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, int> OurSuspends = new();
+
+    /// <summary>How many suspends of <paramref name="pid"/> this agent has made and not yet resumed.</summary>
+    internal static int SuspendsHeld(int pid) => OurSuspends.TryGetValue(pid, out int n) ? n : 0;
+
     public static ActionResult SuspendProcess(int pid)
     {
         IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
-        if (h == IntPtr.Zero) return ActionResult.Fail(Win32("OpenProcess"));
+        if (h == IntPtr.Zero) return ActionResult.Fail(OpenFailure("suspend", pid, Marshal.GetLastWin32Error()));
         try
         {
             int status = NtSuspendProcess(h);
-            return status == 0 ? ActionResult.Success($"pid {pid} suspended")
-                               : ActionResult.Fail($"NtSuspendProcess status 0x{status:X8}");
+            if (status != 0) return ActionResult.Fail(NtFailure("suspend", pid, status));
+            OurSuspends.AddOrUpdate(pid, 1, (_, n) => n + 1);
+            return ActionResult.Success($"pid {pid} suspended");
         }
         finally { CloseHandle(h); }
     }
 
+    /// <summary>
+    /// Resumes every suspend this agent made, then checks the process really runs again. A
+    /// process whose threads are all still suspended afterwards (suspended again by an earlier
+    /// run, or by another tool) gets a few more resumes; if it is still frozen the result says
+    /// so instead of "resumed". A process that was never frozen is left alone and said to be so.
+    /// </summary>
     public static ActionResult ResumeProcess(int pid)
     {
+        int ours = SuspendsHeld(pid);
+        if (ours == 0 && IsFrozen(pid) == false)
+            return ActionResult.Success($"pid {pid} was not suspended; nothing to resume");
+
         IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
-        if (h == IntPtr.Zero) return ActionResult.Fail(Win32("OpenProcess"));
+        if (h == IntPtr.Zero) return ActionResult.Fail(OpenFailure("resume", pid, Marshal.GetLastWin32Error()));
         try
         {
-            int status = NtResumeProcess(h);
-            return status == 0 ? ActionResult.Success($"pid {pid} resumed")
-                               : ActionResult.Fail($"NtResumeProcess status 0x{status:X8}");
+            for (int i = 0; i < Math.Max(1, ours); i++)
+            {
+                int status = NtResumeProcess(h);
+                if (status != 0) return ActionResult.Fail(NtFailure("resume", pid, status));
+            }
+            OurSuspends.TryRemove(pid, out _);
+
+            // Threads leave the suspended wait asynchronously: look again for a moment before
+            // deciding anything is left, and only then resume what is still held.
+            const int ExtraResumes = 8;
+            for (int extra = 0; extra <= ExtraResumes && StillFrozen(pid); extra++)
+            {
+                if (extra == ExtraResumes)
+                    return ActionResult.Fail($"pid {pid} is still suspended after resume: something else keeps it " +
+                                             "frozen. Resume it in Resource Monitor (resmon, CPU tab, right-click, " +
+                                             "Resume Process) or restart that program.");
+                int status = NtResumeProcess(h);
+                if (status != 0) return ActionResult.Fail(NtFailure("resume", pid, status));
+            }
+            return ActionResult.Success($"pid {pid} resumed");
         }
         finally { CloseHandle(h); }
+    }
+
+    /// <summary>True when every thread stays in the suspended wait for about half a second.</summary>
+    private static bool StillFrozen(int pid)
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            if (IsFrozen(pid) != true) return false;
+            Thread.Sleep(50);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Whether every thread of <paramref name="pid"/> is suspended: true frozen, false running,
+    /// null when it cannot be told (gone, no threads visible).
+    /// </summary>
+    internal static bool? IsFrozen(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            var threads = p.Threads;
+            if (threads.Count == 0) return null;
+            foreach (ProcessThread t in threads)
+            {
+                try
+                {
+                    if (t.ThreadState != System.Diagnostics.ThreadState.Wait ||
+                        t.WaitReason != ThreadWaitReason.Suspended) return false;
+                }
+                catch (InvalidOperationException) { return false; }   // the thread left its wait meanwhile
+            }
+            return true;
+        }
+        catch { return null; }
     }
 
     public static ActionResult KillProcess(int pid)
@@ -149,13 +268,46 @@ public sealed class ResponseManager
         try
         {
             using var p = Process.GetProcessById(pid);
-            p.Kill(entireProcessTree: true);
-            p.WaitForExit(3000);
+            try { p.Kill(entireProcessTree: true); }
+            catch (AggregateException ex)
+            {
+                // Thrown when ANY process in the tree could not be ended, the target included or
+                // not. Whether the target itself ended is what the analyst asked about.
+                if (p.WaitForExit(3000))
+                {
+                    OurSuspends.TryRemove(pid, out _);
+                    return ActionResult.Success($"pid {pid} terminated; {ex.InnerExceptions.Count} child process(es) " +
+                                                "could not be ended and are still running");
+                }
+                return ActionResult.Fail($"Could not end pid {pid}: {ex.InnerExceptions.FirstOrDefault()?.Message ?? ex.Message}");
+            }
+            if (!p.WaitForExit(3000))
+                return ActionResult.Fail($"pid {pid} was told to end but is still running after 3 s (it may be " +
+                                         "protected or hung). Refresh in a moment to see whether it ended.");
+            OurSuspends.TryRemove(pid, out _);
             return ActionResult.Success($"pid {pid} terminated");
         }
         catch (ArgumentException) { return ActionResult.Fail($"no process with pid {pid}"); }
-        catch (Exception ex) { return ActionResult.Fail(ex.Message); }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 5)
+        {
+            return ActionResult.Fail($"Could not end pid {pid}: Windows denied access (a protected or system process).");
+        }
+        catch (Exception ex) { return ActionResult.Fail($"Could not end pid {pid}: {ex.Message}"); }
     }
+
+    private static string OpenFailure(string verb, int pid, int error) => error switch
+    {
+        5 => $"Could not {verb} pid {pid}: Windows denied access. It may be protected or run by a more privileged account.",
+        87 => $"no process with pid {pid}",
+        _ => $"Could not {verb} pid {pid}: OpenProcess failed (Win32 error {error})"
+    };
+
+    private static string NtFailure(string verb, int pid, int status) => unchecked((uint)status) switch
+    {
+        0xC000010A => $"pid {pid} is already exiting; nothing to {verb} (0x{status:X8})",
+        0xC0000022 => $"Could not {verb} pid {pid}: Windows denied access (0x{status:X8})",
+        _ => $"Could not {verb} pid {pid} (NTSTATUS 0x{status:X8})"
+    };
 
     /// <summary>
     /// The rule name used for the per-binary outbound block. Add and remove MUST derive
@@ -179,18 +331,23 @@ public sealed class ResponseManager
         string ruleName = OutboundBlockRuleName(pid, imagePath);
         var args = new[] { "advfirewall", "firewall", "delete", "rule", $"name={ruleName}" };
 
-        if (RunNetsh(args, out string detail, out int exitCode))
+        if (RunNetsh(args, out string detail, out int exitCode, out string output))
             return ActionResult.Success($"firewall block '{ruleName}' removed");
 
-        // netsh exits non-zero for "No rules match the specified criteria", which is the
-        // normal outcome when the binary was never blocked (or was already released).
-        // Only a netsh that could not be run at all (exit code unknown) is a real failure.
-        return exitCode > 0
+        // netsh exits 1 for "No rules match the specified criteria", the normal outcome when
+        // the binary was never blocked (or was already released). It also exits 1 for access
+        // denied and every other failure, so only that text means "nothing to remove": anything
+        // else is a block that is still in place, and the analyst must hear netsh's own words.
+        return exitCode > 0 && NoRuleMatched(output)
             ? ActionResult.Success($"no firewall block named '{ruleName}' to remove")
-            : ActionResult.Fail($"firewall block '{ruleName}' not removed: {detail}");
+            : ActionResult.Fail($"firewall block '{ruleName}' NOT removed, so the program still has no network access: {detail}");
     }
 
-    private void AddOutboundFirewallBlock(string imagePath, int pid)
+    /// <summary>netsh's answer when a delete names no existing rule. English text: netsh prints no code for it.</summary>
+    internal static bool NoRuleMatched(string netshOutput)
+        => netshOutput.Contains("No rules match", StringComparison.OrdinalIgnoreCase);
+
+    private bool AddOutboundFirewallBlock(string imagePath, int pid)
     {
         string ruleName = OutboundBlockRuleName(pid, imagePath);
 
@@ -207,9 +364,11 @@ public sealed class ResponseManager
             "dir=out", "action=block", $"program={imagePath}", "enable=yes"
         };
 
-        _log.Action(RunNetsh(args, out string detail, out _)
-            ? "outbound firewall block added"
-            : "firewall: " + detail);
+        bool added = RunNetsh(args, out string detail, out _);
+        _log.Action(added
+            ? $"pid {pid}: outbound firewall block added"
+            : $"pid {pid}: outbound block for {Path.GetFileName(imagePath)} NOT added: {detail}");
+        return added;
     }
 
     /// <summary>
@@ -220,8 +379,13 @@ public sealed class ResponseManager
     /// threw, which is how callers tell "the command ran and said no" from "it never ran".
     /// </summary>
     private static bool RunNetsh(IReadOnlyList<string> args, out string detail, out int exitCode)
+        => RunNetsh(args, out detail, out exitCode, out _);
+
+    /// <summary>As above; <paramref name="output"/> is what netsh printed, and a failure's <paramref name="detail"/> carries it.</summary>
+    private static bool RunNetsh(IReadOnlyList<string> args, out string detail, out int exitCode, out string output)
     {
         detail = "";
+        output = "";
         exitCode = -1;
         try
         {
@@ -239,8 +403,8 @@ public sealed class ResponseManager
 
             // Drain both pipes concurrently with the wait; a full pipe buffer would
             // otherwise deadlock the wait against the child.
-            _ = proc.StandardOutput.ReadToEndAsync();
-            _ = proc.StandardError.ReadToEndAsync();
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            var stderr = proc.StandardError.ReadToEndAsync();
 
             if (!proc.WaitForExit(NetshTimeoutMs))
             {
@@ -250,8 +414,15 @@ public sealed class ResponseManager
             }
 
             exitCode = proc.ExitCode;
+            try
+            {
+                if (stdout.Wait(1000)) output = stdout.Result;
+                if (stderr.Wait(1000)) output += " " + stderr.Result;
+            }
+            catch { }
+            output = NetworkIsolation.Collapse(output);
             if (exitCode == 0) return true;
-            detail = $"netsh exit code {exitCode}";
+            detail = output.Length > 0 ? $"{output} (netsh exit code {exitCode})" : $"netsh exit code {exitCode}";
             return false;
         }
         catch (Exception ex)
@@ -261,13 +432,16 @@ public sealed class ResponseManager
         }
     }
 
-    private void QuarantineArchives(ProfileSnapshot snap)
+    /// <summary>Moves the snapshot's staged archives out of reach. Returns how many were moved, of how many still on disk.</summary>
+    private (int Moved, int Total) QuarantineArchives(ProfileSnapshot snap)
     {
+        int moved = 0, total = 0;
         foreach (var archive in snap.StagedArchives)
         {
             try
             {
                 if (!File.Exists(archive)) continue;
+                total++;
 
                 // Preferred path: move the bytes into the encrypted vault, where the payload
                 // is no longer a runnable file and cannot be re-detected by another scanner
@@ -282,6 +456,7 @@ public sealed class ResponseManager
                         _log.Action(string.IsNullOrEmpty(vaultError)
                             ? $"vaulted archive {Path.GetFileName(archive)} as {entry.Id}"
                             : $"vaulted archive {Path.GetFileName(archive)} as {entry.Id}; {vaultError}");
+                        moved++;
                         continue;
                     }
                     _log.Action($"vault store refused {archive}: {vaultError}; the file was left in place");
@@ -303,12 +478,15 @@ public sealed class ResponseManager
                     $"{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Path.GetFileName(archive)}.quarantined");
                 try { BruceEDR.Security.SecretFiles.CreateProtected(dest, bytes); }
                 finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
-                _log.Action(QuarantineVault.TryDeleteSource(source, archive, out string deleteError)
+                bool deleted = QuarantineVault.TryDeleteSource(source, archive, out string deleteError);
+                _log.Action(deleted
                     ? $"quarantined archive (plain, ACL-restricted): {Path.GetFileName(archive)}"
                     : $"quarantined archive (plain, ACL-restricted), but the original could not be deleted ({deleteError}): {archive}");
+                if (deleted) moved++;
             }
             catch (Exception ex) { _log.Error($"quarantine {Path.GetFileName(archive)}", ex); }
         }
+        return (moved, total);
     }
 
     private static string? ResolveImagePath(int pid)
@@ -320,6 +498,11 @@ public sealed class ResponseManager
     private static string? NullIfMissing(string path)
         => !string.IsNullOrEmpty(path) && File.Exists(path) ? path : null;
 
-    private static string Win32(string api)
-        => $"{api} failed (Win32 error {Marshal.GetLastWin32Error()})";
 }
+
+/// <summary>What one automatic containment really did, so nothing reports "contained" for a process that kept running.</summary>
+/// <param name="Contained">The process was frozen or ended. False for a Log-only or firewall-only response.</param>
+/// <param name="Killed">Auto-kill ended it.</param>
+/// <param name="FailedSteps">Steps the playbook asked for that did not happen (block not added, archive left, kill failed).</param>
+/// <param name="Summary">The closing ACTION line.</param>
+public sealed record ContainmentOutcome(bool Contained, bool Killed, int FailedSteps, string Summary);

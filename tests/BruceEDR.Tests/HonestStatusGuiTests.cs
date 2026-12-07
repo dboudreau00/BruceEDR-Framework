@@ -51,6 +51,23 @@ public class HonestStatusGuiTests
     }
 
     [Fact]
+    public void The_Threat_Contained_Balloon_Comes_From_The_Response_Not_The_Verdict()
+    {
+        string vm = MainViewModel;
+        Assert.DoesNotContain("IsMonitorOnly ? \"Threat detected (monitor only)\" : \"Threat contained\"", vm);
+        Assert.Contains("e.Trigger == BruceEDR.Response.ResponseManager.ContainedTrigger", vm);
+        Assert.Contains("AlertRaised?.Invoke(\"Threat contained\", e.Message)", vm);
+    }
+
+    [Fact]
+    public void A_Skipped_Containment_In_Enforce_Mode_Is_Not_Labelled_Would_Contain()
+    {
+        string rows = Source("ViewModels", "Rows.cs");
+        Assert.Contains("monitorOnly ? \"Would contain\" : \"Not contained\"", rows);
+        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly)", MainViewModel);
+    }
+
+    [Fact]
     public void A_Dead_Or_Partial_Source_Changes_The_Status()
     {
         string vm = MainViewModel;

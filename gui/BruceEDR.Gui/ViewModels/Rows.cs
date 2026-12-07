@@ -46,13 +46,18 @@ public sealed class ThreatRow : ViewModelBase
     public bool HasTechniques => Techniques.Count > 0;
     public bool HasIncident => IncidentId.Length > 0;
 
-    public ThreatRow(ProfileSnapshot s, int containAt)
+    public ThreatRow(ProfileSnapshot s, int containAt, bool monitorOnly = true)
     {
         Pid = s.Pid;
-        Update(s, containAt);
+        Update(s, containAt, monitorOnly);
     }
 
-    public void Update(ProfileSnapshot s, int containAt)
+    /// <param name="monitorOnly">
+    /// A verdict whose containment was skipped "would" be contained in monitor mode; in enforce
+    /// mode it was flagged and NOT contained (the playbook only logged or blocked the network, or
+    /// the guard refused), and the row must say so rather than "Would contain".
+    /// </param>
+    public void Update(ProfileSnapshot s, int containAt, bool monitorOnly = true)
     {
         Name = s.ProcessName;
         Score = s.Score;
@@ -81,7 +86,7 @@ public sealed class ThreatRow : ViewModelBase
         }
         State = s.Terminated ? "Terminated"
               : s.SuspendedByAnalyst ? "Suspended"
-              : s.Contained ? (s.ContainmentSkipped ? "Would contain" : "Contained")
+              : s.Contained ? (!s.ContainmentSkipped ? "Contained" : monitorOnly ? "Would contain" : "Not contained")
               : "Flagged";
         Severity = s.Terminated ? "safe"
                  : s.Contained ? "threat"

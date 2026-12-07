@@ -828,10 +828,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     }
                     PublishTimeline(force: false);
 
-                    // A replay's verdicts are about processes that are not on this machine.
+                    // A replay's verdicts are about processes that are not on this machine. The
+                    // verdict only says a threat was DETECTED; "contained" comes from the response's
+                    // own closing line, which says whether the process was really frozen. The
+                    // verdict balloon used to say "Threat contained" even when the playbook only
+                    // logged, the guard refused, or the suspend failed.
                     if (e.Level == "QUARANTINE" && !IsReplay)
-                        AlertRaised?.Invoke(IsMonitorOnly ? "Threat detected (monitor only)" : "Threat contained",
+                        AlertRaised?.Invoke(IsMonitorOnly ? "Threat detected (monitor only)" : "Threat detected",
                             e.Pid > 0 ? $"pid {e.Pid} {e.Process}: {(string.IsNullOrEmpty(e.Trigger) ? e.Message : e.Trigger)}" : e.Message);
+                    else if (e.Level == "ACTION" && !IsReplay && e.Trigger == BruceEDR.Response.ResponseManager.ContainedTrigger)
+                        AlertRaised?.Invoke("Threat contained", e.Message);
+                    else if (e.Level == "ACTION" && !IsReplay && e.Trigger == BruceEDR.Response.ResponseManager.NotContainedTrigger)
+                        AlertRaised?.Invoke("Threat NOT contained", e.Message);
 
                     if (IsPaused)
                     {
@@ -1281,8 +1289,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             foreach (var s in snaps)
             {
                 var row = Threats.FirstOrDefault(r => r.Pid == s.Pid);
-                if (row is null) Threats.Add(new ThreatRow(s, ContainAt));
-                else row.Update(s, ContainAt);
+                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly));
+                else row.Update(s, ContainAt, IsMonitorOnly);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
                 if (!snaps.Any(s => s.Pid == Threats[i].Pid))
