@@ -98,9 +98,10 @@ internal sealed class KernelSupervisor<TPort> : IDisposable where TPort : class,
             _current = port;
         }
         bool armed = false;
+        string why = "";
         try { armed = _arm(port, reason => Lost(port, reason)); }
-        catch (Exception) { }
-        if (!armed) Lost(port, "the driver was connected but could not be set up");
+        catch (Exception ex) { why = $" ({ex.GetType().Name}: {ex.Message})"; }
+        if (!armed) Lost(port, "the driver was connected but could not be set up" + why);
         return true;
     }
 
@@ -160,7 +161,11 @@ internal sealed class KernelSupervisor<TPort> : IDisposable where TPort : class,
             }
             bool armed = false;
             try { armed = _arm(port, reason => Lost(port, reason)); }
-            catch (Exception) { }
+            catch (Exception ex)
+            {
+                // The reason the driver could not be set up used to be thrown away.
+                _warn($"kernel enforcement: reconnected, but setting up the driver failed ({ex.GetType().Name}: {ex.Message}); retrying");
+            }
 
             bool keep;
             lock (_gate)

@@ -269,6 +269,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             IsRunning = running;
             Monitors = _host.ActiveMonitors;
 
+            Settings.KernelConnected = () => comp.KernelConnected;
             try { Settings.LoadFrom(_composition.Config); }
             catch (Exception ex) { AppLog.Error("settings load", ex); }
 
@@ -424,6 +425,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _composition = null;
         _host = null;
         _detection = null;
+        Settings.KernelConnected = null;
         try { _timer?.Stop(); } catch (Exception ex) { AppLog.Error("timer stop", ex); }
         _timer = null;
         if (comp is not null)
@@ -625,6 +627,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         IsReplay = false;
         IsLive = false;
         Monitors = "not started";
+        Settings.KernelConnected = null;
         _coverageGaps = Array.Empty<string>();
         ClearProblem();
         StatusLevel = "off";

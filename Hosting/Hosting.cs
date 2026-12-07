@@ -637,6 +637,9 @@ public sealed class Composition : IDisposable
 
     internal void SetKernelStores(IReadOnlyList<KernelGuard> stores) => _kernelStores = stores;
 
+    /// <summary>True while the BruceFilter driver is connected, so kernel blocking can take effect at all.</summary>
+    public bool KernelConnected => _kernel?.Current is { Connected: true };
+
     /// <summary>
     /// One driver refusal, twice over: a signal for the detection engine (see
     /// <see cref="KernelRefusalFeed"/>), and an ACTION event, once a minute at most per process,
@@ -881,8 +884,11 @@ public sealed class Composition : IDisposable
         var mf = _kernel?.Current;
         if (mf is null || !mf.Connected)
         {
-            Log.Info($"detection.kernelBlocking={(enabled ? "true" : "false")} not applied: minifilter not connected" +
-                     (_kernel is null ? "" : "; the agent applies it when it reconnects"));
+            // A setting the operator believes is protecting something: a warning, not INFO.
+            Log.Warn($"detection.kernelBlocking={(enabled ? "true" : "false")} not applied: minifilter not connected" +
+                     (_kernel is null
+                         ? " (the BruceFilter driver is not loaded, or it refused this process: it only admits the BruceEDR service)"
+                         : "; the agent applies it when it reconnects"));
             return;
         }
         try
