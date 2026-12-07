@@ -96,6 +96,15 @@ public sealed class EngineDependencies
     public Func<int, string?>? IdentifyPlatform { get; init; }
 
     /// <summary>
+    /// When the process running as a pid now was created (null when unknown). A pid names a process only while it
+    /// runs, and the stop of the one a profile describes reaches the engine up to a second late: every live lookup by
+    /// pid (its name, signature, Windows-component status) is refused when the process answering was created after
+    /// the profile's process started. Null, the default, checks nothing (tests and replays, whose pids are not this
+    /// machine's, never look anything up live).
+    /// </summary>
+    public Func<int, DateTime?>? ProcessCreated { get; init; }
+
+    /// <summary>
     /// Names the Windows user-session component an image path is (conhost and the like), for a process
     /// whose events are scored after it exited, when its pid can no longer be looked at. Null names nothing.
     /// </summary>
@@ -377,7 +386,9 @@ public sealed class DetectionEngine
             // only the pid. Name it once, as a ProcessAccess target is named: unnamed, the
             // watchlist, the pid-reuse check and the incident all saw "" for csrss and svchost.
             p.NameLookedUp = true;
-            p.ProcessName = ResolveTargetName(s.Pid);
+            // Only from the process that holds the pid now if it existed when this event happened; a younger one got
+            // the pid after this process exited, and its name is not this process's.
+            p.ProcessName = LiveIsThisProcess(s.Pid, s.TimestampUtc) ? ResolveTargetName(s.Pid) : "";
             p.NameFromLookup = p.ProcessName.Length > 0;
         }
         if (!string.IsNullOrEmpty(s.ImagePath) && MayRefinePath(p.ImagePath, s.ImagePath)) p.ImagePath = Longer(p.ImagePath, s.ImagePath);
@@ -975,8 +986,12 @@ public sealed class DetectionEngine
         Security.ImageStanding standing;
         try
         {
+            bool live = !p.Exited && OwnsPid(p) && LiveIsThisProcess(p.Pid, p.StartedUtc);
             standing = _deps.Standing is null ? Security.ImageStanding.Unknown
-                : _deps.Standing(!p.Exited && OwnsPid(p) ? p.Pid : 0, p.ImagePath);
+                : _deps.Standing(live ? p.Pid : 0, p.ImagePath);
+            // Read on the handle the answer came from: a process created after this one started is another process.
+            if (live && _deps.Standing is not null && standing.ProcessCreatedUtc is { } created && created > p.StartedUtc + CreationSlack)
+                standing = _deps.Standing(0, p.ImagePath);
         }
         catch { standing = Security.ImageStanding.Unknown; }
         p.Standing = standing;
@@ -1001,7 +1016,7 @@ public sealed class DetectionEngine
             p.PlatformChecked = true;
             try
             {
-                p.PlatformName = !p.Exited && OwnsPid(p) ? _deps.IdentifyPlatform?.Invoke(p.Pid) : null;
+                p.PlatformName = !p.Exited && OwnsPid(p) && LiveIsThisProcess(p.Pid, p.StartedUtc) ? _deps.IdentifyPlatform?.Invoke(p.Pid) : null;
                 if (p.PlatformName is null && Path.IsPathFullyQualified(p.ImagePath))
                     p.PlatformName = _deps.IdentifyPlatformImage?.Invoke(p.ImagePath);
             }
@@ -1639,6 +1654,8 @@ public sealed class DetectionEngine
         //
         // Never for an exited process: the image is resolved by pid, and that pid may belong
         // to another binary by now, whose signature must not discount this one.
+        if (!p.SignatureChecked && p.Score >= _warn && !p.Exited && !LiveIsThisProcess(p.Pid, p.StartedUtc))
+            p.SignatureChecked = true;   // the pid already runs a younger process: its signature says nothing about this one
         if (!p.SignatureChecked && p.Score >= _warn && !p.Exited)
         {
             bool trusted;
@@ -1818,6 +1835,19 @@ public sealed class DetectionEngine
         if (current is { Exited: false } && !foreign && !refusal && s.TimestampUtc >= current.StartedUtc - StartSlack) return null;
         predatesCurrent = current is not null && (foreign || current.StartSeen && s.TimestampUtc < current.StartedUtc);
         return null;
+    }
+
+    /// <summary>
+    /// False when the process running as <paramref name="pid"/> now was created after <paramref name="startedNoLaterThan"/>
+    /// (the start of the process asked about, or an event it made): it got the pid after that one exited, and anything
+    /// looked up by pid would describe it instead. True when nothing says otherwise.
+    /// </summary>
+    private bool LiveIsThisProcess(int pid, DateTime startedNoLaterThan)
+    {
+        if (_deps.ProcessCreated is not { } createdOf) return true;
+        DateTime? created;
+        try { created = createdOf(pid); } catch { created = null; }
+        return created is not { } at || at <= startedNoLaterThan + CreationSlack;
     }
 
     /// <summary>How long after a process's first events its own start can still arrive and be taken as the same process (the process map uses the same).</summary>

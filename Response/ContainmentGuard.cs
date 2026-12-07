@@ -12,9 +12,11 @@ namespace BruceEDR.Response;
 /// no user can sign in as or start a program under (SYSTEM, LOCAL SERVICE, NETWORK SERVICE, a service
 /// SID, Window Manager, Font Driver Host), null when the token could not be read.
 /// <c>StartedByServices</c> is true when its parent is the real, protected services.exe.
+/// <c>CreatedUtc</c> is when Windows created it, read on the same handle, null when it could not be read: a pid
+/// names a process only while it runs, so an answer from a process created after the one asked about is not its.
 /// </summary>
 internal sealed record LiveProcess(string Name, string? ImagePath, bool Protected = false,
-    bool? ServiceAccount = null, bool StartedByServices = false);
+    bool? ServiceAccount = null, bool StartedByServices = false, DateTime? CreatedUtc = null);
 
 /// <summary>
 /// The last check before BruceEDR suspends, firewalls or kills a process. Windows keeps running only
@@ -103,10 +105,23 @@ public static class ContainmentGuard
         try
         {
             return new LiveProcess(name, ImagePath(handle), IsProtected(handle), IsServiceAccount(handle),
-                IsStartedByServices(handle));
+                IsStartedByServices(handle), Created(handle));
         }
         finally { CloseHandle(handle); }
     }
+
+    /// <summary>When the process running as <paramref name="pid"/> now was created, or null when that cannot be read.</summary>
+    internal static DateTime? CreatedUtc(int pid)
+    {
+        if (pid <= 4) return null;
+        IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero) return null;
+        try { return Created(handle); }
+        finally { CloseHandle(handle); }
+    }
+
+    private static DateTime? Created(IntPtr handle)
+        => GetProcessTimes(handle, out long created, out _, out _, out _) && created > 0 ? DateTime.FromFileTimeUtc(created) : null;
 
     private static string? ImagePath(IntPtr handle)
     {

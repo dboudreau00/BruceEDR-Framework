@@ -19,6 +19,11 @@ public sealed class ActivityModelOptions
     public string Name { get; init; } = "Live session";
     /// <summary>Names a process the model only knows by pid (one that started before monitoring). Called once per pid.</summary>
     public Func<int, string?>? ResolveName { get; init; }
+    /// <summary>
+    /// When the process running as a pid now was created, or null. A name looked up by pid is not used when that process
+    /// was created after the moment the model asks about: the pid had passed to it from the process wanted.
+    /// </summary>
+    public Func<int, DateTime?>? ProcessCreated { get; init; }
 }
 
 /// <summary>
@@ -226,11 +231,18 @@ public sealed class ActivityModel
         return i <= 0 ? "" : path[..i];
     }
 
-    /// <summary>A name for a process the model never saw start: the system's own, else whatever the host can look up (once per pid).</summary>
-    private string NameOfUnseen(int pid)
+    /// <summary>
+    /// A name for a process the model never saw start: the system's own, else whatever the host can look up (once per
+    /// pid), unless the process holding the pid now was created after <paramref name="at"/>, when the one wanted ran.
+    /// </summary>
+    private string NameOfUnseen(int pid, DateTime at)
     {
         if (pid == 4) return "System";
-        return _named.Add(pid) ? _o.ResolveName?.Invoke(pid) ?? "" : "";
+        if (!_named.Add(pid)) return "";
+        DateTime? created = null;
+        try { created = _o.ProcessCreated?.Invoke(pid); } catch { }
+        if (created is { } c && c > at + TimeSpan.FromSeconds(2)) return "";
+        return _o.ResolveName?.Invoke(pid) ?? "";
     }
 
     private Proc NewProc(int pid, int parentPid, string name, string image, DateTime start, bool preExisting, bool current = true)
@@ -300,7 +312,7 @@ public sealed class ActivityModel
             return p;
         }
         string name = !string.IsNullOrEmpty(s.ProcessName) ? s.ProcessName : "";
-        if (name.Length == 0) name = NameOfUnseen(s.Pid);
+        if (name.Length == 0) name = NameOfUnseen(s.Pid, s.TimestampUtc);
         var image = Norm(s.ImagePath) ?? "";
         var made = NewProc(s.Pid, s.ParentPid, name, image, s.TimestampUtc, preExisting: true);
         made.Inferred = true;
@@ -373,7 +385,7 @@ public sealed class ActivityModel
             parent.Start <= child.Start.AddSeconds(1) && (parent.Exit is null || parent.Exit >= child.Start.AddSeconds(-5)))
             return parent;
         if (_live.ContainsKey(ppid)) return null;   // the pid has since moved on to another process: no honest parent to show
-        return NewProc(ppid, 0, NameOfUnseen(ppid), "", child.Start, preExisting: true);
+        return NewProc(ppid, 0, NameOfUnseen(ppid, child.Start), "", child.Start, preExisting: true);
     }
 
     /// <summary>True when making <paramref name="parent"/> the parent of <paramref name="child"/> would close a loop.</summary>

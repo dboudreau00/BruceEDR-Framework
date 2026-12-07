@@ -272,6 +272,7 @@ public sealed class Composition : IDisposable
             IdentifyPlatform = PlatformImages.Identify,
             IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
             Standing = ImageStanding.Of,
+            ProcessCreated = ContainmentGuard.CreatedUtc,
             // The verifier's list is the one a config reload replaces, so the engine reads it live.
             TrustedPublisher = verifier.IsAllowlistedPublisher,
             SelfPid = Environment.ProcessId
@@ -299,7 +300,8 @@ public sealed class Composition : IDisposable
         var activity = new ActivityModel(new ActivityModelOptions
         {
             NormalizePath = new DevicePaths().ToDos,
-            ResolveName = EngineDependencies.DefaultResolveProcessName
+            ResolveName = EngineDependencies.DefaultResolveProcessName,
+            ProcessCreated = ContainmentGuard.CreatedUtc
         });
 
         var hostOptions = new BruceHostOptions

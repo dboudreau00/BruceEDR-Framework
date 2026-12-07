@@ -490,4 +490,79 @@ public sealed class ProcessIdentityTests
         Assert.True(after.Score >= x.Score);
         Assert.Equal("notepad.exe", engine.SnapshotOne(pid)!.ProcessName);
     }
+    // ------------------------------------------------------------ finding 7: live lookups by pid
+
+    [Fact]
+    public void P11_A_Process_Seen_Without_Its_Start_Is_Not_Named_After_A_Younger_Process_Holding_Its_Pid()
+    {
+        const int pid = 70027;
+        var clock = new ManualClock(T0);
+        var younger = new DetectionEngine(new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70 }, _ => false,
+            new EngineDependencies { Clock = clock, ResolveProcessName = _ => "svchost.exe", ProcessCreated = _ => T0.AddSeconds(30) });
+        younger.Ingest(LoginData(pid, T0));
+        Assert.Equal("", younger.SnapshotOne(pid)!.ProcessName);
+        Assert.False(younger.SnapshotOne(pid)!.StartSeen);
+
+        var same = new DetectionEngine(new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70 }, _ => false,
+            new EngineDependencies { Clock = clock, ResolveProcessName = _ => "oldapp.exe", ProcessCreated = _ => T0.AddHours(-1) });
+        same.Ingest(LoginData(pid, T0));
+        Assert.Equal("oldapp.exe", same.SnapshotOne(pid)!.ProcessName);
+    }
+
+    [Fact]
+    public void P12_A_Map_Parent_Stand_In_Is_Not_Named_After_A_Younger_Process_Holding_Its_Pid()
+    {
+        var model = new ActivityModel(new ActivityModelOptions { ResolveName = _ => "unrelated.exe", ProcessCreated = _ => T0.AddMinutes(1) });
+        model.Observe(Start(70031, "child.exe", T0, ppid: 70033));
+        Assert.Equal("", model.Snapshot().Processes.Single(p => p.Pid == 70033).Name);
+
+        var older = new ActivityModel(new ActivityModelOptions { ResolveName = _ => "explorer.exe", ProcessCreated = _ => T0.AddHours(-1) });
+        older.Observe(Start(70031, "child.exe", T0, ppid: 70033));
+        Assert.Equal("explorer.exe", older.Snapshot().Processes.Single(p => p.Pid == 70033).Name);
+    }
+
+    [Fact]
+    public void A_Signature_Read_From_A_Process_Created_After_The_Flagged_One_Started_Is_Not_Its()
+    {
+        const int pid = 70045;
+        var asked = new List<int>();
+        var engine = new DetectionEngine(new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70 }, _ => false,
+            new EngineDependencies
+            {
+                Clock = new ManualClock(T0),
+                Standing = (p, path) =>
+                {
+                    asked.Add(p);
+                    return p != 0
+                        ? new Security.ImageStanding(true, "Someone Else", true, false, @"C:\Program Files\Other\other.exe") { ProcessCreatedUtc = T0.AddMinutes(5) }
+                        : Security.ImageStanding.Unknown;
+                }
+            });
+        engine.Ingest(Start(pid, "stealer.exe", T0));
+        engine.Ingest(LoginData(pid, T0.AddSeconds(1)));
+        engine.Ingest(Loot(pid, T0.AddSeconds(2)));
+
+        var s = engine.SnapshotOne(pid)!;
+        Assert.DoesNotContain("Someone Else", s.Signature);
+        Assert.Equal(@"C:\Temp\stealer.exe", s.ImagePath);
+        Assert.Contains(0, asked);
+    }
+
+    [Fact]
+    public void The_Live_Description_Of_A_Process_Carries_Its_Creation_Time_And_A_Different_Program_Is_Not_Taken_For_It()
+    {
+        int self = Environment.ProcessId;
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        var live = BruceEDR.Response.ContainmentGuard.Describe(self);
+        Assert.NotNull(live!.CreatedUtc);
+        Assert.True((live.CreatedUtc!.Value - me.StartTime.ToUniversalTime()).Duration() < TimeSpan.FromSeconds(1));
+        Assert.Equal(live.CreatedUtc, BruceEDR.Response.ContainmentGuard.CreatedUtc(self));
+
+        // Asked about this pid for a process whose own events named another program: the known file is judged.
+        string known = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        var standing = Security.ImageStanding.Of(self, known);
+        Assert.Equal(known, standing.ImagePath);
+        Assert.Null(standing.ProcessCreatedUtc);
+        Assert.NotNull(Security.ImageStanding.Of(self, "").ProcessCreatedUtc);
+    }
 }
