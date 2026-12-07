@@ -810,8 +810,30 @@ public sealed class DetectionEngine
             if (node.ParentPid != p.Pid) continue;
             return !p.StartSeen || p.StartedUtc <= node.StartUtc;
         }
-        return false;
+        return IsSiblingHelper(p, target);
     }
+
+    /// <summary>
+    /// A helper of a multi-process program opening its siblings. Chromium's and Electron's crash handler (crashpad) is
+    /// started by the main process and opens every other process the main process starts, with full rights, so it can
+    /// write a dump if one crashes: Discord's scored 25 three times per launch on the first-install VM. The opener, the
+    /// target and their common parent must all run the very same file, by full path, the parent must have started before
+    /// both (so the link is not a recycled pid), and that file must carry a valid signature: an unsigned program cannot
+    /// excuse itself by starting copies of itself. Opening anything else, including the parent, is still scored.
+    /// </summary>
+    private bool IsSiblingHelper(ThreatProfile p, ProcessNode target)
+    {
+        var tree = _deps.Tree;
+        var me = tree?.Get(p.Pid);
+        if (me is null || me.ParentPid <= 0 || me.ParentPid != target.ParentPid || me.ParentPid == target.Pid) return false;
+        var parent = tree!.Get(me.ParentPid);
+        if (parent is null || parent.StartUtc > me.StartUtc || parent.StartUtc > target.StartUtc) return false;
+        if (!SameFile(p.ImagePath, target.ImagePath) || !SameFile(p.ImagePath, parent.ImagePath)) return false;
+        return StandingOf(p).Signed;
+    }
+
+    private static bool SameFile(string a, string b)
+        => Path.IsPathFullyQualified(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     private static bool SameImage(ThreatProfile p, ProcessNode target)
     {
