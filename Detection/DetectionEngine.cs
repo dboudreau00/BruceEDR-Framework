@@ -463,6 +463,16 @@ public sealed class DetectionEngine
             else if (p.Score < _warn && !p.Contained) continue;
             list.Add(ToSnapshot(p));
         }
+        // A flagged process that exited and whose pid another process then took is a tombstone. It stays listed (as
+        // exited) until its tombstone expires: it used to vanish from the dashboard the moment its pid was reused, and
+        // a verdict its late events raised there reached no list, incident or map at all.
+        foreach (var gone in _tombstones.Values.SelectMany(t => t))
+        {
+            if (gone.IncidentId.Length == 0) continue;   // never flagged
+            if (gone.Allowed) continue;
+            if (onlyContained ? !gone.Contained : gone.Score < _warn && !gone.Contained) continue;
+            list.Add(ToSnapshot(gone));
+        }
         list.Sort((a, b) => b.Score.CompareTo(a.Score));
         return list;
     }

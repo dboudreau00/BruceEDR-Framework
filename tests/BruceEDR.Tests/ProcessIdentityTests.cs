@@ -465,4 +465,29 @@ public sealed class ProcessIdentityTests
         Assert.True(sent.Length < Logger.MaxEventCommandLine + 40);
         Assert.EndsWith("chars]", sent);
     }
+    // ------------------------------------------------------------ finding 6: a flagged process that exits stays listed
+
+    [Fact]
+    public void P1_A_Flagged_Process_Stays_Listed_As_Ended_When_Its_Pid_Is_Reused_And_Its_Late_Verdict_Is_Visible()
+    {
+        const int pid = 70001;
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(Start(pid, "stealer.exe", T0));
+        engine.Ingest(LoginData(pid, T0.AddSeconds(1)));
+        engine.Ingest(Loot(pid, T0.AddSeconds(2)));
+        engine.Ingest(Stop(pid, "stealer.exe", T0.AddSeconds(3)));
+        engine.Ingest(Start(pid, "notepad.exe", T0.AddSeconds(4)));
+
+        var listed = engine.Snapshot(onlyContained: false);
+        var x = Assert.Single(listed, s => s.ProcessName == "stealer.exe");
+        Assert.True(x.Exited);
+        Assert.Equal(0, engine.SnapshotOne(pid)!.Score);
+
+        // The stealer's late connection, stamped before its stop, lands on it and shows up in the list.
+        var late = engine.Ingest(new Signal { Kind = SignalKind.NetworkConnect, Pid = pid, RemoteAddress = "203.0.113.9", RemotePort = 443, TimestampUtc = T0.AddSeconds(2.5) });
+        Assert.All(late, v => Assert.Equal(x.Generation, v.Snapshot.Generation));
+        var after = Assert.Single(engine.Snapshot(onlyContained: false), s => s.Generation == x.Generation);
+        Assert.True(after.Score >= x.Score);
+        Assert.Equal("notepad.exe", engine.SnapshotOne(pid)!.ProcessName);
+    }
 }

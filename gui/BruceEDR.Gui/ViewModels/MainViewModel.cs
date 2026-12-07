@@ -532,7 +532,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             answered = host.TryListProfiles(onlyContained: false, out var snaps);
             frozen = answered
-                ? snaps.Where(p => p.SuspendedByAnalyst && !p.Terminated).Select(p => (p.Pid, p.ProcessName, p.Generation)).ToList()
+                ? snaps.Where(p => p.SuspendedByAnalyst && !p.Terminated && !p.Exited).Select(p => (p.Pid, p.ProcessName, p.Generation)).ToList()
                 // The engine did not answer: an empty list here is NOT "nothing is frozen". Fall
                 // back to what the dashboard last showed as suspended.
                 : Threats.Where(t => t.State == "Suspended").Select(t => (t.Pid, t.Name, t.Generation)).ToList();
