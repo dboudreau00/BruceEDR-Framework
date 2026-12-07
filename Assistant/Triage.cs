@@ -19,6 +19,25 @@ public sealed record IncidentStep
     public IReadOnlyList<string> Techniques { get; init; } = Array.Empty<string>();
     /// <summary>ATT&amp;CK tactic of the first catalogued technique, or "Other".</summary>
     public string Stage { get; init; } = "Other";
+    /// <summary>True on the first step whose running score reaches the contain score: where the verdict was decided.</summary>
+    public bool ReachesContainScore { get; init; }
+}
+
+/// <summary>
+/// One reason inside a step, split from its "+45 text" evidence line. A step groups every reason scored in the same
+/// millisecond, so a step's points are the sum of these, and the screen shows them one by one so the sum can be checked.
+/// </summary>
+public sealed record StepReason(string Points, string Text)
+{
+    private static readonly Regex Line = new(@"^([+-]?\d+)\s+(.*)$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    public static StepReason Parse(string evidence)
+    {
+        var m = Line.Match(evidence ?? "");
+        return m.Success ? new StepReason(m.Groups[1].Value, m.Groups[2].Value) : new StepReason("", evidence ?? "");
+    }
+
+    public static IReadOnlyList<StepReason> Of(IncidentStep step) => step.Evidence.Select(Parse).ToArray();
 }
 
 /// <summary>A recorded detection, kept so it can be replayed and explained after the session ends.</summary>
@@ -57,11 +76,15 @@ public sealed record IncidentCase
     {
         var steps = new List<IncidentStep>();
         int score = 0;
+        bool crossed = false;
         foreach (var group in s.ReasonLog.GroupBy(r => r.TimeUtc.Ticks / TimeSpan.TicksPerMillisecond).OrderBy(g => g.Key))
         {
             var entries = group.ToList();
             int points = entries.Sum(e => e.Points);
+            int before = score;
             score = Math.Max(0, score + points);
+            bool reaches = !crossed && containAt > 0 && before < containAt && score >= containAt;
+            crossed |= reaches;
             var techniques = entries.SelectMany(e => e.Techniques).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             steps.Add(new IncidentStep
             {
@@ -72,6 +95,7 @@ public sealed record IncidentCase
                 Evidence = entries.Select(e => e.Points >= 0 ? $"+{e.Points} {e.Text}" : $"{e.Points} {e.Text}").ToArray(),
                 Techniques = techniques,
                 Stage = StageOf(techniques),
+                ReachesContainScore = reaches,
             });
         }
         if (steps.Count > MaxSteps)
@@ -88,6 +112,7 @@ public sealed record IncidentCase
                 Evidence = tail.SelectMany(t => t.Evidence).Take(24).ToArray(),
                 Techniques = techniques,
                 Stage = StageOf(techniques),
+                ReachesContainScore = tail.Any(t => t.ReachesContainScore),
             });
         }
         steps = steps.Select((st, i) => st with { Number = i + 1 }).ToList();

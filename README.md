@@ -22,6 +22,30 @@ Integrate it into whatever you want, partially or in full, credit or none, as lo
 
 </div>
 
+## What this is, and where it is safe to run
+
+BruceEDR is built so people can **learn from it, adapt it, and learn how an EDR and a SOC work**:
+read a small, commented engine, replay recorded attacks, watch every score being added up, and write
+your own rules. It is a hardened **prototype for learning**. It does **not** replace Windows Defender
+or a commercial EDR, so keep Defender on. Its detection content has not been run against live
+malware, it watches one machine at a time, and it cannot see below what Windows event tracing (ETW)
+reports.
+
+| Where | What it does | Safe to run on |
+| --- | --- | --- |
+| **Replay** (the set-up screen's "Replay a recorded attack", or `BruceEDR.exe --selftest`) | Plays a recorded attack through the real engine. No monitor starts, nothing on this machine is read or touched, and the process ids are made up. | **Any Windows PC.** The desktop app still asks for administrator rights because its manifest requires them; replay does not use them. `--selftest` needs none. |
+| **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A PC you own and can restart**, after you have tried replay. |
+| **Enforce mode** and the **kernel driver** | Enforce suspends, firewall-blocks, vaults files and can end processes by itself, and a wrong guess can freeze software you need. The driver refuses file access inside Windows and is signed with a lab certificate only. | **A disposable VM with a snapshot**, never a machine you care about. |
+
+**New here? Replay first, then follow [`docs/FIRST_HOUR.md`](docs/FIRST_HOUR.md):** four replays, and at
+each one what the attacker does, which signal fires and why, what an analyst would check next and what
+a false positive of the same signal looks like. (The app's set-up screen has a button that opens the
+same guides.)
+
+A few everyday words (contain, quarantine, trusted, triage, profile, covered) have exactly one meaning
+here, and [`docs/GLOSSARY.md`](docs/GLOSSARY.md) says which. How a single event becomes a score, a
+verdict and an action is walked through in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 <div align="center">
 <img src="docs/dashboard.png" alt="BruceEDR dashboard: a replayed credential-theft chain with its score, lineage, command line and ATT&CK techniques" width="880" />
 </div>
@@ -49,7 +73,7 @@ Integrate it into whatever you want, partially or in full, credit or none, as lo
 </tr>
 <tr>
 <td align="center"><b>Network map</b>: where this host is talking, resolved entirely offline</td>
-<td align="center"><b>Coverage</b>: the ATT&amp;CK matrix, gaps included</td>
+<td align="center"><b>Coverage</b>: which ATT&amp;CK techniques the rules cite, and which they do not</td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/watchlist.png" alt="Watchlist: operator-authored detections that contain on sight" /></td>
@@ -72,9 +96,10 @@ firewall block and an **encrypted quarantine vault**, with optional host isolati
 triage collection.
 
 It ships a **console**, a **WPF desktop app**, a **Windows Service** with a mutual watchdog, a
-real **kernel minifilter**, a **localhost REST control plane**, and **API Studio** — a
-Postman-style request workbench wired directly to the endpoint inventory the agent builds from
-observed traffic.
+**localhost REST control plane**, and **API Studio**, a Postman-style request workbench wired
+directly to the endpoint inventory the agent builds from observed traffic. The repository also holds
+the source of a **kernel minifilter** (a C file-system driver). It is built separately, is not in the
+MSI or the release zip, and has been tested in lab VMs only (see [Kernel minifilter](#kernel-minifilter)).
 
 ## Honest scope -- no "trust me bro"
 
@@ -93,13 +118,13 @@ tool that overstates itself is worse than one that admits its edges.
 | **Watchlist** | Your own detections without writing a rule: name a **process, path, SHA-256 or command line** and *contain on sight*, warn, score, or **allow** a program you trust. A contain entry deliberately **overrides a trusted signature**, and is refused against protected Windows processes so a typo cannot bugcheck the host. Hot-reloaded. |
 | **Intel** | Drop hash / domain / IP / CIDR / URL indicator feeds into `intel/feeds/`; matching is hash-set based, so a million-entry feed costs the same per event as ten. |
 | **File analysis** | Dependency-free PE reader: sections, entropy, imphash, packer indicators, suspicious imports, SHA-256 — bounds-checked at every offset, because it gets pointed at hostile files. |
-| **Trust** | Full **Authenticode** verification (`WinVerifyTrust` chain validation + thumbprint pinning); allowlisted publishers get a scoring discount. Trust is only granted on a cryptographically valid chain. |
+| **Trust** | Full **Authenticode** verification (`WinVerifyTrust` chain validation + thumbprint pinning); programs signed by a publisher on your trusted-publisher list get a scoring discount. Trust is only granted on a cryptographically valid chain. |
 | **Response** | Suspend-first containment that refuses Windows' own processes and the programs on **safe-process lists**, injection-safe outbound firewall block, **AES-256-GCM encrypted quarantine vault** with restore and integrity verification, **config-driven playbooks**, **host isolation** with an allowlist, and **forensic triage packages**. |
 | **Telemetry** | JSONL, syslog (RFC 5424) and HTTP webhook sinks in **native, Elastic Common Schema, OCSF 1.1 or CEF** — so an existing SIEM ingests it without a custom parser. Plus a **keyed (HMAC-SHA256) hash-chained audit log** with a head-anchor and verifier, and **Prometheus metrics**. |
 | **API Studio** | Import Postman v2.1 / OpenAPI 3 / Swagger 2 / HAR / curl, or generate a collection from the endpoints this host was **observed** using. Send, assert, chain captures, and grade responses for TLS, security headers, CORS, cookie flags, leaked secrets and PII. Export to Postman / OpenAPI / `.http` / curl / Markdown; report to JSON / JUnit / HTML. |
 | **Control plane** | Localhost-only REST API (`/status`, `/profiles`, `/surface`, `/metrics`, `/rules`, `/attack`, `/events`) with bearer auth, off by default, read-only by default. |
-| **Replay** | Record or hand-write a JSON-Lines signal trace and replay it through a real engine on a simulated clock — deterministic detection tests in milliseconds, no malware required. |
-| **Incident triage** | Every detection is kept in a library and can be played back as a scene on a mind map, step by step, with a model explaining each step in plain English for the reader you pick (Teacher, SOC analyst, Network security engineer, Executive, Mom). Answers are cached per detection and reader. The library and playback work offline; the explanations need a Claude, Gemini, Grok or OpenAI key, added at the bottom of Settings. |
+| **Replay** | Hand-write a JSON-Lines signal trace (or capture one with your own collector, see the [scenario guide](Replay/scenarios/README.md)) and replay it through a real engine on a simulated clock: deterministic detection tests in milliseconds, no malware required. |
+| **Incident triage** | Every detection is kept in a library and can be played back as a scene on a mind map, step by step, with each step explained in plain English for the reader you pick (Teacher, SOC analyst, Network security engineer, Executive, Mom). The library, the playback and a built-in explainer (fixed text templates, no model and no key) work offline. For a model-written explanation, add a Claude, Gemini, Grok or OpenAI key at the bottom of Settings; answers are cached per detection and reader. |
 | **Process map and file map** | Two mind maps of a run. The process map shows who started what, with anything flagged lit up and a time slider that grows the tree back from the start. The file map shows what was made, run, renamed and deleted, and finds the programs that **delete themselves after they run** (a melt) and shows them dripping. Both lay out as an outline, a left-to-right flow or a radial map; click a node for its command line, its history and who touched it. |
 | **Insights and earlier runs** | Activity over time, a heatmap, process lifetimes, top processes, what became of the files and where connections went. Every run is saved when monitoring stops, and every screen can switch to a saved run, a recorded scenario or a file from another machine. |
 | **Network map** | Plots every observed destination on a world map, grouped by country, hover-linked to the endpoint list, with **plaintext HTTP called out**. Geolocation is **fully offline** — an EDR that asked a third party where an address is would tell them what you are investigating. |
@@ -119,10 +144,11 @@ suspended. **Replay a recorded attack** on the same screen runs a shipped trace 
 engine with no monitors and every action off, which is the safe way to see the app working.
 
 - **Monitor mode is the default.** Detections are scored, logged and shown with what BruceEDR
-  *would* have done, and no process is suspended, firewall-blocked, quarantined or ended
-  automatically. Switch to **Enforce** on the set-up screen or in Settings once monitor mode
-  looks right on that machine. Developer and gaming PCs run plenty of unsigned software that
-  can score high. For a program you trust, select it on the Dashboard and press **Allow**.
+  *would* have done, and no process is suspended, firewall-blocked, vaulted or ended
+  automatically. Switch to **Enforce** (set-up screen or Settings) in a VM, and only once monitor
+  mode looks right there. Developer and gaming PCs run plenty of software that is unsigned, or
+  signed by a publisher you have not marked trusted, and it can score high. For a program you
+  trust, select it on the Dashboard and press **Allow**.
 - **Two monitoring profiles.** **Aggressive** flags anything unusual, including an unsigned program reading its
   own cookies or settings (warn at 40, contain at 70); its scores are the ones BruceEDR always used, and it is what
   an existing config that names no profile keeps. A new install starts on **Neutral**, which does not flag a program for reading a folder named
@@ -268,28 +294,39 @@ unrestricted HTTP client reachable from its console would be a liability, not a 
 
 ## Writing detections
 
-Detection rules are JSON. No C#, no rebuild:
+Detection rules are JSON. No C#, no rebuild. This one flags deleting every volume shadow copy,
+which ransomware does before it encrypts anything, and no shipped rule looks at it:
 
 ```json
 {
-  "id": "curl-to-paste-site",
-  "title": "curl.exe uploading to a paste service",
+  "id": "shadow-copies-deleted",
+  "title": "Volume shadow copies deleted from the command line",
+  "description": "vssadmin or wmic was told to delete every volume shadow copy. Ransomware does this first so that files cannot be restored.",
   "severity": "high",
-  "score": 40,
-  "techniques": ["T1567", "T1105"],
+  "score": 50,
+  "techniques": ["T1490"],
   "kinds": ["ProcessStart"],
   "detection": [{
     "all": [
-      { "field": "processName", "op": "equals", "value": "curl.exe" },
-      { "field": "commandLine", "op": "regex", "value": "(pastebin|transfer\\.sh)" }
+      { "field": "processName", "op": "in", "values": ["vssadmin.exe", "wmic.exe"] },
+      { "field": "commandLine", "op": "regex", "value": "(?i)(delete\\s+shadows|shadowcopy\\s+delete)" }
     ]
   }],
-  "falsePositives": ["Developers pasting build logs by hand."]
+  "falsePositives": ["An administrator freeing disk space with vssadmin delete shadows."]
 }
 ```
 
-Drop it in `rules/detection/`, type `reload`, done. A negative `score` writes an allowlist rule
-instead. The full schema, every operator and field, and the contribution guide are in
+[`docs/FIRST_RULE.md`](docs/FIRST_RULE.md) writes this rule with you, proves with a replay that **it**
+is the rule that fired (a rule whose behaviour a shipped rule already covers can pass every test
+without ever having run), adds a harmless look-alike that must not fire, and shows your own
+description and false-positive notes in the app.
+
+Drop it in the `rules/detection/` folder **beside the program that will run it** (an installed copy:
+`C:\Program Files\BruceEDR\rules\detection`; a source build: the copy the build made under `bin\`,
+not the one in the repository) and type `reload` in the console. The desktop app has no `reload`
+command: it reads the rules again each time you press Start monitoring or replay a scenario (and
+when `bruce.config.json` is saved). A negative `score` writes an allowlist rule instead. The full
+schema, every operator and field, and the contribution guide are in
 [`rules/detection/README.md`](rules/detection/README.md).
 
 ### Or just name the thing
@@ -302,7 +339,7 @@ Rules describe *behaviour*. When you already know the *identity* of what you are
   "enabled": true,
   "entries": [
     { "match": "name",    "value": "mimikatz", "action": "quarantine", "note": "red-team tooling" },
-    { "match": "hash",    "value": "<sha256>", "action": "quarantine", "note": "IOC from IR-2451" },
+    { "match": "hash",    "value": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "action": "quarantine", "note": "IOC from IR-2451" },
     { "match": "cmdline", "value": "-enc",     "action": "score", "score": 25 },
     { "match": "path",    "value": "\\appdata\\local\\temp\\", "action": "warn" },
     { "match": "path",    "value": "C:\\Program Files\\Monitor\\monitor.exe", "action": "allow" }
@@ -311,7 +348,9 @@ Rules describe *behaviour*. When you already know the *identity* of what you are
 ```
 
 Match on **name**, **path**, **hash** or **cmdline** (names and paths take `*`/`?` globs); act
-with **quarantine**, **warn**, **score** or **allow**. Two properties make it more than a blocklist:
+with **quarantine** (the config's name for *contain on sight*: it contains the process, it does not
+move a file into the vault), **warn**, **score** or **allow**. Two properties make it more than a
+blocklist:
 
 - **A `quarantine` entry outranks a valid Authenticode signature.** If you named the binary by
   hand, "but it's signed" is not a defence — that is the entire point of naming it.
@@ -353,10 +392,10 @@ truncation, chained token captures, secret redaction) rather than only against m
 
 ## Configuration — `bruce.config.json`
 
-Thresholds, allowlist (publishers + pinned thumbprints), detection rules path, score decay,
+Thresholds, the trusted-publisher list (`allowlist`: publishers + pinned thumbprints), detection rules path, score decay,
 beaconing, intel feeds, response mode, playbook and vault, telemetry format and sinks, the
 control API, API Studio safety policy, and service/heartbeat settings. Editing the file
-**hot-reloads** posture, `response.mode`, allowlist, detection rules and indicator feeds live;
+**hot-reloads** posture, `response.mode`, the trusted-publisher list, detection rules and indicator feeds live;
 a malformed edit keeps the last-good config. Scan-engine, telemetry-format and control-API
 changes take effect on restart.
 
@@ -376,7 +415,7 @@ changes take effect on restart.
   payload from being re-executed or re-detected as live, and the key sits beside the data — so it
   defeats accident and opportunism, not an attacker who already owns the host at your privilege.
 - **Authenticode revocation is off by default.** `allowlist.checkRevocation: false` skips
-  CRL/OCSP during `WinVerifyTrust`. Fine for offline labs; for production set it `true`,
+  CRL/OCSP during `WinVerifyTrust`. Fine for offline labs; for anything beyond a lab set it `true`,
   or pin signer thumbprints and set `allowSubjectMatch: false` so a renamed subject cannot
   inherit trust.
 - **`kernelBlocking: true` refuses guarded stores to everything not trusted for them.** Each
@@ -452,10 +491,14 @@ isn't installed, kernel enforcement is simply unavailable and user-mode detectio
 ```
 BruceEDR.sln              Console + GUI + Tests (VS2022, x64)
 ├─ Program.cs, BruceEDR.csproj    console front-end + core library
+├─ Core/                               the host (queues and owner thread), signals, scores, process tree
 ├─ Monitoring/                         ETW kernel, DNS, AMSI, registry, process-access, WMI
 ├─ Detection/                          scoring actor, JSON rule engine, ATT&CK, beacons, DGA
 ├─ Response/                           containment, encrypted vault, playbooks, isolation, triage
-├─ Analysis/ Intel/                    PE + entropy analysis, indicator feeds, secret scanning
+├─ Activity/                           the model behind the process map, file map and Insights
+├─ Assistant/                          incident triage: the explanation prompt and the offline explainer
+├─ Driver/                             the agent's side of the kernel minifilter
+├─ Analysis/ intel/                    PE + entropy analysis, indicator feeds, secret scanning
 ├─ Api/                                API Studio + observed surface + control plane
 ├─ Memory/ Security/ Telemetry/        scanners, Authenticode, ECS/OCSF/CEF sinks + audit
 ├─ Hosting/ Configuration/ Native/     composition, service/watchdog, config, P/Invoke
@@ -464,6 +507,7 @@ BruceEDR.sln              Console + GUI + Tests (VS2022, x64)
 ├─ gui/BruceEDR.Gui/              WPF app (dashboard/events/surface/map/watchlist/coverage)
 ├─ kernel/BruceFilter/                C file-system minifilter (built with the WDK)
 ├─ rules/detection/                    JSON detection rule packs (+ authoring guide)
+├─ docs/                               glossary, architecture walk-through, screenshots
 ├─ safe-processes/                     programs containment leaves alone, by full path
 ├─ intel/feeds/                        drop your indicator feeds here
 ├─ intel/geo/                          offline IP->country + world outline for the map
@@ -477,8 +521,9 @@ BruceEDR.sln              Console + GUI + Tests (VS2022, x64)
 
 The highest-leverage contributions need no C# at all:
 
-1. **A detection rule** plus a replay scenario that proves it fires — and, ideally, an addition
-   to `benign-developer-day.jsonl` proving it doesn't fire on ordinary work.
+1. **A detection rule** plus a replay scenario that proves it fires (assert it with `rule:<id>`, so
+   the scenario cannot pass on some other rule's points), and, ideally, an addition to
+   `benign-developer-day.jsonl` proving it doesn't fire on ordinary work.
 2. **A false positive you hit in the real world**, as a scenario. Those are worth more than new
    detections.
 3. **An indicator feed adapter** or a telemetry schema for a SIEM we don't emit yet.

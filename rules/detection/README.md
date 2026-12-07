@@ -1,8 +1,14 @@
 # Writing BruceEDR detection rules
 
 Detection rules are plain JSON. You do not need to build the project, write C#, or
-understand the engine internals to add one — write the file, drop it in this directory,
-type `reload` in the analyst console, and it is live.
+understand the engine internals to add one: write the file, drop it in the
+`rules/detection` folder **beside the program that will run it**, and `reload` in the analyst
+console (the desktop app reads the rules again when you press Start monitoring or replay a
+scenario). "This directory" is only the live one in an installed copy
+(`C:\Program Files\BruceEDR\rules\detection`); in a source build the program reads the copy the
+build made under `bin\`, so editing the repository file changes nothing until you build again.
+To try a rule without touching either, keep it in a scratch folder and run
+`BruceEDR.exe --selftest --rules <folder> --scenarios <folder>`.
 
 This is deliberate. The hardcoded C# rules in `Detection/DetectionEngine.cs` cover the
 classic infostealer and RAT chains, but the interesting detections are the ones *you* need
@@ -60,6 +66,11 @@ filename order, which is why the shipped ones are numbered.
 A single rule object, or a bare array of rule objects, is accepted too — the wrapper is
 only for tidiness.
 
+This example shows every field. Do not ship it as your first rule: shipped rules already score a
+curl upload to a paste service, so it would pass every test without ever having been needed. For
+a first rule that nothing shipped covers, written and proved step by step, follow
+[`docs/FIRST_RULE.md`](../../docs/FIRST_RULE.md).
+
 ### Fields on a rule
 
 | Field | Required | Meaning |
@@ -105,7 +116,7 @@ may be true).
 | `parentName` | resolved from the process tree |
 | `ancestry` | every ancestor process name, nearest first |
 | `score` | the process's current score, for staged rules |
-| `trusted` | `true` when the image is Authenticode-signed by an allowlisted publisher |
+| `trusted` | `true` when the image is Authenticode-signed by a publisher on your trusted-publisher list |
 | `platform` | The Windows component the process verifiably is (`wmiprvse.exe`, `msmpeng.exe`, `svchost.exe`, `system`, ...), or empty. Set only when the image sits at that component's own location in a folder no standard user can write, so unlike `processName` it cannot be had by renaming a file. Use it in a `none` list instead of a process name. |
 | `ownStore` | `true` when the monitoring profile is **neutral** and the file is under an AppData or ProgramData folder named after the process itself (or after the folder it is installed in), such as `Example Bot.exe` reading `AppData\Roaming\Example Bot\Network\Cookies`; otherwise `false`, and always `false` under the aggressive profile. By name, so it is not proof of identity: use it in a `none` list on rules about browser and chat-app stores, where the owner reading its own data is the false positive. |
 
@@ -211,7 +222,16 @@ through a real detection engine in milliseconds. See
 
 ```bash
 BruceEDR.exe --selftest                       # validates rules + replays every scenario
+BruceEDR.exe --selftest --verbose             # ...and prints every reason with the rule that scored it
 ```
+
+Read the `--verbose` list for your scenario **before** you trust a pass. Verdict, score and
+technique expectations hold as soon as any rule scores the process, so a scenario can pass with
+or without the rule you wrote. Assert the rule itself with `rule:<id>` in the scenario's `expect`
+list (and `no-rule:<id>` in a benign scenario). To test in a scratch folder instead of the one the
+program reads, add `--rules <folder> --scenarios <folder>`; copy the shipped packs into the rules
+folder so your rule runs beside them. The whole loop is written out in
+[`docs/FIRST_RULE.md`](../../docs/FIRST_RULE.md).
 
 From inside the running agent:
 
@@ -230,8 +250,9 @@ malicious ones.
 
 ## Style guide for contributed rules
 
-1. **Score conservatively.** The default quarantine threshold is 70 and quarantine suspends
-   a live process. A single rule scoring 70+ is asserting "this alone justifies freezing a
+1. **Score conservatively.** The default contain score is 70 (the config key is still called
+   `quarantineThreshold`) and a contain verdict suspends a live process in enforce mode. A
+   single rule scoring 70+ is asserting "this alone justifies freezing a
    process on someone's machine". Very few things do. Prefer several 20–45 point rules that
    have to combine.
 2. **Restrict `kinds`.** A rule with no `kinds` is evaluated against every signal on a busy

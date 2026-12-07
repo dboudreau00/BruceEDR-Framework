@@ -483,6 +483,8 @@ internal sealed class ConsoleReplayEngine : IReplayEngine
     }
 
     public IReadOnlyDictionary<int, int> Scores() => _engine.AllScores();
+
+    public IReadOnlyList<ReplayFinding>? Findings() => SelfTest.FindingsOf(_engine);
 }
 
 internal sealed class ConsoleInputException : Exception

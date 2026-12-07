@@ -11,10 +11,10 @@ keep `benign-developer-day.jsonl` clean.
 
 | File | What it is |
 | --- | --- |
-| `infostealer-chain.jsonl` | Maldoc → hidden encoded PowerShell → browser credential stores → zip staged in `%TEMP%` → dynamic-DNS C2 → upload. Expects a quarantine on the PowerShell child and none on Word. |
+| `infostealer-chain.jsonl` | Maldoc → hidden encoded PowerShell → browser credential stores → zip staged in `%TEMP%` → dynamic-DNS C2 → upload. Expects a contain verdict on the PowerShell child and none on Word. |
 | `rat-beacon.jsonl` | Dropped `%APPDATA%` executable loads a RAT core module, opens a control pipe, persists, then beacons twelve times to one host at a ~30 s cadence with jitter. Expects at least a warn. |
-| `melted-dropper.jsonl` | A script on a mounted disk image drops `kb5004.exe` in Temp and runs it; the payload calls out, drops and starts a second program that persists itself, reads the browser's saved logins, stages a zip, renames the user's documents and uploads. `kb5004.exe` is then removed by a `cmd.exe` it started, a third program deletes itself on close, and an ordinary installer is deleted after it ran. Built to show the file map's "melted" files; expects no quarantine on Explorer, Chrome or svchost. |
-| `benign-developer-day.jsonl` | One developer, one morning: git, npm, msbuild, two release archives. Expects **no quarantine for any pid**. This is the false-positive regression guard and it is as load-bearing as the two attack traces. |
+| `melted-dropper.jsonl` | A script on a mounted disk image drops `kb5004.exe` in Temp and runs it; the payload calls out, drops and starts a second program that persists itself, reads the browser's saved logins, stages a zip, renames the user's documents and uploads. `kb5004.exe` is then removed by a `cmd.exe` it started, a third program deletes itself on close, and an ordinary installer is deleted after it ran. Built to show the file map's "melted" files, and what the engine does not flag (see its `description`); expects no contain verdict on Explorer, Chrome or svchost, and the second program caught. |
+| `benign-developer-day.jsonl` | One developer, one morning: git, npm, msbuild, two release archives. Expects **no contain verdict for any pid**. This is the false-positive regression guard and it is as load-bearing as the attack traces. |
 
 ## What replay does and does not prove
 
@@ -24,9 +24,10 @@ on a live host: a technique that ETW, WMI and the minifilter never surface will 
 and miss in production. Synthesised scenarios test rules; only recorded ones say anything
 about telemetry coverage.
 
-Both attack scenarios use RFC 5737 documentation addresses (`203.0.113.0/24`,
-`198.51.100.0/24`). They are routable as far as the engine's private-range check is
-concerned, and can never resolve to a real host. Nothing in this directory is a live IOC.
+The attack scenarios use RFC 5737 documentation addresses (`203.0.113.0/24`,
+`198.51.100.0/24`), and `melted-dropper` also uses a `.example` domain. They are routable as far
+as the engine's private-range check is concerned, and can never resolve to a real host. Nothing
+in this directory is a live IOC.
 
 ## File format
 
@@ -55,8 +56,12 @@ the bottom still anchors the events above it.
 **Event.** Everything else is one signal.
 
 ```json
-{"at":1500,"kind":"ProcessStart","pid":4816,"parentPid":3120,"processName":"powershell.exe","commandLine":"…"}
+{"at":1500,"kind":"ProcessStart","pid":4816,"parentPid":3120,"processName":"powershell.exe","imagePath":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe","commandLine":"…"}
 ```
+
+Every value is a JSON string, so **every backslash in a Windows path is doubled** (`C:\\Windows`).
+A single backslash is an invalid escape: that line is skipped with a warning and the scenario
+replays with one signal fewer than you wrote.
 
 `at` is milliseconds from `start`. When it is absent the previous step's offset is
 reused, which is how several signals are placed at the same instant. Every other field
@@ -104,14 +109,16 @@ true only when every one of them holds; each failure is reported as
 
 | Expectation | Holds when |
 | --- | --- |
-| `quarantine:pid=4242` | a Quarantine verdict was raised for that pid |
+| `quarantine:pid=4242` | a Quarantine verdict (the contain verdict: this is its name in the code) was raised for that pid |
 | `warn:pid=4242` | a verdict of Warn **or higher** was raised for that pid |
 | `no-quarantine:pid=900` | no Quarantine verdict was raised for that pid |
 | `score>=70:pid=4242` | final score comparison; operators are `>=`, `>`, `<=`, `<`, `==` (`=` is accepted as an alias for `==`) |
 | `technique:T1059.001` | some verdict cited that ATT&CK technique (case-insensitive) |
 | `verdicts<=3` | bound on the total number of verdicts, all pids; same five operators |
+| `rule:my-rule-id` | that rule (or built-in heuristic, ids start `builtin-`) added points to some process; `rule:my-rule-id:pid=4242` names the process |
+| `no-rule:my-rule-id` | that rule added points to no process (or not to that pid): the benign counter-example |
 
-Three deliberate choices:
+Four deliberate choices:
 
 * **`warn:` is satisfied by a Quarantine.** An expectation meaning "warn and nothing
   stronger" would break every time a rule was legitimately sharpened. When escalation
@@ -122,18 +129,24 @@ Three deliberate choices:
   including ones sitting at zero.
 * **An unparsable expectation fails**, with an explanation. Silently ignoring a misspelt
   assertion is the worst thing a test harness can do.
+* **`rule:` is the only expectation that proves your rule did the work.** Every other
+  expectation sees verdicts and scores, and a process that two shipped rules already push over
+  the line meets `warn:`, `score>=` and `technique:` with or without the rule you wrote. When
+  the rule did not score, the failure lists the rules that did, so you can see what covered
+  it instead. An engine that cannot report which rules scored fails a `rule:` expectation
+  rather than passing it.
 
 `Expectation.IsWellFormed` checks the grammar without needing a replay, which is what the
 test suite uses to make sure every shipped scenario asserts something checkable.
 
 ### A note on technique expectations
 
-`technique:` only holds if the engine cites ATT&CK ids on its verdicts. The built-in
-heuristics in `DetectionEngine` score without citing techniques (`ReasonEntry.Techniques`
-is populated by rule-driven detections). Scenarios here assert the techniques the chain
-genuinely demonstrates, which means those particular expectations need the rule pack
-loaded. That is intentional: the file describes the attack, not the current engine's
-coverage of it.
+`technique:` only holds if the engine cites ATT&CK ids on its verdicts. Both the built-in
+heuristics in `DetectionEngine` and the JSON rules carry technique ids on the reasons they
+add (`ReasonEntry.Techniques`), so for a given technique it can be either that supplies it.
+Scenarios here assert the techniques the chain genuinely demonstrates, and the self-test loads
+the shipped rule pack before replaying them. That is intentional: the file describes the attack,
+not the current engine's coverage of it.
 
 ## Running a scenario
 
@@ -156,10 +169,12 @@ serious thing a replay can find and it should surface with its stack trace intac
 
 ## Recording a real trace
 
-`TraceFormat.FromSignals(signals, name)` converts a captured `IEnumerable<Signal>` into a
-scenario, anchoring offset 0 at the first signal's timestamp, and `TraceFormat.Save`
-writes it out. To capture the signals, tee them where they enter the engine — an
-`IEventSink`-style collector or a wrapper around the ingest call — run the behaviour you
+Nothing in the app or the console records a trace for you today: `TraceFormat.FromSignals(signals, name)`
+converts a captured `IEnumerable<Signal>` into a scenario, anchoring offset 0 at the first signal's
+timestamp, and `TraceFormat.Save` writes it out, but only your own code calls them. (A saved run,
+the kind the app writes when monitoring stops, is a different format and cannot be replayed through
+the engine.) To capture the signals, tee them where they enter the engine: an
+`IEventSink`-style collector or a wrapper around the ingest call. Run the behaviour you
 care about in a disposable VM, then serialise.
 
 Delivery order is preserved and **not** re-sorted by timestamp: several monitors feed one
@@ -186,10 +201,15 @@ Before committing a recording:
 2. Open with one or more `{"#": "…"}` comment lines saying whether it is recorded or
    synthesised, and what it is modelled on.
 3. Give it a `meta` line with a real description and an `expect` list.
-4. Confirm it parses with **zero** warnings (`TraceFormat.Load(path, out var warnings)`).
-   Warnings mean the file says something you did not intend.
-5. Run the whole suite, including `benign-developer-day.jsonl`. A new detection that
-   quarantines a build is not a detection.
+4. Run `BruceEDR.exe --selftest --verbose --scenarios <your folder>` and confirm it prints
+   **no `warning:` line** under your scenario. Each warning names the line and what is wrong
+   with it, and means the file says something you did not intend (a path with single
+   backslashes is the usual one: that line is skipped). A file that yields no signal at all
+   fails. `--verbose` also prints each scenario's summary and, for every process, the reasons
+   that scored it with the rule id behind each: read it to see that **your** rule fired and
+   what else already covers the behaviour, then assert it with `rule:<id>`.
+5. Run the whole suite, including `benign-developer-day.jsonl`. A new detection that gets
+   a contain verdict for a build is not a detection.
 6. If your rule is prone to a specific false positive, add the benign counter-example to
    `benign-developer-day.jsonl` in the same pull request rather than a separate one.
 

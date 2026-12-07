@@ -186,7 +186,7 @@
                 <Button Style="{StaticResource FilterChip}" Tag="QUARANTINE">
                     <StackPanel Orientation="Horizontal">
                         <Border Style="{StaticResource ChipDot}" Background="{StaticResource Brush.Threat}"/>
-                        <TextBlock Text="Quarantine"/>
+                        <TextBlock Text="Contain verdict"/>
                         <TextBlock Text="{Binding CountQuarantine}" Style="{StaticResource ChipCount}"/>
                     </StackPanel>
                 </Button>

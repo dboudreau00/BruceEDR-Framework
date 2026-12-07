@@ -337,12 +337,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _ = RefreshAsync();
     }
 
+    /// <summary>What each reason's rule says about itself; rebuilt whenever the rules are (re)loaded.</summary>
+    private ReasonExplainer _explainer = new(null);
+
     /// <summary>Rule coverage is fixed until a reload, so it is computed once, not per refresh.</summary>
     private void ApplyRuleCoverage(RuleSet? rules, int indicators)
     {
         try
         {
             _ruleCoverage = rules is null ? new Dictionary<string, int>() : new RuleEngine(rules).TechniqueCoverage();
+            _explainer = new ReasonExplainer(rules);
+            ProcessMap.Explainer = _explainer;
             RuleCount = rules?.Rules.Count ?? 0;
             RejectedRuleCount = rules?.RejectedRules ?? 0;
             IndicatorCount = indicators;
@@ -415,6 +420,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             Activity.AttachLive(session.Activity);
             _detection = () => session.Config.Detection;
             ReplayName = pick.Title;
+            ReplayDescription = pick.Description;
             IsReplay = true;
             IsLive = true;
             IsMonitorOnly = true;
@@ -1350,8 +1356,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             foreach (var s in snaps)
             {
                 var row = Threats.FirstOrDefault(r => r.Pid == s.Pid);
-                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly));
-                else row.Update(s, ContainAt, IsMonitorOnly);
+                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer));
+                else row.Update(s, ContainAt, IsMonitorOnly, _explainer);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
                 if (!snaps.Any(s => s.Pid == Threats[i].Pid))
@@ -1618,6 +1624,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private string _replayName = "";
     public string ReplayName { get => _replayName; private set => Set(ref _replayName, value); }
+
+    private string _replayDescription = "";
+    /// <summary>The scenario's own paragraph: what happens in it and what to look at, shown in the replay banner.</summary>
+    public string ReplayDescription
+    {
+        get => _replayDescription;
+        private set { if (Set(ref _replayDescription, value)) OnPropertyChanged(nameof(HasReplayDescription)); }
+    }
+    public bool HasReplayDescription => _replayDescription.Length > 0;
 
     private string _replayDetail = "";
     public string ReplayDetail { get => _replayDetail; private set { if (Set(ref _replayDetail, value)) RaiseRail(); } }

@@ -126,7 +126,13 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,14">
-            <TextBlock Text="Detection coverage" Style="{StaticResource Text.Display}" VerticalAlignment="Center"/>
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" MaxWidth="540">
+                <TextBlock Text="Detection coverage" Style="{StaticResource Text.Display}"/>
+                <!-- "Covered" is a claim about the rules, not about attacks: say so where the number is read. -->
+                <TextBlock Style="{StaticResource Text.Body}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="11.5"
+                           Foreground="{StaticResource Brush.Faint}"
+                           Text="A coloured cell means at least one rule cites that technique. It does not mean the technique is detected. The table lists only the techniques this project catalogues, a part of ATT&amp;CK."/>
+            </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button Style="{StaticResource Segment}" Tag="matrix" Margin="0,0,4,0">
                     <StackPanel Orientation="Horizontal">
@@ -156,7 +162,7 @@
                     <v:ScoreRing Width="64" Height="64" Value="{Binding CoveragePercentRounded}" Severity="accent"
                                  Caption="%" ShowTicks="False"/>
                     <StackPanel VerticalAlignment="Center" Margin="12,0,6,0">
-                        <TextBlock Text="CATALOGUE" Style="{StaticResource Text.Label}"/>
+                        <TextBlock Text="CITED BY A RULE" Style="{StaticResource Text.Label}"/>
                         <TextBlock Margin="0,4,0,0" FontFamily="{StaticResource Font.Data}" FontSize="12"
                                    Foreground="{StaticResource Brush.Mist}">
                             <Run Text="{Binding CoveredTechniqueCount, Mode=OneWay}" Foreground="{StaticResource Brush.Paper}"/>
@@ -231,7 +237,7 @@
                         <TextBlock Text="seen on this host" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
                         <Border Style="{StaticResource LegendSwatch}" Background="{StaticResource Brush.Accent}"
                                 BorderBrush="{StaticResource Brush.AccentLine}"/>
-                        <TextBlock Text="covered (stronger with more rules)" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
+                        <TextBlock Text="covered: a rule cites it (stronger with more rules)" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
                         <Border Style="{StaticResource LegendSwatch}" Background="{StaticResource Brush.InkRaised}"
                                 BorderBrush="{StaticResource Brush.Line}"/>
                         <TextBlock Text="no rule" Style="{StaticResource Text.Label}" FontWeight="Medium"/>

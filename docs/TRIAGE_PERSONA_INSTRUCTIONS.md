@@ -1,6 +1,6 @@
-# Pre-Trained AI Triage Persona Instructions & Harness Specification
+# Triage Persona Instructions & Built-in Explainer Specification
 
-This specification defines the pre-trained audience rubrics, prompt-injection boundaries, operational calibration rules, and offline explainer harness wired into BruceEDR's Incident Triage experience ([Triage.cs](../Assistant/Triage.cs), [PretrainedTriageHarness.cs](../Assistant/PretrainedTriageHarness.cs), and [TriageViewModel.cs](../gui/BruceEDR.Gui/ViewModels/TriageViewModel.cs)).
+This specification defines the audience rubrics, prompt-injection boundaries, operational calibration rules, and offline explainer harness wired into BruceEDR's Incident Triage experience ([Triage.cs](../Assistant/Triage.cs), [PretrainedTriageHarness.cs](../Assistant/PretrainedTriageHarness.cs), and [TriageViewModel.cs](../gui/BruceEDR.Gui/ViewModels/TriageViewModel.cs)).
 
 ---
 
@@ -9,7 +9,7 @@ This specification defines the pre-trained audience rubrics, prompt-injection bo
 BruceEDR supports two interchangeable `ITriageGenerator` paths that share the exact same output grammar (`HEADLINE` / `STEP 1..N` / `IMPACT` / `NEXT`), privacy redaction (`IncidentDigest.Redact`), and persona definitions (`Personas.All`):
 
 1. **Cloud Streaming Narrator (`TriageNarrator`)**: Injects `Personas.Instructions(persona)` and `TriagePrompt.System(persona)` into the system prompt sent over HTTPS to Anthropic Claude, Google Gemini, xAI Grok, or OpenAI, streaming line-by-line into `Narration.Parse`.
-2. **Offline Pre-Trained Harness (`PretrainedTriageHarness`)**: Deterministically synthesizes persona-calibrated explanations on-box with zero network egress and zero API key requirement (`UseBuiltInExplainerCommand` in `TriageView.xaml`).
+2. **Offline built-in explainer (`PretrainedTriageHarness`)**: Fills in fixed text templates, chosen by the kind of evidence in each step, with zero network egress and zero API key requirement (`UseBuiltInExplainerCommand` in `TriageView.xaml`). Nothing is trained: the class keeps its historical name, but it is a deterministic template engine, so the same incident always gives the same text.
 
 ---
 
@@ -34,7 +34,7 @@ Both `TriagePrompt.System` and `PretrainedTriageHarness` enforce four mandatory 
 1. **Training Replay (`IsReplay == true`)**:
    - Digest includes: `Context: this is a recorded attack trace replayed for training, not live activity on this computer.`
    - `IMPACT` explicitly confirms zero live files or accounts were exposed.
-   - `NEXT` provides educational or readiness takeaways (e.g., verifying Enforce mode) rather than emergency host isolation or password resets.
+   - `NEXT` provides educational takeaways (what an analyst would check, and what a harmless program doing the same thing would look like) rather than emergency host isolation or password resets. It never advises switching a response mode: the set-up screen owns that choice.
 2. **Monitor-Only Posture (`MonitorOnly == true` or `State == "Would contain"`)**:
    - Digest includes: `; monitor mode, so nothing was stopped`.
    - `IMPACT` warns clearly that BruceEDR logged the chain **without blocking or suspending the process**, so touched credentials/files must be treated as exposed.

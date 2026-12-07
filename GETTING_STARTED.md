@@ -8,18 +8,37 @@ instead; see the README's Quick start.
 
 ---
 
-## 0. Safety first (read this)
+## 0. Where it is safe to run what (read this)
 
-BruceEDR **suspends and can kill processes, adds Windows Firewall rules, and
-moves files to quarantine**. Do **not** run it on a machine you care about.
+BruceEDR is a **teaching framework**: a hardened prototype you can read, change and learn from.
+It does **not** replace Windows Defender or a commercial EDR, so keep Defender on, and nothing here
+has been run against live malware. It watches one machine at a time and cannot see below what
+Windows event tracing (ETW) reports. Where you run it decides how much it can hurt:
 
-- Use a **disposable Windows 10/11 x64 VM** (Hyper-V, VMware, or VirtualBox).
-- Take a **VM snapshot** before you start so you can roll back.
-- Keep `autoKill` = `false` (the default) during early testing so contained
-  processes are only suspended, not terminated.
+| Where | What it does | Safe to run on |
+| --- | --- | --- |
+| **Replay** (the set-up screen's "Replay a recorded attack", or `BruceEDR.exe --selftest`) | Plays a recorded attack through the real engine. No monitor starts, nothing on this machine is read or touched, and the process ids are made up. | **Any Windows PC.** The desktop app still asks for administrator rights because its manifest requires them; replay does not use them. `--selftest` needs none. |
+| **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A PC you own and can restart**, after you have tried replay. |
+| **Enforce mode** and the **kernel driver** | Enforce suspends, firewall-blocks, vaults files and can end processes by itself, and a wrong guess can freeze software you need. The driver refuses file access inside Windows and is signed with a lab certificate only. | **A disposable VM with a snapshot**, never a machine you care about. |
+
+New to EDR and SOC work? Start with [`docs/FIRST_HOUR.md`](docs/FIRST_HOUR.md), a guided hour of
+replays, and keep [`docs/GLOSSARY.md`](docs/GLOSSARY.md) open. When you want to change what it
+detects, [`docs/FIRST_RULE.md`](docs/FIRST_RULE.md) writes a rule with you.
+
+This guide builds BruceEDR from source and then walks the beta loop, which is mostly the third
+row: **do sections 5 to 9 in a disposable Windows 10/11 x64 VM** (Hyper-V, VMware or VirtualBox),
+and **take a snapshot first** so you can roll back. If you only want to see it work, install the
+MSI and use replay, as the README's Quick start says.
+
 - BruceEDR starts in **monitor mode** (`response.mode: "monitor"`): it detects and
   logs what it would have done, and acts on nothing. Containment only happens after
   you switch to **enforce** on the set-up screen, in Settings, or in the config.
+- Keep `autoKill` = `false` (the default) during early testing. With it off, a contain
+  verdict suspends the process and you decide, so a false positive can be released. It does
+  not switch off every end: the built-in playbook has its own rule, `credential-theft-critical`,
+  that also ends a process which is not from a trusted publisher once it reaches score 90 and
+  has a credential-dumping technique (T1003), such as opening LSASS (`Response/Playbook.cs`).
+  Read the playbook before you enforce; `response.playbookPath` in section 10 points the agent at your own.
 
 ---
 
@@ -40,8 +59,10 @@ opt-in (sections 7 and 9).
 
 ## 2. Get the code onto the VM
 
-1. Copy `BruceEDR.zip` into the VM and unzip it. You'll get a `BruceEDR\`
-   folder containing **`BruceEDR.sln`**.
+1. Get the source into the VM: clone the repository
+   (`git clone https://github.com/dboudreau00/BruceEDR-Framework.git`) or download its source zip from
+   GitHub, and unzip it. You get a folder containing **`BruceEDR.sln`**. (The `BruceEDR-v<version>-win-x64.zip`
+   on the releases page holds only the built program, not the source.)
 2. Folder map:
    - `BruceEDR.csproj` - the agent (app)
    - `tests\BruceEDR.Tests\` - the xUnit test project
@@ -65,14 +86,16 @@ opt-in (sections 7 and 9).
 3. In the top toolbar set the two dropdowns to **`Release`** and **`x64`**.
    (Both projects are x64-only; `x64` is the only platform offered.)
 4. **Build -> Build Solution** (`Ctrl+Shift+B`). You should get
-   **`Build: 2 succeeded, 0 failed`**.
+   **`Build: 3 succeeded, 0 failed`** (the agent, the desktop app and the test project).
 
-**Output:** `bin\x64\Release\net8.0-windows\BruceEDR.exe` (plus its DLLs).
+**Output:** `bin\x64\Release\net8.0-windows\BruceEDR.exe` (plus its DLLs), and the desktop app
+under `gui\BruceEDR.Gui\bin\x64\Release\net8.0-windows\`.
 
-> CLI equivalent:
+> CLI equivalent (same output folders):
 > ```
-> dotnet build BruceEDR.csproj -c Release
+> dotnet build BruceEDR.sln -c Release
 > ```
+> Building only `BruceEDR.csproj` writes to `bin\Release\net8.0-windows\` instead, a different folder.
 
 ---
 
@@ -83,7 +106,7 @@ instrument-panel dashboard. It shows current posture, a live table of contained 
 flagged processes with one-click **Release / Suspend / End process** and **Allow** (for a
 program you trust: it is no longer scored and leaves the list), a live event
 feed, and a Settings editor that writes `bruce.config.json` (threshold and
-allowlist changes apply live).
+trusted-publisher changes apply live).
 
 ### Watchlist — writing your own detections
 
@@ -125,7 +148,7 @@ refused outright.
   "enabled": true,
   "entries": [
     { "match": "name",    "value": "mimikatz",  "action": "quarantine", "note": "red-team tooling" },
-    { "match": "hash",    "value": "<sha256>",  "action": "quarantine", "note": "IOC from IR-2451" },
+    { "match": "hash",    "value": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "action": "quarantine", "note": "IOC from IR-2451" },
     { "match": "cmdline", "value": "-enc",      "action": "score", "score": 25 },
     { "match": "path",    "value": "\\appdata\\local\\temp\\", "action": "warn" },
     { "match": "path",    "value": "C:\\Program Files\\Monitor\\monitor.exe", "action": "allow" }
@@ -171,7 +194,7 @@ order and `Ctrl+,` opens Settings.
   top processes (by files, network or score), what became of the files, and where connections
   went.
 - **Earlier runs** - every run is saved when monitoring stops, to
-  `%ProgramData%BruceEDRsessions` for the agent and `%LOCALAPPDATA%BruceEDRsessions` for the
+  `%ProgramData%\BruceEDR\sessions` for the agent and `%LOCALAPPDATA%\BruceEDR\sessions` for the
   app (`telemetry.saveSessions`, `telemetry.sessionsPath`, `telemetry.sessionsKept`). The
   source picker at the top of each screen switches between the live run, a saved run, a
   recorded scenario and a file from another machine; **Earlier runs** on the set-up screen opens
@@ -307,7 +330,9 @@ full list.
 ## 6. Trigger a detection safely
 
 With the agent running (section 5), open a **second** elevated PowerShell and run
-the included harmless simulator:
+the harmless simulator. It is in the source tree under `tools\`; the release zip and
+the MSI do not include it. If you only want to see a detection, replay a scenario
+instead (README, Quick start): it needs no live agent at all.
 
 ```
 powershell -ExecutionPolicy Bypass -File .\tools\simulate-benign-stealer.ps1
@@ -316,7 +341,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\simulate-benign-stealer.ps1
 It reproduces the **collect -> archive -> exfil** shape without stealing anything:
 it writes a dummy file on a path containing `\Google\Chrome\User Data\...\Login
 Data` under `%TEMP%`, zips it into `%TEMP%`, and opens/closes a TCP connection to
-`1.1.1.1:443`. That crosses the quarantine threshold. In **monitor mode** (the
+`1.1.1.1:443`. That reaches the contain score. In **monitor mode** (the
 default) BruceEDR records the verdict and logs
 `monitor mode, nothing done; enforce would run ... -> Suspend, ...`; nothing is
 touched. To watch containment happen, switch to **enforce** first (set-up screen,
@@ -443,13 +468,15 @@ Key settings:
   agent by full path; see `safe-processes\README.md`. Read at startup.
 - `response.allowPlaybookIsolation` - must be `true` before a playbook may isolate the
   host. Default `false`.
-- `detection.warnThreshold` / `quarantineThreshold` - scoring cutoffs.
+- `detection.warnThreshold` / `quarantineThreshold` - scoring cutoffs: the warn score and the
+  contain score (the key keeps its old name; it has nothing to do with the quarantine vault).
 - `detection.profile` - `"neutral"` (what a new install ships with) or `"aggressive"` (what a config
   without the setting gets, so an existing config keeps its behaviour): under neutral a program reading a
   folder named after itself is not flagged (rules use the `ownStore` field, which under both profiles is
   also true for a validly signed program reading the store that belongs where it is installed). The set-up screen fills
   the two cutoffs from the profile; the engine reads only this setting, live.
-- `detection.autoKill` - `false` = suspend only (recommended for beta).
+- `detection.autoKill` - `false` = a contain verdict suspends and you decide (recommended for
+  beta); `true` ends the process instead. The playbook can still order an end by itself (section 0).
 - `detection.memoryScanEngine` - `"builtin"` or `"yara"`.
 - `detection.rulesPath` - where the JSON detection packs live (default `rules/detection`).
 - `detection.enableScoreDecay` - lets a quiet process cool off so it cannot trip on
@@ -459,8 +486,9 @@ Key settings:
 - `detection.kernelBlocking` - enforce through the minifilter, if installed (section 9).
   Off by default. `detection.kernelExemptStores` leaves stores unguarded by name;
   `detection.kernelTrustedImages` lets more programs in, such as a backup agent.
-- `allowlist.publishers` / `thumbprints` - signed apps to de-prioritise (e.g. your
-  legitimate RMM tools); pin exact SHA-1 thumbprints for strongest trust.
+- `allowlist.publishers` / `thumbprints` - the **trusted-publisher list**: programs signed by
+  these get a score discount (e.g. your legitimate RMM tools); pin exact SHA-1 thumbprints for
+  strongest trust. Signed by anyone else is signed, not trusted.
 - `intel.feedPath` - drop hash/domain/IP/CIDR indicator files in here (see
   `intel/feeds/README.md`).
 - `response.useEncryptedVault` - quarantine files into an AES-256-GCM vault instead of
@@ -470,13 +498,13 @@ Key settings:
 - `telemetry.format` - `native`, `ecs`, `ocsf` or `cef`. Pick the one your SIEM parses.
 - `telemetry.syslog` / `webhook` - set `enabled` + endpoint to forward to a SIEM.
 - `telemetry.saveSessions` (default `true`), `telemetry.sessionsPath` (default
-  `%ProgramData%BruceEDRsessions`) and `telemetry.sessionsKept` (default `30`) - save each
+  `%ProgramData%\BruceEDR\sessions`) and `telemetry.sessionsKept` (default `30`) - save each
   run when monitoring stops so it can be opened in the process map, file map and Insights.
 - `api.control.enabled` - the localhost REST control plane. Off by default, and
   read-only unless you also set `allowActions`.
 - `api.studio.allowedHosts` - API Studio sends nothing until a host is listed here.
 
-Editing the file **hot-reloads** the detection posture, allowlist, **detection rules and
+Editing the file **hot-reloads** the detection posture, the trusted-publisher list, **detection rules and
 indicator feeds** live (the console prints `config applied: ...` / `rules reloaded: N`).
 Scan-engine, telemetry-format and control-API changes take effect on restart.
 

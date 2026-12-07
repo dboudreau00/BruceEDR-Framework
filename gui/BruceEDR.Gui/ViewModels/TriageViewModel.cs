@@ -115,7 +115,11 @@ public sealed class StepItem : ViewModelBase
 {
     public IncidentStep Step { get; }
 
-    public StepItem(IncidentStep s) => Step = s;
+    public StepItem(IncidentStep s)
+    {
+        Step = s;
+        Reasons = StepReason.Of(s);
+    }
 
     public int Number => Step.Number;
     public string Time => Step.TimeUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
@@ -124,6 +128,13 @@ public sealed class StepItem : ViewModelBase
     public int ScoreAfter => Step.ScoreAfter;
     public string Title => Step.Title;
     public IReadOnlyList<string> Evidence => Step.Evidence;
+    /// <summary>Every reason behind this step with its own points, so the step's total can be added up by eye.</summary>
+    public IReadOnlyList<StepReason> Reasons { get; }
+    public bool HasSeveralReasons => Reasons.Count > 1;
+    /// <summary>The row's headline: the reason itself when there is one, else how many there are (the list below names each).</summary>
+    public string RowTitle => HasSeveralReasons ? $"{Reasons.Count} reasons at this moment" : Step.Title;
+    /// <summary>True on the step where the running score first reaches the contain score.</summary>
+    public bool ReachesContainScore => Step.ReachesContainScore;
     public IReadOnlyList<string> Techniques => Step.Techniques;
     /// <summary>threat | watch | info, from the points the step added.</summary>
     public string Severity => Step.Points >= 60 ? "threat" : Step.Points >= 25 ? "watch" : "info";

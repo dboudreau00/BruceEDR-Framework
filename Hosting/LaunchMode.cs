@@ -47,7 +47,7 @@ public static class LaunchModes
     }
 
     private static readonly string[] Commands = { "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose" };
     private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios" };
 
     /// <summary>

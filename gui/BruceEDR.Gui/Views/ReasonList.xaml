@@ -1,0 +1,76 @@
+<UserControl x:Class="BruceEDR.Gui.Views.ReasonList"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Self">
+    <!-- Why a process was flagged: every reason with its points. A reason opens to the check's own explanation: why the
+         behaviour is suspicious and what a harmless program doing the same thing looks like. Shared by the dashboard and the process map. -->
+    <UserControl.Resources>
+        <Style x:Key="ReasonButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0,2"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <ItemsControl ItemsSource="{Binding Items, ElementName=Self}" Focusable="False" AutomationProperties.Name="Why it was flagged">
+        <ItemsControl.ItemTemplate>
+            <DataTemplate>
+                <StackPanel Margin="0,0,0,5">
+                    <Button Style="{StaticResource ReasonButton}" Command="{Binding ToggleCommand}"
+                            ToolTip="{Binding ToggleHint}"
+                            AutomationProperties.Name="{Binding Text, StringFormat='Why: {0}'}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="38"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="6" Height="6" CornerRadius="3" Margin="1,5,8,0" VerticalAlignment="Top"
+                                    Background="{StaticResource Brush.Watch}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Points}" FontFamily="{StaticResource Font.Data}" FontSize="10.5"
+                                       Foreground="{StaticResource Brush.Watch}" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Grid.Column="2" Text="{Binding Text}" TextWrapping="Wrap" FontSize="11.5"
+                                       Foreground="{StaticResource Brush.Mist}"/>
+                            <TextBlock Grid.Column="3" Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="9" Margin="8,3,0,0"
+                                       VerticalAlignment="Top" Foreground="{StaticResource Brush.Faint}"/>
+                        </Grid>
+                    </Button>
+
+                    <Border Margin="46,4,0,2" Padding="10,8" CornerRadius="4" BorderThickness="1"
+                            Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.LineSoft}"
+                            Visibility="{Binding IsOpen, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Origin}" FontFamily="{StaticResource Font.Data}" FontSize="10"
+                                       Foreground="{StaticResource Brush.Faint}" TextWrapping="Wrap"/>
+                            <TextBlock Text="WHY IT IS SUSPICIOUS" Style="{StaticResource Text.Label}" Margin="0,8,0,3"/>
+                            <TextBlock Text="{Binding Description}" TextWrapping="Wrap" FontSize="11.5"
+                                       Foreground="{StaticResource Brush.Mist}"/>
+                            <StackPanel Visibility="{Binding HasFalsePositives, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="WHAT A FALSE POSITIVE LOOKS LIKE" Style="{StaticResource Text.Label}" Margin="0,8,0,3"/>
+                                <TextBlock Text="{Binding FalsePositives}" TextWrapping="Wrap" FontSize="11.5"
+                                           Foreground="{StaticResource Brush.Mist}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </DataTemplate>
+        </ItemsControl.ItemTemplate>
+    </ItemsControl>
+</UserControl>

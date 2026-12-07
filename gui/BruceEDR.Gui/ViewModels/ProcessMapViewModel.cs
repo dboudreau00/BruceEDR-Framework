@@ -32,6 +32,8 @@ public sealed class ProcessDetail
     public bool HasParent => Parent.Length > 0;
     public string Timing { get; init; } = "";
     public IReadOnlyList<string> Reasons { get; init; } = Array.Empty<string>();
+    /// <summary>The same reasons with their points, rule ids and the rule's own explanation, each openable.</summary>
+    public IReadOnlyList<ReasonRow> ReasonRows { get; init; } = Array.Empty<ReasonRow>();
     public bool HasReasons => Reasons.Count > 0;
     public IReadOnlyList<string> Techniques { get; init; } = Array.Empty<string>();
     public bool HasTechniques => Techniques.Count > 0;
@@ -56,6 +58,11 @@ public sealed class ProcessMapViewModel : ViewModelBase
     private readonly DispatcherTimer _play;
     private ActivitySnapshot _snap = ActivitySnapshot.Empty;
     private Dictionary<int, ProcessInfo> _byId = new();
+    // The detail panel is rebuilt on every refresh, so which reasons the reader opened is remembered here.
+    private readonly HashSet<string> _openReasons = new();
+
+    /// <summary>What each reason's rule says about itself. Set by the main view model whenever the rules are loaded.</summary>
+    public BruceEDR.Detection.ReasonExplainer Explainer { get; set; } = new(null);
 
     public ProcessMapViewModel(ActivityHub hub)
     {
@@ -356,6 +363,23 @@ public sealed class ProcessMapViewModel : ViewModelBase
         Selected = DetailOf(p);
     }
 
+    private IReadOnlyList<ReasonRow> ReasonRowsOf(ProcessInfo p)
+    {
+        // A saved run from before reasons carried rule ids has only the rendered lines.
+        if (p.ReasonLog.Count == 0) return p.Reasons.Select(ReasonRow.FromRendered).ToArray();
+        // A reason is identified by when it was scored and what it said, so a row the reader opened stays open
+        // when the panel is rebuilt for the next refresh.
+        var rows = new List<ReasonRow>(p.ReasonLog.Count);
+        for (int i = 0; i < p.ReasonLog.Count; i++)
+        {
+            var entry = p.ReasonLog[i];
+            string key = $"{p.Id}:{entry.TimeUtc.Ticks}:{entry.RuleId}:{entry.Text.GetHashCode()}";
+            rows.Add(new ReasonRow(Explainer.Explain(entry), _openReasons.Contains(key),
+                open => { if (open) _openReasons.Add(key); else _openReasons.Remove(key); }));
+        }
+        return rows;
+    }
+
     private ProcessDetail DetailOf(ProcessInfo p)
     {
         var fileOps = _snap.Files.Where(f => f.CreatorId == p.Id || f.RunnerId == p.Id || f.DeleterId == p.Id).ToList();
@@ -391,7 +415,7 @@ public sealed class ProcessMapViewModel : ViewModelBase
             Subtitle = $"pid {p.Pid}" + (p.User.Length > 0 ? " · " + p.User : ""),
             Level = p.Level, State = p.State, Score = p.Score, Image = p.Image, CommandLine = p.CommandLine,
             Parent = parent is null ? (p.ParentPid > 0 ? $"pid {p.ParentPid} (not seen)" : "") : $"{(parent.Name.Length > 0 ? parent.Name : "process")} (pid {parent.Pid})",
-            Timing = timing, Reasons = p.Reasons, Techniques = p.Techniques, Activity = bars,
+            Timing = timing, Reasons = p.Reasons, ReasonRows = ReasonRowsOf(p), Techniques = p.Techniques, Activity = bars,
             Files = string.Join(" · ", parts), FileCount = fileOps.Count,
             Children = kids == 0 ? "" : $"Started {kids} process{(kids == 1 ? "" : "es")}"
         };

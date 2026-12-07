@@ -219,7 +219,7 @@ public sealed class TimelineChart : FrameworkElement
         {
             var b = buckets[ix];
             ToolTip = $"{b.StartLocal:HH:mm:ss}  ·  {b.Total} event{(b.Total == 1 ? "" : "s")}\n" +
-                      $"quarantine {b.Threat}   warn {b.Warn}   action {b.Action}   info {b.Info}";
+                      $"contain verdict {b.Threat}   warn {b.Warn}   action {b.Action}   info {b.Info}";
         }
         else ToolTip = null;
         InvalidateVisual();

@@ -99,6 +99,8 @@ public sealed record ProcessInfo
     public string State { get; init; } = "";
     public bool Trusted { get; init; }
     public IReadOnlyList<string> Reasons { get; init; } = Array.Empty<string>();
+    /// <summary>The same last few reasons with their rule ids, so a view can say which rule scored each one.</summary>
+    public IReadOnlyList<Core.ReasonEntry> ReasonLog { get; init; } = Array.Empty<Core.ReasonEntry>();
     public IReadOnlyList<string> Techniques { get; init; } = Array.Empty<string>();
     /// <summary>Counts per <see cref="ActivityKind"/>, indexed by its value.</summary>
     public IReadOnlyList<int> Counts { get; init; } = Array.Empty<int>();

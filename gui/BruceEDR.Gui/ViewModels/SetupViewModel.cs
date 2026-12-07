@@ -418,7 +418,7 @@ public sealed class SetupViewModel : ViewModelBase
     {
         foreach (var row in BaselineItems)
             row.Choice = BaselineTrustChoice.Default;
-        Message = "Cleared per-program Trusted/Untrusted overrides (publisher allowlist unchanged).";
+        Message = "Cleared per-program Trusted/Untrusted overrides (the trusted-publisher list is unchanged).";
     }
 
     private void OnBaselineItemChanged()
@@ -622,9 +622,10 @@ public sealed class SetupViewModel : ViewModelBase
     internal static bool ConfirmEnforceMode(string title)
         => MessageBox.Show(
                "Enforce mode lets BruceEDR act without asking. It can suspend processes, block " +
-               "their network access with firewall rules, quarantine files and, if auto-kill is " +
-               "on, end processes.\n\nRun it in monitor mode on this machine first if you have " +
-               "not: false positives are likely on developer and gaming PCs.\n\nTurn on enforce mode?",
+               "their network access with firewall rules, move files into the encrypted vault and, " +
+               "if auto-kill is on, end processes.\n\nUse it in a virtual machine with a snapshot, " +
+               "and run monitor mode there first: false positives are likely on developer and " +
+               "gaming PCs.\n\nTurn on enforce mode?",
                title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
            == MessageBoxResult.Yes;
 
@@ -706,10 +707,10 @@ public sealed class SetupViewModel : ViewModelBase
 
     public string BaselineSelectionSummary => (_trustedItemCount, _untrustedItemCount) switch
     {
-        (0, 0) => "Mark specific processes or installed programs Trusted (allowlist) or Untrusted (contain on sight).",
-        (> 0, 0) => $"{_trustedItemCount} marked Trusted (saved to watchlist when monitoring starts).",
-        (0, > 0) => $"{_untrustedItemCount} marked Untrusted (saved to watchlist when monitoring starts).",
-        _ => $"{_trustedItemCount} marked Trusted · {_untrustedItemCount} marked Untrusted (saved to watchlist on start)."
+        (0, 0) => "Mark specific processes or installed programs Trusted (allowed: never scored) or Untrusted (contained on sight).",
+        (> 0, 0) => $"{_trustedItemCount} marked Trusted (saved to the watchlist as allowed when monitoring starts).",
+        (0, > 0) => $"{_untrustedItemCount} marked Untrusted (saved to the watchlist as contain on sight when monitoring starts).",
+        _ => $"{_trustedItemCount} marked Trusted (allowed) · {_untrustedItemCount} marked Untrusted (contain on sight), saved to the watchlist on start."
     };
 
     private string _baselineSearch = "";

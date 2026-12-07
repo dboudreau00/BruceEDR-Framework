@@ -255,20 +255,7 @@
 
                                 <StackPanel Visibility="{Binding HasReasons, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="WHY IT IS FLAGGED" Style="{StaticResource Section}"/>
-                                    <ItemsControl ItemsSource="{Binding Reasons}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid Margin="0,0,0,5">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="14"/>
-                                                        <ColumnDefinition Width="*"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <Ellipse Width="5" Height="5" Fill="{StaticResource Brush.Watch}" VerticalAlignment="Top" Margin="0,6,0,0" HorizontalAlignment="Left"/>
-                                                    <TextBlock Grid.Column="1" Text="{Binding}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
+                                    <v:ReasonList Items="{Binding ReasonRows}"/>
                                 </StackPanel>
 
                                 <StackPanel Visibility="{Binding HasTechniques, Converter={StaticResource BoolToVis}}">
