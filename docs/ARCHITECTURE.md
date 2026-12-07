@@ -109,8 +109,13 @@ criterion it sets holds:
 | --- | --- | --- | --- |
 | 1 | `credential-theft-critical` | score 90 or more, the program is not from a trusted publisher, and a technique starting `T1003` was seen | Suspend, CollectTriage, FirewallBlock, QuarantineFiles, NotifyWebhook, Kill; then stop |
 | 2 | `high-score-untrusted` | score 70 or more and not from a trusted publisher | Log, Suspend, CollectTriage, FirewallBlock, QuarantineFiles, NotifyWebhook |
-| 3 | `scripting-host-suspicious` | score 40 or more and the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...) | Log, FirewallBlock |
-| 4 | `observe` | score 1 or more | Log |
+| 3 | `script-host-credential-theft` | score 70 or more, the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...), and a technique starting `T1555` (stored credentials) was seen, whoever signed the script host; then stop | Log, Suspend, CollectTriage, NotifyWebhook |
+| 4 | `scripting-host-suspicious` | score 40 or more and the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...) | Log, FirewallBlock |
+| 5 | `observe` | score 1 or more | Log |
+
+Rule 3 exists because a script host is signed by Microsoft whatever script it runs, so "not from a
+trusted publisher" never holds for it. It suspends that one process and does not block the network:
+a firewall block is on the program's path, which would cut every PowerShell on the machine off.
 
 `QuarantineFiles` moves staged archives into the encrypted vault; it is the only thing in the
 project that is a quarantine. `IsolateHost` is never in the default ladder and needs a second
@@ -159,8 +164,11 @@ is ended.
 - **Telemetry limits.** It sees what ETW reports, plus a driver that is lab-only. From ETW a rename
   arrives with the old name only, so a rule cannot see what a file was renamed to; there is no live
   pipe monitor; file contents are not inspected.
-- **A score is a hypothesis.** Reasons are added up, not proved. Two checks that describe the same
-  observation in different words can both add points, so read the reasons, not just the total.
+- **A score is a hypothesis.** Reasons are added up, not proved. A built-in check and a rule that
+  describe the same behaviour on the same event are counted once (the heavier one scores, and a rule
+  wins a tie because it quotes the evidence), and a repeated behaviour is capped per target, but two
+  different checks that merely overlap in meaning can still both add points, so read the reasons,
+  not just the total.
 - **Response is a guess too.** A false positive that is suspended can be released from the
   dashboard; one that is ended cannot.
 

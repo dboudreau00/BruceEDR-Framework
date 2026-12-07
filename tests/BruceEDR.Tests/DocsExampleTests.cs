@@ -338,17 +338,19 @@ public class DocsExampleTests
         string text = Read("docs/ARCHITECTURE.md");
         var ladder = Playbook.Default().Rules;
 
-        Assert.Equal(new[] { "credential-theft-critical", "high-score-untrusted", "scripting-host-suspicious", "observe" }, ladder.Select(r => r.Name));
-        Assert.Equal(new[] { 90, 70, 40, 1 }, ladder.Select(r => r.MinScore));
-        Assert.Equal(new[] { true, false, false, false }, ladder.Select(r => r.Stop));
-        Assert.Equal(new[] { true, true, false, false }, ladder.Select(r => r.RequireUntrusted));
+        Assert.Equal(new[] { "credential-theft-critical", "high-score-untrusted", "script-host-credential-theft", "scripting-host-suspicious", "observe" }, ladder.Select(r => r.Name));
+        Assert.Equal(new[] { 90, 70, 70, 40, 1 }, ladder.Select(r => r.MinScore));
+        Assert.Equal(new[] { true, false, true, false, false }, ladder.Select(r => r.Stop));
+        Assert.Equal(new[] { true, true, false, false, false }, ladder.Select(r => r.RequireUntrusted));
         Assert.Equal(new[] { "T1003" }, ladder[0].RequiredTechniques);
+        Assert.Equal(new[] { "T1555" }, ladder[2].RequiredTechniques);
         Assert.Equal(
             new[] { PlaybookAction.Suspend, PlaybookAction.CollectTriage, PlaybookAction.FirewallBlock, PlaybookAction.QuarantineFiles, PlaybookAction.NotifyWebhook, PlaybookAction.Kill },
             ladder[0].Actions);
         Assert.Equal(new[] { PlaybookAction.Log, PlaybookAction.Suspend, PlaybookAction.CollectTriage, PlaybookAction.FirewallBlock, PlaybookAction.QuarantineFiles, PlaybookAction.NotifyWebhook }, ladder[1].Actions);
-        Assert.Equal(new[] { PlaybookAction.Log, PlaybookAction.FirewallBlock }, ladder[2].Actions);
-        Assert.Equal(new[] { PlaybookAction.Log }, ladder[3].Actions);
+        Assert.Equal(new[] { PlaybookAction.Log, PlaybookAction.Suspend, PlaybookAction.CollectTriage, PlaybookAction.NotifyWebhook }, ladder[2].Actions);
+        Assert.Equal(new[] { PlaybookAction.Log, PlaybookAction.FirewallBlock }, ladder[3].Actions);
+        Assert.Equal(new[] { PlaybookAction.Log }, ladder[4].Actions);
         Assert.DoesNotContain(PlaybookAction.IsolateHost, ladder.SelectMany(r => r.Actions));
 
         // The page's table names each rule, its threshold and its first actions in the order the code has them.

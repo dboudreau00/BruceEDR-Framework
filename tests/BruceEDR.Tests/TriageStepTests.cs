@@ -54,7 +54,7 @@ public class TriageStepTests
     }
 
     [Fact]
-    public void The_First_Step_Of_The_Infostealer_Shows_Seven_Reasons_Not_One_Reason_With_Their_Total()
+    public void The_First_Step_Of_The_Infostealer_Shows_Each_Reason_Not_One_Reason_With_Their_Total()
     {
         var run = TeachingFixtures.Replay(TeachingFixtures.RepoFile("Replay", "scenarios", "infostealer-chain.jsonl"), TeachingFixtures.ShippedRules());
         var c = IncidentCase.From(run.Engine.SnapshotOne(4816)!, "Replay", true, run.Scenario.StartUtc, containAt: 70, monitorOnly: true);
@@ -64,7 +64,9 @@ public class TriageStepTests
 
         Assert.True(reasons.Count > 1, "the first step is several reasons at once");
         Assert.Equal(first.Points, reasons.Sum(r => int.Parse(r.Points, CultureInfo.InvariantCulture)));
-        Assert.Contains(reasons, r => r.Points == "+45" && r.Text.StartsWith("Unusual parent/child: winword.exe -> powershell.exe", StringComparison.Ordinal));
+        // One observation scores once, so the Office parent is the rule's row (+45) and the encoded command is its own (+40).
+        Assert.Contains(reasons, r => r.Points == "+45" && r.Text.StartsWith("LOLBin launched by an Office application", StringComparison.Ordinal));
+        Assert.Contains(reasons, r => r.Points == "+40" && r.Text.StartsWith("PowerShell invoked with a base64 -EncodedCommand payload", StringComparison.Ordinal));
         // The old row would have said +45 for the step's first reason; the step is worth more than any one reason.
         Assert.True(first.Points > reasons.Max(r => int.Parse(r.Points, CultureInfo.InvariantCulture)));
     }

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BruceEDR.Core;
 using BruceEDR.Detection;
 using BruceEDR.Hosting;
@@ -228,10 +229,13 @@ public sealed class SelfTestFeedbackTests : IDisposable
 
         var (exit, output) = RunSelfTest(s.Rules, s.Scenarios);
 
-        Assert.True(exit == 0, output);
+        // The warning is printed, and a scenario with a line the parser dropped fails the self-test: it asserts less
+        // than its author thinks, so "passing" it would say more than was checked.
+        Assert.NotEqual(0, exit);
         Assert.Contains("w.jsonl", output);
         Assert.Contains("warning:", output);
         Assert.Contains("colour", output);
+        Assert.Single(Regex.Matches(output, "unknown field 'colour'"));   // once, not once per printer
     }
 
     [Fact]
@@ -256,9 +260,10 @@ public sealed class SelfTestFeedbackTests : IDisposable
         Assert.True(exit == 0, output);
         Assert.Contains("reasons, by process", output);
         Assert.Contains("pid 4816 powershell.exe", output);
-        // A builtin heuristic and a pack rule for the same observation sit side by side, each named.
-        Assert.Contains("builtin-unusual-parent", output);
+        // One observation is scored once: a builtin heuristic and a pack rule that describe the same thing (an Office
+        // program starting a script host) do not both add points, so only the rule's row, which carries the evidence, shows.
         Assert.Contains("lolbin-office-parent", output);
+        Assert.DoesNotContain("builtin-unusual-parent", output);
         Assert.Contains("+45", output);
         // The replay summary is there too (what fired and when).
         Assert.Contains("verdicts", output);

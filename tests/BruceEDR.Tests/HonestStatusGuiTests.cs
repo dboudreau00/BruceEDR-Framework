@@ -64,7 +64,7 @@ public class HonestStatusGuiTests
     {
         string rows = Source("ViewModels", "Rows.cs");
         Assert.Contains("monitorOnly ? \"Would contain\" : \"Not contained\"", rows);
-        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly)", MainViewModel);
+        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer)", MainViewModel);
     }
 
     [Fact]

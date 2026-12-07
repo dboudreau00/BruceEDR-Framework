@@ -48,11 +48,12 @@ Now ask the questions, signal by signal:
 
 Two things to notice, because they teach more than the table:
 
-- **Do any two reasons describe the same observation in different words?** One is a built-in check
-  compiled into the engine, the other is a JSON rule, and the origin line when you open a reason says
-  which. Ask whether the score treats them as one observation or two, then run
-  `BruceEDR.exe --selftest --verbose` and read the list yourself: it prints every reason with its
-  points and the rule behind it, for every scenario.
+- **Is every observation counted once?** A built-in check compiled into the engine and a JSON rule can
+  both describe the same thing (here: an Office program starting PowerShell). The engine scores that
+  once and shows the rule's row, because the rule quotes the evidence; the origin line when you open a
+  reason says which kind it is. Run `BruceEDR.exe --selftest --verbose` and read the list yourself: it
+  prints every reason with its points and the rule behind it, for every scenario, so you can check
+  that no two rows are the same behaviour.
 - **Order matters more than count.** The upload comes seconds after the zip, and the zip comes after
   the credential reads. Any one of them alone is a normal Tuesday.
 

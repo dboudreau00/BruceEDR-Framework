@@ -39,7 +39,7 @@ public class ExplainerTests
         Assert.DoesNotContain("packed files", mom);
 
         // The step that really packed the files is still told as the archive step.
-        var archiveStep = c.Steps.First(s => s.Evidence.Any(e => e.Contains("Created archive in a staging directory")));
+        var archiveStep = c.Steps.First(s => s.Evidence.Any(e => e.Contains("Archive created in a staging directory")));
         Assert.Contains("compressed archive", Explain(c, "teacher").Steps[archiveStep.Number]);
     }
 
