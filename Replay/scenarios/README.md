@@ -115,8 +115,10 @@ true only when every one of them holds; each failure is reported as
 | `score>=70:pid=4242` | final score comparison; operators are `>=`, `>`, `<=`, `<`, `==` (`=` is accepted as an alias for `==`) |
 | `technique:T1059.001` | some verdict cited that ATT&CK technique (case-insensitive) |
 | `verdicts<=3` | bound on the total number of verdicts, all pids; same five operators |
+| `rule:my-rule-id` | that rule (or built-in heuristic, ids start `builtin-`) added points to some process; `rule:my-rule-id:pid=4242` names the process |
+| `no-rule:my-rule-id` | that rule added points to no process (or not to that pid): the benign counter-example |
 
-Three deliberate choices:
+Four deliberate choices:
 
 * **`warn:` is satisfied by a Quarantine.** An expectation meaning "warn and nothing
   stronger" would break every time a rule was legitimately sharpened. When escalation
@@ -127,6 +129,12 @@ Three deliberate choices:
   including ones sitting at zero.
 * **An unparsable expectation fails**, with an explanation. Silently ignoring a misspelt
   assertion is the worst thing a test harness can do.
+* **`rule:` is the only expectation that proves your rule did the work.** Every other
+  expectation sees verdicts and scores, and a process that two shipped rules already push over
+  the line meets `warn:`, `score>=` and `technique:` with or without the rule you wrote. When
+  the rule did not score, the failure lists the rules that did, so you can see what covered
+  it instead. An engine that cannot report which rules scored fails a `rule:` expectation
+  rather than passing it.
 
 `Expectation.IsWellFormed` checks the grammar without needing a replay, which is what the
 test suite uses to make sure every shipped scenario asserts something checkable.
@@ -193,8 +201,13 @@ Before committing a recording:
 2. Open with one or more `{"#": "…"}` comment lines saying whether it is recorded or
    synthesised, and what it is modelled on.
 3. Give it a `meta` line with a real description and an `expect` list.
-4. Confirm it parses with **zero** warnings (`TraceFormat.Load(path, out var warnings)`).
-   Warnings mean the file says something you did not intend.
+4. Run `BruceEDR.exe --selftest --verbose --scenarios <your folder>` and confirm it prints
+   **no `warning:` line** under your scenario. Each warning names the line and what is wrong
+   with it, and means the file says something you did not intend (a path with single
+   backslashes is the usual one: that line is skipped). A file that yields no signal at all
+   fails. `--verbose` also prints each scenario's summary and, for every process, the reasons
+   that scored it with the rule id behind each: read it to see that **your** rule fired and
+   what else already covers the behaviour, then assert it with `rule:<id>`.
 5. Run the whole suite, including `benign-developer-day.jsonl`. A new detection that
    quarantines a build is not a detection.
 6. If your rule is prone to a specific false positive, add the benign counter-example to

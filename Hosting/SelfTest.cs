@@ -25,12 +25,18 @@ public static class SelfTest
     /// same switch is honoured as <c>--allow-empty</c> on the process command line, since
     /// the argument dispatcher forwards only the two path options.
     /// </param>
+    /// <param name="verbose">
+    /// Also print, for every scenario, the replay summary and the reasons that scored each process, with the id of
+    /// the rule behind each. Without it a rule author sees only PASS or FAIL, and cannot tell whether the rule they
+    /// wrote is the one that fired. Honoured as <c>--verbose</c> on the command line too.
+    /// </param>
     public static int Run(string? rulesPath = null, string? scenariosPath = null,
-        TextWriter? outWriter = null, bool allowEmpty = false)
+        TextWriter? outWriter = null, bool allowEmpty = false, bool verbose = false)
     {
         var w = outWriter ?? Console.Out;
         int failures = 0;
-        bool allow = allowEmpty || CommandLineAllowsEmpty();
+        bool allow = allowEmpty || CommandLineHas("--allow-empty");
+        bool talk = verbose || CommandLineHas("--verbose");
 
         w.WriteLine("BruceEDR self-test");
         w.WriteLine("=======================");
@@ -41,7 +47,7 @@ public static class SelfTest
 
         w.WriteLine();
         var scenarioDir = Resolve(scenariosPath, "Replay/scenarios");
-        failures += CheckScenarios(scenarioDir, rulesDir, w, allow);
+        failures += CheckScenarios(scenarioDir, rulesDir, w, allow, talk);
 
         w.WriteLine();
         w.WriteLine(failures == 0
@@ -50,13 +56,13 @@ public static class SelfTest
         return failures == 0 ? 0 : 1;
     }
 
-    /// <summary>True when the process was started with <c>--allow-empty</c>.</summary>
-    private static bool CommandLineAllowsEmpty()
+    /// <summary>True when the process was started with the given flag, such as <c>--allow-empty</c> or <c>--verbose</c>.</summary>
+    private static bool CommandLineHas(string flag)
     {
         try
         {
             foreach (var a in Environment.GetCommandLineArgs())
-                if (string.Equals(a, "--allow-empty", StringComparison.OrdinalIgnoreCase)) return true;
+                if (string.Equals(a, flag, StringComparison.OrdinalIgnoreCase)) return true;
         }
         catch { /* nothing readable: treat as not set, i.e. the strict default */ }
         return false;
@@ -130,7 +136,7 @@ public static class SelfTest
 
     // --------------------------------------------------------------- scenarios
 
-    private static int CheckScenarios(string? dir, string? rulesDir, TextWriter w, bool allowEmpty)
+    private static int CheckScenarios(string? dir, string? rulesDir, TextWriter w, bool allowEmpty, bool verbose)
     {
         w.WriteLine("[2] replay scenarios");
         if (dir is null)
@@ -169,7 +175,8 @@ public static class SelfTest
         foreach (var file in files)
         {
             TraceScenario scenario;
-            try { scenario = TraceFormat.Load(file); }
+            IReadOnlyList<string> warnings;
+            try { scenario = TraceFormat.Load(file, out warnings); }
             catch (Exception ex)
             {
                 w.WriteLine($"    {Path.GetFileName(file),-32} PARSE FAILED: {ex.Message}");
@@ -180,9 +187,24 @@ public static class SelfTest
             var replay = new TraceReplay(clock => new DetectionReplayEngine(clock, rules));
             var result = replay.Run(scenario);
 
-            w.WriteLine($"    {Path.GetFileName(file),-32} {(result.Success ? "PASS" : "FAIL")} " +
+            // A file whose every line failed to parse replays nothing and meets no expectation, and used to report
+            // "0 signals" with three unmet lines about a pid and no word about why. Its warnings say which line and why.
+            bool nothingRead = scenario.Events.Count == 0;
+            bool ok = result.Success && !nothingRead;
+
+            w.WriteLine($"    {Path.GetFileName(file),-32} {(ok ? "PASS" : "FAIL")} " +
                         $"({result.SignalsFed} signals, {result.Verdicts.Count} verdict(s))");
-            if (result.Success) continue;
+
+            // Always shown, never only on failure: a skipped line changes what the scenario asserts.
+            foreach (var warning in warnings)
+                w.WriteLine($"        warning: {warning}");
+            if (nothingRead)
+                w.WriteLine("        no signal was read from this file, so nothing was replayed. Read the warnings above: " +
+                            "a backslash in a JSON string must be doubled (\"C:\\\\Windows\\\\cmd.exe\").");
+
+            if (verbose) WriteVerbose(w, result);
+
+            if (ok) continue;
 
             failures++;
             foreach (var unmet in result.UnmetExpectations)
@@ -190,6 +212,57 @@ public static class SelfTest
         }
 
         return failures;
+    }
+
+    private const int MaxReasonChars = 200;
+
+    /// <summary>
+    /// What a rule author needs and PASS does not give: the replay summary, then for every process that was scored,
+    /// each reason with its points and the id of the rule or heuristic that scored it. Two shipped rules can already
+    /// push a process over the line before the rule you wrote adds anything, and only this shows it.
+    /// </summary>
+    private static void WriteVerbose(TextWriter w, ReplayResult result)
+    {
+        foreach (var line in result.Summary.TrimEnd().Split('\n'))
+            w.WriteLine("        | " + line.TrimEnd());
+
+        var findings = result.Findings;
+        if (findings is null || findings.Count == 0)
+        {
+            w.WriteLine("        | reasons: none scored any process");
+            return;
+        }
+
+        w.WriteLine("        | reasons, by process (points, rule id, what the engine saw):");
+        foreach (var group in findings.GroupBy(f => f.Pid).OrderBy(g => g.Key))
+        {
+            result.FinalScores.TryGetValue(group.Key, out int score);
+            string name = group.First().ProcessName;
+            w.WriteLine($"        |   pid {group.Key} {(name.Length > 0 ? name : "(unnamed)")}  score {score}");
+            foreach (var f in group)
+            {
+                string text = f.Text.Length <= MaxReasonChars ? f.Text : f.Text[..MaxReasonChars] + "...";
+                w.WriteLine($"        |     {f.Points,4:+0;-0;0}  {(f.RuleId.Length > 0 ? f.RuleId : "(no rule id)"),-38} {text}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Every reason that scored a process, read back from the engine after a replay. Shared by the self-test and the
+    /// console's replay command so both can answer a <c>rule:</c> expectation. Walks every pid the engine tracked, not
+    /// only the flagged ones: a rule that scored a process below the warn score still fired.
+    /// </summary>
+    internal static IReadOnlyList<ReplayFinding> FindingsOf(DetectionEngine engine)
+    {
+        var list = new List<ReplayFinding>();
+        foreach (int pid in engine.AllScores().Keys.OrderBy(p => p))
+        {
+            var snap = engine.SnapshotOne(pid);
+            if (snap is null) continue;
+            foreach (var r in snap.ReasonLog)
+                list.Add(new ReplayFinding(pid, snap.ProcessName, r.RuleId, r.Points, r.Text));
+        }
+        return list;
     }
 
     /// <summary>
@@ -247,6 +320,8 @@ public static class SelfTest
         }
 
         public IReadOnlyDictionary<int, int> Scores() => _engine.AllScores();
+
+        public IReadOnlyList<ReplayFinding>? Findings() => FindingsOf(_engine);
     }
 
     // ----------------------------------------------------------------- helpers

@@ -328,6 +328,7 @@ static void PrintUsage()
         "  BruceEDR.exe --selftest         validate rule packs + replay detection scenarios (no admin)\n" +
         "      --rules <dir>                    override the detection rule directory\n" +
         "      --scenarios <dir>                override the replay scenario directory\n" +
+        "      --verbose                        print each scenario's summary and the rule behind every reason\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");
