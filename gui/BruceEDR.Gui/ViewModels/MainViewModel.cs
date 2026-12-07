@@ -301,6 +301,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             _ruleCoverage = rules is null ? new Dictionary<string, int>() : new RuleEngine(rules).TechniqueCoverage();
             RuleCount = rules?.Rules.Count ?? 0;
+            RejectedRuleCount = rules?.RejectedRules ?? 0;
             IndicatorCount = indicators;
             CoveredTechniqueCount = _ruleCoverage.Count;
         }
@@ -513,7 +514,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             DroppedSignals = 0;
             Uptime = "0s";
             RateHistory = Array.Empty<double>();
-            RuleCount = IndicatorCount = CoveredTechniqueCount = ObservedTechniqueCount = 0;
+            RuleCount = RejectedRuleCount = IndicatorCount = CoveredTechniqueCount = ObservedTechniqueCount = 0;
         }
         catch (Exception ex) { AppLog.Error("reset views", ex); }
     }
@@ -1601,6 +1602,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private int _ruleCount;
     public int RuleCount { get => _ruleCount; set => Set(ref _ruleCount, value); }
+
+    private int _rejectedRuleCount;
+    /// <summary>Rules the packs held that were refused when they loaded, and so are not running.</summary>
+    public int RejectedRuleCount
+    {
+        get => _rejectedRuleCount;
+        set { if (Set(ref _rejectedRuleCount, value)) OnPropertyChanged(nameof(HasRejectedRules)); }
+    }
+    public bool HasRejectedRules => _rejectedRuleCount > 0;
 
     private int _coveredTechniqueCount;
     public int CoveredTechniqueCount { get => _coveredTechniqueCount; set => Set(ref _coveredTechniqueCount, value); }

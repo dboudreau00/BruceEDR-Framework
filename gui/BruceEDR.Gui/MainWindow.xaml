@@ -225,6 +225,17 @@
                     <TextBlock Text="RULES" Style="{StaticResource Metric.Label}"/>
                     <TextBlock Text="{Binding RuleCount}" Style="{StaticResource Metric.Value}"/>
 
+                    <!-- A rule that was refused is a detection that is not running -->
+                    <StackPanel Orientation="Horizontal"
+                                Visibility="{Binding HasRejectedRules, Converter={StaticResource BoolToVis}}">
+                        <Border Style="{StaticResource Metric.Sep}"/>
+                        <TextBlock Text="REJECTED" Style="{StaticResource Metric.Label}"
+                                   Foreground="{StaticResource Brush.Watch}"
+                                   ToolTip="Rules that were refused when the packs loaded. The event feed names each one and says why."/>
+                        <TextBlock Text="{Binding RejectedRuleCount}" Style="{StaticResource Metric.Value}"
+                                   Foreground="{StaticResource Brush.Watch}"/>
+                    </StackPanel>
+
                     <Border Style="{StaticResource Metric.Sep}"/>
                     <TextBlock Text="IOCS" Style="{StaticResource Metric.Label}"/>
                     <TextBlock Text="{Binding IndicatorCount}" Style="{StaticResource Metric.Value}"/>

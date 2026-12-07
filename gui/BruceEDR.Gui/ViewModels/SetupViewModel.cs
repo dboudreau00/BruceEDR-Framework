@@ -565,11 +565,15 @@ public sealed class SetupViewModel : ViewModelBase
             catch { Rules = null; }
         }
         int rules = Rules?.Rules.Count ?? 0;
+        int rejected = Rules?.RejectedRules ?? 0;
+        string refused = rejected > 0 ? $" {rejected} rule{(rejected == 1 ? " was" : "s were")} refused and will not run; the event feed says why." : "";
+        // A refused rule is a detection that is not running: show the line as a caution, not as good news.
+        if (rejected > 0) RulesMissing = true;
         RulesSummary = packs == 0
             ? $"No detection rule packs were found in {dir}. Only built-in detections will run."
             : rules > 0
-                ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}."
-                : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found.";
+                ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}." + refused
+                : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found." + refused;
     }
 
     /// <summary>Rules as the engine would load them, for the coverage view before going live.</summary>

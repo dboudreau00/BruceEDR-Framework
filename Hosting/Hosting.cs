@@ -253,8 +253,7 @@ public sealed class Composition : IDisposable
         comp.ConnectMinifilter(cfg);
         comp.StartControlServer(cfg);
 
-        log.Info($"detection rules: {ruleSet.Rules.Count} loaded" +
-                 (ruleSet.Errors.Count == 0 ? "" : $", {ruleSet.Errors.Count} rejected"));
+        log.Info($"detection rules: {DescribeRules(ruleSet)}");
         if (feed.Count > 0) log.Info($"indicator feeds: {feed.Count} indicator(s) loaded");
         return comp;
     }
@@ -294,17 +293,28 @@ public sealed class Composition : IDisposable
     internal static RuleSet LoadRules(DetectionConfig d, Logger log)
     {
         if (!d.EnableRuleEngine) return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
-        var dir = ResolveContentDir(d.RulesPath, "rules", log);
+        var dir = ResolveContentDir(d.RulesPath, "rules", log, problemsAreWarnings: true);
         if (dir is null)
         {
-            log.Info("rules: running with builtin detections only");
+            log.Warn("rules: running with builtin detections only; none of the JSON rule packs are loaded");
             return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
         }
-        var set = RuleEngine.LoadDirectory(dir, m => log.Info("rules: " + m));
-        foreach (var e in set.Errors.Where(e => e.IsBlocking).Take(20))
-            log.Info($"rules: rejected [{e.RuleId}] {e.Message}");
+        // A rule that was rejected is a detection the operator thinks they have, so it is a warning (it
+        // reaches the event feed and the GUI), with the file, the rule id and the reason. Notes are advice.
+        var set = RuleEngine.LoadDirectory(dir);
+        foreach (var note in set.Errors.Where(e => !e.IsBlocking).Take(20))
+            log.Info("rules: " + note);
+        var blocking = set.BlockingErrors.ToList();
+        foreach (var e in blocking.Take(20))
+            log.Warn("rules: rejected " + e);
+        if (blocking.Count > 20)
+            log.Warn($"rules: {blocking.Count - 20} more problem(s) are not listed here; BruceEDR.exe --selftest lists them all");
         return set;
     }
+
+    /// <summary>The line that says how many rules are running, and how many were refused.</summary>
+    internal static string DescribeRules(RuleSet rules)
+        => $"{rules.Rules.Count} loaded" + (rules.RejectedRules > 0 ? $", {rules.RejectedRules} rejected and not running" : "");
 
     /// <summary>
     /// Compiles the operator watchlist. Rejected entries are logged individually -- an
@@ -364,9 +374,12 @@ public sealed class Composition : IDisposable
     /// that only an administrator can edit. A relative path that escapes the agent directory
     /// via ".." is refused, because that is the same privilege boundary in disguise.
     /// </summary>
-    private static string? ResolveContentDir(string configured, string what, Logger log)
+    private static string? ResolveContentDir(string configured, string what, Logger log, bool problemsAreWarnings = false)
     {
         if (string.IsNullOrWhiteSpace(configured)) return null;
+
+        // A folder that is missing or refused is a warning when what it holds is protection the operator expects.
+        void Problem(string message) { if (problemsAreWarnings) log.Warn(message); else log.Info(message); }
 
         string dir;
         if (Path.IsPathRooted(configured))
@@ -379,14 +392,14 @@ public sealed class Composition : IDisposable
             dir = Path.GetFullPath(Path.Combine(baseDir, configured));
             if (!IsUnder(baseDir, dir))
             {
-                log.Info($"{what}: '{configured}' resolves outside the agent directory; refused");
+                Problem($"{what}: '{configured}' resolves outside the agent directory; refused");
                 return null;
             }
         }
 
         if (!Directory.Exists(dir))
         {
-            log.Info($"{what}: '{dir}' not found");
+            Problem($"{what}: '{dir}' not found");
             return null;
         }
         log.Info($"{what}: loading from '{dir}'");
@@ -774,7 +787,7 @@ public sealed class Composition : IDisposable
             _ruleHolder.Set(rules);
             Rules = rules;
             Log.Info(next.Detection.EnableRuleEngine
-                ? $"rules reloaded: {rules.Rules.Count} active"
+                ? $"rules reloaded: {DescribeRules(rules)}"
                 : "rules disarmed: enableRuleEngine is off, builtin detections only");
 
             var feed = LoadIntel(next.Intel, Log);
