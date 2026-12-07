@@ -352,6 +352,11 @@ public sealed class ThreatProfile
     public bool NameLookedUp { get; set; }
     /// <summary>The name came from a live lookup by pid, not from the process's own events: a name an event carries may replace it.</summary>
     public bool NameFromLookup { get; set; }
+    /// <summary>
+    /// The first .exe a process with no name yet loaded: its main image, when the kernel delivered that load before the
+    /// process's own start. The start names the process, and this becomes its path if the names agree.
+    /// </summary>
+    public string MainImageCandidate { get; set; } = "";
     /// <summary>Whether <see cref="PlatformName"/> has been looked up; it is resolved once, when a rule first needs it.</summary>
     public bool PlatformChecked { get; set; }
     /// <summary>Canonical name of the Windows component this process really is (verified by image location), or null.</summary>

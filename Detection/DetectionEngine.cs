@@ -299,12 +299,20 @@ public sealed class DetectionEngine
         // profile so the reused PID starts clean and cannot inherit the prior process's
         // Contained/Terminated/Score state (which would suppress containment on a new,
         // possibly malicious, process -- a fail-open PID-reuse hole).
+        bool adopted = false;
         if (s.Kind == SignalKind.ProcessStart)
         {
-            Retire(s.Pid);
+            // The kernel can deliver some of a process's own events (its main image load, its first file reads)
+            // before its start, from another CPU's buffer. Those built a profile a moment ago; it is this process,
+            // not a previous tenant of the pid, and the start completes it instead of throwing its evidence away.
+            adopted = _profiles.TryGetValue(s.Pid, out var early) && IsOwnEarlyProfile(early, s);
+            if (!adopted)
+            {
+                Retire(s.Pid);
+                _deps.Beacons?.Forget(s.Pid);
+                _deps.Surface?.Forget(s.Pid);
+            }
             _targetNames.Remove(s.Pid);
-            _deps.Beacons?.Forget(s.Pid);
-            _deps.Surface?.Forget(s.Pid);
             _deps.Tree?.OnStart(s.Pid, s.ParentPid, s.ProcessName, s.ImagePath, s.CommandLine, s.TimestampUtc);
         }
         else if (s.Kind == SignalKind.ProcessStop)
@@ -347,7 +355,12 @@ public sealed class DetectionEngine
             }
             p = GetOrAdd(s.Pid, s.TimestampUtc);
         }
-        if (s.Kind == SignalKind.ProcessStart) { p.StartedUtc = s.TimestampUtc; p.StartSeen = true; }
+        if (s.Kind == SignalKind.ProcessStart)
+        {
+            p.StartedUtc = s.TimestampUtc;
+            p.StartSeen = true;
+            if (adopted) p.NameLookedUp = true;   // its own start names it; no live lookup needed
+        }
         // Without its start, the earliest event seen is the best bound on when the process started.
         else if (!p.StartSeen && s.TimestampUtc < p.StartedUtc) p.StartedUtc = s.TimestampUtc;
         // A name or path a signal carries fills a gap or refines what is there (a file name into its full path,
@@ -376,7 +389,13 @@ public sealed class DetectionEngine
         // profile from the default (ETW) source never has a real path, so hashing opened a
         // cwd-relative name and every path/hash watchlist entry was inert on live data.
         if (s.Kind == SignalKind.ImageLoad && !string.IsNullOrEmpty(s.FilePath))
+        {
             PromoteImagePath(p, s.FilePath);
+            if (p.ProcessName.Length == 0 && p.MainImageCandidate.Length == 0 &&
+                s.FilePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                p.MainImageCandidate = s.FilePath;
+        }
+        if (adopted && p.MainImageCandidate.Length > 0) PromoteImagePath(p, p.MainImageCandidate);
 
         // ProcessAccess events name their target by pid only. Resolve it so the LSASS
         // rules (builtin and JSON) can see what was opened; they match on the name.
@@ -1758,6 +1777,20 @@ public sealed class DetectionEngine
         predatesCurrent = current is not null && (foreign || current.StartSeen && s.TimestampUtc < current.StartedUtc);
         return null;
     }
+
+    /// <summary>How long after a process's first events its own start can still arrive and be taken as the same process (the process map uses the same).</summary>
+    private static readonly TimeSpan LateStart = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// True when <paramref name="early"/> was built from this starting process's own events that arrived before its
+    /// start: no start of its own, still running, every event stamped at or after this start and soon after it, and
+    /// no other name. An event stamped before the start is a previous tenant's, and that profile is retired as before.
+    /// </summary>
+    private static bool IsOwnEarlyProfile(ThreatProfile early, Signal start)
+        => !early.StartSeen && !early.Exited &&
+           early.StartedUtc >= start.TimestampUtc &&
+           early.StartedUtc - start.TimestampUtc <= LateStart &&
+           (early.ProcessName.Length == 0 || early.NameFromLookup || SameProgram(early.ProcessName, start.ProcessName));
 
     /// <summary>
     /// Takes the profile off a pid that has a new tenant. An exited one becomes a tombstone,

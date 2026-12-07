@@ -313,4 +313,37 @@ public sealed class ProcessIdentityTests
         model.Observe(Stop(pid, "oldapp.exe", T0.AddSeconds(10.2), created: T0));
         Assert.Null(model.Snapshot().Processes.Single(p => p.Name == "malware.exe").ExitUtc);
     }
+    // ------------------------------------------------------------ finding 4: events that arrive before their own start
+
+    [Fact]
+    public void P13_Events_Delivered_Before_The_Process_Own_Start_Are_Kept_By_It()
+    {
+        const int pid = 70035;
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(new Signal { Kind = SignalKind.ImageLoad, Pid = pid, FilePath = @"C:\Users\u\Downloads\stealer.exe", Detail = @"C:\Users\u\Downloads\stealer.exe", TimestampUtc = T0 });
+        engine.Ingest(LoginData(pid, T0.AddMilliseconds(5)));
+        long generation = engine.SnapshotOne(pid)!.Generation;
+        engine.Ingest(new Signal { Kind = SignalKind.ProcessStart, Pid = pid, ProcessName = "stealer.exe", ImagePath = "stealer.exe", CommandLine = "stealer.exe", TimestampUtc = T0 });
+
+        var s = engine.SnapshotOne(pid)!;
+        Assert.Equal(generation, s.Generation);
+        Assert.True(s.Score >= 35, "the Login Data read was thrown away");
+        Assert.Equal(@"C:\Users\u\Downloads\stealer.exe", s.ImagePath);
+        Assert.Equal("stealer.exe", s.ProcessName);
+        Assert.True(s.StartSeen);
+        Assert.Equal(T0, s.StartedUtc);
+    }
+
+    [Fact]
+    public void Events_Stamped_Before_A_Start_Still_Belong_To_The_Previous_Process_And_Are_Not_Adopted()
+    {
+        const int pid = 70043;
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(LoginData(pid, T0));
+        engine.Ingest(new Signal { Kind = SignalKind.ProcessStart, Pid = pid, ProcessName = "notepad.exe", ImagePath = "notepad.exe", TimestampUtc = T0.AddSeconds(5) });
+
+        var s = engine.SnapshotOne(pid)!;
+        Assert.Equal(0, s.Score);
+        Assert.Equal("notepad.exe", s.ProcessName);
+    }
 }
