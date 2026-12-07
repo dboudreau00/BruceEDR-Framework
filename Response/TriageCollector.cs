@@ -92,13 +92,17 @@ public sealed class TriageCollector
             // managed to collect.
             stage.AddText("manifest.json", () => RenderManifest(pid, now, stage));
 
+            string? protectError = null;
             try
             {
                 ZipFile.CreateFromDirectory(stagingDir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
                 // The package carries full command lines -- tokens, -enc blobs, connection
                 // strings -- in the clear. It is evidence, not something every local
-                // account should be able to open.
-                BruceEDR.Security.SecretFiles.Protect(zipPath);
+                // account should be able to open; if the ACL could not be applied, say so
+                // with the package rather than drop the reason.
+                if (BruceEDR.Security.SecretFiles.Protect(zipPath) is { } aclError)
+                    protectError = "the package's admin-only permissions could not be applied, so other local " +
+                                   $"accounts may be able to read it: {aclError}";
             }
             catch (Exception ex)
             {
@@ -118,7 +122,7 @@ public sealed class TriageCollector
                 Ok = true,
                 ZipPath = zipPath,
                 Included = stage.Included,
-                Skipped = stage.Skipped,
+                Skipped = protectError is null ? stage.Skipped : stage.Skipped.Append(protectError).ToArray(),
                 Bytes = bytes
             };
         }

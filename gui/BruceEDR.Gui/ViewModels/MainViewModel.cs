@@ -95,6 +95,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Assistant = new AssistantSettings(ui, CreateKeyStore());
         Triage = new TriageViewModel(CreateTriageStore(), Assistant);
         Settings.AttachAssistant(Assistant);
+        ShowStoreFallbacks();
         Activity = new ActivityHub();
         ProcessMap = new ProcessMapViewModel(Activity);
         FileMap = new FileMapViewModel(Activity);
@@ -176,12 +177,19 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private static string FreshTempFolder(string prefix) =>
         Path.Combine(Path.GetTempPath(), prefix + "-" + Guid.NewGuid().ToString("N"));
 
+    // Why a per-user folder was refused this run (SafePaths says what to do), or null. The
+    // fallback folder is new on every launch, so without this the saved key and the incident
+    // library just vanished at each restart with nothing said.
+    private static string? _keyStoreProblem;
+    private static string? _triageStoreProblem;
+
     private static ApiKeyStore CreateKeyStore()
     {
         try { return new ApiKeyStore(AppPaths.KeyRoot); }
         catch (Exception ex)
         {
             AppLog.Error("key store", ex);
+            _keyStoreProblem = ex.Message;
             return new ApiKeyStore(FreshTempFolder("BruceEDR-assistant"));
         }
     }
@@ -192,8 +200,23 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             AppLog.Error("triage store", ex);
+            _triageStoreProblem = ex.Message;
             return new TriageStore(FreshTempFolder("BruceEDR-triage"));
         }
+    }
+
+    /// <summary>Says, where the user looks first, that this run keeps nothing in the refused folders.</summary>
+    private void ShowStoreFallbacks()
+    {
+        if (_keyStoreProblem is { } key)
+            Settings.AssistantMessage = "The saved assistant key cannot be used this run: " + key +
+                                        " A key saved now does not survive a restart.";
+        var lost = new List<string>();
+        if (_keyStoreProblem is { } k) lost.Add("the assistant key folder (" + k + ")");
+        if (_triageStoreProblem is { } t) lost.Add("the incident library folder (" + t + ")");
+        if (lost.Count > 0)
+            Setup.Message = "BruceEDR could not use " + string.Join(" or ", lost) +
+                            ". A temporary folder is used instead, so nothing saved there survives a restart.";
     }
 
     /// <summary>Every flagged profile becomes (or refreshes) a library entry the analyst can replay later.</summary>
