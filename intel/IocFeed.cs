@@ -271,10 +271,17 @@ public sealed class IocFeed
 
     // ---- parsing -----------------------------------------------------------------
 
+    /// <summary>
+    /// Warnings one file may raise before the rest are only counted. Every warning goes to every log sink, so a feed in
+    /// the wrong format used to write one record per line; 200,000 lines meant 200,000 warnings.
+    /// </summary>
+    internal const int WarningsPerFile = 20;
+
     private void ParseInto(IEnumerable<string> lines, string source, Action<string>? warn)
     {
         source ??= "";
         int lineNo = 0;
+        int unrecognised = 0;
         foreach (var raw in lines)
         {
             lineNo++;
@@ -296,8 +303,17 @@ public sealed class IocFeed
             if (line.Length == 0) continue;
 
             if (!AddLine(line, label, source))
+            {
+                if (++unrecognised > WarningsPerFile) continue;
                 warn?.Invoke($"{source}:{lineNo}: unrecognised indicator '{Clip(line)}'");
+                // The extension is accepted, the columns are not: say so once, where the operator is looking.
+                if (unrecognised == 1 && source.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                    warn?.Invoke($"{source}: a .csv feed is read as one indicator per line; commas do not split it into columns, " +
+                                 "so a line like 'indicator,type' is not an indicator");
+            }
         }
+        if (unrecognised > WarningsPerFile)
+            warn?.Invoke($"{source}: {unrecognised - WarningsPerFile} more unrecognised line(s) in this file were not listed");
     }
 
     private bool AddLine(string indicator, string label, string source)

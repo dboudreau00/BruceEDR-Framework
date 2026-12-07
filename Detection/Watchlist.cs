@@ -208,7 +208,11 @@ public sealed class Watchlist
             }
             if (!TryParseAction(c.Action, out var action))
             {
-                onError?.Invoke($"watchlist entry '{raw}' skipped: unknown action '{c.Action}'");
+                onError?.Invoke(string.IsNullOrWhiteSpace(c.Action)
+                    ? $"watchlist entry '{raw}' skipped: it has no action (expected quarantine, warn, score or allow). " +
+                      "Nothing is done to a program that matches it; add an \"action\" to arm it"
+                    : $"watchlist entry '{raw}' skipped: unknown action '{c.Action}' (expected quarantine, warn, score or allow). " +
+                      "Nothing is done to a program that matches it");
                 continue;
             }
 
@@ -255,8 +259,10 @@ public sealed class Watchlist
                 Pattern = pattern,
                 RawPattern = raw,
                 Action = action,
-                // A Score entry with no points would be a silent no-op; give it a sane default.
-                Score = action == WatchAction.Score ? (c.Score > 0 ? c.Score : 50) : action == WatchAction.Allow ? 0 : c.Score,
+                // The points are what the entry says, 0 included (a hit that is only reported, as the watchlist
+                // editor tells the operator). They used to be replaced by 50 in silence; a missing score is
+                // already 50 in the config, and one out of range is clamped and reported when the config loads.
+                Score = action == WatchAction.Score ? Math.Clamp(c.Score, 0, 100) : action == WatchAction.Allow ? 0 : c.Score,
                 Note = (c.Note ?? "").Trim(),
                 RuleId = $"watchlist:{kind.ToString().ToLowerInvariant()}:{pattern}",
                 Techniques = (c.Techniques ?? Array.Empty<string>())
@@ -410,11 +416,17 @@ public sealed class Watchlist
         }
     }
 
+    /// <summary>
+    /// There is no default action. An entry that forgets its action, or mistypes the key
+    /// ("actoin"), used to be armed as <c>quarantine</c>, which suspends and firewalls whatever
+    /// matches it in enforce mode. Doing nothing to the process is the only safe answer to an
+    /// entry nobody finished writing.
+    /// </summary>
     private static bool TryParseAction(string? s, out WatchAction action)
     {
-        switch ((s ?? "quarantine").Trim().ToLowerInvariant())
+        switch ((s ?? "").Trim().ToLowerInvariant())
         {
-            case "" or "quarantine" or "contain" or "block": action = WatchAction.Quarantine; return true;
+            case "quarantine" or "contain" or "block": action = WatchAction.Quarantine; return true;
             case "warn" or "alert": action = WatchAction.Warn; return true;
             case "score" or "points": action = WatchAction.Score; return true;
             case "allow" or "trust" or "ignore" or "whitelist": action = WatchAction.Allow; return true;

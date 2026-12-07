@@ -25,7 +25,7 @@ public enum MatchOp
     NotContains,
     StartsWith,
     EndsWith,
-    /// <summary>.NET regular expression, compiled once at load with a 250 ms match timeout.</summary>
+    /// <summary>.NET regular expression, compiled once at load with a 25 ms match timeout.</summary>
     Regex,
     /// <summary>Set membership against <see cref="RuleCondition.Values"/>.</summary>
     In,
@@ -180,6 +180,14 @@ public sealed record RuleSet(IReadOnlyList<DetectionRule> Rules, IReadOnlyList<R
 {
     public static readonly RuleSet Empty =
         new(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
+
+    /// <summary>
+    /// How many rules were refused and so are not in <see cref="Rules"/>: one that failed validation, was a duplicate or
+    /// could not be read, plus one for each file that could not be read at all (how many rules it held is unknown).
+    /// It is what "N rejected" means wherever the loaded count is shown; <see cref="Errors"/> can hold several
+    /// problems for one rule, and advisory notes besides.
+    /// </summary>
+    public int RejectedRules { get; init; }
 
     /// <summary>Errors that actually cost you a rule, i.e. excluding advisory notes.</summary>
     public IEnumerable<RuleValidationError> BlockingErrors => Errors.Where(e => e.IsBlocking);

@@ -64,7 +64,12 @@ public sealed class UiState
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<UiState>(File.ReadAllText(FilePath), Options) ?? new UiState();
+            {
+                var state = JsonSerializer.Deserialize<UiState>(File.ReadAllText(FilePath), Options) ?? new UiState();
+                // "assistantModels": null in a hand-edited file made the assistant's model picker throw.
+                state.AssistantModels ??= new(StringComparer.OrdinalIgnoreCase);
+                return state;
+            }
         }
         catch (Exception ex) { AppLog.Error("ui-state load", ex); }
         return new UiState();

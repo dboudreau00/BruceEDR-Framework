@@ -61,13 +61,18 @@ public sealed class SinkHealthTests : IDisposable
             watchlist = new { enabled = false },
             telemetry = new
             {
-                // A folder that does not exist: every append fails, as on a full or read-only disk.
-                jsonlPath = Path.Combine(_dir, "missing-folder", "incidents.jsonl"),
+                jsonlPath = Path.Combine(_dir, "events-folder", "incidents.jsonl"),
                 auditPath = Path.Combine(_dir, "audit.log"),
             },
         }));
+        // The log must be writable at start (a path that cannot be written is refused then, see
+        // StrictInputTests); the folder is removed afterwards so that every later append fails, as on a
+        // disk that fills or is taken away while the agent runs.
+        Directory.CreateDirectory(Path.Combine(_dir, "events-folder"));
         var capture = new CaptureSink();
         using var comp = Composition.Build(config, capture);
+        Directory.Delete(Path.Combine(_dir, "events-folder"), recursive: true);
+        comp.Log.Info("probe: an event the log can no longer take");
 
         Assert.True(SpinWait.SpinUntil(() => capture.All().Any(e =>
             e.Level == "ERROR" && e.Message.Contains("incidents.jsonl is failing")), 5000), "the failure was never reported");

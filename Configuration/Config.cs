@@ -1,7 +1,40 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using BruceEDR.Telemetry;
 
 namespace BruceEDR.Configuration;
+
+/// <summary>
+/// The range each numeric setting may take. A value outside it is pulled to the nearest end and the loader
+/// says so (an error issue naming the setting). Scores are points a process earns: a rule is worth -100 to
+/// 100, so no single setting is worth more than that, and a threshold has headroom above it because a
+/// process adds up the points of every rule it trips.
+/// </summary>
+public static class ConfigLimits
+{
+    /// <summary>Points for one thing: an indicator hit, a beacon, a DGA name, the signed-publisher discount, decay per interval, a watchlist score.</summary>
+    public static readonly (int Min, int Max) Score = (0, 100);
+
+    /// <summary><c>detection.warnThreshold</c>. At most 999 so that <c>quarantineThreshold</c> can be above it.</summary>
+    public static readonly (int Min, int Max) WarnThreshold = (1, 999);
+
+    /// <summary><c>detection.quarantineThreshold</c>, and above the warn threshold.</summary>
+    public static readonly (int Min, int Max) QuarantineThreshold = (2, 1000);
+
+    /// <summary>How long related events stay joined: a second to a day.</summary>
+    public static readonly (int Min, int Max) CorrelationWindowSeconds = (1, 86400);
+
+    public static readonly (int Min, int Max) ScoreDecayIntervalSeconds = (10, 86400);
+    public static readonly (int Min, int Max) BeaconMinConnections = (3, 512);
+    public static readonly (int Min, int Max) MaxTrackedProcesses = (128, 262144);
+    public static readonly (int Min, int Max) HeartbeatIntervalSeconds = (1, 3600);
+
+    /// <summary>The watchdog's stale window is at least three heartbeats and at most a day.</summary>
+    public const int WatchdogStaleSecondsMax = 86400;
+
+    /// <summary>A port a service without elevated rights may open, up to the last one.</summary>
+    public static readonly (int Min, int Max) ControlPort = (1024, 65535);
+}
 
 public sealed class BruceConfig
 {
@@ -14,19 +47,107 @@ public sealed class BruceConfig
     public ApiConfig Api { get; set; } = new();
     public WatchlistConfig Watchlist { get; set; } = new();
 
-    public void ClampAndValidate()
+    /// <summary>
+    /// Everything the loader found wrong with the file this config was read from and worked around: an
+    /// unknown key, a value that was out of range and replaced, a section left null. Empty for a clean
+    /// file and for a config built in code. Never written back to the file.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<ConfigIssue> Issues { get; internal set; } = Array.Empty<ConfigIssue>();
+
+    /// <summary>
+    /// Makes the config safe to use: fills what the file left null, trims what it padded, and pulls
+    /// out-of-range values back into range. Nothing is changed without saying so: each adjustment is
+    /// added to <paramref name="issues"/> (when given) with the setting's name and what is used instead.
+    /// </summary>
+    public void ClampAndValidate(ICollection<ConfigIssue>? issues = null)
     {
-        Detection.Profile = MonitoringProfiles.Normalize(Detection.Profile);
-        Detection.WarnThreshold = Math.Max(1, Detection.WarnThreshold);
-        Detection.QuarantineThreshold = Math.Max(Detection.WarnThreshold + 1, Detection.QuarantineThreshold);
-        if (Detection.CorrelationWindowSeconds <= 0) Detection.CorrelationWindowSeconds = 30;
-        Detection.TrustDiscount = Math.Max(0, Detection.TrustDiscount);
-        if (string.IsNullOrWhiteSpace(Detection.MemoryScanEngine)) Detection.MemoryScanEngine = "builtin";
+        void Warn(string message) => issues?.Add(new ConfigIssue(ConfigSeverity.Warning, message));
+        void Error(string message) => issues?.Add(new ConfigIssue(ConfigSeverity.Error, message));
+
+        // A section written as null (or an array as null) is the same as one left out of the file: the
+        // defaults. Left null it crashed later, in the start-up code that reads it.
+        T Section<T>(T? value, string name) where T : class, new()
+        {
+            if (value is not null) return value;
+            Warn($"'{name}' is null in the config; using the defaults for the whole section");
+            return new T();
+        }
+
+        Detection = Section(Detection, "detection");
+        Allowlist = Section(Allowlist, "allowlist");
+        Telemetry = Section(Telemetry, "telemetry");
+        Service = Section(Service, "service");
+        Intel = Section(Intel, "intel");
+        Response = Section(Response, "response");
+        Api = Section(Api, "api");
+        Watchlist = Section(Watchlist, "watchlist");
+        Telemetry.Syslog = Section(Telemetry.Syslog, "telemetry.syslog");
+        Telemetry.Webhook = Section(Telemetry.Webhook, "telemetry.webhook");
+        Api.Control = Section(Api.Control, "api.control");
+        Api.Studio = Section(Api.Studio, "api.studio");
+        if (Watchlist.Entries is null)
+        {
+            Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
+            Watchlist.Entries = Array.Empty<WatchlistEntryConfig>();
+        }
+
+        ValidateAllowlist(Warn);
+
+        // Closed sets. A value outside one used to fall back without a word (response.mode "enforse" ran in
+        // monitor mode, profile "nuetral" ran as aggressive); the fallback is still the safe one, but it is said.
+        Detection.Profile = Choice(Detection.Profile, "detection.profile",
+            new[] { MonitoringProfiles.Aggressive, MonitoringProfiles.Neutral }, MonitoringProfiles.Aggressive, "", issues);
+        Detection.MemoryScanEngine = Choice(Detection.MemoryScanEngine, "detection.memoryScanEngine",
+            new[] { "builtin", "yara" }, "builtin", "", issues);
+        Response.Mode = Choice(Response.Mode, "response.mode",
+            new[] { ResponseModes.Monitor, ResponseModes.Enforce }, ResponseModes.Monitor,
+            ", so nothing is suspended, blocked, quarantined or killed automatically", issues);
+        Telemetry.Syslog.Protocol = Choice(Telemetry.Syslog.Protocol, "telemetry.syslog.protocol",
+            new[] { "udp", "tcp" }, "udp", "", issues);
+        if (!EventFormatters.TryResolve(Telemetry.Format, out _) && !string.IsNullOrWhiteSpace(Telemetry.Format))
+        {
+            string? near = ConfigKeyCheck.Nearest(Telemetry.Format.Trim(), EventFormatters.Names);
+            issues?.Add(new ConfigIssue(ConfigSeverity.Error,
+                $"'telemetry.format' is '{Telemetry.Format.Trim()}', which is not one of {List(EventFormatters.Names)}" +
+                (near is null ? "" : $" (did you mean '{near}'?)") + "; using 'native'"));
+            Telemetry.Format = "native";
+        }
+        else if (string.IsNullOrWhiteSpace(Telemetry.Format))
+        {
+            Warn("'telemetry.format' is empty; using 'native'");
+            Telemetry.Format = "native";
+        }
+
+        // Numbers. Every one has a range, written beside the property it limits (ConfigLimits). A value outside
+        // it is pulled to the nearest end and said so; before, some were rewritten in silence (quarantine 40 under
+        // warn 80 became 81) and some were not checked at all (warn 100000 meant nothing ever alerted, a negative
+        // indicator score subtracted points, an int-max warn overflowed so quarantine ended up under warn).
+        Detection.WarnThreshold = Within(Detection.WarnThreshold, ConfigLimits.WarnThreshold, "detection.warnThreshold");
+        Detection.QuarantineThreshold = Within(Detection.QuarantineThreshold, ConfigLimits.QuarantineThreshold, "detection.quarantineThreshold");
+        if (Detection.QuarantineThreshold <= Detection.WarnThreshold)
+        {
+            // Warn is at most 999 and quarantine at most 1000, so one above warn is always in range and never overflows.
+            int above = Detection.WarnThreshold + 1;
+            Error($"'detection.quarantineThreshold' ({Detection.QuarantineThreshold}) is not above 'detection.warnThreshold' " +
+                  $"({Detection.WarnThreshold}), so a program would be contained before it was ever warned about; using {above}");
+            Detection.QuarantineThreshold = above;
+        }
+        if (Detection.CorrelationWindowSeconds <= 0)
+        {
+            Error($"'detection.correlationWindowSeconds' is {Detection.CorrelationWindowSeconds}, which is not a window; using 30");
+            Detection.CorrelationWindowSeconds = 30;
+        }
+        Detection.CorrelationWindowSeconds = Within(Detection.CorrelationWindowSeconds, ConfigLimits.CorrelationWindowSeconds, "detection.correlationWindowSeconds");
+        Detection.TrustDiscount = Within(Detection.TrustDiscount, ConfigLimits.Score, "detection.trustDiscount");
         if (string.IsNullOrWhiteSpace(Detection.RulesPath)) Detection.RulesPath = "rules/detection";
-        Detection.ScoreDecayPoints = Math.Max(0, Detection.ScoreDecayPoints);
-        Detection.ScoreDecayIntervalSeconds = Math.Max(10, Detection.ScoreDecayIntervalSeconds);
-        Detection.BeaconMinConnections = Math.Clamp(Detection.BeaconMinConnections, 3, 512);
-        Detection.MaxTrackedProcesses = Math.Clamp(Detection.MaxTrackedProcesses, 128, 262144);
+        Detection.ScoreDecayPoints = Within(Detection.ScoreDecayPoints, ConfigLimits.Score, "detection.scoreDecayPoints");
+        Detection.ScoreDecayIntervalSeconds = Within(Detection.ScoreDecayIntervalSeconds, ConfigLimits.ScoreDecayIntervalSeconds, "detection.scoreDecayIntervalSeconds");
+        Detection.BeaconMinConnections = Within(Detection.BeaconMinConnections, ConfigLimits.BeaconMinConnections, "detection.beaconMinConnections");
+        Detection.MaxTrackedProcesses = Within(Detection.MaxTrackedProcesses, ConfigLimits.MaxTrackedProcesses, "detection.maxTrackedProcesses");
+        Detection.BeaconScore = Within(Detection.BeaconScore, ConfigLimits.Score, "detection.beaconScore");
+        Detection.DgaScore = Within(Detection.DgaScore, ConfigLimits.Score, "detection.dgaScore");
+        Intel.HitScore = Within(Intel.HitScore, ConfigLimits.Score, "intel.hitScore");
         // "null" in the file would otherwise reach the policy builder as a null array.
         Detection.KernelExemptStores ??= Array.Empty<string>();
         Detection.KernelTrustedImages = (Detection.KernelTrustedImages ?? Array.Empty<KernelTrustedImageConfig>())
@@ -37,29 +158,128 @@ public sealed class BruceConfig
             t.Stores ??= Array.Empty<string>();
         }
 
-        Service.HeartbeatIntervalSeconds = Math.Max(1, Service.HeartbeatIntervalSeconds);
+        Service.HeartbeatIntervalSeconds = Within(Service.HeartbeatIntervalSeconds, ConfigLimits.HeartbeatIntervalSeconds, "service.heartbeatIntervalSeconds");
         if (!string.IsNullOrWhiteSpace(Service.HeartbeatPath) && !Path.IsPathRooted(Service.HeartbeatPath))
             Service.HeartbeatPath = Path.Combine(AppContext.BaseDirectory, Service.HeartbeatPath);
-        Service.WatchdogStaleSeconds = Math.Max(Service.HeartbeatIntervalSeconds * 3, Service.WatchdogStaleSeconds);
+        // The interval is at most an hour here, so three of them cannot overflow: the watchdog's window is never
+        // shorter than the heartbeat it waits for (int-max seconds used to wrap it down to 30, under the interval).
+        Service.WatchdogStaleSeconds = Within(Service.WatchdogStaleSeconds,
+            (Service.HeartbeatIntervalSeconds * 3, ConfigLimits.WatchdogStaleSecondsMax), "service.watchdogStaleSeconds",
+            "three heartbeats, so a healthy service is never called stale");
         if (string.IsNullOrWhiteSpace(Service.ServiceName)) Service.ServiceName = "BruceEDR";
 
-        if (string.IsNullOrWhiteSpace(Telemetry.Format)) Telemetry.Format = "native";
         if (string.IsNullOrWhiteSpace(Response.QuarantineVaultPath)) Response.QuarantineVaultPath = "quarantine";
         Response.SafeProcessesPath ??= "";
-        // Only an explicit "enforce" arms automatic response; a typo stays hands-off.
-        Response.Mode = Response.IsEnforcing ? ResponseModes.Enforce : ResponseModes.Monitor;
 
         foreach (var w in Watchlist.Entries)
         {
             if (w is null) continue;
             // A Score entry is only meaningful with points; clamp so a hand-edited config
-            // cannot make one worth more than the quarantine threshold by accident.
-            w.Score = Math.Clamp(w.Score, 0, 100);
+            // cannot make one worth more than the quarantine threshold by accident. The other
+            // actions do not use the number, so it is kept in range without comment.
+            bool scores = string.Equals((w.Action ?? "").Trim(), "score", StringComparison.OrdinalIgnoreCase)
+                          || string.Equals((w.Action ?? "").Trim(), "points", StringComparison.OrdinalIgnoreCase);
+            w.Score = scores
+                ? Within(w.Score, ConfigLimits.Score, $"watchlist entry '{(w.Value ?? "").Trim()}' score", prefixed: true)
+                : Math.Clamp(w.Score, ConfigLimits.Score.Min, ConfigLimits.Score.Max);
         }
 
-        Api.Control.Port = Math.Clamp(Api.Control.Port, 1024, 65535);
-        Api.Studio.MaxRequestsPerSecond = Math.Clamp(Api.Studio.MaxRequestsPerSecond, 0.1, 100.0);
-        Api.Studio.MaxResponseBytes = Math.Clamp(Api.Studio.MaxResponseBytes, 4096L, 256L * 1024 * 1024);
+        Api.Control.Port = Within(Api.Control.Port, ConfigLimits.ControlPort, "api.control.port");
+        double perSecond = Api.Studio.MaxRequestsPerSecond;
+        Api.Studio.MaxRequestsPerSecond = double.IsNaN(perSecond) ? 5.0 : Math.Clamp(perSecond, 0.1, 100.0);
+        if (Api.Studio.MaxRequestsPerSecond != perSecond)
+            Error($"'api.studio.maxRequestsPerSecond' is {perSecond}, outside 0.1 to 100; using {Api.Studio.MaxRequestsPerSecond}");
+        long maxBytes = Api.Studio.MaxResponseBytes;
+        Api.Studio.MaxResponseBytes = Math.Clamp(maxBytes, 4096L, 256L * 1024 * 1024);
+        if (Api.Studio.MaxResponseBytes != maxBytes)
+            Error($"'api.studio.maxResponseBytes' is {maxBytes}, outside 4096 to {256L * 1024 * 1024}; using {Api.Studio.MaxResponseBytes}");
+
+        // A local function can only see what the method declared above it, so it sits at the end of the method.
+        int Within(int value, (int Min, int Max) range, string setting, string? why = null, bool prefixed = false)
+        {
+            if (value >= range.Min && value <= range.Max) return value;
+            int fixedValue = Math.Clamp(value, range.Min, range.Max);
+            string subject = prefixed ? setting : $"'{setting}'";
+            Error($"{subject} is {value}, outside the supported range {range.Min} to {range.Max}" +
+                  (why is null ? "" : $" ({why})") + $"; using {fixedValue}");
+            return fixedValue;
+        }
+    }
+
+    /// <summary>
+    /// A setting that takes one of a few words. Returns the canonical word, or <paramref name="fallback"/> when
+    /// the file has something else, which is an error that names the setting, the word typed and the nearest
+    /// valid one. Only an explicit "enforce" arms automatic response; a typo stays hands-off.
+    /// </summary>
+    private static string Choice(string? value, string setting, IReadOnlyList<string> valid, string fallback,
+        string consequence, ICollection<ConfigIssue>? issues)
+    {
+        string typed = (value ?? "").Trim();
+        if (typed.Length == 0)
+        {
+            issues?.Add(new ConfigIssue(ConfigSeverity.Warning, $"'{setting}' is empty; using '{fallback}'{consequence}"));
+            return fallback;
+        }
+        foreach (var word in valid)
+            if (string.Equals(word, typed, StringComparison.OrdinalIgnoreCase)) return word;
+
+        string? near = ConfigKeyCheck.Nearest(typed, valid);
+        issues?.Add(new ConfigIssue(ConfigSeverity.Error,
+            $"'{setting}' is '{typed}', which is not {List(valid)}" +
+            (near is null ? "" : $" (did you mean '{near}'?)") + $"; using '{fallback}'{consequence}"));
+        return fallback;
+    }
+
+    private static string List(IReadOnlyList<string> words)
+        => words.Count == 1 ? $"'{words[0]}'"
+            : string.Join(", ", words.Take(words.Count - 1).Select(w => $"'{w}'")) + $" or '{words[^1]}'";
+
+    /// <summary>
+    /// Who is trusted must never be decided by a typo. A null list used to mean "trust nobody" (the check
+    /// threw, and the catch answered no), a name with a space on the end never matched, and neither said so:
+    /// every Microsoft program lost its trust discount and nothing told the operator why.
+    /// </summary>
+    private void ValidateAllowlist(Action<string> warn)
+    {
+        if (Allowlist.Publishers is null)
+        {
+            Allowlist.Publishers = new AllowlistConfig().Publishers;
+            warn("'allowlist.publishers' is null; using the default trusted publishers (" +
+                 string.Join(", ", Allowlist.Publishers) + ")");
+        }
+        if (Allowlist.Thumbprints is null)
+        {
+            Allowlist.Thumbprints = Array.Empty<string>();
+            warn("'allowlist.thumbprints' is null; no thumbprints are pinned");
+        }
+        Allowlist.Publishers = CleanNames(Allowlist.Publishers, "allowlist.publishers", warn);
+        Allowlist.Thumbprints = CleanNames(Allowlist.Thumbprints, "allowlist.thumbprints", warn);
+
+        bool bySigner = Allowlist.AllowSubjectMatch && Allowlist.Publishers.Length > 0;
+        if (!bySigner && Allowlist.Thumbprints.Length == 0)
+            warn(Allowlist.Publishers.Length == 0
+                ? "no program is trusted: 'allowlist.publishers' and 'allowlist.thumbprints' are both empty, so every program, " +
+                  "Microsoft's included, is scored as untrusted"
+                : "no program is trusted: 'allowlist.allowSubjectMatch' is off and 'allowlist.thumbprints' is empty, " +
+                  "so the publishers named are never used and every program is scored as untrusted");
+    }
+
+    private static string[] CleanNames(string[] names, string setting, Action<string> warn)
+    {
+        var clean = new List<string>(names.Length);
+        foreach (var name in names)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                warn($"'{setting}' has a blank entry; it was dropped");
+                continue;
+            }
+            string trimmed = name.Trim();
+            if (trimmed != name)
+                warn($"'{setting}' entry '{name}' had spaces around it; using '{trimmed}'");
+            if (!clean.Contains(trimmed, StringComparer.OrdinalIgnoreCase)) clean.Add(trimmed);
+        }
+        return clean.ToArray();
     }
 }
 
@@ -178,8 +398,11 @@ public sealed class WatchlistEntryConfig
     public string Match { get; set; } = "name";
     /// <summary>The process name, path fragment, SHA-256 or command-line fragment to look for.</summary>
     public string Value { get; set; } = "";
-    /// <summary><c>quarantine</c> | <c>warn</c> | <c>score</c>.</summary>
-    public string Action { get; set; } = "quarantine";
+    /// <summary>
+    /// <c>quarantine</c> | <c>warn</c> | <c>score</c> | <c>allow</c>. Required: an entry with no action is
+    /// rejected, never assumed to be <c>quarantine</c>.
+    /// </summary>
+    public string Action { get; set; } = "";
     /// <summary>Points added when <see cref="Action"/> is <c>score</c>.</summary>
     public int Score { get; set; } = 50;
     /// <summary>Why this is on the list. Carried into the alert and the audit log.</summary>
@@ -403,31 +626,25 @@ public static class ConfigLoader
     /// was truncated mid-save would silently drop their watchlist, thresholds and
     /// control-plane settings, which is a fail-open dressed up as resilience. The
     /// watchdog passes <c>strict:false</c> because it must keep running regardless.
+    /// Whatever the loader had to work around in a file it did load is returned in
+    /// <see cref="BruceConfig.Issues"/>, and each finding is also passed to <paramref name="warn"/>.
     /// </summary>
     public static BruceConfig Load(string path, Action<string>? warn = null, bool strict = true)
     {
         if (!File.Exists(path))
-        {
-            warn?.Invoke($"config '{path}' not found; using defaults");
-            var def = new BruceConfig();
-            def.ClampAndValidate();
-            return def;
-        }
+            return Defaults($"config '{path}' not found; using defaults", ConfigSeverity.Warning, warn);
 
+        BruceConfig cfg;
         try
         {
             var json = File.ReadAllText(path);
-            var cfg = JsonSerializer.Deserialize<BruceConfig>(json, Options)
-                      ?? throw new JsonException("document is empty or null");
-            cfg.ClampAndValidate();
-            return cfg;
+            cfg = JsonSerializer.Deserialize<BruceConfig>(json, Options)
+                  ?? throw new JsonException("document is empty or null");
+            Settle(cfg, json);
         }
         catch (Exception ex) when (!strict)
         {
-            warn?.Invoke($"config load failed ({ex.Message}); using defaults");
-            var def = new BruceConfig();
-            def.ClampAndValidate();
-            return def;
+            return Defaults($"config load failed ({ex.Message}); using defaults", ConfigSeverity.Error, warn);
         }
         catch (Exception ex)
         {
@@ -435,11 +652,43 @@ public static class ConfigLoader
                 $"config '{path}' exists but could not be parsed: {ex.Message}. " +
                 "Refusing to start on default (disarmed) policy. Fix the file, or delete it to start from defaults.", ex);
         }
+
+        Report(cfg, warn);
+        return cfg;
+    }
+
+    /// <summary>A config of defaults that carries the one reason it is not the operator's own.</summary>
+    private static BruceConfig Defaults(string message, ConfigSeverity severity, Action<string>? warn)
+    {
+        var def = new BruceConfig();
+        def.ClampAndValidate();
+        def.Issues = new[] { new ConfigIssue(severity, message) };
+        Report(def, warn);
+        return def;
+    }
+
+    /// <summary>Validates a freshly read config and attaches what was wrong with it to <see cref="BruceConfig.Issues"/>.</summary>
+    private static void Settle(BruceConfig cfg, string json)
+    {
+        var issues = new List<ConfigIssue>(ConfigKeyCheck.Inspect(json));
+        cfg.ClampAndValidate(issues);
+        cfg.Issues = issues;
+    }
+
+    /// <summary>Hands every issue to the caller's callback. A callback that throws must not fail the load.</summary>
+    private static void Report(BruceConfig cfg, Action<string>? warn)
+    {
+        if (warn is null) return;
+        foreach (var issue in cfg.Issues)
+        {
+            try { warn(issue.Message); } catch { /* a logging callback must not break loading */ }
+        }
     }
 
     /// <summary>
     /// Strict loader for hot-reload: returns false (and leaves <paramref name="config"/>
     /// as a throwaway default) when the file is missing, unparsable, or partially written,
+    /// or holds a value that had to be replaced (an <see cref="ConfigIssue.IsError"/> issue),
     /// so the caller can KEEP its current tuned posture/allowlist instead of silently
     /// reverting to defaults. Use Load (not this) for first-time startup.
     /// </summary>
@@ -461,7 +710,16 @@ public static class ConfigLoader
                 config = new BruceConfig();
                 return false;
             }
-            cfg.ClampAndValidate();
+            Settle(cfg, json);
+            Report(cfg, warn);
+            if (cfg.Issues.Any(i => i.IsError))
+            {
+                // A running agent keeps what it has: applying "monitor" because "enforce" was mistyped would
+                // quietly disarm it, and applying a clamped number would run something nobody wrote.
+                warn?.Invoke("config reload refused: a setting above could not be used; keeping current config");
+                config = new BruceConfig();
+                return false;
+            }
             config = cfg;
             return true;
         }

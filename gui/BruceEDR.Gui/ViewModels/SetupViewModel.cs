@@ -244,10 +244,12 @@ public sealed class SetupViewModel : ViewModelBase
             detection = c.Detection;
             watchlistEntries = c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>();
             LoadError = "";
+            ConfigNotes = string.Join(Environment.NewLine, c.Issues.Select(i => "- " + i.Message));
         }
         catch (Exception ex)
         {
             LoadError = "bruce.config.json could not be read: " + ex.Message;
+            ConfigNotes = "";
             return;
         }
 
@@ -566,16 +568,18 @@ public sealed class SetupViewModel : ViewModelBase
             catch (Exception ex) { Rules = null; loadError = ex.Message; }
         }
         int rules = Rules?.Rules.Count ?? 0;
-        int rejected = Rules?.Errors.Count(e => e.IsBlocking) ?? 0;
+        int rejected = Rules?.RejectedRules ?? 0;
+        string refused = rejected > 0 ? $" {rejected} rule{(rejected == 1 ? " was" : "s were")} refused and will not run; the event feed says why." : "";
+        // A refused rule is a detection that is not running: show the line as a caution, not as good news.
+        if (rejected > 0) RulesMissing = true;
         RulesSummary = packs == 0
             ? $"No detection rule packs were found in {dir}. Only built-in detections will run."
             : loadError is not null
                 ? $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found, but they could not be loaded: {loadError}"
                 : rules > 0
-                    ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}." +
-                      (rejected > 0 ? $" {rejected} rule(s) were rejected; run BruceEDR.exe --selftest to see why." : "")
-                    : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found, but no rule in them could be loaded; " +
-                      "run BruceEDR.exe --selftest to see why.";
+                    ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}." + refused
+                    : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found, but no rule in them could be loaded." +
+                      (rejected > 0 ? refused : " Run BruceEDR.exe --selftest to see why.");
     }
 
     /// <summary>Rules as the engine would load them, for the coverage view before going live.</summary>
@@ -758,6 +762,18 @@ public sealed class SetupViewModel : ViewModelBase
         }
     }
     public bool HasLoadError => _loadError.Length > 0;
+
+    private string _configNotes = "";
+    /// <summary>
+    /// What the loader changed or ignored in a config it could read: a mistyped setting, a value that was
+    /// out of range, a null section. One line each. Empty for a clean file. It does not block Start.
+    /// </summary>
+    public string ConfigNotes
+    {
+        get => _configNotes;
+        set { if (Set(ref _configNotes, value)) OnPropertyChanged(nameof(HasConfigNotes)); }
+    }
+    public bool HasConfigNotes => _configNotes.Length > 0;
     public bool CanStart => _loadError.Length == 0;
 
     private string _message = "";

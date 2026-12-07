@@ -56,7 +56,9 @@ public sealed class WatchRow : ViewModelBase
     {
         _value = c.Value ?? "";
         _match = (c.Match ?? "name").ToLowerInvariant();
-        _action = (c.Action ?? "quarantine").ToLowerInvariant();
+        // No default: an entry on disk with no action must show as unfinished, not as a contain-on-sight
+        // entry that Save would then write back as one.
+        _action = (c.Action ?? "").ToLowerInvariant();
         _score = Math.Clamp(c.Score, 0, 100);
         _note = c.Note ?? "";
         _enabled = c.Enabled;

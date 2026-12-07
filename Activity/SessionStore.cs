@@ -53,6 +53,12 @@ public static class SessionStore
     public const string Extension = ".bruce-session.gz";
     private const string MetaExtension = ".meta.json";
 
+    /// <summary>
+    /// The most a session may unpack to. A real one is a few megabytes (the model caps what it keeps); a small file
+    /// that unpacks to gigabytes is a decompression bomb, and the desktop app that opens it is elevated.
+    /// </summary>
+    internal const long MaxUnpackedBytes = 128L * 1024 * 1024;
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = false,
@@ -103,17 +109,107 @@ public static class SessionStore
         return path;
     }
 
-    public static ActivitySnapshot Load(string path)
+    /// <summary>
+    /// Opens a saved session. Anything that cannot be drawn is refused here, with an <see cref="InvalidDataException"/>
+    /// the views can show, rather than handed back to crash them later: a missing list, a null item, a name that is
+    /// not text and two processes with the same id all used to load and then throw from the map and Insights.
+    /// </summary>
+    public static ActivitySnapshot Load(string path) => Load(path, MaxUnpackedBytes);
+
+    internal static ActivitySnapshot Load(string path, long maxUnpackedBytes)
     {
         using var file = File.OpenRead(path);
         using var gz = new GZipStream(file, CompressionMode.Decompress);
+        using var unpacked = new CappedStream(gz, maxUnpackedBytes);
         ActivitySnapshot? s;
-        try { s = JsonSerializer.Deserialize<ActivitySnapshot>(gz, Json); }
+        try { s = JsonSerializer.Deserialize<ActivitySnapshot>(unpacked, Json); }
         catch (JsonException ex) { throw new InvalidDataException("the file is not a BruceEDR session: " + ex.Message, ex); }
         if (s is null) throw new InvalidDataException("the file holds no session");
         if (s.Format > ActivitySnapshot.CurrentFormat)
             throw new InvalidDataException($"this session was saved by a newer BruceEDR (format {s.Format})");
+        s = Checked(s);
         return s with { Source = "session", Name = s.Name.Length > 0 ? s.Name : System.IO.Path.GetFileName(path) };
+    }
+
+    /// <summary>Fills what the file left null and refuses what cannot be drawn.</summary>
+    private static ActivitySnapshot Checked(ActivitySnapshot s)
+    {
+        var processes = new List<ProcessInfo>();
+        var processIds = new HashSet<int>();
+        foreach (var p in s.Processes ?? Array.Empty<ProcessInfo>())
+        {
+            if (p is null) continue;
+            if (!processIds.Add(p.Id)) throw new InvalidDataException($"the session is damaged: two processes have the id {p.Id}");
+            processes.Add(p with
+            {
+                Name = p.Name ?? "", Image = p.Image ?? "", CommandLine = p.CommandLine ?? "", User = p.User ?? "",
+                Level = p.Level ?? "info", State = p.State ?? "",
+                Reasons = Strings(p.Reasons), Techniques = Strings(p.Techniques), Counts = p.Counts ?? Array.Empty<int>()
+            });
+        }
+
+        var files = new List<FileTrail>();
+        var fileIds = new HashSet<int>();
+        foreach (var f in s.Files ?? Array.Empty<FileTrail>())
+        {
+            if (f is null) continue;
+            if (!fileIds.Add(f.Id)) throw new InvalidDataException($"the session is damaged: two files have the id {f.Id}");
+            files.Add(f with
+            {
+                Path = f.Path ?? "", Name = f.Name ?? "", Folder = f.Folder ?? "", Ext = f.Ext ?? "", MeltNote = f.MeltNote ?? "",
+                Events = (f.Events ?? Array.Empty<FileEvent>()).Where(e => e is not null).ToArray()
+            });
+        }
+
+        return s with
+        {
+            Name = s.Name ?? "",
+            Source = s.Source ?? "session",
+            Processes = processes,
+            Files = files,
+            Series = (s.Series ?? Array.Empty<SeriesPoint>()).Where(p => p is not null)
+                .Select(p => p with { Counts = p.Counts ?? Array.Empty<int>() }).ToArray(),
+            Destinations = (s.Destinations ?? Array.Empty<Destination>()).Where(d => d is not null)
+                .Select(d => d with { Name = d.Name ?? "" }).ToArray(),
+            Domains = (s.Domains ?? Array.Empty<Destination>()).Where(d => d is not null)
+                .Select(d => d with { Name = d.Name ?? "" }).ToArray(),
+            Totals = s.Totals ?? Array.Empty<long>()
+        };
+    }
+
+    private static IReadOnlyList<string> Strings(IReadOnlyList<string>? items)
+        => (items ?? Array.Empty<string>()).Where(i => i is not null).ToArray();
+
+    /// <summary>A read-only view of a stream that refuses to hand out more than a fixed number of bytes.</summary>
+    private sealed class CappedStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly long _limit;
+        private long _read;
+
+        public CappedStream(Stream inner, long limit) { _inner = inner; _limit = limit; }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            int n = _inner.Read(buffer);
+            _read += n;
+            if (_read > _limit)
+                throw new InvalidDataException(
+                    $"the session unpacks to more than {_limit / (1024 * 1024)} MB, which no real session does; it is damaged or not a session");
+            return n;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     /// <summary>The sessions in a folder, newest first. A missing folder is an empty list.</summary>
@@ -148,7 +244,11 @@ public static class SessionStore
     /// <summary>Replays a trace file into a fresh model and freezes it: every signal in the file, in order.</summary>
     public static ActivitySnapshot FromTrace(string path, ActivityModelOptions? options = null)
     {
-        var scenario = TraceFormat.Load(path);
+        var scenario = TraceFormat.Load(path, out var warnings);
+        // A trace the parser could not read a single line of opened as an empty view with nothing said.
+        if (scenario.Events.Count == 0 && warnings.Count > 0)
+            throw new InvalidDataException("the file has no usable lines: " + string.Join("; ", warnings.Take(3)) +
+                                           (warnings.Count > 3 ? $"; and {warnings.Count - 3} more" : ""));
         var model = new ActivityModel(options) { Name = string.IsNullOrWhiteSpace(scenario.Name) ? System.IO.Path.GetFileNameWithoutExtension(path) : scenario.Name };
         foreach (var step in scenario.Events) model.Observe(step.Signal);
         return model.Snapshot() with { Source = "trace" };

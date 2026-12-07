@@ -89,7 +89,7 @@ public sealed class Logger
         Emit(new BruceEvent { Level = "WARN", Category = "system", Message = message });
     }
 
-    /// <summary>An agent failure with no exception behind it, such as a telemetry source that stopped on its own.</summary>
+    /// <summary>An error with no exception behind it, such as a setting the agent could not use or a telemetry source that stopped on its own.</summary>
     public void Error(string message)
     {
         WriteLine(ConsoleColor.Magenta, "[ERR] " + message, always: true);

@@ -213,13 +213,59 @@ public sealed class JsonlSink : IEventSink, IHasSinkHealth
 {
     private readonly object _gate = new();
     private readonly string _path;
+
+    // True when the file ends in the middle of a line, which a crash leaves behind: the next event starts on a
+    // new line, or a reader sees one unparsable line and loses that event along with the torn one.
+    private bool _startOnNewLine;
+
+    /// <exception cref="IOException">The file cannot be written to; see <see cref="CheckWritable"/>.</exception>
     public JsonlSink(string path)
     {
         _path = path;
+        CheckWritable(path);
+        _startOnNewLine = EndsMidLine(path);
         Health = new SinkHealth("event log " + path);
     }
 
     public SinkHealth Health { get; }
+
+    /// <summary>
+    /// Throws when events written to <paramref name="path"/> would be dropped: it is a folder (what an empty
+    /// <c>telemetry.jsonlPath</c> resolves to), its folder does not exist, or another program holds it. The sink swallows
+    /// write errors so a full disk cannot stop detection, which also made a wrong path look like a working one.
+    /// Opening for append creates the file when it is missing and writes nothing.
+    /// </summary>
+    public static void CheckWritable(string path)
+    {
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new IOException($"incident log path '{path}' is not a valid path: {ex.Message}", ex);
+        }
+        if (Directory.Exists(full))
+            throw new IOException($"incident log '{full}' is a folder, not a file (is telemetry.jsonlPath empty?)");
+        try
+        {
+            using var probe = new FileStream(full, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new IOException($"incident log '{full}' cannot be opened for writing: {ex.Message}", ex);
+        }
+    }
+
+    private static bool EndsMidLine(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length == 0) return false;
+            fs.Seek(-1, SeekOrigin.End);
+            return fs.ReadByte() != '\n';
+        }
+        catch { return false; }
+    }
 
     public void Emit(BruceEvent e)
     {
@@ -228,7 +274,8 @@ public sealed class JsonlSink : IEventSink, IHasSinkHealth
         {
             try
             {
-                File.AppendAllText(_path, line + Environment.NewLine);
+                File.AppendAllText(_path, (_startOnNewLine ? Environment.NewLine : "") + line + Environment.NewLine);
+                _startOnNewLine = false;
                 Health.Ok();
             }
             catch (Exception ex) { Health.Fail($"{ex.GetType().Name}: {ex.Message}"); }
@@ -553,7 +600,8 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             _anchorHash = "";
         }
 
-        (_seq, _prevHash) = RecoverTail(path);
+        var recovered = RecoverTail(path);
+        (_seq, _prevHash) = (recovered.Seq, recovered.PrevHash);
         try { _validLength = File.Exists(path) ? new FileInfo(path).Length : 0; } catch { _validLength = 0; }
 
         // _seq is the NEXT seq to write, so the last committed record is _seq - 1.
@@ -563,7 +611,8 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         {
             warning = $"audit chain at '{path}' is SHORTER than its keyed head anchor: the on-disk tail " +
                       $"ends at seq {lastSeq} but the anchor commits seq {_anchorSeq}. " +
-                      $"{_anchorSeq - lastSeq} record(s) were truncated or deleted.";
+                      $"{_anchorSeq - lastSeq} record(s) were truncated or deleted" +
+                      (recovered.SetAside is null ? "." : $" from this file (see the damaged records set aside below).");
         }
         else if (_anchorSeq >= 0 && lastSeq == _anchorSeq && !HexEquals(_prevHash, _anchorHash))
         {
@@ -583,6 +632,24 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
                       "treated as an integrity failure: no replacement anchor will be written until an operator " +
                       "acknowledges it (console: 'audit ack').";
             _anchorLocked = true;
+        }
+
+        // A line that is not a record, with whatever followed it, is evidence. Recovery used to cut the file
+        // back to the last good record, which deleted every record after one corrupt line and then left the
+        // alert above to blame truncation. It is moved aside now, whole, and the alert says where.
+        if (recovered.SetAside is not null)
+        {
+            string moved = $"audit log '{path}' has a damaged record after seq {lastSeq}: {recovered.SetAsideBytes} byte(s) " +
+                           $"({recovered.SetAsideLines} line(s)) from there on are not valid records. They were moved, not deleted, to " +
+                           $"'{recovered.SetAside}', and the chain continues from seq {lastSeq}.";
+            warning = warning is null ? moved : moved + " " + warning;
+        }
+        else if (recovered.SetAsideFailure is not null)
+        {
+            string stuck = $"audit log '{path}' has a damaged record after seq {lastSeq} and it could not be set aside " +
+                           $"({recovered.SetAsideFailure}); the file was left as it is, so new records follow the damage and the chain " +
+                           "will not verify until it is repaired.";
+            warning = warning is null ? stuck : stuck + " " + warning;
         }
 
         IntegrityWarning = warning;
@@ -778,7 +845,14 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     private static string AnchorInput(long seq, string hash)
         => "anchor|" + seq.ToString(CultureInfo.InvariantCulture) + "|" + hash;
 
-    private static (long seq, string prevHash) RecoverTail(string path)
+    /// <summary>
+    /// Where recovery left the chain. <see cref="SetAside"/> is the file the unreadable remainder went to, when
+    /// there was one; <see cref="SetAsideFailure"/> is why it could not, in which case nothing was cut.
+    /// </summary>
+    private sealed record Recovery(long Seq, string PrevHash, string? SetAside = null, long SetAsideBytes = 0,
+        int SetAsideLines = 0, string? SetAsideFailure = null);
+
+    private static Recovery RecoverTail(string path)
     {
         // Robust recovery: a crash/power-loss can leave a truncated final line, and a
         // transient read error must NOT silently reset an existing chain to (0, Genesis)
@@ -786,9 +860,9 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         // line, keep the last fully-parsed record, and drop any dangling partial tail so
         // the next append stays clean and verifiable. A genuine IO error propagates (the
         // ctor's caller, BuildSink, disables the audit sink loudly rather than resetting).
-        if (!File.Exists(path)) return (0, Genesis);
+        if (!File.Exists(path)) return new Recovery(0, Genesis);
         byte[] all = File.ReadAllBytes(path);
-        if (all.Length == 0) return (0, Genesis);
+        if (all.Length == 0) return new Recovery(0, Genesis);
 
         string text = Encoding.UTF8.GetString(all);
         AuditRecord? last = null;
@@ -809,17 +883,53 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             validEnd = i;
         }
 
+        string? asidePath = null;
+        string? asideFailure = null;
+        long asideBytes = 0;
+        int asideLines = 0;
         if (validEnd < all.Length)
         {
-            try
+            long keep = Encoding.UTF8.GetByteCount(text[..validEnd]);
+            string dropped = text[validEnd..];
+
+            // One unterminated line that starts like a record is what a crash mid-write leaves: it is dropped
+            // and nothing was lost. Anything else, a complete line that does not parse or text that is not a
+            // record at all, is damage, and is kept.
+            bool halfWrittenRecord = dropped.IndexOf('\n') < 0 && dropped.TrimStart().StartsWith('{');
+            bool cut = true;
+            if (!halfWrittenRecord && dropped.Trim().Length > 0)
             {
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
-                fs.SetLength(Encoding.UTF8.GetByteCount(text[..validEnd]));
+                string aside = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+                for (int n = 2; File.Exists(aside); n++) aside = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMdd'T'HHmmss'Z'}-{n}";
+                try
+                {
+                    File.WriteAllBytes(aside, all[(int)keep..]);
+                    asidePath = aside;
+                    asideBytes = all.Length - keep;
+                    asideLines = dropped.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+                }
+                catch (Exception ex)
+                {
+                    // Cutting without a copy would destroy the evidence, so the file is left exactly as it was.
+                    asideFailure = ex.Message;
+                    cut = false;
+                }
             }
-            catch { /* keep monotonic seq even if truncation fails; never reset to 0 */ }
+
+            if (cut)
+            {
+                try
+                {
+                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+                    fs.SetLength(keep);
+                }
+                catch { /* keep monotonic seq even if truncation fails; never reset to 0 */ }
+            }
         }
 
-        return last is null ? (0, Genesis) : (last.Seq + 1, last.Hash);
+        return last is null
+            ? new Recovery(0, Genesis, asidePath, asideBytes, asideLines, asideFailure)
+            : new Recovery(last.Seq + 1, last.Hash, asidePath, asideBytes, asideLines, asideFailure);
     }
 
     /// <summary>

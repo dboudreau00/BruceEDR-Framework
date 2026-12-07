@@ -194,16 +194,20 @@ public sealed class Composition : IDisposable
         // composition built without monitors should still say so.
         if (ConfigLoader.TrustProblem(configPath) is { } trust)
             early.Add($"config: {trust}; anyone who can change it can change this agent's policy");
-        var cfg = ConfigLoader.Load(configPath, m => early.Add("config: " + m +
-            (m.Contains("not found", StringComparison.OrdinalIgnoreCase)
-                ? ". The watchlist, playbook, response mode and kernel settings are the built-in defaults (monitor mode)"
-                : "")));
+        // The loader's findings are logged once the sinks exist (LogConfigIssues), so they reach the event feed and
+        // the audit chain as well as the console. Logged before that, they only ever reached a console nobody watches
+        // under the service. Only the lines that have no config to hang on to are held in `early`.
+        var cfg = ConfigLoader.Load(configPath);
         var clock = SystemClock.Instance;
 
         var events = new RingBufferSink(512);
+        // What the sinks say while they are being built (a log file that cannot be opened, an audit chain that
+        // failed its check) goes to the event feed rather than only to a console nobody is watching.
+        log.SetSink(extraSink is null ? events : new CompositeSink(new IEventSink[] { events, extraSink }));
         var sink = BuildSink(cfg.Telemetry, log, extraSink, events, out var auditSink);
         log.SetSink(sink);
         WatchSinks(sink, log);
+        LogConfigIssues(log, cfg);
         foreach (var line in early) log.Warn(line);
 
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
@@ -326,12 +330,11 @@ public sealed class Composition : IDisposable
         host.ExtendedAction = comp.RunExtendedAction;
         host.ImageAnalyzer = deps.AnalyzeImage;
         host.SinkProblems = comp.SinkProblems;
-        comp._configWatcher = ConfigLoader.Watch(configPath, comp.ApplyIfTrusted, m => log.Info("config: " + m));
+        comp._configWatcher = ConfigLoader.Watch(configPath, comp.ApplyIfTrusted, m => log.Warn("config: " + m));
         comp.ConnectMinifilter(cfg);
         comp.StartControlServer(cfg);
 
-        string ruleLine = $"detection rules: {ruleSet.Rules.Count} loaded" +
-                          (ruleSet.Errors.Count == 0 ? "" : $", {ruleSet.Errors.Count} rejected");
+        string ruleLine = $"detection rules: {DescribeRules(ruleSet)}";
         if (cfg.Detection.EnableRuleEngine && (ruleSet.Rules.Count == 0 || ruleSet.Errors.Any(e => e.IsBlocking)))
             log.Warn(ruleLine);
         else
@@ -341,6 +344,23 @@ public sealed class Composition : IDisposable
     }
 
     // ------------------------------------------------------------------- loading
+
+    /// <summary>
+    /// Tells the operator everything the loader changed or ignored in their config: one WARN line per
+    /// finding, or an ERROR line when a value was unusable and something else is running in its place.
+    /// </summary>
+    internal static void LogConfigIssues(Logger log, BruceConfig cfg)
+    {
+        foreach (var issue in cfg.Issues)
+        {
+            // A missing config is the one finding that changes everything at once: say what then runs.
+            string tail = issue.Message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? ". The watchlist, playbook, response mode and kernel settings are the built-in defaults (monitor mode)"
+                : "";
+            if (issue.IsError) log.Error("config: " + issue.Message + tail);
+            else log.Warn("config: " + issue.Message + tail);
+        }
+    }
 
     internal static EngineOptions BuildEngineOptions(BruceConfig cfg, bool autoKill) => new()
     {
@@ -362,18 +382,28 @@ public sealed class Composition : IDisposable
     internal static RuleSet LoadRules(DetectionConfig d, Logger log)
     {
         if (!d.EnableRuleEngine) return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
-        var dir = ResolveContentDir(d.RulesPath, "rules", log);
+        var dir = ResolveContentDir(d.RulesPath, "rules", log, problemsAreWarnings: true);
         if (dir is null)
         {
-            log.Warn("rules: running with builtin detections only (no rule pack is loaded)");
+            log.Warn("rules: running with builtin detections only; none of the JSON rule packs are loaded");
             return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
         }
-        var set = RuleEngine.LoadDirectory(dir, m => log.Info("rules: " + m));
-        // A rejected rule is detection the operator believes they have and do not.
-        foreach (var e in set.Errors.Where(e => e.IsBlocking).Take(20))
-            log.Warn($"rules: rejected [{e.RuleId}] {e.Message}");
+        // A rule that was rejected is a detection the operator thinks they have, so it is a warning (it
+        // reaches the event feed and the GUI), with the file, the rule id and the reason. Notes are advice.
+        var set = RuleEngine.LoadDirectory(dir);
+        foreach (var note in set.Errors.Where(e => !e.IsBlocking).Take(20))
+            log.Info("rules: " + note);
+        var blocking = set.BlockingErrors.ToList();
+        foreach (var e in blocking.Take(20))
+            log.Warn("rules: rejected " + e);
+        if (blocking.Count > 20)
+            log.Warn($"rules: {blocking.Count - 20} more problem(s) are not listed here; BruceEDR.exe --selftest lists them all");
         return set;
     }
+
+    /// <summary>The line that says how many rules are running, and how many were refused.</summary>
+    internal static string DescribeRules(RuleSet rules)
+        => $"{rules.Rules.Count} loaded" + (rules.RejectedRules > 0 ? $", {rules.RejectedRules} rejected and not running" : "");
 
     /// <summary>
     /// Compiles the operator watchlist. Rejected entries are logged individually -- an
@@ -383,7 +413,8 @@ public sealed class Composition : IDisposable
     internal static Watchlist LoadWatchlist(WatchlistConfig w, Logger log)
     {
         if (!w.Enabled) return Watchlist.Empty;
-        var list = Watchlist.Compile(w.Entries, m => log.Info("watchlist: " + m), w.AlertOnEveryHit);
+        // A WARN, not an Info line: an entry that was not armed is a protection the operator thinks they have.
+        var list = Watchlist.Compile(w.Entries, m => log.Warn("watchlist: " + m), w.AlertOnEveryHit);
         if (list.Count > 0)
         {
             int contain = list.Entries.Count(e => e.Action == WatchAction.Quarantine);
@@ -399,10 +430,25 @@ public sealed class Composition : IDisposable
     /// </summary>
     internal static SafeProcesses LoadSafeProcesses(ResponseConfig r, Logger log)
     {
-        var dir = ResolveContentDir(r.SafeProcessesPath, "safe processes", log);
-        if (dir is null) return SafeProcesses.Empty;
-        var safe = SafeProcesses.Load(dir, KernelPolicy.WriteRisk, m => log.Info("safe processes: " + m));
+        // Containment spares exactly the programs on these lists, so a list that did not load, or that loaded
+        // in part, is said at the same level as any other protection that is not what the operator expects.
+        // The documented way to turn the lists off is a blank path, which says nothing.
+        string consequence = r.IsEnforcing
+            ? "; enforce mode is on, so a Windows helper missing from the lists (WMI, Search, VMware Tools) can be suspended or firewalled"
+            : "; if enforce mode is turned on, a Windows helper missing from the lists can be suspended or firewalled";
+        var dir = ResolveContentDir(r.SafeProcessesPath, "safe processes", log, problemsAreWarnings: true);
+        if (dir is null)
+        {
+            if (!string.IsNullOrWhiteSpace(r.SafeProcessesPath))
+                log.Warn("safe processes: no list was loaded, so no program is exempt from containment" + consequence);
+            return SafeProcesses.Empty;
+        }
+        int problems = 0;
+        var safe = SafeProcesses.Load(dir, KernelPolicy.WriteRisk, m => { problems++; log.Warn("safe processes: " + m); });
         log.Info($"safe processes: {safe.Count} program(s) that containment leaves alone when Windows started them");
+        if (problems > 0 || safe.Count == 0)
+            log.Warn($"safe processes: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {safe.Count} program(s) are exempt from containment" +
+                     consequence + ". The lists are read at start-up, so restart the agent after fixing them");
         return safe;
     }
 
@@ -411,7 +457,14 @@ public sealed class Composition : IDisposable
         if (!i.Enabled) return new IocFeed();
         var dir = ResolveContentDir(i.FeedPath, "intel", log);
         if (dir is null) return new IocFeed();
-        return IocFeed.LoadDirectory(dir, m => log.Info("intel: " + m));
+        // Each file lists its first few bad lines and counts the rest (IocFeed.WarningsPerFile). Many files each
+        // in the wrong format are held to a total as well, since every line reaches every sink.
+        const int Shown = 100;
+        int problems = 0;
+        var feed = IocFeed.LoadDirectory(dir, m => { if (++problems <= Shown) log.Info("intel: " + m); });
+        if (problems > Shown)
+            log.Warn($"intel: {problems - Shown} more problem(s) in the indicator feeds were not shown");
+        return feed;
     }
 
     /// <summary>
@@ -432,9 +485,12 @@ public sealed class Composition : IDisposable
     /// that only an administrator can edit. A relative path that escapes the agent directory
     /// via ".." is refused, because that is the same privilege boundary in disguise.
     /// </summary>
-    private static string? ResolveContentDir(string configured, string what, Logger log)
+    private static string? ResolveContentDir(string configured, string what, Logger log, bool problemsAreWarnings = false)
     {
         if (string.IsNullOrWhiteSpace(configured)) return null;
+
+        // A folder that is missing or refused is a warning when what it holds is protection the operator expects.
+        void Problem(string message) { if (problemsAreWarnings) log.Warn(message); else log.Info(message); }
 
         string dir;
         if (Path.IsPathRooted(configured))
@@ -447,14 +503,14 @@ public sealed class Composition : IDisposable
             dir = Path.GetFullPath(Path.Combine(baseDir, configured));
             if (!IsUnder(baseDir, dir))
             {
-                log.Warn($"{what}: '{configured}' resolves outside the agent directory; refused");
+                Problem($"{what}: '{configured}' resolves outside the agent directory; refused");
                 return null;
             }
         }
 
         if (!Directory.Exists(dir))
         {
-            log.Warn($"{what}: '{dir}' not found");
+            Problem($"{what}: '{dir}' not found");
             return null;
         }
         log.Info($"{what}: loading from '{dir}'");
@@ -476,6 +532,8 @@ public sealed class Composition : IDisposable
         try
         {
             var path = ResolvePath(r.PlaybookPath);
+            // The default playbook is the most aggressive one (suspend, firewall block, vault, kill for credential theft),
+            // so falling back to it from a playbook the operator wrote is said as a warning, not an Info line.
             if (!File.Exists(path))
             {
                 log.Warn($"playbook '{path}' not found; using the default playbook");
@@ -720,10 +778,14 @@ public sealed class Composition : IDisposable
         var jsonlPath = ResolvePath(t.JsonlPath);
         var auditPath = ResolvePath(t.AuditPath);
 
-        var sinks = new List<IEventSink>
+        var sinks = new List<IEventSink>();
+        try
         {
-            native ? new JsonlSink(jsonlPath) : new FormattingSink(jsonlPath, formatter)
-        };
+            // A path that cannot be written is found now, not after the first incident has been lost to it.
+            JsonlSink.CheckWritable(jsonlPath);
+            sinks.Add(native ? new JsonlSink(jsonlPath) : new FormattingSink(jsonlPath, formatter));
+        }
+        catch (Exception ex) { log.Error("incident log unavailable; incidents are NOT being written to a file (check telemetry.jsonlPath)", ex); }
 
         // Open the audit log defensively: if its file is genuinely unreadable (locked,
         // permissions), disable the audit sink LOUDLY and keep the agent running rather
@@ -783,10 +845,10 @@ public sealed class Composition : IDisposable
             Log.Info($"config: reload refused, {problem}; keeping current config");
             return;
         }
-        if (ConfigLoader.TryLoad(_configPath, out var next, m => Log.Info("config: " + m)))
+        if (ConfigLoader.TryLoad(_configPath, out var next, m => Log.Warn("config: " + m)))
             Apply(next);
         else
-            Log.Info("config: reload skipped; keeping current config");
+            Log.Warn("config: reload skipped; keeping current config");
     }
 
     /// <summary>The file-watch reload: the same trust check as <see cref="ReloadConfig"/>, then <see cref="Apply"/>.</summary>
@@ -845,7 +907,7 @@ public sealed class Composition : IDisposable
             _ruleHolder.Set(rules);
             Rules = rules;
             Log.Info(next.Detection.EnableRuleEngine
-                ? $"rules reloaded: {rules.Rules.Count} active"
+                ? $"rules reloaded: {DescribeRules(rules)}"
                 : "rules disarmed: enableRuleEngine is off, builtin detections only");
 
             var feed = LoadIntel(next.Intel, Log);
