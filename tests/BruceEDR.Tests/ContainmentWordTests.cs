@@ -56,4 +56,11 @@ public sealed class ContainmentWordTests
         var monitor = IncidentCase.From(Snap(true, true), "Live", false, T0, 70, monitorOnly: true);
         Assert.Equal("Would contain", monitor.State);
     }
+
+    [Fact]
+    public void The_Glossary_Names_All_Three_Words()
+    {
+        string glossary = File.ReadAllText(TeachingFixtures.RepoFile("docs", "GLOSSARY.md"));
+        Assert.Contains("`Contained`, `Would contain` and `Not contained`", glossary);
+    }
 }
