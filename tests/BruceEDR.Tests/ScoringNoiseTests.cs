@@ -143,8 +143,8 @@ public sealed partial class ScoringNoiseTests
         Assert.Equal(50, flagged);
 
         for (int i = 0; i < 10; i++) box.Connect(100, "140.82.112.5");
-        Assert.Equal(flagged + 15, box.Score(100));
+        Assert.Equal(flagged + 5, box.Score(100));
         foreach (var ip in new[] { "140.82.112.6", "52.149.246.39", "74.125.197.95", "142.251.155.7" }) box.Connect(100, ip);
-        Assert.Equal(flagged + 45, box.Score(100));
+        Assert.Equal(flagged + 15, box.Score(100));     // context for the incident: 5 an address, three addresses (was 45)
     }
 }

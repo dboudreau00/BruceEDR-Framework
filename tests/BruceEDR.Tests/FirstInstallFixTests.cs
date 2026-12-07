@@ -187,4 +187,19 @@ public sealed class FirstInstallFixTests
         sim.File(1001, ChromeData + @"\Default\Network\Cookies");
         Assert.Equal(40, sim.Score(1001));
     }
+
+    // ===================================================== traffic from a flagged process
+
+    [Fact]
+    public void One_warn_level_observation_does_not_become_contain_through_ordinary_connections()
+    {
+        // What happened to Discord and VS Code on the VM: one 40-point store read, then the program's own traffic.
+        const string Tool = @"C:\Users\lab\AppData\Local\Programs\Example\example.exe";
+        var sim = new Sim(Aggressive);
+        sim.Start(1000, 900, "example.exe", Tool, Unsigned(false, Tool));
+        sim.File(1000, ChromeData + @"\Default\Network\Cookies");
+        foreach (var ip in new[] { "162.159.137.232", "34.126.226.51", "162.159.133.234", "150.171.110.24" }) sim.Net(1000, ip);
+        Assert.Equal(55, sim.Score(1000));              // was 85, contain: 15 for each of three addresses
+        Assert.Equal("W", sim.VerdictOf(1000, out _, out _));
+    }
 }

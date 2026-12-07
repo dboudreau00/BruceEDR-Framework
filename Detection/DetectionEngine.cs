@@ -644,12 +644,15 @@ public sealed class DetectionEngine
                       "builtin-exfil-chain", Tech("T1041", "T1567"), s.TimestampUtc);
         }
         // Once per address and for a few addresses only. Scored per connection, a browser that one false
-        // positive had flagged climbed 15 points with every page it loaded, into the thousands.
+        // positive had flagged climbed 15 points with every page it loaded, into the thousands. It adds
+        // context to an incident, it does not make one: at 15 an address, any program that had reached warn
+        // on one event crossed contain on its next three connections, which every networked program makes
+        // (Discord and VS Code on the first-install VM). 5 an address, 15 at most.
         else if (p.Score >= _warn && p.FlaggedEgressScored < MaxFlaggedEgress &&
                  p.FiredOnce.Add("flagged-egress:" + s.RemoteAddress))
         {
             p.FlaggedEgressScored++;
-            Score(p, 15, $"Outbound to {endpoint} from a flagged process",
+            Score(p, FlaggedEgressPoints, $"Outbound to {endpoint} from a flagged process",
                   "builtin-flagged-egress", Tech("T1071.001"), s.TimestampUtc);
         }
 
@@ -790,6 +793,7 @@ public sealed class DetectionEngine
     }
 
     private const int MaxChangedTargets = 3;
+    private const int FlaggedEgressPoints = 5;
     private const int SystemPid = 4;
     private const uint ProcessVmOperation = 0x0008;
     private const int MaxFlaggedEgress = 3;
