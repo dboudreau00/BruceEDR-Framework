@@ -7,7 +7,8 @@ using BruceEDR.Intel;
 namespace BruceEDR.Assistant;
 
 /// <summary>
-/// Deterministic, pre-trained offline explainer implementing <see cref="ITriageGenerator"/>.
+/// Deterministic offline explainer implementing <see cref="ITriageGenerator"/>: fixed text templates
+/// picked by the kind of evidence in each step. Nothing is trained, and the class name is historical.
 /// Applies the exact persona rubrics (<see cref="Personas.Instructions(Persona)"/>) locally so
 /// offline lab VMs, smoke tests, and air-gapped analysts get persona-authentic explanations
 /// ("Teacher", "Mom", "SOC analyst", "Network security engineer", "Executive") with zero API key.
@@ -84,6 +85,12 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             joined.Contains("local state") || joined.Contains("wallet") || joined.Contains("leveldb") ||
             techs.Any(t => t.StartsWith("T1555", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1539", StringComparison.OrdinalIgnoreCase)))
             return StepKind.CredentialStore;
+        // The engine words its exfil reason "Outbound to <endpoint> shortly after staging an archive",
+        // so it names an archive too. The connection is what the step is about: ask this before the
+        // archive test below, or the step that sends the data out is explained as the one that packed it.
+        if (joined.Contains("outbound to") ||
+            techs.Any(t => t.StartsWith("T1041", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1567", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1048", StringComparison.OrdinalIgnoreCase)))
+            return StepKind.NetworkExfil;
         if (joined.Contains("archive") || joined.Contains("staging") || joined.Contains("compress") ||
             techs.Any(t => t.StartsWith("T1560", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1074", StringComparison.OrdinalIgnoreCase)))
             return StepKind.ArchiveStage;
@@ -111,6 +118,39 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             return StepKind.Execution;
 
         return StepKind.Other;
+    }
+
+    /// <summary>
+    /// What is odd about the DNS name a step is about. Dynamic DNS (a provider that lets anyone point a free name at an
+    /// address they control) and a generated name (a program inventing names to find its server) are different things,
+    /// and the pack's own descriptions keep them apart, so the explainer must too. A step can carry more than one.
+    /// </summary>
+    [Flags]
+    private enum DnsFlavour { None = 0, Dynamic = 1, Generated = 2, Tunnel = 4 }
+
+    private static DnsFlavour DnsFlavourOf(IncidentStep step)
+    {
+        string t = (step.Title + " " + string.Join(" ", step.Evidence)).ToLowerInvariant();
+        var f = DnsFlavour.None;
+        if (t.Contains("dynamic-dns") || t.Contains("dynamic dns")) f |= DnsFlavour.Dynamic;
+        if (t.Contains("algorithmically generated") || t.Contains("consonant run") || t.Contains("long single label")) f |= DnsFlavour.Generated;
+        // "dynamic-DNS or tunnelling provider" is the title of the dynamic-DNS rule, so the word alone proves nothing.
+        if (t.Contains("shape of dns tunnelling") || t.Contains("long hex chunk")) f |= DnsFlavour.Tunnel;
+        return f;
+    }
+
+    private static string DnsLesson(DnsFlavour f)
+    {
+        var parts = new List<string>(3);
+        if (f.HasFlag(DnsFlavour.Dynamic))
+            parts.Add("Dynamic DNS is a service that points a free, easy-to-change name at whatever address the owner chooses, so an attacker can move their server and keep the same name. Home labs and developers use it too, so check who owns the name and whether this computer has looked it up before.");
+        if (f.HasFlag(DnsFlavour.Generated))
+            parts.Add("A name that looks generated is how some malware finds its server when fixed addresses get blocked (a domain generation algorithm, or DGA). Real cloud and CDN names can look random too, so one hit is a lead, not proof.");
+        if (f.HasFlag(DnsFlavour.Tunnel))
+            parts.Add("A long, encoded-looking label can be data hidden inside a DNS name (DNS tunnelling), because DNS is rarely blocked.");
+        return parts.Count > 0
+            ? string.Join(" ", parts)
+            : "Check whether this computer has looked the name up before and who owns it; command-and-control servers often sit behind names nothing else on the machine uses.";
     }
 
     private static string FriendlyAppName(string processName)
@@ -247,9 +287,12 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             StepKind.Persistence =>
                 $"The process modified a startup or service registration ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Persistence (planting a hook that runs automatically at boot or sign-in) lets malware survive a reboot.",
             StepKind.NetworkExfil =>
-                $"The process opened an outbound network connection ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Notice how BruceEDR connects earlier local clues with outbound traffic to spot data exfiltration ({firstTechName}).",
+                $"The process opened an outbound network connection ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). " +
+                (step.Evidence.Any(e => e.Contains("staging an archive", StringComparison.OrdinalIgnoreCase))
+                    ? $"It came shortly after an archive was staged, which is the collect, stage, exfiltrate pattern: this connection is the moment the data could leave ({firstTechName})."
+                    : $"Notice how BruceEDR connects earlier local clues with outbound traffic to spot data exfiltration ({firstTechName})."),
             StepKind.Dns =>
-                $"The process queried a suspicious domain pattern ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Malware often uses dynamically generated domain names to locate command-and-control servers.",
+                $"The process looked up an unusual domain name ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). {DnsLesson(DnsFlavourOf(step))}",
             StepKind.TrustDiscount =>
                 $"BruceEDR applied a trust offset ({delta} points, score now {step.ScoreAfter}) because the executable is signed by an allowlisted publisher. A valid signature lowers noise on benign tools without excusing high-scoring attack chains.",
             _ =>
@@ -270,6 +313,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         {
             StepKind.NetworkExfil =>
                 $"Outbound transport activity recorded ({rawSummary}), pushing score to {step.ScoreAfter}; correlate destination IP:port against firewall/proxy session logs and byte-volume spikes.",
+            StepKind.Dns when DnsFlavourOf(step).HasFlag(DnsFlavour.Dynamic) =>
+                $"Lookup of a dynamic-DNS name ({rawSummary}), score {step.ScoreAfter}; check who owns the provider zone, how old the record is and its TTL, and whether any other host resolved the name.",
             StepKind.Dns =>
                 $"DNS resolution anomaly observed ({rawSummary}), score {step.ScoreAfter}; inspect recursive resolver logs for NXDOMAIN bursts, TXT/hex labels, or low-TTL answers.",
             StepKind.ArchiveStage =>
@@ -363,32 +408,47 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
     {
         if (c.IsReplay)
         {
+            // A replay is a lesson, so NEXT says what an analyst would check, and what a harmless program doing the
+            // same thing would look like. It never advises a mode: the set-up screen owns that choice.
+            bool replayCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass);
+            bool replayExfil = c.RemoteEndpoints.Count > 0 || c.Steps.Any(s => Classify(s) == StepKind.NetworkExfil);
+            bool replayPersist = c.Steps.Any(s => Classify(s) == StepKind.Persistence);
+            string chain = c.Lineage.Count > 1 ? IncidentDigest.Redact(string.Join(" > ", c.Lineage), redact) : "";
+            bool encoded = c.CommandLine.Contains("-enc", StringComparison.OrdinalIgnoreCase);
+
             return personaId switch
             {
                 "mom" => new[]
                 {
                     "No password resets are needed because this was only a practice recording.",
-                    "Keep Enforce mode and credential protection switched on so BruceEDR can block real threats automatically."
+                    "If this ever happened for real, close the program that started it, change your important passwords from a different device, and ask someone you trust in IT to look at the computer."
                 },
                 "executive" => new[]
                 {
-                    "Confirm production endpoints run in Enforce mode rather than monitor-only mode so live attacks are stopped automatically.",
-                    "Use this replay scenario in tabletop reviews to validate SOC escalation and password-reset readiness."
+                    "Use this replay scenario in tabletop reviews to validate SOC escalation and password-reset readiness.",
+                    "Agree in advance who may suspend a workstation when an alert like this appears, because a tool that only watches will not do it for them."
                 },
                 "network" => new[]
                 {
                     "Verify egress firewall and DNS logging visibility for the ports and domains demonstrated in this training trace.",
-                    "Ensure Enforce mode outbound host-firewall containment is enabled on production endpoints."
+                    "Work out how you would tell the connection in this trace from an ordinary upload to a cloud service: destination owner, first time seen from this host, and how soon it followed the staging."
                 },
                 "soc" => new[]
                 {
-                    "Compare step scores against your estate's contain threshold and rule-pack exclusions before switching new hosts to Enforce.",
-                    "Validate SIEM/webhook forwarding and kernel credential-guard exemptions on test workloads."
+                    "Compare step scores against the contain score, and check whether a rule-pack exclusion or a trusted-publisher discount would have changed this verdict.",
+                    "Practise the pivots from this trace: process tree and command line first, then the staged file, the destination and any autostart entry, and write down what would confirm it and what would clear it."
                 },
                 _ => new[]
                 {
-                    "Compare each numbered step with the score bar to see how correlated behaviors cross the containment threshold.",
-                    "Try switching between Teacher, SOC analyst, and Mom above to compare technical and plain-language summaries."
+                    (chain.Length > 0 ? $"Check how it started ({chain}) and what it was told to do. " : "Check how it started and what it was told to do. ") +
+                        (encoded ? "Decode the -enc payload before judging it: it is base64 text you can read." : "Read the full command line before judging it."),
+                    replayCreds
+                        ? "Ask what a false positive would look like: a backup tool or a password manager also reads browser credential files, so check the parent process and who signed the program before you call it an attack."
+                        : replayExfil
+                            ? "Check the destination: who owns it, whether this computer has contacted it before, and whether the connection followed a staged archive within seconds."
+                            : replayPersist
+                                ? "Check the autostart entry: which file does it start, who wrote it, and is the program a known updater?"
+                                : "Read each reason under the score and ask what an ordinary program doing the same thing would look like."
                 }
             };
         }
@@ -406,8 +466,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                     ? "Change your important browser or account passwords from a clean device and turn on two-step sign-in codes."
                     : "Ask someone you trust in IT or support to look over this program before letting it run again.",
                 c.MonitorOnly
-                    ? "Turn BruceEDR protection from watch-only mode to active blocking so it can freeze bad programs for you."
-                    : "Leave the frozen program quarantined until support confirms whether it should be removed."
+                    ? "BruceEDR was only watching, so nothing was frozen. Ask someone you trust to check this program now, and close it if you did not start it yourself."
+                    : "Leave the frozen program as it is until support confirms whether it should be removed."
             },
             "executive" => new[]
             {
@@ -415,7 +475,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                     ? "Direct IT security to rotate affected user sessions and enforce MFA re-authentication for the workstation owner."
                     : "Have IT security validate whether the flagged application belongs to an approved business workflow.",
                 c.MonitorOnly
-                    ? "Transition endpoint policy from monitor-only to active enforcement so future high-risk chains are stopped automatically."
+                    ? "Decide who may stop a program like this on a workstation, since monitor-only mode reports it but does not act."
                     : "Confirm any staged temporary files or startup entries left before containment have been removed."
             },
             "network" => new[]
@@ -429,7 +489,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             },
             "soc" => new[]
             {
-                $"Verify process tree and binary provenance for {c.ProcessName} (pid {c.Pid}){(c.MonitorOnly ? " and isolate/terminate immediately since monitor mode skipped containment" : " before terminating or releasing from quarantine")}.",
+                $"Verify process tree and binary provenance for {c.ProcessName} (pid {c.Pid}){(c.MonitorOnly ? " and decide whether to suspend it yourself (Dashboard > Suspend), since monitor mode skipped containment" : " before ending it or releasing it")}.",
                 hasCreds
                     ? "Revoke browser session cookies/OAuth tokens, rotate exposed credentials, and remove any staged archives in Temp."
                     : "Inspect persistence locations (Run keys, Startup folders, Scheduled Tasks, Services) and hunt process/command-line IOCs across the fleet.",

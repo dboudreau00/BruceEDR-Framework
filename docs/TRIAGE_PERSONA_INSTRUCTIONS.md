@@ -34,7 +34,7 @@ Both `TriagePrompt.System` and `PretrainedTriageHarness` enforce four mandatory 
 1. **Training Replay (`IsReplay == true`)**:
    - Digest includes: `Context: this is a recorded attack trace replayed for training, not live activity on this computer.`
    - `IMPACT` explicitly confirms zero live files or accounts were exposed.
-   - `NEXT` provides educational or readiness takeaways (e.g., verifying Enforce mode) rather than emergency host isolation or password resets.
+   - `NEXT` provides educational takeaways (what an analyst would check, and what a harmless program doing the same thing would look like) rather than emergency host isolation or password resets. It never advises switching a response mode: the set-up screen owns that choice.
 2. **Monitor-Only Posture (`MonitorOnly == true` or `State == "Would contain"`)**:
    - Digest includes: `; monitor mode, so nothing was stopped`.
    - `IMPACT` warns clearly that BruceEDR logged the chain **without blocking or suspending the process**, so touched credentials/files must be treated as exposed.
