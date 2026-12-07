@@ -1,0 +1,242 @@
+using System.Xml.Linq;
+using BruceEDR.Activity;
+using Xunit;
+
+namespace BruceEDR.Tests;
+
+/// <summary>
+/// The desktop app as a working screen: a sidebar that scrolls, a detail panel that keeps the reasons in view, and
+/// an action that leaves a result behind. The GUI is not referenced from the test project (see GuiResourceTests), so
+/// the screens are read as text and the logic that decides what they say lives in the core library and is tested
+/// directly. A picture of each change, taken with the offscreen harness, is in the hand-back.
+/// </summary>
+public class GuiUsabilityTests
+{
+    private static string Gui(params string[] parts)
+        => File.ReadAllText(TeachingFixtures.RepoFile(new[] { "gui", "BruceEDR.Gui" }.Concat(parts).ToArray()));
+
+    private static readonly XNamespace Wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+
+    private static string After(string text, string marker, string from = "")
+    {
+        int start = from.Length == 0 ? 0 : text.IndexOf(from, StringComparison.Ordinal);
+        Assert.True(start >= 0, "missing " + from);
+        int i = text.IndexOf(marker, start, StringComparison.Ordinal);
+        Assert.True(i >= 0, "missing " + marker);
+        return text[i..];
+    }
+
+    // ------------------------------------------------------------ W1: the sidebar scrolls
+
+    [Fact]
+    public void The_Sidebars_Tabs_Sit_Inside_A_Scroll_Viewer()
+    {
+        var doc = XDocument.Parse(Gui("Themes", "Controls.xaml"));
+        var rail = doc.Descendants(Wpf + "Style").First(s => (string?)s.Attribute("{http://schemas.microsoft.com/winfx/2006/xaml}Key") == "Nav.Rail");
+        var host = rail.Descendants(Wpf + "StackPanel").Single(p => (string?)p.Attribute("IsItemsHost") == "True");
+
+        // Eleven tabs and four headings are 535 px tall: a laptop window cuts the last ones off, Settings first.
+        Assert.Equal("ScrollViewer", host.Parent!.Name.LocalName);
+        Assert.Equal("Auto", (string?)host.Parent.Attribute("VerticalScrollBarVisibility"));
+    }
+
+    [Fact]
+    public void The_Selected_Tab_Scrolls_Itself_Into_View()
+    {
+        // Ctrl+, and the jumps from other screens select a tab the scroll area may have moved off screen.
+        string nav = Gui("Views", "Nav.cs");
+        Assert.Contains("Selector.SelectedEvent", nav);
+        Assert.Contains("BringIntoView()", nav);
+    }
+
+    // ------------------------------------------------------------ W2: the reasons stay in view
+
+    [Fact]
+    public void The_Detail_Shows_Why_It_Flagged_Before_The_Command_Line_And_Keeps_Only_Three_Buttons_Pinned()
+    {
+        string xaml = Gui("Views", "DashboardView.xaml");
+        string detail = After(xaml, "<!-- Details / actions");
+
+        int why = detail.IndexOf("WHY IT FLAGGED", StringComparison.Ordinal);
+        int cmd = detail.IndexOf("COMMAND LINE", StringComparison.Ordinal);
+        int techniques = detail.IndexOf("MITRE ATT", StringComparison.Ordinal);
+        Assert.True(why > 0 && cmd > why && techniques > cmd, "the reasons come first, then the facts, then the techniques");
+
+        // The pinned bottom bar holds Suspend, Release and End; everything else scrolls or is one click away in the menu.
+        string pinned = After(detail, "<Border DockPanel.Dock=\"Bottom\"");
+        pinned = pinned[..pinned.IndexOf("<ScrollViewer", StringComparison.Ordinal)];
+        Assert.Contains("SuspendCommand", pinned);
+        Assert.Contains("ReleaseCommand", pinned);
+        Assert.Contains("EndCommand", pinned);
+        Assert.DoesNotContain("AllowCommand", pinned);
+        Assert.DoesNotContain("CopyReportCommand", pinned);
+        Assert.DoesNotContain("OpenLocationCommand", pinned);
+
+        // Nothing was lost: Allow, the report and the folder are in the menu behind the "more" button.
+        Assert.Contains("PlacementTarget.Tag.AllowCommand", detail);
+        Assert.Contains("PlacementTarget.Tag.CopyReportCommand", detail);
+        Assert.Contains("PlacementTarget.Tag.OpenLocationCommand", detail);
+        Assert.Contains("MoreButton_Click", detail);
+        Assert.Contains("MoreButton_Click", Gui("Views", "DashboardView.xaml.cs"));
+    }
+
+    [Fact]
+    public void On_A_Short_Window_The_Big_Cards_Give_Way_To_The_Detail_Panel()
+    {
+        string xaml = Gui("Views", "DashboardView.xaml");
+        // The four stat cards go below 700 px (the 1366x768 laptop's maximised window is 671), the posture card and
+        // the chart go below 640 and a one-line posture strip takes their place.
+        Assert.Contains("ConverterParameter=700", After(xaml, "<!-- Stat cards"));
+        Assert.Contains("<!-- Posture, as one slim line", xaml);
+        Assert.Contains("ConverterParameter=640", After(xaml, "<!-- Posture, as one slim line"));
+    }
+
+    [Fact]
+    public void A_Pid_A_Path_And_A_Command_Line_Can_Be_Selected_And_Copied()
+    {
+        string xaml = Gui("Views", "DashboardView.xaml");
+        var doc = XDocument.Parse(xaml);
+        var style = doc.Descendants(Wpf + "Style").Single(s => (string?)s.Attribute("{http://schemas.microsoft.com/winfx/2006/xaml}Key") == "SelectableText");
+        Assert.Equal("TextBox", (string?)style.Attribute("TargetType"));
+        Assert.Contains(style.Elements(Wpf + "Setter"), s => (string?)s.Attribute("Property") == "IsReadOnly" && (string?)s.Attribute("Value") == "True");
+
+        var boxes = doc.Descendants(Wpf + "TextBox").Where(t => ((string?)t.Attribute("Style") ?? "").Contains("SelectableText")).Select(t => (string?)t.Attribute("Text") ?? "").ToList();
+        foreach (var bound in new[] { "Pid", "Parent", "Started", "ImagePath", "CommandLine" })
+            Assert.Contains(boxes, b => b.Contains("Binding " + bound + ",") && b.Contains("Mode=OneWay"));
+    }
+
+    [Fact]
+    public void The_Pid_Is_Drawn_In_Mist_Not_Faint()
+    {
+        // Faint (#5C6479) on the panel is 3.1:1, under the 4.5:1 small text needs; Mist (#99A2B8) is 7.2:1.
+        string xaml = Gui("Views", "DashboardView.xaml");
+        string row = After(xaml, "<Run Text=\"{Binding Pid, Mode=OneWay}\"");
+        row = row[..row.IndexOf("/>", StringComparison.Ordinal)];
+        Assert.Contains("Brush.Mist", row);
+        Assert.DoesNotContain("Brush.Faint", row);
+        Assert.Contains("It names a process only while it runs", xaml);
+    }
+
+    [Fact]
+    public void The_Dashboard_Row_Carries_Where_The_Process_Came_From_And_When()
+    {
+        string rows = Gui("ViewModels", "Rows.cs");
+        Assert.Contains("Parent = s.Ancestry.Count > 0 ? s.Ancestry[0]", rows);
+        Assert.Contains("Started = s.StartSeen ? StartedText(s.StartedUtc) : \"before monitoring\"", rows);
+        // The flagged process shows its own pid in the lineage, like each ancestor does.
+        Assert.Contains("Append($\"{s.ProcessName} ({s.Pid})\")", rows);
+    }
+
+    // ------------------------------------------------------------ D1: an action leaves a result behind
+
+    [Theory]
+    [InlineData(true, "pid 4400 suspended", NoticeLevel.Done)]
+    [InlineData(true, "pid 4400 resumed", NoticeLevel.Done)]
+    [InlineData(true, "pid 4400 was not suspended; nothing to resume", NoticeLevel.Done)]
+    [InlineData(true, "pid 4400 resumed; WARNING: the outbound firewall block could not be removed, so this binary still has no network access", NoticeLevel.Warning)]
+    [InlineData(true, "pid 4400 terminated; 2 child process(es) could not be ended and are still running", NoticeLevel.Warning)]
+    [InlineData(false, "pid 4400 is now 'chrome.exe', not 'x.exe' (pid reused); refusing to act on it", NoticeLevel.Failed)]
+    [InlineData(false, "Could not end pid 4400: Windows denied access (a protected or system process).", NoticeLevel.Failed)]
+    public void A_Partial_Failure_Is_A_Warning_Not_A_Success(bool ok, string message, NoticeLevel expected)
+        => Assert.Equal(expected, ActionNotice.Classify(ok, message));
+
+    [Fact]
+    public void The_Words_The_Notice_Looks_For_Are_The_Words_The_Host_Writes()
+    {
+        // The notice reads the host's sentence, so the sentence it reads has to stay in the host.
+        string host = File.ReadAllText(TeachingFixtures.RepoFile("Core", "BruceHost.cs"));
+        string response = File.ReadAllText(TeachingFixtures.RepoFile("Response", "ResponseManager.cs"));
+        Assert.Contains("; WARNING: the outbound firewall block could not be", host);
+        Assert.Contains("could not be ended and are still running", response);
+    }
+
+    [Fact]
+    public void The_Line_Says_When_Which_Process_And_What_Happened()
+    {
+        var at = new DateTime(2026, 12, 7, 11, 42, 7);
+        Assert.Equal("11:42:07  chrome.exe: pid 4400 suspended", ActionNotice.Line(at, "chrome.exe", "pid 4400 suspended"));
+        Assert.Equal("11:42:07  pid 4400 suspended", ActionNotice.Line(at, "", "pid 4400 suspended"));
+    }
+
+    [Theory]
+    [InlineData("Flagged", false, true, true)]
+    [InlineData("Would contain", false, true, true)]
+    [InlineData("Not contained", true, true, true)]    // a firewall block without a suspend still has to be liftable
+    [InlineData("Contained", true, true, true)]
+    [InlineData("Suspended", true, false, true)]
+    [InlineData("Terminated", true, false, false)]     // the block on its path may outlive it
+    [InlineData("Ended", true, false, false)]
+    public void Release_Is_Offered_Wherever_BruceEDR_May_Hold_Something_And_Nothing_Suspends_Or_Ends_An_Ended_One(string state, bool release, bool suspend, bool end)
+    {
+        Assert.Equal(release, ActionNotice.CanRelease(state));
+        Assert.Equal(suspend, ActionNotice.CanSuspend(state));
+        Assert.Equal(end, ActionNotice.CanEnd(state));
+    }
+
+    [Fact]
+    public void The_Buttons_Follow_The_Rows_State_And_The_Primary_One_Follows_It_Too()
+    {
+        string vm = Gui("ViewModels", "MainViewModel.cs");
+        Assert.Contains("SelectedThreat!.CanRelease", vm);
+        Assert.Contains("SelectedThreat!.CanSuspend", vm);
+        Assert.Contains("SelectedThreat!.CanEnd", vm);
+
+        string xaml = Gui("Views", "DashboardView.xaml");
+        string pinned = After(xaml, "<Border DockPanel.Dock=\"Bottom\"");
+        Assert.Contains("Style=\"{StaticResource Btn.Suspend}\"", pinned);
+        Assert.Contains("Style=\"{StaticResource Btn.Release}\"", pinned);
+        // Release turns primary only for a suspended process; before, it was the filled button on every row.
+        string release = After(xaml, "<Style x:Key=\"Btn.Release\"");
+        release = release[..release.IndexOf("</Style>", StringComparison.Ordinal)];
+        Assert.Contains("Binding IsSuspended", release);
+        Assert.Contains("Brush.Accent", release);
+    }
+
+    [Fact]
+    public void The_Result_Stays_Beside_The_Buttons_And_Is_Not_A_Toast_Over_Them()
+    {
+        string vm = Gui("ViewModels", "MainViewModel.cs");
+        string act = After(vm, "private void Act(Func<int, long, ActionResult> action)");
+        act = act[..act.IndexOf("private void CopyReport", StringComparison.Ordinal)];
+        Assert.Contains("ShowActionNotice(name, r.Ok, r.Message)", act);
+        Assert.DoesNotContain("LastMessage = r.Ok", act);
+
+        // Cleared with the run, not on a timer.
+        Assert.DoesNotContain("_toastTimer", After(vm, "private void ShowActionNotice", "private void ShowActionNotice")[..400]);
+        string reset = After(vm, "private void ResetLiveViews()");
+        Assert.Contains("ActionNoticeText = \"\"", reset[..reset.IndexOf("catch", StringComparison.Ordinal)]);
+
+        string xaml = Gui("Views", "DashboardView.xaml");
+        string footer = After(xaml, "<Border DockPanel.Dock=\"Bottom\"");
+        Assert.Contains("ActionNoticeLine", footer[..footer.IndexOf("SuspendCommand", StringComparison.Ordinal)]);
+        // It is shown with no row selected too, so Allow (which removes the row) does not erase its own answer.
+        string empty = After(xaml, "Select a process");
+        Assert.Contains("ActionNoticeLine", empty[..400]);
+    }
+
+    [Fact]
+    public void A_Warning_Is_Amber_And_A_Failure_Red_In_The_Notice()
+    {
+        string xaml = Gui("Views", "DashboardView.xaml");
+        string template = After(xaml, "<DataTemplate x:Key=\"ActionNoticeLine\"");
+        template = template[..template.IndexOf("</DataTemplate>", StringComparison.Ordinal)];
+        Assert.Contains("Value=\"warning\"", template);
+        Assert.Contains("Brush.WatchDim", template);
+        Assert.Contains("Value=\"failed\"", template);
+        Assert.Contains("Brush.ThreatDim", template);
+    }
+
+    [Fact]
+    public void A_Process_That_Was_Ended_Is_Grey_Not_Green()
+    {
+        Assert.Contains("Severity = s.Terminated || s.Exited ? \"ended\"", Gui("ViewModels", "Rows.cs"));
+        string xaml = Gui("Views", "DashboardView.xaml");
+        foreach (var style in new[] { "RowBadge", "SeverityFg", "SeverityFill", "ScoreMeter" })
+        {
+            string body = After(xaml, $"<Style x:Key=\"{style}\"");
+            body = body[..body.IndexOf("</Style>", StringComparison.Ordinal)];
+            Assert.Contains("Value=\"ended\"", body);
+        }
+        Assert.Contains("\"ended\" =>", Gui("Views", "Charts.cs"));
+    }
+}

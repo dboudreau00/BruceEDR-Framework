@@ -135,14 +135,14 @@ internal sealed class ControlBackend : IControlBackend
         }, Json);
     }
 
-    public (bool ok, string message) Action(string verb, int pid)
+    public (bool ok, string message) Action(string verb, int pid, long generation)
     {
         var host = _composition.Host;
         var result = verb.ToLowerInvariant() switch
         {
-            "resume" or "release" => host.Resume(pid),
-            "suspend" => host.Suspend(pid),
-            "kill" or "terminate" => host.Kill(pid),
+            "resume" or "release" => host.Resume(pid, generation),
+            "suspend" => host.Suspend(pid, generation),
+            "kill" or "terminate" => host.Kill(pid, generation),
             _ => ActionResult.Fail($"unknown action '{verb}'")
         };
         return (result.Ok, result.Message);

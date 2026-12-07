@@ -19,6 +19,11 @@ public sealed class ActivityModelOptions
     public string Name { get; init; } = "Live session";
     /// <summary>Names a process the model only knows by pid (one that started before monitoring). Called once per pid.</summary>
     public Func<int, string?>? ResolveName { get; init; }
+    /// <summary>
+    /// When the process running as a pid now was created, or null. A name looked up by pid is not used when that process
+    /// was created after the moment the model asks about: the pid had passed to it from the process wanted.
+    /// </summary>
+    public Func<int, DateTime?>? ProcessCreated { get; init; }
 }
 
 /// <summary>
@@ -49,6 +54,7 @@ public sealed class ActivityModel
         public int Score, PeakScore;
         public string Level = "info", State = "";
         public bool Trusted;
+        public string Signature = "";
         public IReadOnlyList<string> Reasons = Array.Empty<string>(), Techniques = Array.Empty<string>();
         public IReadOnlyList<ReasonEntry> ReasonLog = Array.Empty<ReasonEntry>();
         public readonly int[] Counts = new int[ActivityKinds.Count];
@@ -71,12 +77,20 @@ public sealed class ActivityModel
     private readonly ActivityModelOptions _o;
     private readonly Dictionary<int, Proc> _nodes = new();
     private readonly Dictionary<int, Proc> _live = new();          // latest node per pid, exited ones included
+    // The last few nodes per pid, oldest first. A pid passes from one process to the next within moments, and the
+    // first one's last events often arrive after the next one started: they belong to the node whose life covers them.
+    private readonly Dictionary<int, List<Proc>> _recent = new();
+    private const int RecentPerPid = 4;
     private readonly Dictionary<string, Track> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly SortedDictionary<long, int[]> _series = new();
     private readonly Dictionary<string, int> _destinations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _domains = new(StringComparer.OrdinalIgnoreCase);
     private readonly long[] _totals = new long[ActivityKinds.Count];
     private readonly HashSet<int> _named = new();
+    // What the kernel session listed for each process already running when monitoring began. Such a process gets a
+    // node only once it does something (as before), and then with its real name, parent, command line and start.
+    private readonly Dictionary<int, Signal> _rundown = new();
+    private const int MaxRundown = 8192;
     private int _nextProc, _nextFile, _melted, _flagged;
     private long _version, _cachedVersion = -1;
     private ActivitySnapshot _cached = ActivitySnapshot.Empty;
@@ -119,6 +133,12 @@ public sealed class ActivityModel
         if (at < _first) _first = at;
         if (at > _last) _last = at;
         _version++;
+
+        if (ProcessRundown.Is(s))
+        {
+            if (s.Pid > 0 && (_rundown.Count < MaxRundown || _rundown.ContainsKey(s.Pid))) _rundown[s.Pid] = s;
+            return;
+        }
 
         switch (s.Kind)
         {
@@ -222,14 +242,22 @@ public sealed class ActivityModel
         return i <= 0 ? "" : path[..i];
     }
 
-    /// <summary>A name for a process the model never saw start: the system's own, else whatever the host can look up (once per pid).</summary>
-    private string NameOfUnseen(int pid)
+    /// <summary>
+    /// A name for a process the model never saw start: the system's own, else whatever the host can look up (once per
+    /// pid), unless the process holding the pid now was created after <paramref name="at"/>, when the one wanted ran.
+    /// </summary>
+    private string NameOfUnseen(int pid, DateTime at)
     {
         if (pid == 4) return "System";
-        return _named.Add(pid) ? _o.ResolveName?.Invoke(pid) ?? "" : "";
+        if (!_named.Add(pid)) return "";
+        if (_rundown.TryGetValue(pid, out var listed) && listed.TimestampUtc <= at && listed.ProcessName.Length > 0) return listed.ProcessName;
+        DateTime? created = null;
+        try { created = _o.ProcessCreated?.Invoke(pid); } catch { }
+        if (created is { } c && c > at + TimeSpan.FromSeconds(2)) return "";
+        return _o.ResolveName?.Invoke(pid) ?? "";
     }
 
-    private Proc NewProc(int pid, int parentPid, string name, string image, DateTime start, bool preExisting)
+    private Proc NewProc(int pid, int parentPid, string name, string image, DateTime start, bool preExisting, bool current = true)
     {
         var p = new Proc
         {
@@ -237,21 +265,76 @@ public sealed class ActivityModel
             PreExisting = preExisting
         };
         _nodes[p.Id] = p;
-        _live[pid] = p;
+        if (!_recent.TryGetValue(pid, out var recent)) _recent[pid] = recent = new List<Proc>(1);
+        if (current)
+        {
+            _live[pid] = p;
+            recent.Add(p);
+            if (recent.Count > RecentPerPid) recent.RemoveAt(0);
+        }
+        else recent.Insert(recent.Count(n => n.Start <= start), p);   // an earlier process of the pid, seen only now
         if (_nodes.Count > _o.MaxProcesses) PruneProcesses();
         return p;
+    }
+
+    /// <summary>
+    /// The node of <paramref name="pid"/> whose life covers <paramref name="at"/>: started by then and not ended before.
+    /// The oldest node of a process that was running before monitoring has no known start and covers anything before it.
+    /// </summary>
+    private Proc? NodeAt(int pid, DateTime at)
+    {
+        if (!_recent.TryGetValue(pid, out var list) || list.Count == 0) return null;
+        return Covering(TimeSpan.Zero) ?? Covering(TimeSpan.FromSeconds(1));
+
+        Proc? Covering(TimeSpan slack)
+        {
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                var p = list[i];
+                bool started = (i == 0 && p.PreExisting) || at >= p.Start - slack;
+                if (started && (p.Exit is null || at <= p.Exit + slack)) return p;
+            }
+            return null;
+        }
     }
 
     /// <summary>The node for a pid the signal names, made on the spot for a process that started before monitoring.</summary>
     private Proc Known(Signal s)
     {
-        if (_live.TryGetValue(s.Pid, out var p))
+        var p = NodeAt(s.Pid, s.TimestampUtc);
+        if (p is null && _live.TryGetValue(s.Pid, out var newest))
+        {
+            if (s.TimestampUtc >= newest.Start)
+                p = newest;   // after the newest one ended: its next process's start was missed, as before
+            else
+            {
+                // Before the process holding the pid now started, and in no known process's life: an earlier one the
+                // model never saw, which ended before the next one began. Not the process holding the pid now, and
+                // not named by a live lookup, which would answer with that one's name.
+                var at = s.TimestampUtc;
+                var next = _recent[s.Pid].Where(n => n.Start > at).Select(n => n.Start).DefaultIfEmpty(at).Min();
+                p = NewProc(s.Pid, s.ParentPid, s.ProcessName ?? "", Norm(s.ImagePath) ?? "", at, preExisting: true, current: false);
+                p.Inferred = true;
+                p.Exit = next;
+            }
+        }
+        if (p is not null)
         {
             if (p.Name.Length == 0 && !string.IsNullOrEmpty(s.ProcessName)) p.Name = s.ProcessName;
             return p;
         }
+        if (_rundown.Remove(s.Pid, out var listed) && listed.TimestampUtc <= s.TimestampUtc)
+        {
+            // Listed as running when monitoring began: its own name, parent, command line and start.
+            var known = NewProc(s.Pid, listed.ParentPid, listed.ProcessName, Norm(listed.ImagePath) ?? "",
+                listed.ProcessCreatedUtc ?? s.TimestampUtc, preExisting: true);
+            known.CommandLine = listed.CommandLine ?? "";
+            var parent = ParentFor(known);
+            known.ParentId = parent is not null && !WouldCycle(known, parent) ? parent.Id : 0;
+            return known;
+        }
         string name = !string.IsNullOrEmpty(s.ProcessName) ? s.ProcessName : "";
-        if (name.Length == 0) name = NameOfUnseen(s.Pid);
+        if (name.Length == 0) name = NameOfUnseen(s.Pid, s.TimestampUtc);
         var image = Norm(s.ImagePath) ?? "";
         var made = NewProc(s.Pid, s.ParentPid, name, image, s.TimestampUtc, preExisting: true);
         made.Inferred = true;
@@ -264,6 +347,7 @@ public sealed class ActivityModel
     private void StartProcess(Signal s)
     {
         if (s.Pid <= 0) return;
+        _rundown.Remove(s.Pid);   // the pid has a new process; what the rundown listed for it is gone
         var image = Norm(s.ImagePath) ?? "";
         string name = !string.IsNullOrEmpty(s.ProcessName) ? s.ProcessName : FileNameOf(image);
 
@@ -303,7 +387,10 @@ public sealed class ActivityModel
     private void StopProcess(Signal s)
     {
         if (s.Pid <= 0) return;
-        if (_live.TryGetValue(s.Pid, out var p) && p.Exit is null && s.TimestampUtc >= p.Start.AddSeconds(-1))
+        _rundown.Remove(s.Pid);
+        // A stop whose creation time (WMI reports it) is not this node's start is the pid's previous process stopping late.
+        if (_live.TryGetValue(s.Pid, out var p) && p.Exit is null && s.TimestampUtc >= p.Start.AddSeconds(-1) &&
+            (s.ProcessCreatedUtc is not { } created || p.Inferred || (created - p.Start).Duration() <= TimeSpan.FromSeconds(2)))
         {
             p.Exit = s.TimestampUtc < p.Start ? p.Start : s.TimestampUtc;
             Count(p, ActivityKind.ProcessStop, s.TimestampUtc);
@@ -316,11 +403,13 @@ public sealed class ActivityModel
     {
         int ppid = child.ParentPid;
         if (ppid <= 0 || ppid == child.Pid) return null;
-        if (_live.TryGetValue(ppid, out var parent) && parent.Id != child.Id &&
+        // The process that held the parent pid when the child started, which is not always the newest one.
+        var parent = NodeAt(ppid, child.Start) ?? (_live.TryGetValue(ppid, out var newest) ? newest : null);
+        if (parent is not null && parent.Id != child.Id &&
             parent.Start <= child.Start.AddSeconds(1) && (parent.Exit is null || parent.Exit >= child.Start.AddSeconds(-5)))
             return parent;
         if (_live.ContainsKey(ppid)) return null;   // the pid has since moved on to another process: no honest parent to show
-        return NewProc(ppid, 0, NameOfUnseen(ppid), "", child.Start, preExisting: true);
+        return NewProc(ppid, 0, NameOfUnseen(ppid, child.Start), "", child.Start, preExisting: true);
     }
 
     /// <summary>True when making <paramref name="parent"/> the parent of <paramref name="child"/> would close a loop.</summary>
@@ -373,6 +462,11 @@ public sealed class ActivityModel
     {
         _nodes.Remove(p.Id);
         if (_live.TryGetValue(p.Pid, out var cur) && cur.Id == p.Id) _live.Remove(p.Pid);
+        if (_recent.TryGetValue(p.Pid, out var recent))
+        {
+            recent.RemoveAll(n => n.Id == p.Id);
+            if (recent.Count == 0) _recent.Remove(p.Pid);
+        }
     }
 
     // ------------------------------------------------------------------ files
@@ -583,7 +677,9 @@ public sealed class ActivityModel
 
     /// <summary>
     /// Lays the engine's verdicts over the processes: score, level, reasons, ATT&amp;CK ids. The engine owns
-    /// scoring and the model never computes one, so this is how a node turns amber or red.
+    /// scoring and the model never computes one, so this is how a node turns amber or red. Each verdict goes on
+    /// the node of the process it was about, matched by its start time: a snapshot taken before its pid passed
+    /// to another process is not painted on that one.
     /// </summary>
     public void ApplyProfiles(IEnumerable<ProfileSnapshot> profiles, int containAt)
     {
@@ -591,13 +687,15 @@ public sealed class ActivityModel
         {
             foreach (var s in profiles)
             {
-                if (!_live.TryGetValue(s.Pid, out var p)) continue;
+                var p = NodeFor(s);
+                if (p is null) continue;
                 if (p.Name.Length == 0) p.Name = s.ProcessName;
                 if (p.Image.Length == 0 && !string.IsNullOrEmpty(s.ImagePath)) p.Image = Norm(s.ImagePath) ?? "";
                 if (p.CommandLine.Length == 0) p.CommandLine = s.CommandLine;
                 p.Score = s.Score;
                 p.PeakScore = Math.Max(p.PeakScore, Math.Max(s.PeakScore, s.Score));
                 p.Trusted = s.Trusted;
+                p.Signature = s.Signature;
                 p.Reasons = s.Reasons.TakeLast(8).ToArray();
                 p.ReasonLog = s.ReasonLog.TakeLast(8).ToArray();
                 p.Techniques = s.Techniques;
@@ -611,14 +709,29 @@ public sealed class ActivityModel
         }
     }
 
+    /// <summary>The node a verdict is about: the one of its pid that started when it did (or, without a start time, the newest).</summary>
+    private Proc? NodeFor(ProfileSnapshot s)
+    {
+        if (s.StartedUtc == default) return _live.TryGetValue(s.Pid, out var newest) ? newest : null;
+        if (!_recent.TryGetValue(s.Pid, out var list)) return null;
+        var slack = TimeSpan.FromSeconds(2);
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            var p = list[i];
+            if (p.Start <= s.StartedUtc + slack && (p.Exit is null || p.Exit >= s.StartedUtc - slack)) return p;
+        }
+        return null;
+    }
+
     // ------------------------------------------------------------------ reading
 
     public void Reset()
     {
         lock (_gate)
         {
-            _nodes.Clear(); _live.Clear(); _files.Clear(); _series.Clear(); _destinations.Clear(); _domains.Clear();
+            _nodes.Clear(); _live.Clear(); _recent.Clear(); _files.Clear(); _series.Clear(); _destinations.Clear(); _domains.Clear();
             _named.Clear();
+            _rundown.Clear();
             Array.Clear(_totals);
             _first = DateTime.MaxValue; _last = DateTime.MinValue;
             _curSecond = long.MinValue; _curBucket = null;
@@ -637,7 +750,7 @@ public sealed class ActivityModel
             {
                 Id = p.Id, Pid = p.Pid, ParentPid = p.ParentPid, ParentId = p.ParentId, Name = p.Name, Image = p.Image,
                 CommandLine = p.CommandLine, User = p.User, StartUtc = p.Start, ExitUtc = p.Exit, PreExisting = p.PreExisting,
-                Score = p.Score, PeakScore = p.PeakScore, Level = p.Level, State = p.State, Trusted = p.Trusted,
+                Score = p.Score, PeakScore = p.PeakScore, Level = p.Level, State = p.State, Trusted = p.Trusted, Signature = p.Signature,
                 Reasons = p.Reasons, ReasonLog = p.ReasonLog, Techniques = p.Techniques, Counts = (int[])p.Counts.Clone()
             }).ToArray();
 

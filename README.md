@@ -122,7 +122,7 @@ tool that overstates itself is worse than one that admits its edges.
 | **Response** | Suspend-first containment that refuses Windows' own processes and the programs on **safe-process lists**, injection-safe outbound firewall block, **AES-256-GCM encrypted quarantine vault** with restore and integrity verification, **config-driven playbooks**, **host isolation** with an allowlist, and **forensic triage packages**. |
 | **Telemetry** | JSONL, syslog (RFC 5424) and HTTP webhook sinks in **native, Elastic Common Schema, OCSF 1.1 or CEF** — so an existing SIEM ingests it without a custom parser. Plus a **keyed (HMAC-SHA256) hash-chained audit log** with a head-anchor and verifier, and **Prometheus metrics**. |
 | **API Studio** | Import Postman v2.1 / OpenAPI 3 / Swagger 2 / HAR / curl, or generate a collection from the endpoints this host was **observed** using. Send, assert, chain captures, and grade responses for TLS, security headers, CORS, cookie flags, leaked secrets and PII. Export to Postman / OpenAPI / `.http` / curl / Markdown; report to JSON / JUnit / HTML. |
-| **Control plane** | Localhost-only REST API (`/status`, `/profiles`, `/surface`, `/metrics`, `/rules`, `/attack`, `/events`) with bearer auth, off by default, read-only by default. |
+| **Control plane** | Localhost-only REST API (`/status`, `/profiles`, `/surface`, `/metrics`, `/rules`, `/attack`, `/events`) with bearer auth, off by default, read-only by default. With `allowActions`, `POST /actions/{suspend,resume,kill}/{pid}?generation=N` acts on a process; pass the `generation` that `/profiles` gave, and the action is refused if that pid now belongs to another process. |
 | **Replay** | Hand-write a JSON-Lines signal trace (or capture one with your own collector, see the [scenario guide](Replay/scenarios/README.md)) and replay it through a real engine on a simulated clock: deterministic detection tests in milliseconds, no malware required. |
 | **Incident triage** | Every detection is kept in a library and can be played back as a scene on a mind map, step by step, with each step explained in plain English for the reader you pick (Teacher, SOC analyst, Network security engineer, Executive, Mom). The library, the playback and a built-in explainer (fixed text templates, no model and no key) work offline. For a model-written explanation, add a Claude, Gemini, Grok or OpenAI key at the bottom of Settings; answers are cached per detection and reader. |
 | **Process map and file map** | Two mind maps of a run. The process map shows who started what, with anything flagged lit up and a time slider that grows the tree back from the start. The file map shows what was made, run, renamed and deleted, and finds the programs that **delete themselves after they run** (a melt) and shows them dripping. Both lay out as an outline, a left-to-right flow or a radial map; click a node for its command line, its history and who touched it. |
@@ -137,7 +137,7 @@ tool that overstates itself is worse than one that admits its edges.
 Grab `BruceEDR-v<version>-win-x64.msi` from the
 [latest release](https://github.com/dboudreau00/BruceEDR-Framework/releases/latest) and run it.
 It installs to `C:\Program Files\BruceEDR` and adds a **BruceEDR** shortcut to the Start Menu
-and the desktop. Installing starts nothing. The app opens on a **set-up screen** (response mode,
+and the desktop. A fresh install starts nothing. The app opens on a **set-up screen** (response mode,
 trusted publishers, a monitoring profile and its scores) and only goes live when you press **Start monitoring**; **Stop
 monitoring** in the status bar takes it back to set-up, and offers to resume anything BruceEDR
 suspended. **Replay a recorded attack** on the same screen runs a shipped trace through the real
@@ -157,12 +157,17 @@ engine with no monitors and every action off, which is the safe way to see the a
 - **Set up again** on the set-up screen puts the mode, profile, scores and trusted publishers back to
   a fresh install's and scans again, without uninstalling. The config is copied to a dated backup
   first, and your telemetry, Assistant, API and watchlist rules are left alone.
-- The installer never installs the Windows service. Uninstalling removes every firewall block
-  BruceEDR added (and the service, if you installed it), and leaves your config, logs and
-  quarantine vault in the install folder.
+- The installer never installs the Windows service on a fresh install. Uninstalling removes every
+  firewall block BruceEDR added (and the service, if you installed it), and leaves your config, logs
+  and quarantine vault in the install folder.
 - Upgrades keep `bruce.config.json`. Everything else the installer put there is replaced, so
   edits to the shipped rule packs or feeds are reset (files you added are kept). Put your own
-  rules in a separate pack file.
+  rules in a separate pack file. The same holds when you install the MSI over a copy that came from
+  the zip: the shipped rule packs, safe-process lists and scenarios are replaced by name (Windows
+  Installer alone would keep an older one that had been modified), and the old framework-dependent
+  files (`BruceEDR.dll`, `*.deps.json`, `*.runtimeconfig.json`) are removed. The old runtime DLLs of
+  an earlier layout are left in place; delete the folder (keeping `bruce.config.json`) first if you
+  want them gone.
 - Prefer a zip? `BruceEDR-v<version>-win-x64.zip` has the same files: run `BruceEDR.Gui.exe`.
   Double-clicking `BruceEDR.exe` opens the desktop app too; it never starts monitoring by itself.
 
@@ -210,7 +215,11 @@ Administrator:
 
 The service runs whatever `response.mode` the config says, so it is monitor-only unless you
 chose enforce. Upgrading or uninstalling with the MSI removes the service first, so none of its
-files is in use when it is replaced: run `--install` again after an upgrade.
+files is in use when it is replaced. An upgrade of an install that had the service then puts it
+back, with its watchdog task, from the new files and starts it on your config, so the PC stays
+monitored; the finish page says so. Check with `sc query BruceEDR`. An uninstall leaves it removed.
+While the service runs the app's own Start is refused (one engine per PC), and the set-up screen
+says so.
 
 ### Firewall rules outlive the agent
 

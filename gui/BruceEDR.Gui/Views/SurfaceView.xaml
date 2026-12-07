@@ -9,13 +9,13 @@
         <Style x:Key="SeverityFill" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource Brush.Faint}"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding Severity}" Value="threat">
+                <DataTrigger Binding="{Binding Look}" Value="threat">
                     <Setter Property="Background" Value="{StaticResource Brush.Threat}"/>
                 </DataTrigger>
-                <DataTrigger Binding="{Binding Severity}" Value="watch">
+                <DataTrigger Binding="{Binding Look}" Value="watch">
                     <Setter Property="Background" Value="{StaticResource Brush.Watch}"/>
                 </DataTrigger>
-                <DataTrigger Binding="{Binding Severity}" Value="safe">
+                <DataTrigger Binding="{Binding Look}" Value="safe">
                     <Setter Property="Background" Value="{StaticResource Brush.Safe}"/>
                 </DataTrigger>
             </Style.Triggers>
@@ -155,7 +155,19 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="260"/>
                 <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0"
+                        AutomationProperties.Name="Colour key">
+                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Threat}" VerticalAlignment="Center"/>
+                <TextBlock Text="beaconing, untrusted" Style="{StaticResource Text.Label}" FontWeight="Medium" Margin="5,0,12,0"/>
+                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Watch}" VerticalAlignment="Center"/>
+                <TextBlock Text="beaconing, trusted" Style="{StaticResource Text.Label}" FontWeight="Medium" Margin="5,0,12,0"/>
+                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Safe}" VerticalAlignment="Center"/>
+                <TextBlock Text="trusted publisher" Style="{StaticResource Text.Label}" FontWeight="Medium" Margin="5,0,12,0"/>
+                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Faint}" VerticalAlignment="Center"/>
+                <TextBlock Text="other" Style="{StaticResource Text.Label}" FontWeight="Medium" Margin="5,0,0,0"/>
+            </StackPanel>
             <TextBox Grid.Column="0" Style="{StaticResource Input.Search}" Height="30"
                      ToolTip="Filter by endpoint, address or process"
                      AutomationProperties.Name="Filter endpoints"
@@ -181,8 +193,10 @@
                         <ColumnDefinition Width="100"/>
                         <ColumnDefinition Width="82"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="1" Text="PID" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="2" Text="PROCESS" Style="{StaticResource HeaderLabel}"/>
+                    <TextBlock Grid.Column="1" Text="PID" Style="{StaticResource HeaderLabel}"
+                               ToolTip="Process id: a number Windows gives a running process and takes back when it exits, then gives to a later process. It names a process only while it runs, so a pid in a log needs a time beside it."/>
+                    <TextBlock Grid.Column="2" Text="PROCESS" Style="{StaticResource HeaderLabel}"
+                               ToolTip="Click a process to open it on the Dashboard."/>
                     <TextBlock Grid.Column="3" Text="ENDPOINT" Style="{StaticResource HeaderLabel}"/>
                     <TextBlock Grid.Column="4" Text="LOCATION" Style="{StaticResource HeaderLabel}"/>
                     <TextBlock Grid.Column="5" Text="PORT" Style="{StaticResource HeaderLabel}"/>
@@ -230,11 +244,15 @@
                                                     Style="{StaticResource SeverityFill}"/>
                                             <TextBlock Grid.Column="1" Text="{Binding Pid}" VerticalAlignment="Center"
                                                        FontFamily="{StaticResource Font.Data}" FontSize="11"
-                                                       Foreground="{StaticResource Brush.Faint}"/>
-                                            <TextBlock Grid.Column="2" Text="{Binding Process}" VerticalAlignment="Center"
-                                                       FontSize="12" FontWeight="Medium"
-                                                       Foreground="{StaticResource Brush.Paper}"
-                                                       TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+                                                       Foreground="{StaticResource Brush.Mist}"/>
+                                            <Button Grid.Column="2" Style="{StaticResource Btn.ProcessLink}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                                    ToolTip="Open this process on the Dashboard"
+                                                    AutomationProperties.Name="Show this process on the Dashboard"
+                                                    Command="{Binding DataContext.ShowProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding Pid}">
+                                                <TextBlock Text="{Binding Process}" FontSize="12" FontWeight="Medium"
+                                                           Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
+                                            </Button>
                                             <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="0,0,10,0">
                                                 <TextBlock Text="{Binding Endpoint}" TextTrimming="CharacterEllipsis"
                                                            FontFamily="{StaticResource Font.Data}" FontSize="11.5"

@@ -180,13 +180,14 @@ order and `Ctrl+,` opens Settings.
 - **Process map** - who started what. Anything flagged, or that made or removed a file, is lit
   up; the colour says whether the engine would contain it. Pick a layout: **Outline** (one row
   per process, the default, readable however deep the chain), **Flow** (left to right) or
-  **Radial** (the mind map). Scroll to zoom, drag to move, double-click a process to fold or
+  **Radial** (the mind map; above 300 nodes it is drawn as an outline, and the map says so). Scroll to zoom, drag to move, double-click a process to fold or
   unfold what it started, `F` or **Fit** to see all of it. The slider under the map scrubs the
   tree back in time and the play button grows it from the start. Search takes a name, part of a
   command line or path, or a pid. Click a process for its command line, why it was flagged, what
   it started and the files it touched.
 - **File map** - what was made, run, renamed and deleted. Group by what happened, by program or
-  by folder. A **melted** file (a program that deleted itself after it ran, or deleted by a
+  by folder (by program, the first 60 programs are drawn and a "+N more programs" node opens up
+  to 250; narrow with the search box for the rest). A **melted** file (a program that deleted itself after it ran, or deleted by a
   program it started) is orange and drips; one that ran and was then deleted by something else
   is amber. The chips filter by fate, and browser caches and other constant churn are hidden
   until you ask for them. Click a file for its story: who made it, who ran it, who deleted it.
@@ -205,12 +206,16 @@ order and `Ctrl+,` opens Settings.
 
 ### Analyst conveniences
 
-- **Incident detail** — the selected process shows its ATT&CK technique chips,
-  command line, ancestry chain, peak score and reason timeline; **Copy report**
-  puts a plain-text hand-off on the clipboard, **Open location** reveals the image
-  in Explorer (both also on the row's right-click menu).
-- **Live events** — search box, severity filter chips with live counts,
-  **Pause/Resume** (buffered while paused), **Export** to CSV/JSON, per-row copy.
+- **Incident detail** - the selected process shows its score and why it was flagged
+  first, then its parent, start time, image, command line (all selectable, so a pid or a
+  path can be copied), ancestry chain and ATT&CK technique chips. **Suspend**, **Release**
+  (only for a process BruceEDR suspended) and **End** are pinned at the bottom, and the
+  result of the last one stays beside them. The **...** button and the row's right-click
+  menu hold **Allow**, **Copy report** (a plain-text hand-off for the clipboard) and
+  **Open location** (reveals the image in Explorer).
+- **Live events** - each row leads with the reason that scored it, and its process (with
+  the pid) is a link that opens it on the Dashboard; search box, severity filter chips with
+  live counts, **Pause/Resume** (buffered while paused), **Export** to CSV/JSON, per-row copy.
 - **API surface** — search, an *only beaconing* switch, CSV export.
 - **Coverage** — techniques grouped by tactic with per-tactic coverage bars and
   links to each MITRE page.
@@ -218,7 +223,8 @@ order and `Ctrl+,` opens Settings.
   latency, rules/IOCs loaded, uptime, and a dropped-signal warning when the
   pipeline sheds telemetry.
 - **Tray icon** — minimizing keeps monitoring from the notification area and
-  containments raise a balloon alert (toggle in Settings → Interface).
+  containments raise a balloon alert (toggle in Settings → Interface); click the balloon to
+  open that process on the Dashboard.
 - **Quality of life** — window size/position and last tab persist, `F5`
   refreshes, `Ctrl+1…0` switch views and `Ctrl+,` opens Settings.
 

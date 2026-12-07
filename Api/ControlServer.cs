@@ -79,8 +79,12 @@ public interface IControlBackend
     /// <summary>ATT&amp;CK coverage derived from the loaded rules.</summary>
     string AttackCoverage();
 
-    /// <summary>Perform a response action. Returning <c>false</c> is a refusal, not a crash.</summary>
-    (bool ok, string message) Action(string verb, int pid);
+    /// <summary>
+    /// Perform a response action. Returning <c>false</c> is a refusal, not a crash. <paramref name="generation"/>
+    /// is the profile's generation from <c>/profiles</c>, or 0 when the caller sent none: with one, a pid that
+    /// now belongs to another process is refused.
+    /// </summary>
+    (bool ok, string message) Action(string verb, int pid, long generation);
 
     /// <summary>Re-verify the tamper-evident audit chain.</summary>
     (bool ok, string message) VerifyAudit();
@@ -381,7 +385,15 @@ public sealed class ControlServer : IDisposable
             if (!IsValidVerb(parts[0])) return BadRequest("action verb must be 1-32 characters of a-z, 0-9, '-' or '_'");
             if (!TryPid(parts[1], out int pid)) return BadRequest("pid must be a positive integer");
 
-            return Act(backend, parts[0], pid);
+            // Optional: the generation /profiles gave for the process the caller means. A pid alone names
+            // whatever runs under it now, and Windows hands a pid to the next process soon after one exits.
+            long generation = 0;
+            string? rawGeneration = QueryValue(query, "generation");
+            if (rawGeneration is not null &&
+                (!long.TryParse(rawGeneration, NumberStyles.None, CultureInfo.InvariantCulture, out generation) || generation <= 0))
+                return BadRequest("generation must be a positive integer (the generation field of /profiles)");
+
+            return Act(backend, parts[0], pid, generation);
         }
 
         return NotFound();
@@ -653,11 +665,11 @@ public sealed class ControlServer : IDisposable
         }
     }
 
-    private static (int, string, string) Act(IControlBackend backend, string verb, int pid)
+    private static (int, string, string) Act(IControlBackend backend, string verb, int pid, long generation)
     {
         try
         {
-            var (ok, message) = backend.Action(verb, pid);
+            var (ok, message) = backend.Action(verb, pid, generation);
             // Well-formed and authorised but not carried out (unknown pid, already gone,
             // refused by policy) is 409, distinguishing it from a 400 the caller can fix.
             return (ok ? 200 : 409, JsonContentType,

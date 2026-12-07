@@ -79,6 +79,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>Raised for tray balloons: (title, message). Fired on containment and monitor loss.</summary>
     public event Action<string, string>? AlertRaised;
 
+    /// <summary>
+    /// The pid of the event that is raising the alert right now (read it inside the <see cref="AlertRaised"/> handler), or 0
+    /// when the alert is about BruceEDR itself. A click on the balloon opens that process on the Dashboard.
+    /// </summary>
+    public int LastAlertPid { get; private set; }
+
     // Events held back while the feed is paused, flushed in arrival order on resume.
     private readonly List<BruceEvent> _pendingWhilePaused = new();
     private const int FeedCap = 250;
@@ -102,6 +108,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Insights = new InsightsViewModel(Activity);
         Activity.ShowProcess = ShowProcessOnMap;
         Activity.ShowFilesOf = ShowFilesOfProcess;
+        // The screens are joined by pid: the process map, a triage scene, a Live events row and a tray balloon all end at the Dashboard.
+        Activity.ShowOnDashboard = ShowProcessOnDashboard;
+        Activity.CanShowOnDashboard = pid => IsLive && !Activity.IsViewing && Threats.Any(t => t.Pid == pid);
+        Triage.ShowOnDashboard = ShowProcessOnDashboard;
+        Triage.ShowOnMap = pid => _ = ShowPidOnMapAsync(pid);
+        Triage.IsInShowingRun = item => IsLive && !Activity.IsViewing && Threats.Any(t => t.Pid == item.Pid
+            && (item.Case.IncidentId.Length == 0 || t.IncidentId.Length == 0 || string.Equals(t.IncidentId, item.Case.IncidentId, StringComparison.OrdinalIgnoreCase)));
         // Settings and the watchlist edit the config file, so they work before an engine
         // exists. Opening the window builds nothing and monitors nothing.
         try
@@ -121,9 +134,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ReviewSettingsCommand = new RelayCommand(ReviewSettings);
         ExploreHistoryCommand = new RelayCommand(ExploreHistory, () => !IsLive);
 
-        ReleaseCommand = new RelayCommand(() => Act(p => _host!.Resume(p)), () => HasSelection && IsRunning && !IsReplay);
-        SuspendCommand = new RelayCommand(() => Act(p => _host!.Suspend(p)), () => HasSelection && IsRunning && !IsReplay);
-        EndCommand     = new RelayCommand(EndSelected,                      () => HasSelection && IsRunning && !IsReplay);
+        // Every action names the row's process by pid AND generation: the engine refuses it once the pid belongs to
+        // another process. A row whose process has ended has nothing left to suspend or end.
+        ReleaseCommand = new RelayCommand(() => Act((p, g) => _host!.Resume(p, g)), () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanRelease);
+        SuspendCommand = new RelayCommand(() => Act((p, g) => _host!.Suspend(p, g)), () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanSuspend);
+        EndCommand     = new RelayCommand(EndSelected,                               () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanEnd);
         AllowCommand   = new RelayCommand(AllowSelected,
             () => HasSelection && !IsReplay && Path.IsPathFullyQualified(SelectedThreat?.ImagePath ?? ""));
         RefreshCommand = new RelayCommand(() => _ = RefreshAsync());
@@ -137,6 +152,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             () => HasSelection && !string.IsNullOrEmpty(SelectedThreat?.ImagePath));
         ExplainThreatCommand = new RelayCommand(ExplainSelectedInTriage, () => HasSelection);
         ShowThreatOnMapCommand = new RelayCommand(() => _ = ShowSelectedOnMapAsync(), () => HasSelection);
+        ShowProcessCommand = new RelayCommandP(p => ShowProcessOnDashboard(p switch { int pid => pid, EventRow row => row.LinkedPid, _ => 0 }),
+            p => p switch { int pid => pid > 0, EventRow row => row.HasLink, _ => false });
         ClearThreatSearchCommand = new RelayCommand(() => ThreatSearch = "", () => ThreatSearch.Length > 0);
         ResetEventFilterCommand = new RelayCommand(() => { EventFilter = "ALL"; EventSearch = ""; },
             () => EventFilter != "ALL" || EventSearch.Length > 0);
@@ -164,6 +181,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ToastVisible = false; };
+
+        // The offline geo table is a small file read. It used to be read only when a run started, so the Network map said
+        // "the geo table is missing, run tools/build-geo.py" on a perfectly good install until the first Start.
+        LoadGeo();
+
+        // Settings shows what the config could not be read as, instead of a page of zeros that Save then refuses.
+        Settings.ConfigProblem = Setup.LoadError;
+        Setup.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SetupViewModel.LoadError)) Settings.ConfigProblem = Setup.LoadError; };
 
         // Coverage is a property of the rules, so it is shown before anything goes live.
         ApplyRuleCoverage(Setup.Rules, 0);
@@ -305,9 +330,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (!IsRunning)
             {
                 // A live state that watches nothing is worse than none: go back to set-up.
-                AbandonStart(_composition, _host.StartProblem.Length > 0
-                    ? _host.StartProblem
-                    : "No telemetry source could start. The usual cause is running without administrator rights.");
+                // The app is always elevated, so "run as administrator" was never the answer; the real reason (a kernel
+                // session already in use, another security product holding the provider, WMI turned off) is in the log.
+                AbandonStart(_composition, (_host.StartProblem.Length > 0 ? _host.StartProblem : "No telemetry source could start.")
+                    + " Nothing would have been watched. The log has the details: " + AppLog.LogPath);
                 return;
             }
             // A start that lost a source is not full protection: say what is not watched, and
@@ -522,16 +548,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         var host = _host;
         if (host is null) return true;
-        List<(int Pid, string Name)> frozen;
+        List<(int Pid, string Name, long Generation)> frozen;
         bool answered;
         try
         {
             answered = host.TryListProfiles(onlyContained: false, out var snaps);
             frozen = answered
-                ? snaps.Where(p => p.SuspendedByAnalyst && !p.Terminated).Select(p => (p.Pid, p.ProcessName)).ToList()
+                ? snaps.Where(p => p.SuspendedByAnalyst && !p.Terminated && !p.Exited).Select(p => (p.Pid, p.ProcessName, p.Generation)).ToList()
                 // The engine did not answer: an empty list here is NOT "nothing is frozen". Fall
                 // back to what the dashboard last showed as suspended.
-                : Threats.Where(t => t.State == "Suspended").Select(t => (t.Pid, t.Name)).ToList();
+                : Threats.Where(t => t.State == "Suspended").Select(t => (t.Pid, t.Name, t.Generation)).ToList();
         }
         catch (Exception ex) { AppLog.Error("list suspended", ex); answered = false; frozen = new(); }
 
@@ -560,9 +586,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // Resume verifies the process really runs again; whatever stayed frozen is reported
             // here, not only in gui.log, so nobody is left with a hung program and no hint why.
             var stillFrozen = new List<string>();
-            foreach (var (pid, name) in frozen)
+            foreach (var (pid, name, generation) in frozen)
             {
-                var r = host.Resume(pid);
+                var r = host.Resume(pid, generation);
                 AppLog.Info($"resume pid {pid} before stopping: {(r.Ok ? r.Message : "FAILED: " + r.Message)}");
                 if (!r.Ok) stillFrozen.Add($"pid {pid} {name}: {r.Message}");
             }
@@ -584,6 +610,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             SelectedThreat = null;
             Threats.Clear();
+            ActionNoticeText = "";
             Surface.Clear();
             Markers.Clear();
             ContainedCount = FlaggedCount = 0;
@@ -740,6 +767,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ICommand OpenLocationCommand { get; }
     public ICommand ExplainThreatCommand { get; }
     public ICommand ShowThreatOnMapCommand { get; }
+    /// <summary>Opens a process (a pid, or a Live events row) on the Dashboard.</summary>
+    public ICommand ShowProcessCommand { get; }
     public ICommand ClearThreatSearchCommand { get; }
     public ICommand ResetEventFilterCommand { get; }
     public ICommand ResetSurfaceFilterCommand { get; }
@@ -773,7 +802,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (res != MessageBoxResult.Yes) return;
 
             var (ok, message) = WatchlistEditor.AllowProgram(row.ImagePath, row.Name);
-            LastMessage = message;
+            ShowActionNotice(row.Name, ok, message);
             if (!ok) return;
             // Off the list now; the engine drops it too once the reloaded watchlist reaches it.
             _justAllowed[row.ImagePath] = DateTime.UtcNow;
@@ -781,7 +810,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 Threats.Remove(other);
             SelectedThreat = null;
         }
-        catch (Exception ex) { AppLog.Error("allow program", ex); LastMessage = "Not allowed: " + ex.Message; }
+        catch (Exception ex) { AppLog.Error("allow program", ex); ShowActionNotice(row.Name, false, "Not allowed: " + ex.Message); }
     }
 
     private void EndSelected()
@@ -793,12 +822,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             var res = MessageBox.Show(
                 $"End process pid {row.Pid} ({row.Name}) and its child tree?\nThis cannot be undone.",
                 "Confirm end process", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-            if (res == MessageBoxResult.Yes) Act(p => _host!.Kill(p));
+            if (res == MessageBoxResult.Yes) Act((p, g) => _host!.Kill(p, g));
         }
         catch (Exception ex) { AppLog.Error("confirm end", ex); }
     }
 
-    private void Act(Func<int, ActionResult> action)
+    private void Act(Func<int, long, ActionResult> action)
     {
         var row = SelectedThreat;
         var host = _host;
@@ -809,18 +838,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             return;
         }
         int pid = row.Pid;
+        long generation = row.Generation;
+        string name = row.Name;
 
         _ = Task.Run(() =>
         {
             ActionResult r;
-            try { r = action(pid); }
+            try { r = action(pid, generation); }
             catch (Exception ex) { AppLog.Error("action", ex); r = ActionResult.Fail(ex.Message); }
 
             _dispatcher.BeginInvoke(() =>
             {
                 try
                 {
-                    LastMessage = r.Ok ? r.Message : "Error: " + r.Message;
+                    ShowActionNotice(name, r.Ok, r.Message);
                     _ = RefreshAsync();
                 }
                 catch (Exception ex) { AppLog.Error("action-continuation", ex); }
@@ -885,10 +916,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 {
                     _timeline.Record(e.Level, e.TimeUtc);
                     TotalEvents++;
-                    if (SelectedTabIndex != EventsTabIndex && e.Level is "QUARANTINE" or "WARN")
+                    if (SelectedTabIndex != EventsTabIndex && e.Level is "QUARANTINE" or "WARN" or "ERROR")
                     {
                         UnreadAlerts++;
-                        if (e.Level == "QUARANTINE") UnreadLevel = "threat";
+                        if (e.Level is "QUARANTINE" or "ERROR") UnreadLevel = "threat";
                     }
                     PublishTimeline(force: false);
 
@@ -897,9 +928,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     // own closing line, which says whether the process was really frozen. The
                     // verdict balloon used to say "Threat contained" even when the playbook only
                     // logged, the guard refused, or the suspend failed.
+                    LastAlertPid = EventReason.PidOf(e.Pid, e.Message);
                     if (e.Level == "QUARANTINE" && !IsReplay)
                         AlertRaised?.Invoke(IsMonitorOnly ? "Threat detected (monitor only)" : "Threat detected",
-                            e.Pid > 0 ? $"pid {e.Pid} {e.Process}: {(string.IsNullOrEmpty(e.Trigger) ? e.Message : e.Trigger)}" : e.Message);
+                            e.Pid > 0 ? $"pid {e.Pid} {e.Process}: {(EventReason.Top(e.Reasons, isUpdate: false) is { Length: > 0 } why ? why : string.IsNullOrEmpty(e.Trigger) ? e.Message : e.Trigger)}" : e.Message);
                     else if (e.Level == "ACTION" && !IsReplay && e.Trigger == BruceEDR.Response.ResponseManager.ContainedTrigger)
                         AlertRaised?.Invoke("Threat contained", e.Message);
                     else if (e.Level == "ACTION" && !IsReplay && e.Trigger == BruceEDR.Response.ResponseManager.NotContainedTrigger)
@@ -1140,14 +1172,34 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private async Task ShowSelectedOnMapAsync()
+    private Task ShowSelectedOnMapAsync() => SelectedThreat is { } row ? ShowPidOnMapAsync(row.Pid) : Task.CompletedTask;
+
+    private async Task ShowPidOnMapAsync(int pid)
     {
-        var row = SelectedThreat;
-        if (row is null) return;
-        int pid = row.Pid;
+        if (pid <= 0) return;
         SelectedTabIndex = ProcessMapTabIndex;
         await Activity.RefreshAsync(true);
         ProcessMap.SelectPid(pid);
+    }
+
+    /// <summary>
+    /// The one place every screen sends a pid to: the Dashboard row for it is selected and shown, because the
+    /// Dashboard has the buttons that act on a process. A process nobody flagged has no row (or its row is gone),
+    /// so it goes to the Process map, which lists every process.
+    /// </summary>
+    public void ShowProcessOnDashboard(int pid)
+    {
+        if (pid <= 0) return;
+        var row = Threats.FirstOrDefault(t => t.Pid == pid);
+        if (row is null)
+        {
+            _ = ShowPidOnMapAsync(pid);
+            return;
+        }
+        // A filter typed earlier must not hide the row that was just asked for.
+        if (_threatSearch.Trim().Length > 0 && !row.Matches(_threatSearch.Trim())) ThreatSearch = "";
+        SelectedTabIndex = DashboardTabIndex;
+        SelectedThreat = row;
     }
 
     // -------------------------------------------------------------- refresh
@@ -1292,8 +1344,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 // Coverage gaps are known at Start; a balloon is for what changed since.
                 string alertKey = string.Join("|", lines.Take(lines.Count - (_coverageGaps.Count > 0 ? 1 : 0)));
                 if (alertKey.Length > 0 && alertKey != _lastHealthAlert && !IsReplay)
+                {
+                    LastAlertPid = 0;   // about the agent itself: a click on the balloon only brings the window forward
                     AlertRaised?.Invoke(notMonitoring ? "BruceEDR is not monitoring" : "Part of BruceEDR's monitoring stopped",
                         lines[0]);
+                }
                 _lastHealthAlert = alertKey;
             }
             return (notMonitoring, down.Count > 0 || _coverageGaps.Count > 0);
@@ -1355,16 +1410,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
             foreach (var s in snaps)
             {
-                var row = Threats.FirstOrDefault(r => r.Pid == s.Pid);
+                // By generation, not pid: a pid that passed to another process is another row, and a process that
+                // ended keeps its own row (marked Ended) instead of turning into the next one.
+                var row = Threats.FirstOrDefault(r => r.Generation == s.Generation);
                 if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer));
                 else row.Update(s, ContainAt, IsMonitorOnly, _explainer);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
-                if (!snaps.Any(s => s.Pid == Threats[i].Pid))
+                if (!snaps.Any(s => s.Generation == Threats[i].Generation))
                 {
                     if (ReferenceEquals(Threats[i], SelectedThreat)) SelectedThreat = null;
                     Threats.RemoveAt(i);
                 }
+            // A row's state can change under the selection (suspended, released, ended): the buttons follow it.
+            CommandManager.InvalidateRequerySuggested();
         }
         catch (Exception ex) { AppLog.Error("merge", ex); }
     }
@@ -1493,6 +1552,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         catch (Exception ex) { AppLog.Error("highlight endpoint", ex); }
     }
 
+    // With no rules and nothing seen the technique list is empty both before and after, so "nothing changed" was true
+    // for ever and the matrix was never built: Coverage showed "0 of 0" over a blank panel.
+    private bool _matrixBuilt;
+
     private void MergeTechniques(BruceHost? host)
     {
         try
@@ -1514,7 +1577,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
             // The technique list is small and changes rarely, so a straight rebuild is
             // simpler than a diff and cheap enough at the 1.5 s refresh cadence.
-            if (rows.Length == Techniques.Count &&
+            if (_matrixBuilt && rows.Length == Techniques.Count &&
                 rows.Zip(Techniques).All(p => p.First.Id == p.Second.Id && p.First.Observed == p.Second.Observed))
                 return;
 
@@ -1523,6 +1586,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             CoveredTechniqueCount = covered.Count;
             ObservedTechniqueCount = rows.Count(t => t.Observed > 0);
             BuildMatrix(covered, observed);
+            _matrixBuilt = true;
         }
         catch (Exception ex) { AppLog.Error("merge techniques", ex); }
     }
@@ -1849,8 +1913,35 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private string _statusLevel = "off";   // off (nothing live) | none (all clear) | watch | threat
     public string StatusLevel { get => _statusLevel; set => Set(ref _statusLevel, value); }
 
+    // ---- the result of the last analyst action ----
+    // A toast for 3.5 s was drawn over the very buttons that were just pressed, and a partial failure looked like
+    // success. The result is kept on screen beside the buttons until the next action replaces it.
+    private string _actionNoticeText = "";
+    /// <summary>When, which process and what happened, for the last Suspend, Release, End or Allow. "" before the first.</summary>
+    public string ActionNoticeText
+    {
+        get => _actionNoticeText;
+        private set { if (Set(ref _actionNoticeText, value)) OnPropertyChanged(nameof(HasActionNotice)); }
+    }
+    public bool HasActionNotice => _actionNoticeText.Length > 0;
+
+    private string _actionNoticeLevel = "done";
+    /// <summary>done | warning | failed: how the notice is drawn.</summary>
+    public string ActionNoticeLevel { get => _actionNoticeLevel; private set => Set(ref _actionNoticeLevel, value); }
+
+    private void ShowActionNotice(string process, bool ok, string message)
+    {
+        ActionNoticeLevel = ActionNotice.Classify(ok, message) switch
+        {
+            NoticeLevel.Failed => "failed",
+            NoticeLevel.Warning => "warning",
+            _ => "done",
+        };
+        ActionNoticeText = ActionNotice.Line(DateTime.Now, process, message);
+    }
+
     private string _lastMessage = "";
-    /// <summary>Outcome of the last analyst action; shown as a toast.</summary>
+    /// <summary>Outcome of a small action (copy, export, open); shown as a toast. Analyst actions use <see cref="ActionNoticeText"/>.</summary>
     public string LastMessage
     {
         get => _lastMessage;

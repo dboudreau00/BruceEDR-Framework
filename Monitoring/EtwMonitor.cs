@@ -64,6 +64,26 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
                 TimestampUtc = d.TimeStamp.ToUniversalTime()
             }));
 
+            // At start the session lists every process already running (its rundown). Without it the whole desktop on a
+            // fresh install had no parent, command line or start time, and was named later by a live lookup of its pid.
+            // The event's own time is when the list was made, so the creation time is read from the process itself.
+            k.ProcessDCStart += d => Guard(() =>
+            {
+                var created = BruceEDR.Response.ContainmentGuard.CreatedUtc(d.ProcessID);
+                _emit(new Signal
+                {
+                    Kind = SignalKind.ProcessStart,
+                    Detail = ProcessRundown.Detail,
+                    Pid = d.ProcessID,
+                    ParentPid = d.ParentID,
+                    ProcessName = Path.GetFileName(d.ImageFileName),
+                    ImagePath = d.ImageFileName,
+                    CommandLine = d.CommandLine ?? "",
+                    TimestampUtc = created ?? d.TimeStamp.ToUniversalTime(),
+                    ProcessCreatedUtc = created
+                });
+            });
+
             // The other half of pid lifecycle. Without it the engine's PID-reuse handling
             // (replace the profile on start, ignore signals for an exited pid) only ever
             // ran in replay, never on a live host.

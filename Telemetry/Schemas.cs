@@ -46,6 +46,21 @@ internal static class SchemaUtil
 {
     private static readonly char[] PathSeparators = { '\\', '/' };
 
+    /// <summary>
+    /// A stable id for one process on one host: pid and start time together, which no later process with the same pid
+    /// shares. Hex of the first 16 bytes of SHA-256 over host, pid and start. Empty without a start time.
+    /// </summary>
+    internal static string ProcessEntityId(string host, int pid, DateTime? startUtc)
+    {
+        if (startUtc is not { } start || pid == 0) return "";
+        string key = host.ToUpperInvariant() + "|" + pid.ToString(CultureInfo.InvariantCulture) + "|" +
+                     start.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)), 0, 16).ToLowerInvariant();
+    }
+
+    /// <summary>A time as ISO 8601 UTC with milliseconds, the form ECS dates take.</summary>
+    internal static string IsoUtc(DateTime t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+
     /// <summary>Null-safe string accessor.</summary>
     internal static string S(string? s) => s ?? "";
 
@@ -387,7 +402,7 @@ public sealed class EcsFormatter : IEventFormatter
         w.WriteEndObject();
         w.WriteEndObject();
 
-        WriteProcess(w, e);
+        WriteProcess(w, e, _hostName);
 
         string user = SchemaUtil.S(e.User);
         if (user.Length > 0)
@@ -481,7 +496,7 @@ public sealed class EcsFormatter : IEventFormatter
         }
     }
 
-    private static void WriteProcess(Utf8JsonWriter w, BruceEvent e)
+    private static void WriteProcess(Utf8JsonWriter w, BruceEvent e, string host)
     {
         string name = SchemaUtil.S(e.Process);
         string image = SchemaUtil.S(e.Image);
@@ -492,6 +507,12 @@ public sealed class EcsFormatter : IEventFormatter
 
         w.WriteStartObject("process");
         if (e.Pid != 0) w.WriteNumber("pid", e.Pid);
+        // pid + start is what tells apart two processes that held the same pid; entity_id is that pair as one key.
+        if (e.ProcessStartUtc is { } started && e.Pid != 0)
+        {
+            w.WriteString("start", SchemaUtil.IsoUtc(started));
+            w.WriteString("entity_id", SchemaUtil.ProcessEntityId(host, e.Pid, started));
+        }
         if (name.Length > 0) w.WriteString("name", name);
         if (image.Length > 0) w.WriteString("executable", image);
         if (cmd.Length > 0) w.WriteString("command_line", cmd);
@@ -687,7 +708,7 @@ public sealed class OcsfFormatter : IEventFormatter
         SchemaUtil.WriteArray(w, "types", ruleIds.Count > 0 ? ruleIds : new[] { category.Length > 0 ? category : "event" });
         w.WriteEndObject();
 
-        WriteProcess(w, e);
+        WriteProcess(w, e, _hostName);
 
         if (techniques.Count > 0)
         {
@@ -726,7 +747,7 @@ public sealed class OcsfFormatter : IEventFormatter
         w.WriteEndObject();
     }
 
-    private static void WriteProcess(Utf8JsonWriter w, BruceEvent e)
+    private static void WriteProcess(Utf8JsonWriter w, BruceEvent e, string host)
     {
         string name = SchemaUtil.S(e.Process);
         string image = SchemaUtil.S(e.Image);
@@ -738,6 +759,11 @@ public sealed class OcsfFormatter : IEventFormatter
 
         w.WriteStartObject("process");
         if (e.Pid != 0) w.WriteNumber("pid", e.Pid);
+        if (e.ProcessStartUtc is { } started && e.Pid != 0)
+        {
+            w.WriteNumber("created_time", new DateTimeOffset(started.ToUniversalTime()).ToUnixTimeMilliseconds());
+            w.WriteString("uid", SchemaUtil.ProcessEntityId(host, e.Pid, started));
+        }
         if (name.Length > 0) w.WriteString("name", name);
         if (cmd.Length > 0) w.WriteString("cmd_line", cmd);
 

@@ -71,6 +71,10 @@ public sealed class ActivityHub : ViewModelBase
     public Action<int>? ShowProcess { get; set; }
     /// <summary>Asks the main view model to show the file map filtered to what this process did (node id).</summary>
     public Action<int>? ShowFilesOf { get; set; }
+    /// <summary>Asks the main view model to show this process (an OS pid) on the Dashboard, where its actions are.</summary>
+    public Action<int>? ShowOnDashboard { get; set; }
+    /// <summary>True when the Dashboard has a row for this pid in the run on screen (a saved run's pids belong to processes that are gone).</summary>
+    public Func<int, bool>? CanShowOnDashboard { get; set; }
 
     public ICommand UseLiveCommand { get; }
     public ICommand OpenSessionCommand { get; }

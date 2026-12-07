@@ -15,6 +15,18 @@
   the agent's install command created them, so no file is in use when it is replaced. A full
   uninstall then also removes every Windows Firewall rule BruceEDR added. The config file is
   permanent and never overwritten, so an operator's settings survive upgrades and repairs.
+
+  An upgrade puts back what its removal took away. Whether the service existed is read
+  (BRUCE_SERVICE_PATH) before the old product is removed, and when it did, the new package
+  runs the agent's install command after its files are in place, which creates the service and
+  its watchdog task again and starts them on the kept config. Without this an upgrade left
+  the PC unmonitored with nothing saying so.
+
+  The rule packs, safe-process lists and scenarios the package ships are deleted by name just
+  before they are written (RemoveFile, ReplaceShippedContent). Windows Installer will not
+  overwrite an unversioned file that was modified after it was written, which is what every
+  JSON file in a folder copied from a zip looks like, so an install over a zip copy kept the
+  old packs. Only the shipped names are deleted: a rule pack you added is never touched.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
@@ -42,12 +54,22 @@
       <Directory Id="InstallDir" Name="BruceEDR" />
     </StandardDirectory>
 
+    <!-- Did the agent's own install command create the service? Read during AppSearch, which runs before
+         MajorUpgrade removes the old product (RemoveExistingProducts), so the answer is the state the
+         PC was in when the upgrade began. Secure: the value is read on the client side and the
+         deferred action below runs elevated. -->
+    <Property Id="BRUCE_SERVICE_PATH" Secure="yes">
+      <RegistrySearch Id="BruceServiceImagePath" Root="HKLM" Bitness="always64"
+                      Key="SYSTEM\CurrentControlSet\Services\BruceEDR" Name="ImagePath" Type="raw" />
+    </Property>
+
     <Feature Id="Main" Title="BruceEDR" Level="1" AllowAbsent="no"
              Description="The desktop app, the agent, detection rules and documentation.">
       <Files Include="!(bindpath.stage)\**" Directory="InstallDir">
         <Exclude Files="!(bindpath.stage)\bruce.config.json" />
       </Files>
       <ComponentRef Id="Config" />
+      <ComponentRef Id="ReplaceShippedContent" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
     </Feature>
@@ -57,6 +79,54 @@
            product before installing the new one, so anything less would reset it. -->
       <Component Id="Config" Permanent="yes" NeverOverwrite="yes">
         <File Id="BruceConfig" Source="!(bindpath.stage)\bruce.config.json" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- The folders the shipped content lives in, named here so RemoveFile can point at them (the file
+         harvest above creates its own rows for the same paths; Windows Installer resolves both to one folder). -->
+    <DirectoryRef Id="InstallDir">
+      <Directory Id="ShippedRulesDir" Name="rules">
+        <Directory Id="ShippedRulesDetectionDir" Name="detection" />
+      </Directory>
+      <Directory Id="ShippedSafeProcessesDir" Name="safe-processes" />
+      <Directory Id="ShippedReplayDir" Name="Replay">
+        <Directory Id="ShippedScenariosDir" Name="scenarios" />
+      </Directory>
+    </DirectoryRef>
+
+    <!-- Deletes, just before the files are written, what an install over an older copy would otherwise
+         keep: the shipped rule packs, safe-process lists and scenarios (an unversioned file modified
+         since it was written is never overwritten), and the files of the old framework-dependent layout
+         (the current build is one self-contained exe, so these are only ever left-overs). Exact names,
+         never a wildcard in a folder an operator adds files to. A test keeps this list equal to what
+         the build ships. -->
+    <DirectoryRef Id="InstallDir">
+      <Component Id="ReplaceShippedContent" Guid="{5C1F7E0A-7A52-4B7B-9D5E-3B0C2E6D41A8}">
+        <RegistryValue Root="HKLM" Key="Software\BruceEDR" Name="Version" Type="string" Value="$(ProductVersion)" KeyPath="yes" />
+
+        <RemoveFile Id="StaleRule00" Directory="ShippedRulesDetectionDir" Name="00-core-lolbin.json" On="install" />
+        <RemoveFile Id="StaleRule10" Directory="ShippedRulesDetectionDir" Name="10-credential-access.json" On="install" />
+        <RemoveFile Id="StaleRule20" Directory="ShippedRulesDetectionDir" Name="20-persistence.json" On="install" />
+        <RemoveFile Id="StaleRule30" Directory="ShippedRulesDetectionDir" Name="30-command-and-control.json" On="install" />
+        <RemoveFile Id="StaleRule40" Directory="ShippedRulesDetectionDir" Name="40-exfiltration.json" On="install" />
+
+        <RemoveFile Id="StaleYaraInfostealer" Directory="ShippedRulesDir" Name="infostealer.yar" On="install" />
+        <RemoveFile Id="StaleYaraRat" Directory="ShippedRulesDir" Name="rat.yar" On="install" />
+
+        <RemoveFile Id="StaleSafeVirtualization" Directory="ShippedSafeProcessesDir" Name="virtualization.json" On="install" />
+        <RemoveFile Id="StaleSafeWindows" Directory="ShippedSafeProcessesDir" Name="windows.json" On="install" />
+
+        <RemoveFile Id="StaleScenarioBenign" Directory="ShippedScenariosDir" Name="benign-developer-day.jsonl" On="install" />
+        <RemoveFile Id="StaleScenarioInfostealer" Directory="ShippedScenariosDir" Name="infostealer-chain.jsonl" On="install" />
+        <RemoveFile Id="StaleScenarioMelted" Directory="ShippedScenariosDir" Name="melted-dropper.jsonl" On="install" />
+        <RemoveFile Id="StaleScenarioRat" Directory="ShippedScenariosDir" Name="rat-beacon.jsonl" On="install" />
+
+        <RemoveFile Id="LegacyAgentDll" Directory="InstallDir" Name="BruceEDR.dll" On="install" />
+        <RemoveFile Id="LegacyGuiDll" Directory="InstallDir" Name="BruceEDR.Gui.dll" On="install" />
+        <RemoveFile Id="LegacyAgentDeps" Directory="InstallDir" Name="BruceEDR.deps.json" On="install" />
+        <RemoveFile Id="LegacyGuiDeps" Directory="InstallDir" Name="BruceEDR.Gui.deps.json" On="install" />
+        <RemoveFile Id="LegacyAgentRuntimeConfig" Directory="InstallDir" Name="BruceEDR.runtimeconfig.json" On="install" />
+        <RemoveFile Id="LegacyGuiRuntimeConfig" Directory="InstallDir" Name="BruceEDR.Gui.runtimeconfig.json" On="install" />
       </Component>
     </DirectoryRef>
 
@@ -85,7 +155,10 @@
          start monitoring. -->
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)License.rtf" />
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open BruceEDR to set it up (nothing is monitored until you press Start)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open BruceEDR to set it up (the app monitors nothing until you press Start)" />
+    <!-- An upgrade over an install that had the service: that service is put back and keeps monitoring this PC. -->
+    <SetProperty Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Sequence="ui" After="AppSearch" Condition="BRUCE_SERVICE_PATH"
+                 Value="Open BruceEDR (the BruceEDR service you had is put back, so this PC stays monitored)" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
     <CustomAction Id="OpenBruceAfterInstall" BinaryRef="Wix4UtilCA_X64" DllEntry="WixShellExec" Impersonate="yes" />
     <UI>
@@ -110,7 +183,19 @@
     <CustomAction Id="RemoveBruceFirewallRules" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <!-- The other half of that removal: when the service existed before this install began (BRUCE_SERVICE_PATH) and
+         this is an install, not a repair or a removal, create it and its watchdog task again from the new files and
+         start them. Never fatal: the install command says what it could not do in its output, and a PC without the service
+         is what an upgrade used to leave behind every time. -->
+    <SetProperty Id="RestoreBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --install --no-pause"
+                 Before="RestoreBruceService" Sequence="execute"
+                 Condition="BRUCE_SERVICE_PATH AND NOT Installed" />
+    <CustomAction Id="RestoreBruceService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
     <InstallExecuteSequence>
+      <Custom Action="RestoreBruceService" After="InstallFiles"
+              Condition="BRUCE_SERVICE_PATH AND NOT Installed" />
       <Custom Action="RemoveBruceService" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveBruceFirewallRules" After="RemoveBruceService"

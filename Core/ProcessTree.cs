@@ -129,7 +129,7 @@ public sealed class ProcessTree
         // as long as the timestamps are consistent.
         if (parentPid > 0 && parentPid != pid &&
             _nodes.TryGetValue(parentPid, out var parent) &&
-            parent.Node.StartUtc <= startUtc)
+            IsParentAt(parent.Node, startUtc))
         {
             if (!parent.Children.Contains(pid)) parent.Children.Add(pid);
         }
@@ -145,13 +145,20 @@ public sealed class ProcessTree
     ///
     /// A duplicate exit keeps the FIRST timestamp. ETW can deliver the same stop event twice
     /// across providers, and letting the later copy win would silently extend retention.
+    ///
+    /// An exit that is not this node's is dropped: one stamped before the node started, or one whose
+    /// <paramref name="createdUtc"/> (WMI reports the process's creation time) is another start. That is
+    /// the pid's previous process stopping late, and it must not end the process holding the pid now.
     /// </summary>
-    public void OnExit(int pid, DateTime whenUtc)
+    public void OnExit(int pid, DateTime whenUtc, DateTime? createdUtc = null)
     {
         if (pid <= 0) return;
         if (!_nodes.TryGetValue(pid, out var entry)) return;
         if (entry.Node.ExitUtc.HasValue) return;
-        entry.Node = entry.Node with { ExitUtc = ToUtc(whenUtc) };
+        var exit = ToUtc(whenUtc);
+        if (exit < entry.Node.StartUtc) return;
+        if (createdUtc is { } created && (ToUtc(created) - entry.Node.StartUtc).Duration() > TimeSpan.FromSeconds(2)) return;
+        entry.Node = entry.Node with { ExitUtc = exit };
     }
 
     /// <summary>The node for a pid, or null when it is unknown or has been evicted.</summary>
@@ -183,13 +190,24 @@ public sealed class ProcessTree
             if (parentPid <= 0 || parentPid == current.Pid) break;
             if (!visited.Add(parentPid)) break;                             // cycle
             if (!_nodes.TryGetValue(parentPid, out var parent)) break;      // unknown or evicted
-            if (parent.Node.StartUtc > current.StartUtc) break;             // recycled pid, not the real parent
+            if (!IsParentAt(parent.Node, current.StartUtc)) break;          // recycled pid, not the real parent
 
             result.Add(parent.Node);
             current = parent.Node;
         }
         return result;
     }
+
+    /// <summary>
+    /// Whether <paramref name="parent"/> can have started a process at <paramref name="childStartUtc"/>: it had started
+    /// by then and had not already exited. A parent that exited before the child started is the pid's previous process:
+    /// the real parent's start was missed, and Windows had given its pid to something else by then. Exited nodes are
+    /// kept for ten minutes, so without this a child was hung under whatever had held that pid earlier. A second of
+    /// slack absorbs the order in which the kernel reports a parent's exit and its last child's start.
+    /// </summary>
+    private static bool IsParentAt(ProcessNode parent, DateTime childStartUtc)
+        => parent.StartUtc <= childStartUtc &&
+           !(parent.ExitUtc is { } exit && exit < childStartUtc - TimeSpan.FromSeconds(1));
 
     /// <summary>
     /// Direct children only, in the order they were attached. Empty for an unknown pid.

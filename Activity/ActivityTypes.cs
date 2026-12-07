@@ -98,6 +98,8 @@ public sealed record ProcessInfo
     public string Level { get; init; } = "info";
     public string State { get; init; } = "";
     public bool Trusted { get; init; }
+    /// <summary>Who signed the image ("signed by Mozilla Corporation", "unsigned"), or "" when it was not looked at.</summary>
+    public string Signature { get; init; } = "";
     public IReadOnlyList<string> Reasons { get; init; } = Array.Empty<string>();
     /// <summary>The same last few reasons with their rule ids, so a view can say which rule scored each one.</summary>
     public IReadOnlyList<Core.ReasonEntry> ReasonLog { get; init; } = Array.Empty<Core.ReasonEntry>();

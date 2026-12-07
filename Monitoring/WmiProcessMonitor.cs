@@ -67,11 +67,15 @@ public sealed class WmiProcessMonitor : IDisposable, IMonitorHealth
         {
             using var ev = e.NewEvent;
             using var target = (ManagementBaseObject)ev["TargetInstance"];
+            // Stamped with when WMI saw it go, and carrying its creation time, so a stop that arrives after the
+            // pid's next process was reported is matched to the process it belongs to, not to the newer one.
             _emit(new Signal
             {
                 Kind = SignalKind.ProcessStop,
                 Pid = ToInt(target["ProcessId"]),
-                ProcessName = target["Name"] as string ?? ""
+                ProcessName = target["Name"] as string ?? "",
+                TimestampUtc = EventTime(ev),
+                ProcessCreatedUtc = CreationOf(target)
             });
         }
         catch (Exception ex)
@@ -88,9 +92,14 @@ public sealed class WmiProcessMonitor : IDisposable, IMonitorHealth
             // IWbemClassObject COM object that leaks otherwise, once per process start.
             using var ev = e.NewEvent;
             using var target = (ManagementBaseObject)ev["TargetInstance"];
+            // The poll runs every 500 ms, so the arrival time is not when the process started; its own creation
+            // time is, and it is what the analyst can check against Task Manager or Get-Process.
+            var created = CreationOf(target);
             _emit(new Signal
             {
                 Kind = SignalKind.ProcessStart,
+                TimestampUtc = created ?? EventTime(ev),
+                ProcessCreatedUtc = created,
                 Pid = ToInt(target["ProcessId"]),
                 ParentPid = ToInt(target["ParentProcessId"]),
                 ProcessName = target["Name"] as string ?? "",
@@ -102,6 +111,25 @@ public sealed class WmiProcessMonitor : IDisposable, IMonitorHealth
         {
             _log.Error("WMI event", ex);
         }
+    }
+
+    /// <summary>Win32_Process.CreationDate as UTC, or null when it is missing or unreadable.</summary>
+    internal static DateTime? CreationOf(ManagementBaseObject target)
+    {
+        try
+        {
+            return target["CreationDate"] is string cim && cim.Length > 0
+                ? ManagementDateTimeConverter.ToDateTime(cim).ToUniversalTime()
+                : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>When WMI raised the event (TIME_CREATED, a FILETIME), else now.</summary>
+    private static DateTime EventTime(ManagementBaseObject ev)
+    {
+        try { return ev["TIME_CREATED"] is ulong filetime and > 0 ? DateTime.FromFileTimeUtc((long)filetime) : DateTime.UtcNow; }
+        catch { return DateTime.UtcNow; }
     }
 
     private static int ToInt(object? o)

@@ -45,6 +45,17 @@ public enum SignalKind
 /// or link; the store is a <see cref="KernelGuard.Name"/>, or empty when the driver refused a
 /// name it could not resolve.
 /// </summary>
+/// <summary>
+/// <see cref="Signal.Detail"/> of a ProcessStart that is the kernel session's list of the processes already running
+/// when monitoring began (its rundown), not a process starting. It carries the process's identity, parent and command
+/// line, and its creation time in <see cref="Signal.ProcessCreatedUtc"/> when that could be read; it is not scored.
+/// </summary>
+public static class ProcessRundown
+{
+    public const string Detail = "rundown";
+    public static bool Is(Signal s) => s.Kind == SignalKind.ProcessStart && string.Equals(s.Detail, Detail, StringComparison.Ordinal);
+}
+
 public static class KernelRefusalDetail
 {
     public static string Format(string operation, string? store) => operation + ":" + store;
@@ -90,6 +101,12 @@ public sealed record Signal
     public string? PipeName { get; init; }
     /// <summary>Owning user (DOMAIN\user) when the monitor can attribute one.</summary>
     public string? User { get; init; }
+    /// <summary>
+    /// ProcessStart / ProcessStop: the process's own creation time when the source reports it (WMI's
+    /// CreationDate). A stop whose creation time differs from the start BruceEDR saw for the pid belongs to
+    /// another process that held the same pid.
+    /// </summary>
+    public DateTime? ProcessCreatedUtc { get; init; }
 
     /// <summary>
     /// The single most descriptive path-like field for this signal, used by rule
@@ -112,9 +129,31 @@ public readonly struct ActionResult
 {
     public bool Ok { get; }
     public string Message { get; }
-    private ActionResult(bool ok, string message) { Ok = ok; Message = message; }
+    /// <summary>
+    /// The main step worked but a later one did not (a process resumed whose firewall block could not be lifted).
+    /// <see cref="Ok"/> is true, and the message says what is still left to do: show it as a warning, not a success.
+    /// </summary>
+    public bool Incomplete { get; }
+    private ActionResult(bool ok, string message, bool incomplete = false) { Ok = ok; Message = message; Incomplete = incomplete; }
     public static ActionResult Success(string message = "ok") => new(true, message);
     public static ActionResult Fail(string message) => new(false, message);
+    /// <summary>Done in part: see <see cref="Incomplete"/>.</summary>
+    public static ActionResult Partial(string message) => new(true, message, incomplete: true);
+}
+
+/// <summary>
+/// What the agent knows about the process it means to act on. A pid names a process only while it runs:
+/// Windows hands the number to the next process soon after, so a name and a start time are what tell the
+/// two apart. <see cref="StartedUtc"/> is set only when the process's own start was seen.
+/// </summary>
+public readonly record struct ProcessIdentity(string? Name, DateTime? StartedUtc)
+{
+    /// <summary>The identity of the process a snapshot describes; nothing for no snapshot.</summary>
+    public static ProcessIdentity Of(ProfileSnapshot? s)
+        => s is null ? default : new(s.ProcessName, s.StartSeen ? s.StartedUtc : null);
+
+    /// <summary>Nothing is known: the caller named a bare pid that BruceEDR does not follow.</summary>
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Name) && StartedUtc is null;
 }
 
 /// <summary>
@@ -205,6 +244,16 @@ public sealed record ProfileSnapshot
 
     /// <summary>When the process started, as reported by the telemetry source.</summary>
     public DateTime StartedUtc { get; init; }
+
+    /// <summary>
+    /// True when the process's own start was seen, so <see cref="StartedUtc"/> is its real start. False for a
+    /// process that was already running when monitoring began: then <see cref="StartedUtc"/> is the time of
+    /// the first event seen from it.
+    /// </summary>
+    public bool StartSeen { get; init; }
+
+    /// <summary>SHA-256 of the image, when it has been computed (for an indicator feed, a hash watchlist entry, or a verdict).</summary>
+    public string Sha256 { get; init; } = "";
 
     /// <summary>
     /// The process had exited. A verdict on an exited process comes from telemetry that was
@@ -315,6 +364,19 @@ public sealed class ThreatProfile
     public int SignatureAttempts { get; set; }
     /// <summary>Whether the name of a process first seen without one has been looked up.</summary>
     public bool NameLookedUp { get; set; }
+    /// <summary>The name came from a live lookup by pid, not from the process's own events: a name an event carries may replace it.</summary>
+    public bool NameFromLookup { get; set; }
+    /// <summary>
+    /// The first .exe a process with no name yet loaded: its main image, when the kernel delivered that load before the
+    /// process's own start. The start names the process, and this becomes its path if the names agree.
+    /// </summary>
+    public string MainImageCandidate { get; set; } = "";
+    /// <summary>SHA-256 of <see cref="ImagePath"/> once computed; "" until then.</summary>
+    public string Sha256 { get; set; } = "";
+    /// <summary>The image was hashed, or could not be, for a verdict: it is not tried again.</summary>
+    public bool Sha256Tried { get; set; }
+    /// <summary>Name, image and trust last given to the network map, so they are sent again only when they change.</summary>
+    public string SurfaceIdentity { get; set; } = "";
     /// <summary>Whether <see cref="PlatformName"/> has been looked up; it is resolved once, when a rule first needs it.</summary>
     public bool PlatformChecked { get; set; }
     /// <summary>Canonical name of the Windows component this process really is (verified by image location), or null.</summary>

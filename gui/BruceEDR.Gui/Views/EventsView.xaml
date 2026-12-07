@@ -232,9 +232,11 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="60"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="1" Text="TIME" Style="{StaticResource HeaderLabel}"/>
+                    <TextBlock Grid.Column="1" Text="TIME" Style="{StaticResource HeaderLabel}"
+                               ToolTip="Local time. Export writes UTC. A copied line carries its UTC offset."/>
                     <TextBlock Grid.Column="2" Text="LEVEL" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="3" Text="PROCESS" Style="{StaticResource HeaderLabel}"/>
+                    <TextBlock Grid.Column="3" Text="PROCESS" Style="{StaticResource HeaderLabel}"
+                               ToolTip="Click a process to open it on the Dashboard. The number after the name is its process id (pid): a number Windows gives a running process and takes back when it exits, then gives to a later process. It names a process only while it runs, so a pid in a log needs a time beside it."/>
                     <TextBlock Grid.Column="4" Text="DETAIL" Style="{StaticResource HeaderLabel}"/>
                     <TextBlock Grid.Column="5" Text="SCORE" Style="{StaticResource HeaderLabel}" HorizontalAlignment="Right"/>
                 </Grid>
@@ -257,6 +259,11 @@
                                         </Border.Style>
                                         <Border.ContextMenu>
                                             <ContextMenu>
+                                                <MenuItem Header="Show process on the Dashboard"
+                                                          Command="{Binding PlacementTarget.Tag.ShowProcessCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                          CommandParameter="{Binding}">
+                                                    <MenuItem.Icon><TextBlock Text="&#xE80F;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                                </MenuItem>
                                                 <MenuItem Header="Copy line"
                                                           Command="{Binding PlacementTarget.Tag.CopyEventCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                           CommandParameter="{Binding}">
@@ -287,21 +294,27 @@
                                                 <Border Grid.Column="2" Style="{StaticResource LevelPill}">
                                                     <TextBlock Text="{Binding LevelLabel}" Style="{StaticResource LevelPillText}"/>
                                                 </Border>
-                                                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0"
-                                                            Visibility="{Binding HasProcess, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="{Binding Process}" FontSize="12" FontWeight="Medium"
-                                                               Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"
-                                                               MaxWidth="118"/>
-                                                    <TextBlock Text="{Binding Pid}" Margin="6,0,0,0" FontFamily="{StaticResource Font.Data}"
-                                                               FontSize="10" Foreground="{StaticResource Brush.Faint}" VerticalAlignment="Center"/>
-                                                </StackPanel>
+                                                <Button Grid.Column="3" Style="{StaticResource Btn.ProcessLink}" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                        Visibility="{Binding HasLink, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding DataContext.ShowProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip="Open this process on the Dashboard"
+                                                        AutomationProperties.Name="Show this process on the Dashboard">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding Process}" FontSize="12" FontWeight="Medium"
+                                                                   Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"
+                                                                   MaxWidth="118"/>
+                                                        <TextBlock Text="{Binding PidText}" Margin="6,0,0,0" FontFamily="{StaticResource Font.Data}"
+                                                                   FontSize="11" Foreground="{StaticResource Brush.Mist}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
                                                 <TextBlock Grid.Column="3" Text="system" VerticalAlignment="Center" FontSize="11.5"
                                                            Foreground="{StaticResource Brush.Faint}">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
                                                             <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding HasProcess}" Value="False">
+                                                                <DataTrigger Binding="{Binding HasLink}" Value="False">
                                                                     <Setter Property="Visibility" Value="Visible"/>
                                                                 </DataTrigger>
                                                             </Style.Triggers>

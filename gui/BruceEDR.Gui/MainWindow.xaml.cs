@@ -38,6 +38,8 @@ public partial class MainWindow : Window
                         UpdateTrayStatus();
                 };
                 _vm.AlertRaised += OnAlert;
+                // The balloon says "pid N name: ..."; a click on it opens that process on the Dashboard.
+                _tray.BalloonClicked += pid => { if (pid > 0) _vm.ShowProcessOnDashboard(pid); };
                 // Deliberately no Start here: the window opens on the set-up stage and
                 // nothing is monitored until the operator presses Start.
             }
@@ -87,7 +89,7 @@ public partial class MainWindow : Window
         // posture ribbon and the feed carry the news without popup noise.
         if (_tray is null) return;
         if (!IsVisible || WindowState == WindowState.Minimized || !IsActive)
-            _tray.Notify(title, message);
+            _tray.Notify(title, message, _vm.LastAlertPid);
     }
 
     private void RestorePlacement()

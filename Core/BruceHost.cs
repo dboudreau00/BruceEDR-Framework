@@ -54,8 +54,8 @@ public sealed class BruceHostOptions
     /// </summary>
     public Action<Signal>? SignalObserver { get; init; }
 
-    /// <summary>Test seam for the automatic, identity-checked suspend. Null uses <see cref="ResponseManager.SuspendProcess(int, string)"/>.</summary>
-    internal Func<int, string, ActionResult>? SuspendProcess { get; init; }
+    /// <summary>Test seam for the automatic, identity-checked suspend. Null uses <see cref="ResponseManager.SuspendProcess(int, ProcessIdentity)"/>.</summary>
+    internal Func<int, ProcessIdentity, ActionResult>? SuspendProcess { get; init; }
 }
 
 /// <summary>
@@ -87,6 +87,8 @@ public sealed class BruceHost : IDisposable
     {
         public required ActionKind Kind { get; init; }
         public required int Pid { get; init; }
+        /// <summary>The profile the caller saw (its row, listing or API answer); 0 when the caller named a bare pid.</summary>
+        public long Generation { get; init; }
         public required TaskCompletionSource<ActionResult> Result { get; init; }
     }
 
@@ -107,6 +109,7 @@ public sealed class BruceHost : IDisposable
     private sealed class KillDoneCommand : Command
     {
         public required int Pid { get; init; }
+        public long Generation { get; init; }
         public required TaskCompletionSource<ActionResult> Result { get; init; }
         public required ActionResult Outcome { get; init; }
     }
@@ -318,7 +321,7 @@ public sealed class BruceHost : IDisposable
         _suspend = options.SuspendProcess ?? ResponseManager.SuspendProcess;
     }
 
-    private readonly Func<int, string, ActionResult> _suspend;
+    private readonly Func<int, ProcessIdentity, ActionResult> _suspend;
 
     /// <summary>True while automatic response is off (response.mode = monitor).</summary>
     public bool MonitorOnly => _monitorOnly;
@@ -412,6 +415,9 @@ public sealed class BruceHost : IDisposable
                 active.Add("WMI(process)");
                 gaps.Add($"the kernel event session could not start ({ex.Message}), so only process starts are seen " +
                          "(through WMI): file, image-load and network activity are NOT watched");
+                // WMI is polled twice a second: a process that lives less than that is never seen, and the processes
+                // that were already running are not listed, so their parents and command lines stay unknown.
+                gaps.Add(WmiIdentityGap);
             }
             catch (Exception ex2)
             {
@@ -578,10 +584,17 @@ public sealed class BruceHost : IDisposable
         return true;
     }
 
-    public ActionResult Resume(int pid) => PostAction(ActionKind.Resume, pid);
-    public ActionResult Suspend(int pid) => PostAction(ActionKind.Suspend, pid);
-    public ActionResult Kill(int pid) => PostAction(ActionKind.Kill, pid);
-    public ActionResult Info(int pid) => PostAction(ActionKind.Info, pid);
+    // An analyst action names the process the person saw: its pid and the generation of the profile they
+    // were shown (ProfileSnapshot.Generation, carried by a dashboard row, a console listing or the control
+    // API's ?generation=). A pid alone is not enough: Windows gives it to the next process soon after the
+    // first one exits, and a row on screen can outlive its process. When the pid has a new owner the action
+    // is refused. Generation 0 means the caller only has a bare pid (the console's pid:N, the API without
+    // ?generation=): then the action goes to the process BruceEDR follows under that pid now, or, for a pid
+    // it does not follow, to whatever runs under it.
+    public ActionResult Resume(int pid, long generation = 0) => PostAction(ActionKind.Resume, pid, generation);
+    public ActionResult Suspend(int pid, long generation = 0) => PostAction(ActionKind.Suspend, pid, generation);
+    public ActionResult Kill(int pid, long generation = 0) => PostAction(ActionKind.Kill, pid, generation);
+    public ActionResult Info(int pid) => PostAction(ActionKind.Info, pid, 0);
 
     /// <summary>Apply a hot-reloaded detection posture on the owner thread.</summary>
     public void ApplyDetectionConfig(int warn, int quarantine, int windowSeconds, int trustDiscount, bool autoKill)
@@ -689,10 +702,15 @@ public sealed class BruceHost : IDisposable
     /// <summary>Number of process profiles the engine is currently tracking.</summary>
     public int TrackedProcesses() => Query(() => _engine.TrackedProcesses, 0);
 
-    private ActionResult PostAction(ActionKind kind, int pid)
+    /// <summary>The coverage gap stated while process starts and stops come from the WMI fallback.</summary>
+    internal const string WmiIdentityGap =
+        "processes are seen through WMI, checked twice a second: a program that runs for less than half a second " +
+        "is missed, and the parent and command line of programs already running when monitoring began are unknown";
+
+    private ActionResult PostAction(ActionKind kind, int pid, long generation)
     {
         var tcs = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!TryPost(new ActionCommand { Kind = kind, Pid = pid, Result = tcs }))
+        if (!TryPost(new ActionCommand { Kind = kind, Pid = pid, Generation = generation, Result = tcs }))
             return ActionResult.Fail("agent is busy or shutting down; command not queued");
         return Wait(tcs.Task, ActionResult.Fail(
             "The engine did not answer within 10 s (it may be busy containing something). The action may still " +
@@ -813,7 +831,10 @@ public sealed class BruceHost : IDisposable
                 break;
 
             case KillDoneCommand kd:
-                if (kd.Outcome.Ok) _engine.SetTerminated(kd.Pid);
+                // Only the profile that was ended: its pid can have passed on while the kill ran.
+                if (kd.Outcome.Ok && (kd.Generation == 0 || _engine.SnapshotOne(kd.Pid)?.Generation == kd.Generation))
+                    _engine.SetTerminated(kd.Pid);
+                ReportAnalystAction(ActionKind.Kill, kd.Pid, kd.Generation, kd.Outcome);
                 kd.Result.TrySetResult(kd.Outcome);
                 break;
 
@@ -850,30 +871,115 @@ public sealed class BruceHost : IDisposable
     {
         if (ac.Kind != ActionKind.Kill)
         {
-            ac.Result.TrySetResult(ExecuteAction(ac.Kind, ac.Pid));
+            var result = ExecuteAction(ac.Kind, ac.Pid, ac.Generation);
+            if (ac.Kind != ActionKind.Info) ReportAnalystAction(ac.Kind, ac.Pid, ac.Generation, result);
+            ac.Result.TrySetResult(result);
             return;
         }
 
         var tcs = ac.Result;
         int pid = ac.Pid;
-        if (_refuseContainment(pid) is { } refusal)
+        long generation = ac.Generation;
+        // A row can outlive its process: the pid may already belong to something else.
+        if (ResolveTarget(pid, generation, "end", out var snap) is { } stale)
         {
-            tcs.TrySetResult(ActionResult.Fail($"refused: {refusal}"));
+            ReportAnalystAction(ActionKind.Kill, pid, generation, stale);
+            tcs.TrySetResult(stale);
             return;
         }
-        // A row can outlive its process: the pid may already belong to something else.
-        string expected = _engine.SnapshotOne(pid)?.ProcessName ?? "";
+        if (_refuseContainment(pid) is { } refusal)
+        {
+            var refused = ActionResult.Fail($"refused: {refusal}");
+            ReportAnalystAction(ActionKind.Kill, pid, generation, refused);
+            tcs.TrySetResult(refused);
+            return;
+        }
+        var expected = ProcessIdentity.Of(snap);
+        long target = snap?.Generation ?? 0;
         bool scheduled = EnqueueResponse(() =>
         {
             var r = ResponseManager.KillProcess(pid, expected);
             // If the follow-up cannot be queued the engine's Terminated flag stays unset,
             // but the analyst still gets the real outcome instead of a 10s timeout.
-            if (!TryPost(new KillDoneCommand { Pid = pid, Result = tcs, Outcome = r }))
+            if (!TryPost(new KillDoneCommand { Pid = pid, Generation = target, Result = tcs, Outcome = r }))
+            {
+                ReportAnalystAction(ActionKind.Kill, pid, generation, r, snap);
                 tcs.TrySetResult(r);
+            }
         });
         if (!scheduled)
-            tcs.TrySetResult(ActionResult.Fail("response queue full; kill not scheduled"));
+        {
+            var dropped = ActionResult.Fail("response queue full; kill not scheduled");
+            ReportAnalystAction(ActionKind.Kill, pid, generation, dropped);
+            tcs.TrySetResult(dropped);
+        }
     }
+
+    /// <summary>Trigger of the ACTION event for an analyst action that did what was asked.</summary>
+    public const string AnalystActionTrigger = "Analyst action";
+    /// <summary>Trigger of the ACTION event for an analyst action that did part of what was asked: show it as a warning.</summary>
+    public const string AnalystActionIncompleteTrigger = "Analyst action incomplete";
+    /// <summary>Trigger of the ACTION event for an analyst action that was refused or failed: show it as an error.</summary>
+    public const string AnalystActionFailedTrigger = "Analyst action failed";
+
+    /// <summary>
+    /// One ACTION event for every Suspend, Release and End a person asked for, whatever came of it, so the Live
+    /// events feed, the event log and the SIEM say who did what to which process and when. Before this the result
+    /// was only a few-second toast in the desktop app. The subject is the process the person meant (the profile
+    /// of the generation they acted on), not whatever holds the pid now.
+    /// </summary>
+    private void ReportAnalystAction(ActionKind kind, int pid, long generation, ActionResult r, ProfileSnapshot? subject = null)
+    {
+        try
+        {
+            subject ??= generation != 0 ? _engine.SnapshotOf(pid, generation) : _engine.SnapshotOne(pid);
+            string verb = kind switch { ActionKind.Resume => "release", ActionKind.Suspend => "suspend", _ => "end" };
+            string who = subject is null || subject.ProcessName.Length == 0 ? $"pid {pid}" : $"pid {pid} ({subject.ProcessName})";
+            _log.Action(new BruceEvent
+            {
+                Pid = pid,
+                Process = subject?.ProcessName ?? "",
+                Image = subject?.ImagePath ?? "",
+                Score = subject?.Score ?? 0,
+                IncidentId = subject?.IncidentId ?? "",
+                Trigger = !r.Ok ? AnalystActionFailedTrigger : r.Incomplete ? AnalystActionIncompleteTrigger : AnalystActionTrigger,
+                Message = !r.Ok ? $"analyst {verb} of {who} FAILED: {r.Message}"
+                        : r.Incomplete ? $"analyst {verb} of {who} only partly done: {r.Message}"
+                        : $"analyst {verb} of {who}: {r.Message}"
+            });
+        }
+        catch (Exception ex) { _log.Error("report analyst action", ex); }
+    }
+
+    /// <summary>
+    /// Null when an analyst action may go ahead, with <paramref name="snap"/> the profile it is about (null
+    /// for a bare pid BruceEDR does not follow); otherwise the refusal. With a generation, the pid must still
+    /// belong to that very profile: a row, a listing or an API answer the person acted on can be minutes old,
+    /// and the pid may have passed to another process since. A process BruceEDR saw exit is refused too:
+    /// there is nothing left to act on, and its pid may already be someone else's.
+    /// </summary>
+    private ActionResult? ResolveTarget(int pid, long generation, string verb, out ProfileSnapshot? snap)
+    {
+        snap = _engine.SnapshotOne(pid);
+        if (generation != 0 && snap?.Generation != generation)
+        {
+            var seen = _engine.SnapshotOf(pid, generation);
+            string who = seen is null || seen.ProcessName.Length == 0 ? "" : $" ({seen.ProcessName})";
+            return snap is null
+                ? ActionResult.Fail($"BruceEDR no longer follows pid {pid}{who}: the process has exited, or it was quiet " +
+                                    "long enough to be dropped from the list. Nothing was done. Refresh the list and try again.")
+                : ActionResult.Fail($"pid {pid} now belongs to another process ({Describe(snap)}); the process you " +
+                                    $"selected{who} has exited. Nothing was done.");
+        }
+        if (snap is { Exited: true })
+            return ActionResult.Fail($"pid {pid} ({snap.ProcessName}) has already exited, so there is nothing to {verb}. " +
+                                     "Its pid may already belong to another process. Nothing was done.");
+        return null;
+    }
+
+    private static string Describe(ProfileSnapshot s)
+        => (s.ProcessName.Length > 0 ? s.ProcessName : "a process BruceEDR has not named") +
+           (s.StartSeen ? $", started {s.StartedUtc.ToLocalTime():HH:mm:ss}" : "");
 
     /// <summary>
     /// Runs the PE parse on the best-effort scan queue. The analyzer itself is supplied by
@@ -1049,7 +1155,7 @@ public sealed class BruceHost : IDisposable
             // Identity-checked: the pid must still belong to the process the verdict was
             // about. Between the verdict and this call the pid can be recycled, and a
             // suspend by number alone would freeze whatever now runs under it.
-            var suspend = _suspend(snap.Pid, snap.ProcessName);
+            var suspend = _suspend(snap.Pid, ProcessIdentity.Of(snap));
             alreadySuspended = suspend.Ok;
             _engine.SetSuspendedByAnalyst(snap.Pid, suspend.Ok);
             _log.Action(suspend.Ok
@@ -1135,7 +1241,7 @@ public sealed class BruceHost : IDisposable
         }
     }
 
-    private ActionResult ExecuteAction(ActionKind kind, int pid)
+    private ActionResult ExecuteAction(ActionKind kind, int pid, long generation)
     {
         switch (kind)
         {
@@ -1153,8 +1259,14 @@ public sealed class BruceHost : IDisposable
                 // permanently blocked by the outbound firewall rule with no route to remove
                 // it -- the analyst got a running process that silently could not reach the
                 // network, which looks exactly like the app being broken.
-                var snap = _engine.SnapshotOne(pid);
-                var r = ResponseManager.ResumeProcess(pid, snap?.ProcessName ?? "");
+                var stale = ResolveTarget(pid, generation, "resume", out var snap);
+                // A process that exited while frozen has nothing left to resume, but its firewall block
+                // stays on its program until it is removed here.
+                bool ended = stale is not null && snap is { Exited: true } && (generation == 0 || snap.Generation == generation);
+                if (stale is { } refused && !ended) return refused;
+                var r = ended
+                    ? ActionResult.Success($"pid {pid} ({snap!.ProcessName}) had already exited; nothing to resume")
+                    : ResponseManager.ResumeProcess(pid, ProcessIdentity.Of(snap));
                 if (r.Ok) _engine.SetSuspendedByAnalyst(pid, false);
 
                 if (!string.IsNullOrEmpty(snap?.ImagePath))
@@ -1164,7 +1276,7 @@ public sealed class BruceHost : IDisposable
                         ? $"pid {pid}: {unblock.Message}"
                         : $"pid {pid}: firewall block NOT removed -- {unblock.Message}");
                     if (r.Ok && !unblock.Ok)
-                        return ActionResult.Success(
+                        return ActionResult.Partial(
                             r.Message + "; WARNING: the outbound firewall block could not be " +
                             "removed, so this binary still has no network access");
                 }
@@ -1172,16 +1284,16 @@ public sealed class BruceHost : IDisposable
             }
             case ActionKind.Suspend:
             {
+                if (ResolveTarget(pid, generation, "suspend", out var snap) is { } stale) return stale;
                 // NtSuspendProcess is COUNTED, but we model suspension as a boolean and a
                 // single Resume issues one NtResumeProcess. A redundant suspend would then
                 // need two resumes to thaw. Skip if this profile is already suspended so
                 // "SuspendedByAnalyst==true" stays 1:1 with one outstanding OS suspend.
-                var snap = _engine.SnapshotOne(pid);
                 if (snap is not null && snap.SuspendedByAnalyst)
                     return ActionResult.Success($"pid {pid} already suspended");
                 if (_refuseContainment(pid) is { } refusal)
                     return ActionResult.Fail($"refused: {refusal}");
-                var r = _suspend(pid, snap?.ProcessName ?? "");
+                var r = _suspend(pid, ProcessIdentity.Of(snap));
                 if (r.Ok) _engine.SetSuspendedByAnalyst(pid, true);
                 return r;
             }

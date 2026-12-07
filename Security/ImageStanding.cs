@@ -21,6 +21,13 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
 {
     public static readonly ImageStanding Unknown = new(false, "", false, false);
 
+    /// <summary>
+    /// When the process this was read from was created, for a live lookup by pid; null for a judgement by path alone.
+    /// The caller compares it with the start of the process it asked about: a later creation means the pid had passed
+    /// to another process, and the answer is that one's.
+    /// </summary>
+    public DateTime? ProcessCreatedUtc { get; init; }
+
     /// <summary>Signed by a publisher and installed where only administrators can write, or run protected.</summary>
     public bool Installed => Protected || (Signed && AdminOnly);
 
@@ -46,18 +53,29 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
         {
             string? path = null;
             bool isProtected = false;
+            DateTime? created = null;
             if (pid > 4)
             {
                 var live = Response.ContainmentGuard.Describe(pid);
                 path = live?.ImagePath;
                 isProtected = live?.Protected == true;
+                created = live?.CreatedUtc;
+                // The live process runs another program than the one this process's own events named: the pid has
+                // passed to something else. Judge the known file, as for an exited process.
+                if (!string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(knownImagePath) && Path.IsPathFullyQualified(knownImagePath) &&
+                    !string.Equals(Path.GetFileName(path), Path.GetFileName(knownImagePath), StringComparison.OrdinalIgnoreCase))
+                {
+                    path = null;
+                    isProtected = false;
+                    created = null;
+                }
             }
             if (string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(knownImagePath) && Path.IsPathFullyQualified(knownImagePath))
                 path = knownImagePath;
-            if (string.IsNullOrEmpty(path)) return isProtected ? new ImageStanding(false, "", false, true) : Unknown;
+            if (string.IsNullOrEmpty(path)) return isProtected ? new ImageStanding(false, "", false, true) { ProcessCreatedUtc = created } : Unknown;
 
             var (publisher, adminOnly, unverified) = FileStanding(path);
-            return new ImageStanding(publisher is not null, publisher ?? "", adminOnly, isProtected, path, unverified);
+            return new ImageStanding(publisher is not null, publisher ?? "", adminOnly, isProtected, path, unverified) { ProcessCreatedUtc = created };
         }
         catch { return Unknown; }
     }

@@ -232,6 +232,13 @@ public sealed class FileMapOptions
     public string Search { get; init; } = "";
     /// <summary>Files shown under a group before "+N more".</summary>
     public int MaxPerGroup { get; init; } = 24;
+    /// <summary>Programs drawn as groups when grouped by program, before "+N more programs".</summary>
+    public int MaxGroups { get; init; } = 60;
+    /// <summary>
+    /// How many nodes the map aims to draw. With more groups than fit, each group keeps fewer files, so a long session
+    /// grouped by program stays about this big instead of growing with the number of programs.
+    /// </summary>
+    public int MaxNodes { get; init; } = 1500;
     /// <summary>Only files this process (node id) made, ran, moved or deleted. 0: all.</summary>
     public int FocusProcessId { get; init; }
     /// <summary>Group keys the user opened to see every file.</summary>
@@ -321,9 +328,10 @@ public static class FileMapBuilder
             (needle.Length == 0 || f.Path.Contains(needle, StringComparison.OrdinalIgnoreCase))).ToList();
 
         var root = new MapNode { Key = "root", Kind = MapKind.Root, Label = "File activity", Mark = "◎", Level = "info" };
+        string capNote = "";
         switch (o.GroupBy)
         {
-            case FileGroupBy.Process: ByProcess(root, files, procs, o); break;
+            case FileGroupBy.Process: capNote = ByProcess(root, files, procs, o); break;
             case FileGroupBy.Folder: ByFolder(root, files, procs, o); break;
             default: ByOperation(root, files, procs, o); break;
         }
@@ -336,7 +344,7 @@ public static class FileMapBuilder
         root.Sub = $"{files.Count:N0} file{(files.Count == 1 ? "" : "s")}";
         string note = files.Count == 0
             ? snap.Files.Count == 0 ? "No file was made, moved or removed yet." : "Nothing matches these filters."
-            : "";
+            : capNote;
         return new MapResult(root, files.Count, snap.Files.Count, note);
     }
 
@@ -366,11 +374,27 @@ public static class FileMapBuilder
         }
     }
 
-    private static void ByProcess(MapNode root, List<FileTrail> files, Dictionary<int, ProcessInfo> procs, FileMapOptions o)
+    /// <summary>The key a reader opens (the "+N more programs" node) to see more programs than <see cref="FileMapOptions.MaxGroups"/>.</summary>
+    public const string MoreProgramsKey = "g:programs";
+
+    /// <summary>The most programs one opened map draws, however many ran: each is a node with text to lay out.</summary>
+    public const int MaxOpenedGroups = 250;
+
+    /// <summary>
+    /// One group per program is one group per process that touched a shown file, so a build that starts two thousand
+    /// compilers makes two thousand groups. The groups are already ordered (melted first, then most files), so the first
+    /// few are the ones worth reading; the rest wait behind a "+N more programs" node. Returns the note for the banner.
+    /// </summary>
+    private static string ByProcess(MapNode root, List<FileTrail> files, Dictionary<int, ProcessInfo> procs, FileMapOptions o)
     {
         var groups = files.GroupBy(f => ActorOf(f, procs)).OrderByDescending(g => g.Count(f => f.IsMelted))
                           .ThenByDescending(g => g.Count()).ToList();
-        foreach (var grp in groups)
+        bool opened = o.Expanded?.Contains(MoreProgramsKey) == true;
+        int take = opened ? MaxOpenedGroups : Math.Max(1, o.MaxGroups);
+        int drawn = Math.Min(take, groups.Count);
+        // With many groups each keeps fewer files, so the map stays near the node budget instead of growing with the programs.
+        int perGroup = Math.Clamp(Math.Max(10, o.MaxNodes) / Math.Max(1, drawn) - 2, 3, o.MaxPerGroup);
+        foreach (var grp in groups.Take(take))
         {
             var members = grp.OrderByDescending(f => FateOf(f) == FileFate.Melted).ThenByDescending(f => f.LastUtc).ToList();
             MapNode g;
@@ -387,8 +411,15 @@ public static class FileMapBuilder
                     Key = "g:none", Kind = MapKind.Group, Label = "Unattributed", Mark = "?",
                     Sub = $"folder watcher, no process · {members.Count}", Tag = null
                 });
-            Fill(g, members, procs, o);
+            Fill(g, members, procs, o, perGroup);
         }
+        if (groups.Count <= drawn) return "";
+        root.Add(new MapNode
+        {
+            Key = MoreProgramsKey + ":more", Kind = MapKind.More, Label = $"+{groups.Count - drawn:N0} more programs", Mark = "…",
+            Sub = opened ? $"showing the first {drawn:N0}; search or filter to narrow" : "double-click to show more", Level = "info", Tag = MoreProgramsKey
+        });
+        return $"Showing {drawn:N0} of {groups.Count:N0} programs. Search or filter to narrow it.";
     }
 
     private static void ByFolder(MapNode root, List<FileTrail> files, Dictionary<int, ProcessInfo> procs, FileMapOptions o)
@@ -424,10 +455,10 @@ public static class FileMapBuilder
     /// <summary>The most files one opened group draws: each is a node with text to lay out, so thousands would freeze the window.</summary>
     public const int MaxExpandedGroupItems = 250;
 
-    private static void Fill(MapNode group, List<FileTrail> members, Dictionary<int, ProcessInfo> procs, FileMapOptions o)
+    private static void Fill(MapNode group, List<FileTrail> members, Dictionary<int, ProcessInfo> procs, FileMapOptions o, int? perGroup = null)
     {
         bool all = o.Expanded?.Contains(group.Key) == true;
-        int take = all ? MaxExpandedGroupItems : o.MaxPerGroup;
+        int take = all ? MaxExpandedGroupItems : perGroup ?? o.MaxPerGroup;
         foreach (var f in members.Take(take)) group.Add(LeafFor(f, procs));
         if (members.Count > take)
             group.Add(new MapNode

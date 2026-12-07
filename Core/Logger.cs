@@ -1,3 +1,4 @@
+using BruceEDR.Assistant;
 using BruceEDR.Detection;
 using BruceEDR.Telemetry;
 
@@ -126,7 +127,18 @@ public sealed class Logger
         Emit(ToEvent("QUARANTINE", d));
     }
 
-    private static BruceEvent ToEvent(string level, DetectionResult d)
+    /// <summary>Longest command line an event carries, after redaction. A script host's can run to megabytes.</summary>
+    internal const int MaxEventCommandLine = 4096;
+    /// <summary>Most rule ids an event lists.</summary>
+    internal const int MaxEventRuleIds = 32;
+
+    /// <summary>
+    /// What a detection tells every sink (the event log, syslog, webhook, audit, the GUI feed): enough for a SOC to pivot
+    /// to the incident, the parent, the command line, the lineage, the techniques and rules, and the file, and to tell
+    /// this process from a later one with the same pid (its start time). Only pid, name and image used to be sent.
+    /// The command line goes through the same redaction as the incident digest: it can carry passwords and tokens.
+    /// </summary>
+    internal static BruceEvent ToEvent(string level, DetectionResult d)
     {
         var s = d.Snapshot;
         return new BruceEvent
@@ -139,8 +151,26 @@ public sealed class Logger
             Score = s.Score,
             Trigger = d.Trigger,
             Reasons = s.Reasons,
-            StagedArchives = s.StagedArchives
+            StagedArchives = s.StagedArchives,
+            IncidentId = s.IncidentId,
+            ParentPid = s.ParentPid,
+            CommandLine = EventCommandLine(s.CommandLine),
+            Ancestry = s.Ancestry,
+            Techniques = s.Techniques,
+            RuleIds = s.ReasonLog.Select(r => r.RuleId).Where(id => !string.IsNullOrEmpty(id))
+                                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxEventRuleIds).ToArray(),
+            Sha256 = s.Sha256,
+            ProcessStartUtc = s.StartSeen ? s.StartedUtc : null
         };
+    }
+
+    /// <summary>The command line with secrets, user names, the machine name and long encoded runs removed, and capped.</summary>
+    internal static string EventCommandLine(string? commandLine)
+    {
+        string redacted = IncidentDigest.Redact(commandLine, redact: true);
+        return redacted.Length <= MaxEventCommandLine
+            ? redacted
+            : redacted[..MaxEventCommandLine] + $"...[cut, {redacted.Length} chars]";
     }
 
     // Deliberately swallows everything and never calls back into Info/Error: a sink that
