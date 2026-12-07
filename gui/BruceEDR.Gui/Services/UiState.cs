@@ -57,6 +57,9 @@ public sealed class UiState
         // Tolerate hand-edits and forward/backward version drift.
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+        // The window position starts as NaN ("not placed yet"); without this the first save of a session threw
+        // "number values such as positive and negative infinity cannot be written as valid JSON".
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
     };
 
     public static UiState Load()

@@ -223,7 +223,18 @@
 
                     <Border Style="{StaticResource Metric.Sep}"/>
                     <TextBlock Text="RULES" Style="{StaticResource Metric.Label}"/>
-                    <TextBlock Text="{Binding RuleCount}" Style="{StaticResource Metric.Value}"/>
+                    <TextBlock Text="{Binding RuleCount}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Metric.Value}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding RuleCount}" Value="0">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                        <Setter Property="ToolTip" Value="No detection rules are loaded, so only the built-in detections run."/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
 
                     <!-- A rule that was refused is a detection that is not running -->
                     <StackPanel Orientation="Horizontal"

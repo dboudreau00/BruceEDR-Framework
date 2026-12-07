@@ -289,6 +289,16 @@ public static class MapLayout
 /// <summary>The sentences a map's banner adds on top of what its builder says.</summary>
 public static class MapNotes
 {
+    /// <summary>
+    /// The sentence for a map that is empty only because every file in the run was created and nothing else happened to it
+    /// (the Created chip is off by default), or "" when that is not why it is empty. A replay's files are usually all
+    /// "created", so the file map opened on "0 files shown" with the answer one click away and unmentioned.
+    /// </summary>
+    public static string CreatedOnly(int shown, bool runHasFiles, bool searching, bool focused, bool createdChipOn, int createdCount)
+        => shown == 0 && runHasFiles && !searching && !focused && !createdChipOn && createdCount > 0
+            ? $"No melted, deleted or renamed files here. {createdCount:N0} file{(createdCount == 1 ? " was" : "s were")} only created."
+            : "";
+
     /// <summary>Says so when a Radial map was drawn as an outline for being too big for one (see <see cref="MapLayout.RadialMaxNodes"/>).</summary>
     public static string WithRadialLimit(string note, MapShape shape, MapNode root)
     {

@@ -75,6 +75,7 @@ public sealed class FileMapViewModel : ViewModelBase
         ClearSearchCommand = new RelayCommand(() => Search = "", () => Search.Length > 0);
         ShowProcessCommand = new RelayCommand(() => { if (Selected is { HasProcess: true } s) _hub.ShowProcess?.Invoke(s.ProcessId); }, () => Selected is { HasProcess: true });
         CopyPathCommand = new RelayCommand(CopyPath, () => Selected is not null);
+        ShowCreatedCommand = new RelayCommand(() => ToggleChip(Chips.First(c => c.Fate == FileFate.Created)), () => CanShowCreated);
         hub.Changed += OnHubChanged;
         OnHubChanged();
     }
@@ -90,6 +91,11 @@ public sealed class FileMapViewModel : ViewModelBase
     public ICommand ClearSearchCommand { get; }
     public ICommand ShowProcessCommand { get; }
     public ICommand CopyPathCommand { get; }
+    /// <summary>Turns on the Created chip. Offered when the map is empty only because every file in the run was created and nothing else happened to it.</summary>
+    public ICommand ShowCreatedCommand { get; }
+
+    private bool _canShowCreated;
+    public bool CanShowCreated { get => _canShowCreated; private set { if (Set(ref _canShowCreated, value)) CommandManager.InvalidateRequerySuggested(); } }
 
     /// <summary>The view frames the map at a readable size when this fires (a filter changed, a group folded).</summary>
     public event Action? FitRequested;
@@ -267,7 +273,13 @@ public sealed class FileMapViewModel : ViewModelBase
             GroupBy = _groupBy, Filter = _filter, ShowNoise = _showNoise, Search = _search, FocusProcessId = _focusId, Expanded = _expanded, Collapsed = _folded
         });
         Root = result.Root;
-        Note = MapNotes.WithRadialLimit(result.Note, _shape, result.Root);
+        // A replay's files are usually all "created": the chip for that is off by default, so the map opened on
+        // "0 files shown" and "Nothing matches these filters" with the answer one click away and unmentioned.
+        var created = Chips.First(c => c.Fate == FileFate.Created);
+        string createdNote = MapNotes.CreatedOnly(result.Shown, !IsEmpty, _search.Length > 0, _focusId != 0, (_filter & FileFilter.Created) != 0, created.Count);
+        CanShowCreated = createdNote.Length > 0;
+        string said = createdNote.Length > 0 ? createdNote : result.Note;
+        Note = MapNotes.WithRadialLimit(said, _shape, result.Root);
         Summary = IsEmpty ? "" : $"{result.Shown:N0} file{(result.Shown == 1 ? "" : "s")} shown";
         UpdateSelected();
     }

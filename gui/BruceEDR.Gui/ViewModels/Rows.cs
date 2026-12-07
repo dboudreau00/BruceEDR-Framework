@@ -308,5 +308,5 @@ public sealed class EventRow
 
     /// <summary>One clipboard-ready line.</summary>
     public string ToClipboardLine()
-        => $"{Raw.TimeUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} [{Level}] {Category} {Text}";
+        => $"{Raw.TimeUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz} [{Level}] {Category} {Text}";
 }

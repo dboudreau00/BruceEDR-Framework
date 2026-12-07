@@ -88,7 +88,7 @@ public class GuiLinkTests
         Assert.Contains("Click the process to open it on the Dashboard.", rows);
 
         string xaml = Gui("Views", "EventsView.xaml");
-        Assert.Contains("Style=\"{StaticResource ProcessLink}\"", xaml);
+        Assert.Contains("Style=\"{StaticResource Btn.ProcessLink}\"", xaml);
         Assert.Contains("DataContext.ShowProcessCommand", xaml);
         Assert.Contains("PlacementTarget.Tag.ShowProcessCommand", xaml);   // and from the right-click menu
         // An action line without a process name shows its pid as the link, not "system".

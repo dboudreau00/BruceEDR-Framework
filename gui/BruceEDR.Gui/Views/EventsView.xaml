@@ -7,30 +7,6 @@
         <TranslateTransform/>
     </UserControl.RenderTransform>
     <UserControl.Resources>
-        <!-- The process (and pid) in a row is a link: it opens that process on the Dashboard, where its actions are. -->
-        <Style x:Key="ProcessLink" TargetType="Button">
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="0"/>
-            <Setter Property="HorizontalAlignment" Value="Left"/>
-            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd" Background="Transparent" CornerRadius="4" Padding="4,2" Margin="-4,-2">
-                            <ContentPresenter VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.AccentDim}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="LevelFill" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource Brush.Faint}"/>
             <Style.Triggers>
@@ -256,7 +232,8 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="60"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="1" Text="TIME" Style="{StaticResource HeaderLabel}"/>
+                    <TextBlock Grid.Column="1" Text="TIME" Style="{StaticResource HeaderLabel}"
+                               ToolTip="Local time. Export writes UTC. A copied line carries its UTC offset."/>
                     <TextBlock Grid.Column="2" Text="LEVEL" Style="{StaticResource HeaderLabel}"/>
                     <TextBlock Grid.Column="3" Text="PROCESS" Style="{StaticResource HeaderLabel}"
                                ToolTip="Click a process to open it on the Dashboard. The number after the name is its process id (pid): a number Windows gives a running process and takes back when it exits, then gives to a later process. It names a process only while it runs, so a pid in a log needs a time beside it."/>
@@ -317,7 +294,7 @@
                                                 <Border Grid.Column="2" Style="{StaticResource LevelPill}">
                                                     <TextBlock Text="{Binding LevelLabel}" Style="{StaticResource LevelPillText}"/>
                                                 </Border>
-                                                <Button Grid.Column="3" Style="{StaticResource ProcessLink}" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                <Button Grid.Column="3" Style="{StaticResource Btn.ProcessLink}" Margin="0,0,10,0" VerticalAlignment="Center"
                                                         Visibility="{Binding HasLink, Converter={StaticResource BoolToVis}}"
                                                         Command="{Binding DataContext.ShowProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding}"

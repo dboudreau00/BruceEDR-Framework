@@ -180,6 +180,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ToastVisible = false; };
 
+        // The offline geo table is a small file read. It used to be read only when a run started, so the Network map said
+        // "the geo table is missing, run tools/build-geo.py" on a perfectly good install until the first Start.
+        LoadGeo();
+
+        // Settings shows what the config could not be read as, instead of a page of zeros that Save then refuses.
+        Settings.ConfigProblem = Setup.LoadError;
+        Setup.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SetupViewModel.LoadError)) Settings.ConfigProblem = Setup.LoadError; };
+
         // Coverage is a property of the rules, so it is shown before anything goes live.
         ApplyRuleCoverage(Setup.Rules, 0);
         MergeTechniques(null);
@@ -320,9 +328,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (!IsRunning)
             {
                 // A live state that watches nothing is worse than none: go back to set-up.
-                AbandonStart(_composition, _host.StartProblem.Length > 0
-                    ? _host.StartProblem
-                    : "No telemetry source could start. The usual cause is running without administrator rights.");
+                // The app is always elevated, so "run as administrator" was never the answer; the real reason (a kernel
+                // session already in use, another security product holding the provider, WMI turned off) is in the log.
+                AbandonStart(_composition, (_host.StartProblem.Length > 0 ? _host.StartProblem : "No telemetry source could start.")
+                    + " Nothing would have been watched. The log has the details: " + AppLog.LogPath);
                 return;
             }
             // A start that lost a source is not full protection: say what is not watched, and
@@ -904,10 +913,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 {
                     _timeline.Record(e.Level, e.TimeUtc);
                     TotalEvents++;
-                    if (SelectedTabIndex != EventsTabIndex && e.Level is "QUARANTINE" or "WARN")
+                    if (SelectedTabIndex != EventsTabIndex && e.Level is "QUARANTINE" or "WARN" or "ERROR")
                     {
                         UnreadAlerts++;
-                        if (e.Level == "QUARANTINE") UnreadLevel = "threat";
+                        if (e.Level is "QUARANTINE" or "ERROR") UnreadLevel = "threat";
                     }
                     PublishTimeline(force: false);
 
@@ -1538,6 +1547,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         catch (Exception ex) { AppLog.Error("highlight endpoint", ex); }
     }
 
+    // With no rules and nothing seen the technique list is empty both before and after, so "nothing changed" was true
+    // for ever and the matrix was never built: Coverage showed "0 of 0" over a blank panel.
+    private bool _matrixBuilt;
+
     private void MergeTechniques(BruceHost? host)
     {
         try
@@ -1559,7 +1572,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
             // The technique list is small and changes rarely, so a straight rebuild is
             // simpler than a diff and cheap enough at the 1.5 s refresh cadence.
-            if (rows.Length == Techniques.Count &&
+            if (_matrixBuilt && rows.Length == Techniques.Count &&
                 rows.Zip(Techniques).All(p => p.First.Id == p.Second.Id && p.First.Observed == p.Second.Observed))
                 return;
 
@@ -1568,6 +1581,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             CoveredTechniqueCount = covered.Count;
             ObservedTechniqueCount = rows.Count(t => t.Observed > 0);
             BuildMatrix(covered, observed);
+            _matrixBuilt = true;
         }
         catch (Exception ex) { AppLog.Error("merge techniques", ex); }
     }

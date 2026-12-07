@@ -18,7 +18,7 @@ public sealed class SettingsViewModel : ViewModelBase
     public SettingsViewModel(string configPath)
     {
         _configPath = configPath;
-        SaveCommand = new RelayCommand(Save);
+        SaveCommand = new RelayCommand(Save, () => !HasConfigProblem);
         ReloadCommand = new RelayCommand(ReloadFromDisk);
         OpenLogCommand = new RelayCommand(() => OpenFile(AppLog.LogPath));
         OpenConfigCommand = new RelayCommand(() => OpenFile(_configPath));
@@ -234,6 +234,20 @@ public sealed class SettingsViewModel : ViewModelBase
     }
 
     public ICommand SaveCommand { get; }
+
+    private string _configProblem = "";
+    /// <summary>Why bruce.config.json could not be read ("" when it can). Every field below is then a default, not what the file says, and Save is off.</summary>
+    public string ConfigProblem
+    {
+        get => _configProblem;
+        set
+        {
+            if (!Set(ref _configProblem, value ?? "")) return;
+            OnPropertyChanged(nameof(HasConfigProblem));
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+    }
+    public bool HasConfigProblem => _configProblem.Length > 0;
     public ICommand ReloadCommand { get; }
     public ICommand OpenLogCommand { get; }
     public ICommand OpenConfigCommand { get; }

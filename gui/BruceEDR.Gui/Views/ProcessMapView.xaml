@@ -122,7 +122,8 @@
                     </Grid.RowDefinitions>
                     <Grid Grid.Row="0">
                     <v:MapCanvas x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
-                                 SelectedKey="{Binding SelectedKey, Mode=TwoWay}"/>
+                                 SelectedKey="{Binding SelectedKey, Mode=TwoWay}"
+                                 Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"/>
 
                     <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="12">
                         <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Command="{Binding FitCommand}"

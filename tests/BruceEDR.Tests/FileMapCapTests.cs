@@ -182,7 +182,7 @@ public class FileMapCapTests
     public void Both_Maps_Say_It_And_The_Canvas_Stops_Pulsing_Above_Two_Thousand_Nodes()
     {
         string dir = Path.Combine(TeachingFixtures.RepoRoot(), "gui", "BruceEDR.Gui");
-        Assert.Contains("MapNotes.WithRadialLimit(result.Note, _shape, result.Root)", File.ReadAllText(Path.Combine(dir, "ViewModels", "FileMapViewModel.cs")));
+        Assert.Contains("MapNotes.WithRadialLimit(said, _shape, result.Root)", File.ReadAllText(Path.Combine(dir, "ViewModels", "FileMapViewModel.cs")));
         Assert.Contains("MapNotes.WithRadialLimit(result.Note, _shape, result.Root)", File.ReadAllText(Path.Combine(dir, "ViewModels", "ProcessMapViewModel.cs")));
 
         // A flagged or melted node pulses for ever and each frame walks every node: past this many the map is still.

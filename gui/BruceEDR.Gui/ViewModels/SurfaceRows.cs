@@ -64,6 +64,12 @@ public sealed class SurfaceRow : ViewModelBase
     /// <summary>Connections as a percentage of the busiest endpoint on screen, for the inline bar.</summary>
     public double Share { get => _share; set => Set(ref _share, value); }
 
+    /// <summary>
+    /// What the row's colour follows: threat (beaconing, untrusted), watch (beaconing, trusted), safe (a trusted program)
+    /// or plain. "Not on the trusted list" used to be amber like a warning, so a wall of ordinary connections read as suspicious.
+    /// </summary>
+    public string Look => Beaconing && !Trusted ? "threat" : Beaconing ? "watch" : Trusted ? "safe" : "plain";
+
     /// <summary>safe | watch | threat — beaconing to an untrusted process is the alarming case.</summary>
     public string Severity => Beaconing && !Trusted ? "threat"
                             : Beaconing ? "watch"

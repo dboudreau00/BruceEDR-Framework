@@ -730,6 +730,30 @@
         <Setter Property="VerticalAlignment" Value="Top"/>
     </Style>
 
+    <!-- A process (and pid) that is a link: it opens that process on the Dashboard, where its actions are. -->
+    <Style x:Key="Btn.ProcessLink" TargetType="Button">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="bd" Background="Transparent" CornerRadius="4" Padding="4,2" Margin="-4,-2">
+                        <ContentPresenter VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Compact square button that carries one glyph -->
     <Style x:Key="Btn.Icon" TargetType="Button" BasedOn="{StaticResource Btn.Subtle}">
         <Setter Property="FontFamily" Value="{StaticResource Font.Icon}"/>
