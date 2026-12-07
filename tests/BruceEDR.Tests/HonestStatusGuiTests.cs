@@ -68,6 +68,36 @@ public class HonestStatusGuiTests
     }
 
     [Fact]
+    public void A_Window_Failing_The_Same_Way_Stops_Monitoring_Cleanly_Instead_Of_Looping()
+    {
+        // A live run swallowed one UI-thread exception 597 times, then died of a stack overflow.
+        string app = Source("App.xaml.cs");
+        Assert.Contains("internal const int RepeatedFailureLimit = 5;", app);
+        Assert.Contains("StopAfterRepeatedFailure(e.Exception);", app);
+        Assert.Contains("vm.StopAfterFailure()", app);
+        Assert.Contains("WriteLastCrash(text);", app);
+        Assert.Contains("ShowLastCrashOnce();", app);
+        Assert.Contains("if (_inDialog) return;", app);
+        Assert.DoesNotContain("A background error occurred", app);
+        Assert.Contains("public IReadOnlyList<string> StopAfterFailure()", MainViewModel);
+    }
+
+    [Fact]
+    public void A_Fatal_Crash_Is_Told_Now_And_At_The_Next_Start()
+    {
+        string app = Source("App.xaml.cs");
+        int start = app.IndexOf("private void OnDomainException", StringComparison.Ordinal);
+        string handler = app[start..app.IndexOf("private void OnTaskException", start, StringComparison.Ordinal)];
+        Assert.Contains("e.IsTerminating", handler);
+        Assert.Contains("MessageBox.Show", handler);
+        Assert.Contains("WriteLastCrash", handler);
+    }
+
+    [Fact]
+    public void A_Run_That_Was_Not_Saved_Is_Said_After_Stop()
+        => Assert.Contains("This run was not saved", MainViewModel);
+
+    [Fact]
     public void Lost_Telemetry_Is_In_The_Banner()
         => Assert.Contains("foreach (var p in stats.SinkProblems) lines.Add(\"Events are being lost: \"", MainViewModel);
 

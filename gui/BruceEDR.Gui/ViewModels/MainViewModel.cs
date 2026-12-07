@@ -646,10 +646,41 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 _stopping = false;
                 Activity.RefreshSessions();
                 Setup.Message = wasReplay ? "Replay ended. Nothing is being monitored." : "Stopped. Nothing is being monitored.";
+                // The set-up screen used to look the same whether the run was kept or lost.
+                if (comp is Composition stopped && stopped.LastSessionSaveError is { } notSaved)
+                    Setup.Message += " This run was not saved, so Explore history will not show it: " + notSaved;
                 AppLog.Info(wasReplay ? "Replay ended by the operator." : "Engine stopped by the operator.");
                 CommandManager.InvalidateRequerySuggested();
             });
         });
+    }
+
+    /// <summary>
+    /// The window failed the same way again and again (see App): stop monitoring at once,
+    /// without questions, and return the processes the dashboard last showed as suspended, which
+    /// stay suspended, so the app can say so before it closes.
+    /// </summary>
+    public IReadOnlyList<string> StopAfterFailure()
+    {
+        var frozen = new List<string>();
+        try { frozen.AddRange(Threats.Where(t => t.State == "Suspended").Select(t => $"pid {t.Pid} {t.Name}")); }
+        catch (Exception ex) { AppLog.Error("list suspended after failure", ex); }
+        try { _timer?.Stop(); } catch (Exception ex) { AppLog.Error("timer stop", ex); }
+        _timer = null;
+        IDisposable? comp = (IDisposable?)_composition ?? _replay;
+        _composition = null;
+        _replay = null;
+        _host = null;
+        if (comp is not null)
+        {
+            _stopping = true;
+            _stopTask = Task.Run(() =>
+            {
+                try { comp.Dispose(); }
+                catch (Exception ex) { AppLog.Error("stop after failure", ex); }
+            });
+        }
+        return frozen;
     }
 
     public void Dispose()

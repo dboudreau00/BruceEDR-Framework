@@ -1072,8 +1072,16 @@ public sealed class Composition : IDisposable
             Log.Info($"session saved: {path} ({snapshot.Processes.Count} processes, {snapshot.Files.Count} files)");
             return path;
         }
-        catch (Exception ex) { Log.Error("session not saved", ex); return null; }
+        catch (Exception ex)
+        {
+            Log.Error("session not saved", ex);
+            LastSessionSaveError = ex.Message;
+            return null;
+        }
     }
+
+    /// <summary>Why the last <see cref="SaveSession"/> failed, or null. The desktop app says it after Stop.</summary>
+    public string? LastSessionSaveError { get; private set; }
 
     public void Dispose()
     {
