@@ -9,7 +9,10 @@ pid 3700: playbook 'high-score-untrusted' refused because WmiPrvSE (C:\Windows\S
 ```
 
 The agent reads every `*.json` file in this folder (`response.safeProcessesPath`) when it
-starts. Restart the service after editing a list.
+starts. Restart the service after editing a list; in the desktop app, **Stop monitoring** and
+**Start monitoring** again. The start-up log says what was read:
+`safe processes: N program(s) that containment leaves alone when Windows started them`, and a list
+file it refused (one a standard user could edit) is named there with the reason.
 
 ## What is already safe without a list
 

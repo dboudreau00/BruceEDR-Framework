@@ -289,25 +289,32 @@ unrestricted HTTP client reachable from its console would be a liability, not a 
 
 ## Writing detections
 
-Detection rules are JSON. No C#, no rebuild:
+Detection rules are JSON. No C#, no rebuild. This one flags deleting every volume shadow copy,
+which ransomware does before it encrypts anything, and no shipped rule looks at it:
 
 ```json
 {
-  "id": "curl-to-paste-site",
-  "title": "curl.exe uploading to a paste service",
+  "id": "shadow-copies-deleted",
+  "title": "Volume shadow copies deleted from the command line",
+  "description": "vssadmin or wmic was told to delete every volume shadow copy. Ransomware does this first so that files cannot be restored.",
   "severity": "high",
-  "score": 40,
-  "techniques": ["T1567", "T1105"],
+  "score": 50,
+  "techniques": ["T1490"],
   "kinds": ["ProcessStart"],
   "detection": [{
     "all": [
-      { "field": "processName", "op": "equals", "value": "curl.exe" },
-      { "field": "commandLine", "op": "regex", "value": "(pastebin|transfer\\.sh)" }
+      { "field": "processName", "op": "in", "values": ["vssadmin.exe", "wmic.exe"] },
+      { "field": "commandLine", "op": "regex", "value": "(?i)(delete\\s+shadows|shadowcopy\\s+delete)" }
     ]
   }],
-  "falsePositives": ["Developers pasting build logs by hand."]
+  "falsePositives": ["An administrator freeing disk space with vssadmin delete shadows."]
 }
 ```
+
+[`docs/FIRST_RULE.md`](docs/FIRST_RULE.md) writes this rule with you, proves with a replay that **it**
+is the rule that fired (a rule whose behaviour a shipped rule already covers can pass every test
+without ever having run), adds a harmless look-alike that must not fire, and shows your own
+description and false-positive notes in the app.
 
 Drop it in the `rules/detection/` folder **beside the program that will run it** (an installed copy:
 `C:\Program Files\BruceEDR\rules\detection`; a source build: the copy the build made under `bin\`,
@@ -509,8 +516,9 @@ BruceEDR.sln              Console + GUI + Tests (VS2022, x64)
 
 The highest-leverage contributions need no C# at all:
 
-1. **A detection rule** plus a replay scenario that proves it fires — and, ideally, an addition
-   to `benign-developer-day.jsonl` proving it doesn't fire on ordinary work.
+1. **A detection rule** plus a replay scenario that proves it fires (assert it with `rule:<id>`, so
+   the scenario cannot pass on some other rule's points) — and, ideally, an addition to
+   `benign-developer-day.jsonl` proving it doesn't fire on ordinary work.
 2. **A false positive you hit in the real world**, as a scenario. Those are worth more than new
    detections.
 3. **An indicator feed adapter** or a telemetry schema for a SIEM we don't emit yet.

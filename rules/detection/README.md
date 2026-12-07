@@ -66,6 +66,11 @@ filename order, which is why the shipped ones are numbered.
 A single rule object, or a bare array of rule objects, is accepted too — the wrapper is
 only for tidiness.
 
+This example shows every field. Do not ship it as your first rule: shipped rules already score a
+curl upload to a paste service, so it would pass every test without ever having been needed. For
+a first rule that nothing shipped covers, written and proved step by step, follow
+[`docs/FIRST_RULE.md`](../../docs/FIRST_RULE.md).
+
 ### Fields on a rule
 
 | Field | Required | Meaning |
@@ -208,7 +213,16 @@ through a real detection engine in milliseconds. See
 
 ```bash
 BruceEDR.exe --selftest                       # validates rules + replays every scenario
+BruceEDR.exe --selftest --verbose             # ...and prints every reason with the rule that scored it
 ```
+
+Read the `--verbose` list for your scenario **before** you trust a pass. Verdict, score and
+technique expectations hold as soon as any rule scores the process, so a scenario can pass with
+or without the rule you wrote. Assert the rule itself with `rule:<id>` in the scenario's `expect`
+list (and `no-rule:<id>` in a benign scenario). To test in a scratch folder instead of the one the
+program reads, add `--rules <folder> --scenarios <folder>`; copy the shipped packs into the rules
+folder so your rule runs beside them. The whole loop is written out in
+[`docs/FIRST_RULE.md`](../../docs/FIRST_RULE.md).
 
 From inside the running agent:
 

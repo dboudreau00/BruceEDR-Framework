@@ -168,7 +168,7 @@ is ended.
 
 | To learn about | Open |
 | --- | --- |
-| how a rule is written and tested | `rules/detection/README.md` |
+| how a rule is written and tested | [FIRST_RULE.md](FIRST_RULE.md), `rules/detection/README.md` |
 | the replay format | `Replay/scenarios/README.md`, `Replay/TraceFormat.cs` |
 | process lineage and pid reuse | `Core/ProcessTree.cs` |
 | the order of the response, and why | `Core/BruceHost.cs` (`OnVerdict`), `Response/ResponseManager.cs` |
