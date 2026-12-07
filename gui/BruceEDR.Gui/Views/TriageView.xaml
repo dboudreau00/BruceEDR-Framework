@@ -704,8 +704,27 @@
                                                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
                                                     <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                                        <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Body}" FontSize="12.5"
+                                                        <TextBlock Text="{Binding RowTitle}" Style="{StaticResource Text.Body}" FontSize="12.5"
                                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+                                                        <!-- Every reason behind this step with its own points: the step's total is their sum. -->
+                                                        <ItemsControl ItemsSource="{Binding Reasons}" Margin="0,5,0,0" Focusable="False"
+                                                                      Visibility="{Binding HasSeveralReasons, Converter={StaticResource BoolToVis}}"
+                                                                      AutomationProperties.Name="Reasons in this step">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Grid Margin="0,0,0,2">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="38"/>
+                                                                            <ColumnDefinition Width="*"/>
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <TextBlock Text="{Binding Points}" Style="{StaticResource Mono}" FontSize="10.5"
+                                                                                   Foreground="{StaticResource Brush.Watch}"/>
+                                                                        <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="11" TextWrapping="Wrap"
+                                                                                   Foreground="{StaticResource Brush.Mist}" ToolTip="{Binding Text}"/>
+                                                                    </Grid>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
                                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                                             <TextBlock Text="{Binding Time}" Style="{StaticResource Mono}" FontSize="10.5"
                                                                        Foreground="{StaticResource Brush.Faint}"/>
@@ -725,6 +744,10 @@
                                                                 </ItemsControl.ItemTemplate>
                                                             </ItemsControl>
                                                         </StackPanel>
+                                                        <TextBlock Text="The running score reaches the contain score here: this is where the verdict is decided."
+                                                                   FontSize="10.5" Margin="0,4,0,0" TextWrapping="Wrap"
+                                                                   Foreground="{StaticResource Brush.Threat}"
+                                                                   Visibility="{Binding ReachesContainScore, Converter={StaticResource BoolToVis}}"/>
                                                     </StackPanel>
                                                     <TextBlock Grid.Column="2" Text="{Binding Points}" Style="{StaticResource Sev.Text}" FontSize="12"
                                                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
