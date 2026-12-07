@@ -287,9 +287,19 @@ public class DocsExampleTests
     {
         string text = Read("docs/ARCHITECTURE.md");
         string root = TeachingFixtures.RepoRoot();
-        var sources = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories)
-            .Where(p => !p.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !p.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
-            .Select(File.ReadAllText).ToList();
+        // Only the source tree: a staged release under artifacts\ can hold a folder this account may not read (an
+        // earlier staged self-test leaves a locked quarantine folder there), and that must not fail a docs test.
+        var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "obj", "bin", "artifacts", "graphify-out", ".git" };
+        var sources = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            string dir = pending.Pop();
+            foreach (var file in Directory.GetFiles(dir, "*.cs")) sources.Add(File.ReadAllText(file));
+            foreach (var sub in Directory.GetDirectories(dir))
+                if (!skipped.Contains(Path.GetFileName(sub))) pending.Push(sub);   // never walk into a skipped folder
+        }
         var bad = new List<string>();
         int files = 0, symbols = 0;
 
