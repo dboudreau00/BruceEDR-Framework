@@ -186,16 +186,24 @@ public sealed class Composition : IDisposable
     public static Composition Build(string configPath, IEventSink? extraSink = null)
     {
         var log = new Logger();
-        // The service refuses such a file before getting here (BruceWorker); an interactive or
-        // desktop run is the operator's choice, but should say so.
+        // Nothing can be logged to a sink before the sinks exist, and the sinks need the config.
+        // These lines used to reach the console only, so a service started on defaults because
+        // its config was missing left no trace anywhere: they are held and replayed below.
+        var early = new List<string>();
+        // Every mode that starts monitors refuses such a file first (BuildForMonitoring); a
+        // composition built without monitors should still say so.
         if (ConfigLoader.TrustProblem(configPath) is { } trust)
-            log.Info($"config: WARNING {trust}; anyone who can change it can change this agent's policy");
-        var cfg = ConfigLoader.Load(configPath, m => log.Info("config: " + m));
+            early.Add($"config: {trust}; anyone who can change it can change this agent's policy");
+        var cfg = ConfigLoader.Load(configPath, m => early.Add("config: " + m +
+            (m.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? ". The watchlist, playbook, response mode and kernel settings are the built-in defaults (monitor mode)"
+                : "")));
         var clock = SystemClock.Instance;
 
         var events = new RingBufferSink(512);
         var sink = BuildSink(cfg.Telemetry, log, extraSink, events, out var auditSink);
         log.SetSink(sink);
+        foreach (var line in early) log.Warn(line);
 
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
         if (!cfg.Allowlist.CheckRevocation)
@@ -313,8 +321,12 @@ public sealed class Composition : IDisposable
         comp.ConnectMinifilter(cfg);
         comp.StartControlServer(cfg);
 
-        log.Info($"detection rules: {ruleSet.Rules.Count} loaded" +
-                 (ruleSet.Errors.Count == 0 ? "" : $", {ruleSet.Errors.Count} rejected"));
+        string ruleLine = $"detection rules: {ruleSet.Rules.Count} loaded" +
+                          (ruleSet.Errors.Count == 0 ? "" : $", {ruleSet.Errors.Count} rejected");
+        if (cfg.Detection.EnableRuleEngine && (ruleSet.Rules.Count == 0 || ruleSet.Errors.Any(e => e.IsBlocking)))
+            log.Warn(ruleLine);
+        else
+            log.Info(ruleLine);
         if (feed.Count > 0) log.Info($"indicator feeds: {feed.Count} indicator(s) loaded");
         return comp;
     }
@@ -344,12 +356,13 @@ public sealed class Composition : IDisposable
         var dir = ResolveContentDir(d.RulesPath, "rules", log);
         if (dir is null)
         {
-            log.Info("rules: running with builtin detections only");
+            log.Warn("rules: running with builtin detections only (no rule pack is loaded)");
             return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
         }
         var set = RuleEngine.LoadDirectory(dir, m => log.Info("rules: " + m));
+        // A rejected rule is detection the operator believes they have and do not.
         foreach (var e in set.Errors.Where(e => e.IsBlocking).Take(20))
-            log.Info($"rules: rejected [{e.RuleId}] {e.Message}");
+            log.Warn($"rules: rejected [{e.RuleId}] {e.Message}");
         return set;
     }
 
@@ -425,14 +438,14 @@ public sealed class Composition : IDisposable
             dir = Path.GetFullPath(Path.Combine(baseDir, configured));
             if (!IsUnder(baseDir, dir))
             {
-                log.Info($"{what}: '{configured}' resolves outside the agent directory; refused");
+                log.Warn($"{what}: '{configured}' resolves outside the agent directory; refused");
                 return null;
             }
         }
 
         if (!Directory.Exists(dir))
         {
-            log.Info($"{what}: '{dir}' not found");
+            log.Warn($"{what}: '{dir}' not found");
             return null;
         }
         log.Info($"{what}: loading from '{dir}'");
@@ -456,11 +469,11 @@ public sealed class Composition : IDisposable
             var path = ResolvePath(r.PlaybookPath);
             if (!File.Exists(path))
             {
-                log.Info($"playbook '{path}' not found; using the default playbook");
+                log.Warn($"playbook '{path}' not found; using the default playbook");
                 return Playbook.Default();
             }
             var pb = Playbook.FromJson(File.ReadAllText(path), out var errors);
-            foreach (var e in errors) log.Info("playbook: " + e);
+            foreach (var e in errors) log.Warn("playbook: " + e);
             return pb;
         }
         catch (Exception ex)
@@ -1464,14 +1477,41 @@ public static class ServiceControl
         Sc("description", svc, "User-mode behavioural EDR agent for RAT / infostealer IOCs");
         Sc("failure", svc, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/5000");
 
-        // Register the watchdog as a SYSTEM scheduled task that starts at boot.
-        RunTool("schtasks", "/Create", "/TN", WatchdogTask,
+        // Register the watchdog as a SYSTEM scheduled task that starts at boot, and start it
+        // now: an ONSTART task alone left the PC with no watchdog until the next reboot.
+        int task = RunTool("schtasks", "/Create", "/TN", WatchdogTask,
             "/TR", $"\"{exe}\" --watchdog --config \"{fullConfig}\"",
             "/SC", "ONSTART", "/RL", "HIGHEST", "/RU", "SYSTEM", "/F");
+        int taskRun = task == 0 ? RunTool("schtasks", "/Run", "/TN", WatchdogTask) : task;
 
-        Sc("start", svc);
-        Console.WriteLine(rc == 0 ? $"Service '{svc}' installed and started." : "Install completed with warnings.");
+        int start = Sc("start", svc);
+        bool running = start == 0 && WaitForState(svc, StateRunning, TimeSpan.FromSeconds(30));
+        Console.WriteLine(InstallSummary(svc, rc, running, start, task, taskRun));
+        if (rc == 0 && !running) rc = start != 0 ? start : 1;
+        if (rc == 0 && taskRun != 0) rc = taskRun;
         return rc;
+    }
+
+    /// <summary>
+    /// What --install really achieved. It used to print "installed and started" whatever sc start
+    /// said, so a service that refused its config looked installed and running.
+    /// </summary>
+    internal static string InstallSummary(string svc, int createRc, bool running, int startRc, int taskRc, int taskRunRc)
+    {
+        if (createRc != 0) return "Install completed with warnings: the service could not be created (see the sc output above).";
+        var lines = new List<string>
+        {
+            running
+                ? $"Service '{svc}' installed and running."
+                : $"Service '{svc}' installed but NOT running (sc start exit {startRc}). The reason is in Event Viewer > " +
+                  "Windows Logs > Application, source BruceEDR. Fix it, then run: sc start " + svc
+        };
+        lines.Add(taskRc != 0
+            ? $"The watchdog task could not be created (schtasks exit {taskRc}); nothing restarts the service if it stops."
+            : taskRunRc != 0
+                ? $"The watchdog task was created but could not be started now (schtasks exit {taskRunRc}); it starts at the next boot."
+                : "The watchdog task is created and running.");
+        return string.Join(Environment.NewLine, lines);
     }
 
     /// <summary>
