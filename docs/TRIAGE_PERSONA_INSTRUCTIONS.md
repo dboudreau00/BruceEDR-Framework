@@ -1,6 +1,6 @@
-# Pre-Trained AI Triage Persona Instructions & Harness Specification
+# Triage Persona Instructions & Built-in Explainer Specification
 
-This specification defines the pre-trained audience rubrics, prompt-injection boundaries, operational calibration rules, and offline explainer harness wired into BruceEDR's Incident Triage experience ([Triage.cs](../Assistant/Triage.cs), [PretrainedTriageHarness.cs](../Assistant/PretrainedTriageHarness.cs), and [TriageViewModel.cs](../gui/BruceEDR.Gui/ViewModels/TriageViewModel.cs)).
+This specification defines the audience rubrics, prompt-injection boundaries, operational calibration rules, and offline explainer harness wired into BruceEDR's Incident Triage experience ([Triage.cs](../Assistant/Triage.cs), [PretrainedTriageHarness.cs](../Assistant/PretrainedTriageHarness.cs), and [TriageViewModel.cs](../gui/BruceEDR.Gui/ViewModels/TriageViewModel.cs)).
 
 ---
 
@@ -9,7 +9,7 @@ This specification defines the pre-trained audience rubrics, prompt-injection bo
 BruceEDR supports two interchangeable `ITriageGenerator` paths that share the exact same output grammar (`HEADLINE` / `STEP 1..N` / `IMPACT` / `NEXT`), privacy redaction (`IncidentDigest.Redact`), and persona definitions (`Personas.All`):
 
 1. **Cloud Streaming Narrator (`TriageNarrator`)**: Injects `Personas.Instructions(persona)` and `TriagePrompt.System(persona)` into the system prompt sent over HTTPS to Anthropic Claude, Google Gemini, xAI Grok, or OpenAI, streaming line-by-line into `Narration.Parse`.
-2. **Offline Pre-Trained Harness (`PretrainedTriageHarness`)**: Deterministically synthesizes persona-calibrated explanations on-box with zero network egress and zero API key requirement (`UseBuiltInExplainerCommand` in `TriageView.xaml`).
+2. **Offline built-in explainer (`PretrainedTriageHarness`)**: Fills in fixed text templates, chosen by the kind of evidence in each step, with zero network egress and zero API key requirement (`UseBuiltInExplainerCommand` in `TriageView.xaml`). Nothing is trained: the class keeps its historical name, but it is a deterministic template engine, so the same incident always gives the same text.
 
 ---
 

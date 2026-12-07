@@ -1,8 +1,14 @@
 # Writing BruceEDR detection rules
 
 Detection rules are plain JSON. You do not need to build the project, write C#, or
-understand the engine internals to add one — write the file, drop it in this directory,
-type `reload` in the analyst console, and it is live.
+understand the engine internals to add one: write the file, drop it in the
+`rules/detection` folder **beside the program that will run it**, and `reload` in the analyst
+console (the desktop app reads the rules again when you press Start monitoring or replay a
+scenario). "This directory" is only the live one in an installed copy
+(`C:\Program Files\BruceEDR\rules\detection`); in a source build the program reads the copy the
+build made under `bin\`, so editing the repository file changes nothing until you build again.
+To try a rule without touching either, keep it in a scratch folder and run
+`BruceEDR.exe --selftest --rules <folder> --scenarios <folder>`.
 
 This is deliberate. The hardcoded C# rules in `Detection/DetectionEngine.cs` cover the
 classic infostealer and RAT chains, but the interesting detections are the ones *you* need

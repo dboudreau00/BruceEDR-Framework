@@ -14,7 +14,7 @@ keep `benign-developer-day.jsonl` clean.
 | `infostealer-chain.jsonl` | Maldoc → hidden encoded PowerShell → browser credential stores → zip staged in `%TEMP%` → dynamic-DNS C2 → upload. Expects a quarantine on the PowerShell child and none on Word. |
 | `rat-beacon.jsonl` | Dropped `%APPDATA%` executable loads a RAT core module, opens a control pipe, persists, then beacons twelve times to one host at a ~30 s cadence with jitter. Expects at least a warn. |
 | `melted-dropper.jsonl` | A script on a mounted disk image drops `kb5004.exe` in Temp and runs it; the payload calls out, drops and starts a second program that persists itself, reads the browser's saved logins, stages a zip, renames the user's documents and uploads. `kb5004.exe` is then removed by a `cmd.exe` it started, a third program deletes itself on close, and an ordinary installer is deleted after it ran. Built to show the file map's "melted" files; expects no quarantine on Explorer, Chrome or svchost. |
-| `benign-developer-day.jsonl` | One developer, one morning: git, npm, msbuild, two release archives. Expects **no quarantine for any pid**. This is the false-positive regression guard and it is as load-bearing as the two attack traces. |
+| `benign-developer-day.jsonl` | One developer, one morning: git, npm, msbuild, two release archives. Expects **no quarantine for any pid**. This is the false-positive regression guard and it is as load-bearing as the attack traces. |
 
 ## What replay does and does not prove
 
@@ -24,9 +24,10 @@ on a live host: a technique that ETW, WMI and the minifilter never surface will 
 and miss in production. Synthesised scenarios test rules; only recorded ones say anything
 about telemetry coverage.
 
-Both attack scenarios use RFC 5737 documentation addresses (`203.0.113.0/24`,
-`198.51.100.0/24`). They are routable as far as the engine's private-range check is
-concerned, and can never resolve to a real host. Nothing in this directory is a live IOC.
+The attack scenarios use RFC 5737 documentation addresses (`203.0.113.0/24`,
+`198.51.100.0/24`), and `melted-dropper` also uses a `.example` domain. They are routable as far
+as the engine's private-range check is concerned, and can never resolve to a real host. Nothing
+in this directory is a live IOC.
 
 ## File format
 
@@ -55,8 +56,12 @@ the bottom still anchors the events above it.
 **Event.** Everything else is one signal.
 
 ```json
-{"at":1500,"kind":"ProcessStart","pid":4816,"parentPid":3120,"processName":"powershell.exe","commandLine":"…"}
+{"at":1500,"kind":"ProcessStart","pid":4816,"parentPid":3120,"processName":"powershell.exe","imagePath":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe","commandLine":"…"}
 ```
+
+Every value is a JSON string, so **every backslash in a Windows path is doubled** (`C:\\Windows`).
+A single backslash is an invalid escape: that line is skipped with a warning and the scenario
+replays with one signal fewer than you wrote.
 
 `at` is milliseconds from `start`. When it is absent the previous step's offset is
 reused, which is how several signals are placed at the same instant. Every other field
@@ -128,12 +133,12 @@ test suite uses to make sure every shipped scenario asserts something checkable.
 
 ### A note on technique expectations
 
-`technique:` only holds if the engine cites ATT&CK ids on its verdicts. The built-in
-heuristics in `DetectionEngine` score without citing techniques (`ReasonEntry.Techniques`
-is populated by rule-driven detections). Scenarios here assert the techniques the chain
-genuinely demonstrates, which means those particular expectations need the rule pack
-loaded. That is intentional: the file describes the attack, not the current engine's
-coverage of it.
+`technique:` only holds if the engine cites ATT&CK ids on its verdicts. Both the built-in
+heuristics in `DetectionEngine` and the JSON rules carry technique ids on the reasons they
+add (`ReasonEntry.Techniques`), so for a given technique it can be either that supplies it.
+Scenarios here assert the techniques the chain genuinely demonstrates, and the self-test loads
+the shipped rule pack before replaying them. That is intentional: the file describes the attack,
+not the current engine's coverage of it.
 
 ## Running a scenario
 
@@ -156,10 +161,12 @@ serious thing a replay can find and it should surface with its stack trace intac
 
 ## Recording a real trace
 
-`TraceFormat.FromSignals(signals, name)` converts a captured `IEnumerable<Signal>` into a
-scenario, anchoring offset 0 at the first signal's timestamp, and `TraceFormat.Save`
-writes it out. To capture the signals, tee them where they enter the engine — an
-`IEventSink`-style collector or a wrapper around the ingest call — run the behaviour you
+Nothing in the app or the console records a trace for you today: `TraceFormat.FromSignals(signals, name)`
+converts a captured `IEnumerable<Signal>` into a scenario, anchoring offset 0 at the first signal's
+timestamp, and `TraceFormat.Save` writes it out, but only your own code calls them. (A saved run,
+the kind the app writes when monitoring stops, is a different format and cannot be replayed through
+the engine.) To capture the signals, tee them where they enter the engine: an
+`IEventSink`-style collector or a wrapper around the ingest call. Run the behaviour you
 care about in a disposable VM, then serialise.
 
 Delivery order is preserved and **not** re-sorted by timestamp: several monitors feed one

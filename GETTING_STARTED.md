@@ -8,18 +8,33 @@ instead; see the README's Quick start.
 
 ---
 
-## 0. Safety first (read this)
+## 0. Where it is safe to run what (read this)
 
-BruceEDR **suspends and can kill processes, adds Windows Firewall rules, and
-moves files to quarantine**. Do **not** run it on a machine you care about.
+BruceEDR is a **teaching framework**: a hardened prototype you can read, change and learn from.
+It does **not** replace Windows Defender or a commercial EDR, so keep Defender on, and nothing here
+has been run against live malware. It watches one machine at a time and cannot see below what
+Windows event tracing (ETW) reports. Where you run it decides how much it can hurt:
 
-- Use a **disposable Windows 10/11 x64 VM** (Hyper-V, VMware, or VirtualBox).
-- Take a **VM snapshot** before you start so you can roll back.
-- Keep `autoKill` = `false` (the default) during early testing so contained
-  processes are only suspended, not terminated.
+| Where | What it does | Safe to run on |
+| --- | --- | --- |
+| **Replay** (the set-up screen's "Replay a recorded attack", or `BruceEDR.exe --selftest`) | Plays a recorded attack through the real engine. No monitor starts, nothing on this machine is read or touched, and the process ids are made up. | **Any Windows PC.** The desktop app still asks for administrator rights because its manifest requires them; replay does not use them. `--selftest` needs none. |
+| **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A PC you own and can restart**, after you have tried replay. |
+| **Enforce mode** and the **kernel driver** | Enforce suspends, firewall-blocks, vaults files and can end processes by itself, and a wrong guess can freeze software you need. The driver refuses file access inside Windows and is signed with a lab certificate only. | **A disposable VM with a snapshot**, never a machine you care about. |
+
+This guide builds BruceEDR from source and then walks the beta loop, which is mostly the third
+row: **do sections 5 to 9 in a disposable Windows 10/11 x64 VM** (Hyper-V, VMware or VirtualBox),
+and **take a snapshot first** so you can roll back. If you only want to see it work, install the
+MSI and use replay, as the README's Quick start says.
+
 - BruceEDR starts in **monitor mode** (`response.mode: "monitor"`): it detects and
   logs what it would have done, and acts on nothing. Containment only happens after
   you switch to **enforce** on the set-up screen, in Settings, or in the config.
+- Keep `autoKill` = `false` (the default) during early testing. With it off, a contain
+  verdict suspends the process and you decide, so a false positive can be released. It does
+  not switch off every end: the built-in playbook has its own rule, `credential-theft-critical`,
+  that also ends a process which is not from a trusted publisher once it reaches score 90 and
+  has a credential-dumping technique (T1003), such as opening LSASS (`Response/Playbook.cs`).
+  Read the playbook before you enforce; `response.playbookPath` in section 10 points the agent at your own.
 
 ---
 
@@ -40,8 +55,10 @@ opt-in (sections 7 and 9).
 
 ## 2. Get the code onto the VM
 
-1. Copy `BruceEDR.zip` into the VM and unzip it. You'll get a `BruceEDR\`
-   folder containing **`BruceEDR.sln`**.
+1. Get the source into the VM: clone the repository
+   (`git clone https://github.com/dboudreau00/BruceEDR-Framework.git`) or download its source zip from
+   GitHub, and unzip it. You get a folder containing **`BruceEDR.sln`**. (The `BruceEDR-v<version>-win-x64.zip`
+   on the releases page holds only the built program, not the source.)
 2. Folder map:
    - `BruceEDR.csproj` - the agent (app)
    - `tests\BruceEDR.Tests\` - the xUnit test project
@@ -65,14 +82,16 @@ opt-in (sections 7 and 9).
 3. In the top toolbar set the two dropdowns to **`Release`** and **`x64`**.
    (Both projects are x64-only; `x64` is the only platform offered.)
 4. **Build -> Build Solution** (`Ctrl+Shift+B`). You should get
-   **`Build: 2 succeeded, 0 failed`**.
+   **`Build: 3 succeeded, 0 failed`** (the agent, the desktop app and the test project).
 
-**Output:** `bin\x64\Release\net8.0-windows\BruceEDR.exe` (plus its DLLs).
+**Output:** `bin\x64\Release\net8.0-windows\BruceEDR.exe` (plus its DLLs), and the desktop app
+under `gui\BruceEDR.Gui\bin\x64\Release\net8.0-windows\`.
 
-> CLI equivalent:
+> CLI equivalent (same output folders):
 > ```
-> dotnet build BruceEDR.csproj -c Release
+> dotnet build BruceEDR.sln -c Release
 > ```
+> Building only `BruceEDR.csproj` writes to `bin\Release\net8.0-windows\` instead, a different folder.
 
 ---
 
@@ -171,7 +190,7 @@ order and `Ctrl+,` opens Settings.
   top processes (by files, network or score), what became of the files, and where connections
   went.
 - **Earlier runs** - every run is saved when monitoring stops, to
-  `%ProgramData%BruceEDRsessions` for the agent and `%LOCALAPPDATA%BruceEDRsessions` for the
+  `%ProgramData%\BruceEDR\sessions` for the agent and `%LOCALAPPDATA%\BruceEDR\sessions` for the
   app (`telemetry.saveSessions`, `telemetry.sessionsPath`, `telemetry.sessionsKept`). The
   source picker at the top of each screen switches between the live run, a saved run, a
   recorded scenario and a file from another machine; **Earlier runs** on the set-up screen opens
@@ -307,7 +326,9 @@ full list.
 ## 6. Trigger a detection safely
 
 With the agent running (section 5), open a **second** elevated PowerShell and run
-the included harmless simulator:
+the harmless simulator. It is in the source tree under `tools\`; the release zip and
+the MSI do not include it. If you only want to see a detection, replay a scenario
+instead (README, Quick start): it needs no live agent at all.
 
 ```
 powershell -ExecutionPolicy Bypass -File .\tools\simulate-benign-stealer.ps1
@@ -447,7 +468,8 @@ Key settings:
 - `detection.profile` - `"aggressive"` (default) or `"neutral"`: under neutral a program reading a
   folder named after itself is not flagged (rules use the `ownStore` field). The set-up screen fills
   the two cutoffs from the profile; the engine reads only this setting, live.
-- `detection.autoKill` - `false` = suspend only (recommended for beta).
+- `detection.autoKill` - `false` = a contain verdict suspends and you decide (recommended for
+  beta); `true` ends the process instead. The playbook can still order an end by itself (section 0).
 - `detection.memoryScanEngine` - `"builtin"` or `"yara"`.
 - `detection.rulesPath` - where the JSON detection packs live (default `rules/detection`).
 - `detection.enableScoreDecay` - lets a quiet process cool off so it cannot trip on
@@ -468,7 +490,7 @@ Key settings:
 - `telemetry.format` - `native`, `ecs`, `ocsf` or `cef`. Pick the one your SIEM parses.
 - `telemetry.syslog` / `webhook` - set `enabled` + endpoint to forward to a SIEM.
 - `telemetry.saveSessions` (default `true`), `telemetry.sessionsPath` (default
-  `%ProgramData%BruceEDRsessions`) and `telemetry.sessionsKept` (default `30`) - save each
+  `%ProgramData%\BruceEDR\sessions`) and `telemetry.sessionsKept` (default `30`) - save each
   run when monitoring stops so it can be opened in the process map, file map and Insights.
 - `api.control.enabled` - the localhost REST control plane. Off by default, and
   read-only unless you also set `allowActions`.
