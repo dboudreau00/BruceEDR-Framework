@@ -187,7 +187,7 @@ public sealed class ReplaySessionTests : IDisposable
         => Assert.Equal(expected, ReplaySession.SpeedFor(TimeSpan.FromSeconds(seconds)), 3);
 
     [Fact]
-    public void Dispose_stops_playback_mid_trace()
+    public async Task Dispose_stops_playback_mid_trace()
     {
         var session = ReplaySession.Start(new BruceConfig(), TraceFormat.Load(ScenarioPath("rat-beacon")),
             new RecordingSink(), new ManualClock(DateTime.UtcNow), (_, ct) => Task.Delay(Timeout.Infinite, ct));
@@ -198,7 +198,8 @@ public sealed class ReplaySessionTests : IDisposable
         // Dispose waits five seconds for the playback task and then goes on. On a loaded two-core runner running the
         // whole suite in parallel the task can still be queued for a thread at that point, which says nothing about
         // whether cancelling works, so the test waits for it properly before it judges.
-        Assert.True(session.Completion.Wait(TimeSpan.FromSeconds(60)), "playback did not stop after Dispose");
+        var finished = await Task.WhenAny(session.Completion, Task.Delay(TimeSpan.FromSeconds(60)));
+        Assert.True(ReferenceEquals(finished, session.Completion), "playback did not stop after Dispose");
         Assert.True(session.Fed < session.Total, $"fed {session.Fed} of {session.Total} signals after Dispose");
     }
 }
