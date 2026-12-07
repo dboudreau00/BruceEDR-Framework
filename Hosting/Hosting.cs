@@ -341,10 +341,25 @@ public sealed class Composition : IDisposable
     /// </summary>
     internal static SafeProcesses LoadSafeProcesses(ResponseConfig r, Logger log)
     {
-        var dir = ResolveContentDir(r.SafeProcessesPath, "safe processes", log);
-        if (dir is null) return SafeProcesses.Empty;
-        var safe = SafeProcesses.Load(dir, KernelPolicy.WriteRisk, m => log.Info("safe processes: " + m));
+        // Containment spares exactly the programs on these lists, so a list that did not load, or that loaded
+        // in part, is said at the same level as any other protection that is not what the operator expects.
+        // The documented way to turn the lists off is a blank path, which says nothing.
+        string consequence = r.IsEnforcing
+            ? "; enforce mode is on, so a Windows helper missing from the lists (WMI, Search, VMware Tools) can be suspended or firewalled"
+            : "; if enforce mode is turned on, a Windows helper missing from the lists can be suspended or firewalled";
+        var dir = ResolveContentDir(r.SafeProcessesPath, "safe processes", log, problemsAreWarnings: true);
+        if (dir is null)
+        {
+            if (!string.IsNullOrWhiteSpace(r.SafeProcessesPath))
+                log.Warn("safe processes: no list was loaded, so no program is exempt from containment" + consequence);
+            return SafeProcesses.Empty;
+        }
+        int problems = 0;
+        var safe = SafeProcesses.Load(dir, KernelPolicy.WriteRisk, m => { problems++; log.Warn("safe processes: " + m); });
         log.Info($"safe processes: {safe.Count} program(s) that containment leaves alone when Windows started them");
+        if (problems > 0 || safe.Count == 0)
+            log.Warn($"safe processes: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {safe.Count} program(s) are exempt from containment" +
+                     consequence + ". The lists are read at start-up, so restart the agent after fixing them");
         return safe;
     }
 

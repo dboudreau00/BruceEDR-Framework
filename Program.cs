@@ -38,7 +38,8 @@ if (mode == LaunchMode.Help)
 if (mode == LaunchMode.SelfTest)
     return BruceEDR.Hosting.SelfTest.Run(
         OptionValue(args, "--rules"),
-        OptionValue(args, "--scenarios"));
+        OptionValue(args, "--scenarios"),
+        configPath: OptionValue(args, "--config"));
 
 if (mode == LaunchMode.Install)
 {
