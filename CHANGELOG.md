@@ -2,6 +2,121 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.5.0] - 2026-12-07
+
+A review of 3.4.6 end to end (a first install with well-known programs, failure cases on a live install, the process model, the
+screens, the documents) found that BruceEDR told you things that were not true about itself, acted on the wrong process when a
+pid was reused, and flagged ordinary software. This release fixes those, and makes the project teach what an EDR does and why.
+
+### Read before upgrading
+
+- **New installs start on the Neutral profile** (warn at 50, contain at 80). An existing config is kept by the installer, and a
+  config that names no `detection.profile` still runs as Aggressive, as before. Set up again resets to Neutral.
+- **One engine per PC.** The service, `--console` and the desktop app's Start now exclude each other. If the service is
+  running, Start in the app is refused and says so; stop the service first (`sc stop BruceEDR`). A replay still works.
+- **A non-elevated desktop app can no longer Start monitoring.** It needs the machine-wide lock the elevated app and the service
+  take; the app's manifest already asks for administrator rights.
+- **Mistakes in `bruce.config.json` are reported, and some are refused.** A typo in a setting name is a warning that names
+  the nearest real setting; a bad word for `response.mode`, `detection.profile`, `telemetry.format` and a few more is an
+  error (the agent still starts on the safe value and says so); a reload containing an error is refused and the running
+  agent keeps its config. A watchlist entry with no valid `action` is rejected, where it used to be armed as quarantine.
+  `BruceEDR.exe --selftest` now checks your config, so run it after editing.
+- **An unknown command-line option is refused with exit code 2** instead of opening the desktop app.
+- **Scores drop.** One observation now counts once, repeats are capped, and several programs that used to reach "would
+  contain" no longer do. If you raised the thresholds to live with that, you can lower them again.
+- **Events sent to your SIEM carry more**: incident id, parent, command line (redacted), ancestry, techniques, rule ids, hash
+  and process start time. A pipeline that parses events strictly should be checked first.
+- **The default enforce playbook has a new rule** that suspends a script host (PowerShell, cmd, wscript and similar) at the
+  contain score when it has read credential stores, whoever signed it. It blocks nothing on the network.
+
+### Added
+
+- **The product says what is true about itself.** One engine per PC with a message naming who holds it; health for every
+  telemetry source (a source that stops is restarted up to five times, then shown as down); "Not monitoring", "Monitoring
+  partly down" and "Engine not responding" in place of a green "All clear"; a start with reduced coverage names what is not
+  watched; delivery health for the event log, audit log, syslog and webhook, with one error when one starts failing and one
+  line when it recovers.
+- **Process identity.** Rows, the console and the API name a process by pid and generation; the API's action route takes
+  `?generation=N`. Dashboard rows show **Ended** for a process that has exited. Every analyst action writes a line to Live events.
+  Processes already running when monitoring starts are known by name, parent, command line and start time.
+- **Detections carry enough to investigate**: see "Read before upgrading". ECS adds `process.start` and `process.entity_id`, OCSF
+  adds `process.created_time` and `process.uid`. The export's `incident_id` column is no longer empty.
+- **The config loader names what it changed or ignored** (a card on the set-up screen, the event feed, the console start-up
+  output, `--selftest`), with documented ranges for every number.
+- **`--selftest` checks the config and the safe-process lists, prints dropped scenario lines, and fails a scenario that fed no
+  signal.** `--selftest --verbose` prints every reason with its points and the rule behind it, and a scenario can assert
+  `rule:<id>` and `no-rule:<id>`.
+- **Guides in `docs/`**: `FIRST_HOUR.md` (a guided hour tied to the four replays), `FIRST_RULE.md` (write, prove and test a rule),
+  `GLOSSARY.md`, `ARCHITECTURE.md`. Under WHY IT FLAGGED each reason opens to its source, the rule's description and what a
+  false positive looks like. Incident triage lists each reason of a step with its own points. The replay banner says what to
+  look at. A Guides button on the set-up screen.
+- **The screens are joined by pid**: a Live events row, the triage scene, the process map and the tray balloon each end at the
+  Dashboard row with Suspend, Release and End. The detail shows PARENT and STARTED, and its text can be selected and copied.
+  The result of an action stays on screen beside the buttons.
+- A "+N more programs" node on the file map grouped by program; the set-up screen says when the service is monitoring.
+
+### Changed
+
+- **Scoring**: one observation counts once (a built-in check and a rule that read the same event used to add up: a Run value 40
+  plus 25, an archive in Temp 30 plus 30, the infostealer replay's first command 190); repeated behaviour scores once per target
+  and for three targets per process; traffic from a flagged process adds 5 per address (was 15); reading LSASS memory scores 70
+  and may contain alone (was 65, but reached 125 through the double count); web hosting platforms are no longer dynamic DNS;
+  a signed program is not flagged for its own storage under either profile (an unsigned one still is); a program signed by
+  a publisher you trust is not scored for packing or imports wherever it is installed.
+- **In enforce mode, Contained means the process was frozen or ended.** A response that only logged or only blocked the network
+  is shown as Not contained, and the tray says "Threat contained" only from what the response actually did.
+- The sidebar scrolls; the Dashboard detail keeps the reasons in view; Release is the primary button only for a process
+  BruceEDR suspended (it stays available where a firewall block may remain); ended processes are grey; the pid is drawn in a
+  legible grey. The first-run and no-rules screens say what is true. A failed start names the log.
+- The built-in explainer no longer tells a reader to switch Enforce on, and explains the exfil step as a connection. The
+  contain verdict reads "CONTAIN VERDICT" in the Events list (the level in `incidents.jsonl` is unchanged). README and
+  GETTING_STARTED open with one "where it is safe to run what" table and say this does not replace Defender.
+- The webhook goes through the single outbound client, limited to the configured host. A rule with a regex that matches any text,
+  an `equals` with no value, a score that is not a whole number or an `enabled` that is not true or false is rejected, with
+  its file, id and reason; the regex budget is 25 ms. Startup problems (a missing config, no rule pack, a rejected rule) are warnings.
+- `--install` says whether the service really started and starts the watchdog task it creates.
+
+### Fixed
+
+- **A second engine stopped the first one's event sessions**, which kept showing "Monitoring" while seeing nothing, and the two
+  writers broke the audit chain. Containment was reported as done when only a log line or a firewall block had happened, and a
+  process suspended twice stayed frozen after "resume".
+- **An action on a stale row could end or suspend another program** that had taken the pid. It is now refused.
+- **One process's evidence could be scored on the next one to get its pid**, and the process and file maps drew late events and
+  verdicts on the wrong process (notepad drawn as the stealer's dropper). Events that arrive before their own start are kept; a
+  child is no longer hung under a parent that had already exited; a flagged process that exits stays listed as Ended.
+- **A first install flagged ordinary software**: the System process charged for kernel writes to other programs' stores, a signed
+  program's crash handler opening its own helpers, Task Manager and the Malicious Software Removal Tool reading LSASS, a browser or
+  app reading its own storage. A browser store read by an unsigned copy of `chrome.exe` in Temp scored 0 and now scores 125.
+- **BruceEDR called every binary of some vendors' security suites "unsigned"** while Windows reports them valid (a Software
+  Restriction Policy flag was passed to the verifier). A signature that could not be checked is now shown as "could not be
+  verified", not "unsigned". The publishers the first-start scan ticked were lost after a replay, a stop or reopening set-up.
+- A mistyped config key or value, a null or padded allowlist (which trusted nobody), an out-of-range threshold, a null config
+  section and an incident log path that could not be written no longer pass silently. A corrupt audit line no longer deletes
+  every record after it, and a damaged saved session no longer crashes the maps.
+- An empty or unparsable config crashed the service behind a 30 second timeout; it now exits at once with the reason. The
+  desktop app swallowed the same window error hundreds of times before crashing; after five it stops monitoring cleanly and
+  says what stays suspended.
+- **A routine MSI upgrade removed the service and the watchdog task and nothing put them back**, and an MSI install over a zip
+  copy kept the older rule packs. The upgrade now restores the service and the shipped content is replaced by exact name.
+- The file map grouped by program froze for seconds on a large run, the network map showed a false "geo table is missing"
+  error before the first start, the file map of a replay opened on "0 files shown", and Settings could not be reached on a
+  laptop-sized window.
+
+### Known limits
+
+- The installer, the single-engine lock, monitor restarts and the new dialogs were built and tested without starting BruceEDR on a
+  real machine. See the release notes for what was and was not run in a VM.
+- A user-writable install is never trusted by folder, so per-user game overlays and anti-cheat still score. A hash allow on such a
+  program dies at its next update.
+- Pid reuse cannot be provoked on demand: the late-event cases are covered by unit tests only. A process time check allows two
+  seconds of clock difference between the ETW start time and the OS creation time.
+- A program that names itself after the folder it reads is still excused for that folder under Neutral. The melted-dropper replay
+  still flags only one of its five malicious processes; `docs/FIRST_RULE.md` leaves the rename rule as the second exercise.
+- A service that is refused because the desktop app holds the engine lock exits with a failure code, and the watchdog task starts it again every heartbeat interval, logging a critical event each time. To hand the PC to the app, end the watchdog task first (`schtasks /End /TN BruceEDRWatchdog`, then `sc stop BruceEDR`).
+- The dashboard shows the raw score while the verdict uses the score minus the trust discount, and in monitor mode "Would contain" is also shown for a verdict that enforce would refuse or only log. `--cleanup` does not resume suspended processes. The `scripting-host-suspicious` playbook rule firewall-blocks the program path of PowerShell and cmd at score 40 and above in enforce mode, which cuts every PowerShell on the machine off the network.
+- The kernel driver is in neither package (lab-signed only), and its process-guard checks (lab rows 43 and 44, P13 and P17) have not been run.
+
 ## [3.4.6] - 2026-11-24
 
 Two ready-made monitoring profiles, a way to set BruceEDR up again without uninstalling, and an end to
