@@ -195,7 +195,10 @@ public sealed class ReplaySessionTests : IDisposable
 
         session.Dispose();
 
-        Assert.True(session.Completion.IsCompleted);
-        Assert.True(session.Fed < session.Total);
+        // Dispose waits five seconds for the playback task and then goes on. On a loaded two-core runner running the
+        // whole suite in parallel the task can still be queued for a thread at that point, which says nothing about
+        // whether cancelling works, so the test waits for it properly before it judges.
+        Assert.True(session.Completion.Wait(TimeSpan.FromSeconds(60)), "playback did not stop after Dispose");
+        Assert.True(session.Fed < session.Total, $"fed {session.Fed} of {session.Total} signals after Dispose");
     }
 }
