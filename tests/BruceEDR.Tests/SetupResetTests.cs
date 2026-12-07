@@ -19,12 +19,12 @@ public sealed class SetupResetTests : IDisposable
     private static WatchlistEntryConfig Entry(string value, string action, string note)
         => new() { Match = "path", Value = value, Action = action, Note = note };
 
-    /// <summary>A config an operator has tuned: enforce, neutral, own scores, extra publishers, their own rules and trust marks.</summary>
+    /// <summary>A config an operator has tuned: enforce, aggressive, own scores, extra publishers, their own rules and trust marks.</summary>
     private void WriteTunedConfig()
     {
         var c = new BruceConfig();
         c.Response.Mode = ResponseModes.Enforce;
-        c.Detection.Profile = MonitoringProfiles.Neutral;
+        c.Detection.Profile = MonitoringProfiles.Aggressive;
         c.Detection.WarnThreshold = 55;
         c.Detection.QuarantineThreshold = 85;
         c.Detection.TrustDiscount = 20;
@@ -49,8 +49,9 @@ public sealed class SetupResetTests : IDisposable
 
         var c = ConfigLoader.Load(ConfigPath);
         Assert.Equal(ResponseModes.Monitor, c.Response.Mode);
-        Assert.Equal(MonitoringProfiles.Aggressive, c.Detection.Profile);
-        Assert.Equal((40, 70), (c.Detection.WarnThreshold, c.Detection.QuarantineThreshold));
+        // A new install starts on Neutral (the shipped config names it), so setting up again does too.
+        Assert.Equal(MonitoringProfiles.Neutral, c.Detection.Profile);
+        Assert.Equal((50, 80), (c.Detection.WarnThreshold, c.Detection.QuarantineThreshold));
         Assert.Equal(new BruceConfig().Allowlist.Publishers, c.Allowlist.Publishers);
         // Not set-up choices: left alone.
         Assert.Equal(20, c.Detection.TrustDiscount);

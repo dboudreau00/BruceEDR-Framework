@@ -211,7 +211,7 @@ two scores, which you can still edit. Neutral still flags that program for readi
 another app's cookies.
 
 **Set up again** (bottom bar) is for starting over without uninstalling. It asks first, then puts
-the response mode (monitor), profile (aggressive), scores (40 and 70) and trusted publishers back to a fresh
+the response mode (monitor), profile (neutral), scores (50 and 80) and trusted publishers back to a fresh
 install's, scans what is installed again as on a first start, and saves the config you had as
 `bruce.config.json.bak-<date>-<time>` beside it. **Yes** keeps the programs you marked trusted or
 untrusted (and the watchlist rules you wrote); **No** also clears those marks. Telemetry, the
@@ -444,7 +444,8 @@ Key settings:
 - `response.allowPlaybookIsolation` - must be `true` before a playbook may isolate the
   host. Default `false`.
 - `detection.warnThreshold` / `quarantineThreshold` - scoring cutoffs.
-- `detection.profile` - `"aggressive"` (default) or `"neutral"`: under neutral a program reading a
+- `detection.profile` - `"neutral"` (what a new install ships with) or `"aggressive"` (what a config
+  without the setting gets, so an existing config keeps its behaviour): under neutral a program reading a
   folder named after itself is not flagged (rules use the `ownStore` field). The set-up screen fills
   the two cutoffs from the profile; the engine reads only this setting, live.
 - `detection.autoKill` - `false` = suspend only (recommended for beta).

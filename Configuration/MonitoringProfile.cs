@@ -25,6 +25,12 @@ public static class MonitoringProfiles
 
     public static IReadOnlyList<Preset> All { get; } = new[] { AggressivePreset, NeutralPreset };
 
+    /// <summary>
+    /// What a new install starts with: the shipped bruce.config.json names it, and "Set up again" goes back to it. A config
+    /// that names no profile is an existing one from before profiles, and stays Aggressive (see <see cref="Normalize"/>).
+    /// </summary>
+    public static Preset NewInstall => NeutralPreset;
+
     /// <summary>The canonical id for whatever a config says. Anything unknown, or missing, is Aggressive: the behaviour before profiles.</summary>
     public static string Normalize(string? id)
         => string.Equals(id?.Trim(), Neutral, StringComparison.OrdinalIgnoreCase) ? Neutral : Aggressive;

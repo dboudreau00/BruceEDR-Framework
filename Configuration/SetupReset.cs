@@ -31,11 +31,14 @@ public static class SetupReset
         for (int i = 2; File.Exists(backup); i++) backup = configPath + ".bak-" + stamp + "-" + i;
         File.Copy(configPath, backup);
 
-        var fresh = new BruceConfig();   // what a new install starts with
+        // What a new install starts with: the code defaults, and the profile the shipped config names. The code default
+        // profile is Aggressive only so that a config written before profiles keeps behaving as it did.
+        var fresh = new BruceConfig();
+        var profile = MonitoringProfiles.NewInstall;
         config.Response.Mode = fresh.Response.Mode;
-        config.Detection.Profile = fresh.Detection.Profile;
-        config.Detection.WarnThreshold = fresh.Detection.WarnThreshold;
-        config.Detection.QuarantineThreshold = fresh.Detection.QuarantineThreshold;
+        config.Detection.Profile = profile.Id;
+        config.Detection.WarnThreshold = profile.WarnAt;
+        config.Detection.QuarantineThreshold = profile.ContainAt;
         config.Allowlist.Publishers = fresh.Allowlist.Publishers;
 
         int removed = 0;
