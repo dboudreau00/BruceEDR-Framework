@@ -277,6 +277,11 @@ public sealed class Composition : IDisposable
         {
             try { vault = new QuarantineVault(ResolvePath(cfg.Response.QuarantineVaultPath), clock); }
             catch (Exception ex) { log.Error("quarantine vault unavailable; falling back to plain moves", ex); }
+            // A torn or hand-edited manifest row hides a vaulted item (or brings back a purged
+            // one); the count used to be kept and never shown.
+            if (vault is { MalformedManifestLines: > 0 } v)
+                log.Warn($"quarantine vault: {v.MalformedManifestLines} manifest line(s) could not be read and were " +
+                         "skipped, so the vault list may be missing an item or show one that was purged");
         }
 
         var isolation = new NetworkIsolation(log, clock);

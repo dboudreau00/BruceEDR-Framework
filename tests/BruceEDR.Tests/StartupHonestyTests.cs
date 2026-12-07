@@ -96,6 +96,27 @@ public sealed class StartupHonestyTests : IDisposable
     }
 
     [Fact]
+    public void Unreadable_Vault_Manifest_Lines_Are_A_Warning()
+    {
+        string vaultDir = Path.Combine(_dir, "vault");
+        new BruceEDR.Response.QuarantineVault(vaultDir).Dispose();
+        File.AppendAllText(Path.Combine(vaultDir, "manifest.jsonl"), "{\"torn\":" + Environment.NewLine);
+        string config = Path.Combine(_dir, "bruce.config.json");
+        File.WriteAllText(config, JsonSerializer.Serialize(new
+        {
+            detection = new { enableRuleEngine = false },
+            intel = new { enabled = false },
+            response = new { mode = "monitor", useEncryptedVault = true, quarantineVaultPath = vaultDir },
+            watchlist = new { enabled = false },
+            telemetry = new { jsonlPath = Path.Combine(_dir, "i.jsonl"), auditPath = Path.Combine(_dir, "audit.log") },
+        }));
+        var sink = new CaptureSink();
+        using var comp = Composition.Build(config, sink);
+
+        Assert.Contains(sink.All(), e => e.Level == "WARN" && e.Message.Contains("1 manifest line(s) could not be read"));
+    }
+
+    [Fact]
     public void Install_Says_When_The_Service_Did_Not_Start()
     {
         string failed = ServiceControl.InstallSummary("BruceEDR", createRc: 0, running: false, startRc: 1053, taskRc: 0, taskRunRc: 0);
