@@ -5,6 +5,17 @@ using BruceEDR.Configuration;
 
 namespace BruceEDR.Security;
 
+/// <summary>What can be said about a file's Authenticode signature.</summary>
+public enum SignatureState
+{
+    /// <summary>No embedded signature, and no Windows security catalog lists the file.</summary>
+    NotSigned = 0,
+    /// <summary>A signature, embedded or in a catalog, verifies; the publisher it names is known.</summary>
+    Signed,
+    /// <summary>A signature is there but did not verify, or the file could not be read to check. Not the same as unsigned.</summary>
+    Unverified,
+}
+
 /// <summary>
 /// Full Authenticode verification: validates the signature chain with
 /// WinVerifyTrust (optionally with revocation), then authorises the file only if
@@ -46,7 +57,7 @@ public sealed class AuthenticodeVerifier
             // this: the old requireValidChain flag never actually did (both matchers below
             // gate on chainOk regardless), so it was removed rather than left as a knob that
             // appeared to do something.
-            var (chainOk, cert) = VerifyAndLoadSigner(path, allow.CheckRevocation);
+            var (chainOk, cert, _) = VerifyAndLoadSigner(path, allow.CheckRevocation);
             if (!chainOk || cert is null) { cert?.Dispose(); return false; }
 
             using (cert)
@@ -78,41 +89,73 @@ public sealed class AuthenticodeVerifier
     /// the file, not whether the operator trusts them. Revocation is not checked, which keeps the network
     /// off the detection path; that is the allowlist check's default too.
     /// </summary>
-    public static string? PublisherOf(string path)
+    public static string? PublisherOf(string path) => Inspect(path).Publisher;
+
+    /// <summary>
+    /// Who signed the file, or why that cannot be said. <see cref="SignatureState.NotSigned"/> only when the file
+    /// carries no signature and no Windows catalog vouches for it; a signature that is there but does not verify,
+    /// and a file that could not be read, are <see cref="SignatureState.Unverified"/>. The two are different things
+    /// to tell a user: the antivirus on the owner's PC was listed as "unsigned" because its check failed.
+    /// </summary>
+    public static (SignatureState State, string? Publisher) Inspect(string path)
     {
         try
         {
-            var (ok, cert) = VerifyAndLoadSigner(path, checkRevocation: false);
-            if (!ok || cert is null) { cert?.Dispose(); return null; }
+            var (ok, cert, present) = VerifyAndLoadSigner(path, checkRevocation: false);
+            if (!ok || cert is null)
+            {
+                cert?.Dispose();
+                return (present ? SignatureState.Unverified : SignatureState.NotSigned, null);
+            }
             using (cert)
             {
                 string subject = cert.GetNameInfo(X509NameType.SimpleName, forIssuer: false) ?? "";
-                return subject.Length > 0 ? subject : "an unnamed publisher";
+                return (SignatureState.Signed, subject.Length > 0 ? subject : "an unnamed publisher");
             }
         }
-        catch { return null; }
+        catch { return (SignatureState.Unverified, null); }
     }
 
     /// <summary>
     /// Verifies either an embedded PE Authenticode signature or a Windows security-catalog
     /// signature (used by most inbox System32 binaries such as notepad.exe, svchost.exe and cmd.exe)
-    /// and returns the leaf signer certificate when valid.
+    /// and returns the leaf signer certificate when valid. <c>Present</c> says whether there was a
+    /// signature to check at all (or the file could not be read), when it did not verify.
     /// </summary>
-    private static (bool Valid, X509Certificate2? Signer) VerifyAndLoadSigner(string path, bool checkRevocation)
+    private static (bool Valid, X509Certificate2? Signer, bool Present) VerifyAndLoadSigner(string path, bool checkRevocation)
     {
-        if (!File.Exists(path)) return (false, null);
+        if (!File.Exists(path)) return (false, null, false);
 
-        if (ChainIsValid(path, checkRevocation))
+        int embedded = VerifyEmbedded(path, checkRevocation);
+        if (embedded == 0)
         {
             try
             {
-                return (true, new X509Certificate2(X509Certificate.CreateFromSignedFile(path)));
+                return (true, new X509Certificate2(X509Certificate.CreateFromSignedFile(path)), true);
             }
             catch { /* embedded blob unreadable; try catalog below */ }
         }
 
-        return VerifyCatalogSigner(path, checkRevocation);
+        var (valid, signer, catalogFound) = VerifyCatalogSigner(path, checkRevocation);
+        if (valid) return (true, signer, true);
+        signer?.Dispose();
+        return (false, null, catalogFound || !NoSignature(embedded));
     }
+
+    // WinVerifyTrust's answers for a file that carries no signature it could check, as opposed to one that failed.
+    private const int TRUST_E_NOSIGNATURE = unchecked((int)0x800B0100);
+    private const int TRUST_E_SUBJECT_FORM_UNKNOWN = unchecked((int)0x800B0003);
+    private const int TRUST_E_PROVIDER_UNKNOWN = unchecked((int)0x800B0001);
+
+    private static bool NoSignature(int result)
+        => result is TRUST_E_NOSIGNATURE or TRUST_E_SUBJECT_FORM_UNKNOWN or TRUST_E_PROVIDER_UNKNOWN;
+
+    /// <summary>
+    /// The policy flags every WinVerifyTrust call here passes. Not WTD_SAFER_FLAG: that flag is for callers that
+    /// implement Software Restriction Policies, which this does not, and with it WinVerifyTrust rejected the chains of
+    /// every ESET binary on a PC where Windows itself (Get-AuthenticodeSignature, Explorer) reports them valid.
+    /// </summary>
+    internal static uint ProviderFlags(bool checkRevocation) => checkRevocation ? 0u : WTD_REVOCATION_CHECK_NONE;
 
     // Keep only hex digits so a pinned thumbprint copied from certmgr (which can carry
     // an invisible U+200E left-to-right mark, spaces, or colon separators) still matches
@@ -122,7 +165,8 @@ public sealed class AuthenticodeVerifier
 
     // ---- WinVerifyTrust interop ----
 
-    private static bool ChainIsValid(string path, bool checkRevocation)
+    /// <summary>WinVerifyTrust's result for the file's embedded signature: 0 when it verifies.</summary>
+    private static int VerifyEmbedded(string path, bool checkRevocation)
     {
         var fileInfo = new WINTRUST_FILE_INFO
         {
@@ -149,7 +193,7 @@ public sealed class AuthenticodeVerifier
                 dwStateAction = WTD_STATEACTION_VERIFY,
                 hWVTStateData = IntPtr.Zero,
                 pwszURLReference = IntPtr.Zero,
-                dwProvFlags = WTD_SAFER_FLAG | (checkRevocation ? 0u : WTD_REVOCATION_CHECK_NONE),
+                dwProvFlags = ProviderFlags(checkRevocation),
                 dwUIContext = 0,
                 pSignatureSettings = IntPtr.Zero
             };
@@ -166,11 +210,11 @@ public sealed class AuthenticodeVerifier
                 Marshal.StructureToPtr(data, pData, false);
                 WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, pData);
 
-                return result == 0;   // 0 == trusted
+                return result;   // 0 == trusted
             }
             finally { Marshal.FreeHGlobal(pData); }
         }
-        catch { return false; }
+        catch { return E_FAIL; }   // could not be checked, which is not the same as not signed
         finally
         {
             // Free the LPWStr that StructureToPtr marshaled inside the struct, then the block.
@@ -189,13 +233,15 @@ public sealed class AuthenticodeVerifier
     private const uint WTD_CHOICE_CATALOG = 2;
     private const uint WTD_STATEACTION_VERIFY = 1;
     private const uint WTD_STATEACTION_CLOSE = 2;
-    private const uint WTD_SAFER_FLAG = 0x100;
     private const uint WTD_REVOCATION_CHECK_NONE = 0x10;
+    private const int E_FAIL = unchecked((int)0x80004005);
 
-    private static (bool Valid, X509Certificate2? Signer) VerifyCatalogSigner(string path, bool checkRevocation)
+    /// <summary>The catalog signature, if any: <c>Found</c> when a catalog lists the file (or the file could not be read).</summary>
+    private static (bool Valid, X509Certificate2? Signer, bool Found) VerifyCatalogSigner(string path, bool checkRevocation)
     {
         IntPtr hCatAdmin = IntPtr.Zero;
         IntPtr hCatInfo = IntPtr.Zero;
+        bool found = false;
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -203,7 +249,7 @@ public sealed class AuthenticodeVerifier
 
             if (!CryptCATAdminAcquireContext2(out hCatAdmin, IntPtr.Zero, null, IntPtr.Zero, 0) &&
                 !CryptCATAdminAcquireContext(out hCatAdmin, IntPtr.Zero, 0))
-                return (false, null);
+                return (false, null, false);
 
             uint hashLen = 0;
             bool useV2 = CryptCATAdminCalcHashFromFileHandle2(hCatAdmin, hFile, ref hashLen, null, 0);
@@ -211,13 +257,13 @@ public sealed class AuthenticodeVerifier
             {
                 CryptCATAdminCalcHashFromFileHandle(hFile, ref hashLen, null, 0);
             }
-            if (hashLen == 0 || hashLen > 512) return (false, null);
+            if (hashLen == 0 || hashLen > 512) return (false, null, false);
 
             byte[] hash = new byte[hashLen];
             bool hashed = useV2
                 ? CryptCATAdminCalcHashFromFileHandle2(hCatAdmin, hFile, ref hashLen, hash, 0)
                 : CryptCATAdminCalcHashFromFileHandle(hFile, ref hashLen, hash, 0);
-            if (!hashed || hashLen == 0) return (false, null);
+            if (!hashed || hashLen == 0) return (false, null, false);
 
             string memberTag = Convert.ToHexString(hash.AsSpan(0, (int)hashLen));
             var hHash = GCHandle.Alloc(hash, GCHandleType.Pinned);
@@ -229,6 +275,7 @@ public sealed class AuthenticodeVerifier
                     // CryptCATAdminEnumCatalogFromHash releases the previous hCatInfo automatically.
                     hCatInfo = CryptCATAdminEnumCatalogFromHash(hCatAdmin, pHash, hashLen, 0, ref hCatInfo);
                     if (hCatInfo == IntPtr.Zero) break;
+                    found = true;
 
                     var info = new CATALOG_INFO { cbStruct = (uint)Marshal.SizeOf<CATALOG_INFO>(), wszCatalogFilePath = "" };
                     if (!CryptCATCatalogInfoFromContext(hCatInfo, ref info, 0) || string.IsNullOrEmpty(info.wszCatalogFilePath))
@@ -238,15 +285,15 @@ public sealed class AuthenticodeVerifier
                     {
                         CryptCATAdminReleaseCatalogContext(hCatAdmin, hCatInfo, 0);
                         hCatInfo = IntPtr.Zero;
-                        return (true, new X509Certificate2(X509Certificate.CreateFromSignedFile(info.wszCatalogFilePath)));
+                        return (true, new X509Certificate2(X509Certificate.CreateFromSignedFile(info.wszCatalogFilePath)), true);
                     }
                 }
             }
             finally { hHash.Free(); }
 
-            return (false, null);
+            return (false, null, found);
         }
-        catch { return (false, null); }
+        catch { return (false, null, true); }   // could not be read or checked: not the same as unsigned
         finally
         {
             if (hCatInfo != IntPtr.Zero && hCatAdmin != IntPtr.Zero)
@@ -286,7 +333,7 @@ public sealed class AuthenticodeVerifier
                 dwUnionChoice = WTD_CHOICE_CATALOG,
                 pUnion = pCat,
                 dwStateAction = WTD_STATEACTION_VERIFY,
-                dwProvFlags = WTD_SAFER_FLAG | (checkRevocation ? 0u : WTD_REVOCATION_CHECK_NONE)
+                dwProvFlags = ProviderFlags(checkRevocation)
             };
 
             IntPtr pData = Marshal.AllocHGlobal((int)data.cbStruct);

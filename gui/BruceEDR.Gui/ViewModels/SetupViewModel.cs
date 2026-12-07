@@ -317,9 +317,11 @@ public sealed class SetupViewModel : ViewModelBase
             BaselineItems.Add(new BaselineItemRow(entry, choice, OnBaselineItemChanged));
         }
 
-        int unsignedCount = result.Entries.Count(e => !e.Signed);
+        int unsignedCount = result.Entries.Count(e => !e.Signed && !e.SignatureUnverified);
+        int unverifiedCount = result.Entries.Count(e => e.SignatureUnverified);
         BaselineSummary = $"{result.Entries.Count} unique programs ({result.RunningProcessCount} live processes, " +
-                          $"{result.InstalledAppCount} installed apps, {unsignedCount} unsigned) · " +
+                          $"{result.InstalledAppCount} installed apps, {unsignedCount} unsigned" +
+                          (unverifiedCount > 0 ? $", {unverifiedCount} whose signature could not be verified" : "") + ") · " +
                           $"{result.Publishers.Count} signing authorit{(result.Publishers.Count == 1 ? "y" : "ies")}.";
 
         OnPropertyChanged(nameof(HasBaselineItems));
