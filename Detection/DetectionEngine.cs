@@ -599,8 +599,7 @@ public sealed class DetectionEngine
         string cmd = s.CommandLine.ToLowerInvariant();
         bool childIsLolBin = IocDatabase.LolBins.Contains(name);
 
-        string parentName = _profiles.TryGetValue(s.ParentPid, out var pp)
-            ? pp.ProcessName.ToLowerInvariant() : "";
+        string parentName = ParentNameOf(p).ToLowerInvariant();
         if (childIsLolBin && IocDatabase.UnusualParents.Contains(parentName))
         {
             p.SuspiciousSpawnUtc = s.TimestampUtc;
@@ -1110,6 +1109,24 @@ public sealed class DetectionEngine
         return false;
     }
 
+    /// <summary>
+    /// The name of the process that started <paramref name="p"/>, or "" when it cannot honestly be told. The profile now
+    /// holding the parent pid can be a later process that got that pid: when the process tree knows the parent pid, its
+    /// start- and exit-checked lineage decides. A parent the tree never saw start (it ran before monitoring) is taken
+    /// from its profile, unless that was seen to start after the child or to exit before it.
+    /// </summary>
+    private string ParentNameOf(ThreatProfile p)
+    {
+        if (p.ParentPid <= 0) return "";
+        var tree = _deps.Tree;
+        if (tree is not null && tree.Get(p.ParentPid) is not null)
+            return OwnsPid(p) && tree.Get(p.Pid) is not null ? tree.Ancestors(p.Pid, 1).FirstOrDefault()?.Name ?? "" : "";
+        if (!_profiles.TryGetValue(p.ParentPid, out var parent)) return "";
+        if (parent.StartSeen && parent.StartedUtc > p.StartedUtc) return "";
+        if (parent.ExitUtc is { } exit && exit < p.StartedUtc - StartSlack) return "";
+        return parent.ProcessName;
+    }
+
     private IReadOnlyList<RuleMatch> MatchRules(ThreatProfile p, Signal s)
     {
         var engine = _deps.CurrentRules();
@@ -1125,7 +1142,7 @@ public sealed class DetectionEngine
             ProcessName = p.ProcessName,
             ImagePath = p.ImagePath,
             CommandLine = p.CommandLine,
-            ParentName = _profiles.TryGetValue(p.ParentPid, out var parent) ? parent.ProcessName : "",
+            ParentName = ParentNameOf(p),
             Ancestry = _deps.Tree is null || !OwnsPid(p)
                 ? Array.Empty<string>()
                 : _deps.Tree.Ancestors(p.Pid).Select(a => a.Name).ToArray(),

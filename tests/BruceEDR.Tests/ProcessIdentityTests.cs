@@ -346,4 +346,44 @@ public sealed class ProcessIdentityTests
         Assert.Equal(0, s.Score);
         Assert.Equal("notepad.exe", s.ProcessName);
     }
+    // ------------------------------------------------------------ findings 5 and 13: lineage and parentName
+
+    [Fact]
+    public void P5_A_Child_Is_Not_Hung_Under_A_Parent_That_Exited_Before_It_Started()
+    {
+        var tree = new ProcessTree(new ManualClock(T0));
+        tree.OnStart(70011, 0, "explorer.exe", @"C:\Windows\explorer.exe", "", T0);
+        tree.OnExit(70011, T0.AddSeconds(5));
+        tree.OnStart(70013, 70011, "powershell.exe", @"C:\x\powershell.exe", "", T0.AddMinutes(3));
+
+        Assert.Equal("powershell.exe", tree.Lineage(70013));
+        Assert.Empty(tree.Ancestors(70013));
+        Assert.Empty(tree.Children(70011));
+    }
+
+    [Fact]
+    public void A_Parent_Still_Running_Or_Exiting_As_The_Child_Starts_Is_Still_Its_Parent()
+    {
+        var tree = new ProcessTree(new ManualClock(T0));
+        tree.OnStart(70051, 0, "cmd.exe", @"C:\Windows\System32\cmd.exe", "", T0);
+        tree.OnStart(70053, 70051, "ping.exe", @"C:\Windows\System32\ping.exe", "", T0.AddSeconds(2));
+        tree.OnExit(70051, T0.AddSeconds(1.5));   // reported just before the child's start
+        Assert.Equal("cmd.exe -> ping.exe", tree.Lineage(70053));
+    }
+
+    [Fact]
+    public void The_ParentName_Of_A_Child_Is_Not_The_Name_Of_A_Process_That_Exited_Before_It_Started()
+    {
+        // winword.exe -> powershell.exe scores as an unusual parent. A winword that ended minutes before is not the parent.
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(Start(70061, "winword.exe", T0));
+        engine.Ingest(Stop(70061, "winword.exe", T0.AddSeconds(5)));
+        engine.Ingest(Start(70063, "powershell.exe", T0.AddMinutes(3), ppid: 70061));
+        Assert.DoesNotContain(engine.SnapshotOne(70063)!.Reasons, r => r.Contains("Unusual parent/child"));
+
+        var (live, _, _, _) = NewEngine();
+        live.Ingest(Start(70061, "winword.exe", T0));
+        live.Ingest(Start(70063, "powershell.exe", T0.AddMinutes(3), ppid: 70061));
+        Assert.Contains(live.SnapshotOne(70063)!.Reasons, r => r.Contains("Unusual parent/child: winword.exe -> powershell.exe"));
+    }
 }
