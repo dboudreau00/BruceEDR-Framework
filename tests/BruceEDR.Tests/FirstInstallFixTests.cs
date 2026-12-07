@@ -202,4 +202,26 @@ public sealed class FirstInstallFixTests
         Assert.Equal(55, sim.Score(1000));              // was 85, contain: 15 for each of three addresses
         Assert.Equal("W", sim.VerdictOf(1000, out _, out _));
     }
+
+    // ===================================================== a vendor's own telemetry host
+
+    [Theory]
+    [InlineData("idt-1lxnfb-mxdb1p3q.loc-en-us.chk-webapp.res-ok.dur-0.v1.dc-telemetry.net")]
+    [InlineData("idt-x58gv4-mxdb4b8u.loc-en-us.chk-webapp.res-ok.dur-0.v1.dc-telemetry.net")]
+    public void A_generated_subdomain_of_a_vendors_own_domain_is_not_a_generated_domain(string name)
+    {
+        Assert.False(Detection.DomainAnalysis.Analyze(name).LikelyDga);   // was 0.79 and 0.78
+
+        var sim = new Sim(Aggressive);
+        sim.Start(8700, 728, "Discord.exe", Discord, SignedUser("Discord Inc.", Discord), "Discord.exe --type=utility");
+        sim.Dns(8700, name);
+        Assert.Equal(0, sim.Score(8700));               // was 25
+    }
+
+    [Theory]
+    [InlineData("qzxjvbwmkrtn.duckdns.org")]            // a customer-chosen label under a dynamic-DNS provider
+    [InlineData("xwzvbnmqrtplk.com")]                   // a generated registrable domain
+    [InlineData("cdn.kq3v9z7wxr.com")]                  // a generated registrable domain with a subdomain
+    public void Generated_domains_and_generated_dynamic_DNS_names_still_are(string name)
+        => Assert.True(Detection.DomainAnalysis.Analyze(name).LikelyDga);
 }

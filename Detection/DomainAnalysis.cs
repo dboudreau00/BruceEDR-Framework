@@ -302,14 +302,19 @@ public static class DomainAnalysis
         double best = ScoreLabel(scored);
 
         bool managedInfra = IsManagedCloudOrCdn(norm);
+        bool freeSubdomain = IsDynamicDnsProvider(norm);
 
         // ... but a family that registers "a1b2c3xyz.duckdns.org" controls only the
         // LEFT-most label; scoring the registrable name would judge the provider's brand
-        // and miss the payload entirely. So every operator-chosen label long enough to
-        // carry signal is scored and the worst one wins, UNLESS the zone is managed CDN or
-        // cloud infrastructure (cloudfront.net, run.app, azureedge.net, 1e100.net, ...)
-        // where subdomains are machine-generated edge/service hashes rather than DGAs.
-        if (!managedInfra)
+        // and miss the payload entirely. So under a dynamic-DNS or tunnel provider, where a
+        // subdomain is what a customer registers, every label long enough to carry signal is
+        // scored and the worst one wins. Under any other registrable domain the owner of that
+        // domain chose its subdomains, and a generated subdomain of one fixed domain is not a
+        // domain-generation algorithm (which has to register new domains; DNS tunnelling, which
+        // puts data in subdomains, is judged separately below). Scanning them anyway flagged
+        // vendors' own telemetry hosts: Discord's
+        // idt-1lxnfb-mxdb1p3q.loc-en-us.chk-webapp.res-ok.dur-0.v1.dc-telemetry.net scored 0.79.
+        if (freeSubdomain && !managedInfra)
         {
             for (int i = 0; i < nameIndex; i++)
             {
@@ -328,7 +333,7 @@ public static class DomainAnalysis
         foreach (var l in labels)
             if (l.StartsWith("xn--", StringComparison.Ordinal)) { punycode = true; break; }
 
-        bool dynamicDns = IsDynamicDnsProvider(norm);
+        bool dynamicDns = freeSubdomain;
         string tunnelWhy = "";
         bool tunnel = !managedInfra && LooksLikeTunnel(labels, suffixLabels, out tunnelWhy);
 
