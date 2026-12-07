@@ -47,7 +47,7 @@ public sealed class StrictRuleInputTests : IDisposable
 
     private static RuleSet Parse(string rule) => RuleEngine.ParseJson(rule, "probe.json");
 
-    // ================================================================ F-06: a rule that matches everything
+    // ================================================================ a rule that matches everything
 
     [Theory]
     [InlineData(".*")]
@@ -116,7 +116,7 @@ public sealed class StrictRuleInputTests : IDisposable
         Assert.Contains("only negative conditions", note.Message);
     }
 
-    // ================================================================ F-06: numbers and switches that cannot be read
+    // ================================================================ numbers and switches that cannot be read
 
     [Theory]
     [InlineData("\"score\":\"abc\"")]
@@ -219,7 +219,7 @@ public sealed class StrictRuleInputTests : IDisposable
         Assert.NotEmpty(set.Rules);
     }
 
-    // ================================================================ F-09: a pattern that never finishes
+    // ================================================================ a pattern that never finishes
 
     [Fact]
     public void A_catastrophic_pattern_is_cut_off_in_a_few_dozen_milliseconds_not_a_quarter_of_a_second()
@@ -239,7 +239,7 @@ public sealed class StrictRuleInputTests : IDisposable
         Assert.True(RuleEngine.RegexBudget <= TimeSpan.FromMilliseconds(50));
     }
 
-    // ================================================================ F-07: where a rejection shows up
+    // ================================================================ where a rejection shows up
 
     private string Pack(string name, params string[] rules)
     {

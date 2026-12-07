@@ -10,7 +10,7 @@ namespace BruceEDR.Tests;
 /// <summary>A mistyped setting is named, with the nearest spelling that exists. A word the agent does not know is an error.</summary>
 public sealed partial class StrictInputTests
 {
-    // ================================================================ F-02: unknown keys
+    // ================================================================ unknown keys
 
     [Theory]
     [InlineData("{\"detection\":{\"warnThreshhold\":5}}", "detection.warnThreshhold", "warnThreshold")]
@@ -106,7 +106,7 @@ public sealed partial class StrictInputTests
         throw new FileNotFoundException("bruce.config.json was not found next to BruceEDR.sln above " + AppContext.BaseDirectory);
     }
 
-    // ================================================================ F-02: words outside a closed set
+    // ================================================================ words outside a closed set
 
     [Theory]
     [InlineData("{\"response\":{\"mode\":\"enforse\"}}", "response.mode", "enforse", "enforce")]
@@ -161,7 +161,7 @@ public sealed partial class StrictInputTests
         Assert.Contains("is empty", issue.Message);
     }
 
-    // ================================================================ F-02: what a reload does with them
+    // ================================================================ what a reload does with them
 
     [Fact]
     public void A_reload_with_an_unusable_value_is_refused_so_a_running_agent_keeps_its_posture()

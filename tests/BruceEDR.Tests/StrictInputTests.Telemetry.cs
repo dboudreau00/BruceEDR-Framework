@@ -12,7 +12,7 @@ namespace BruceEDR.Tests;
 /// <summary>The files the agent writes: the incident log and the audit chain.</summary>
 public sealed partial class StrictInputTests
 {
-    // ================================================================ F-13: the incident log path
+    // ================================================================ the incident log path
 
     [Fact]
     public void An_incident_log_path_that_is_a_folder_is_refused_when_the_sink_is_built()
@@ -85,7 +85,7 @@ public sealed partial class StrictInputTests
         Assert.NotNull(comp.Audit);   // the rest of the telemetry came up
     }
 
-    // ================================================================ F-08: the audit chain after a corrupt line
+    // ================================================================ the audit chain after a corrupt line
 
     private static string NewAuditPath() => Path.Combine(Path.GetTempPath(), "bruce-audit-" + Guid.NewGuid().ToString("N") + ".log");
 

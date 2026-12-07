@@ -72,7 +72,7 @@ public sealed partial class StrictInputTests : IDisposable
         return condition();
     }
 
-    // ================================================================ F-01: watchlist action
+    // ================================================================ watchlist action
 
     [Theory]
     [InlineData("{\"match\":\"name\",\"value\":\"vlc.exe\",\"actoin\":\"warn\",\"note\":\"I only want to be told\"}")]   // key mistyped
@@ -144,7 +144,7 @@ public sealed partial class StrictInputTests : IDisposable
         Assert.False(sink.Any("ACTION", "suspend failed"));
     }
 
-    // ================================================================ F-04: who is trusted
+    // ================================================================ who is trusted
 
     private const string NotepadPath = @"C:\Windows\System32\notepad.exe";
 
@@ -154,7 +154,7 @@ public sealed partial class StrictInputTests : IDisposable
     [Fact]
     public void The_default_config_trusts_a_microsoft_signed_program()
     {
-        // The baseline every F-04 case is measured against, so a machine that cannot verify
+        // The baseline every allowlist case is measured against, so a machine that cannot verify
         // notepad.exe fails here instead of looking like a failure of the loader.
         Assert.True(Trusts(Load("{}"), NotepadPath));
     }
@@ -207,7 +207,7 @@ public sealed partial class StrictInputTests : IDisposable
         Assert.Empty(cfg.Issues);
     }
 
-    // ================================================================ F-05: null sections
+    // ================================================================ null sections
 
     [Theory]
     [InlineData("{\"detection\":null}", "detection")]

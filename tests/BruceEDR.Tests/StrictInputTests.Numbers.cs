@@ -10,7 +10,7 @@ namespace BruceEDR.Tests;
 /// </summary>
 public sealed partial class StrictInputTests
 {
-    // ================================================================ F-03: thresholds
+    // ================================================================ thresholds
 
     // The issue that is ABOUT a setting (starts with its name), not one that merely mentions it.
     private static ConfigIssue Single(BruceConfig cfg, string setting)
@@ -115,7 +115,7 @@ public sealed partial class StrictInputTests
     public void The_api_studio_limits_report_when_they_are_pulled_into_range(string json, string setting)
         => Assert.True(Single(Load(json), setting).IsError);
 
-    // ================================================================ F-03: heartbeat arithmetic
+    // ================================================================ heartbeat arithmetic
 
     [Fact]
     public void A_huge_heartbeat_interval_cannot_wrap_the_watchdog_window_to_below_it()
@@ -137,7 +137,7 @@ public sealed partial class StrictInputTests
         Assert.Contains("three heartbeats", Single(cfg, "service.watchdogStaleSeconds").Message);
     }
 
-    // ================================================================ F-03: watchlist scores
+    // ================================================================ watchlist scores
 
     private static WatchlistEntry OnlyEntry(BruceConfig cfg)
         => Assert.Single(Watchlist.Compile(cfg.Watchlist.Entries).Entries);
@@ -184,7 +184,7 @@ public sealed partial class StrictInputTests
         Assert.Empty(cfg.Issues);
     }
 
-    // ================================================================ F-03: what a reload does
+    // ================================================================ what a reload does
 
     [Fact]
     public void A_reload_whose_threshold_had_to_be_changed_is_refused()

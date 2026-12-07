@@ -12,7 +12,7 @@ namespace BruceEDR.Tests;
 /// <summary>The self-test and the safe-process lists it checks.</summary>
 public sealed partial class StrictInputTests
 {
-    // ================================================================ F-10, F-11: the self-test and the safe-process lists
+    // ================================================================ the self-test and the safe-process lists
 
     private static string ShippedDirectory(string relative)
         => SelfTest.Resolve(null, relative) ?? throw new DirectoryNotFoundException(relative + " was not found beside the tests or above them");
@@ -103,7 +103,7 @@ public sealed partial class StrictInputTests
         Assert.Contains("no exemptions", outEmpty);
     }
 
-    // ================================================================ F-11: the safe-process lists at start-up
+    // ================================================================ the safe-process lists at start-up
 
     [Theory]
     [InlineData("enforce", "enforce mode is on")]

@@ -12,7 +12,7 @@ namespace BruceEDR.Tests;
 /// <summary>Saved sessions and traces the desktop app is asked to open.</summary>
 public sealed partial class StrictInputTests
 {
-    // ================================================================ F-12: damaged saved sessions
+    // ================================================================ damaged saved sessions
 
     private static byte[] Gz(string json)
     {
