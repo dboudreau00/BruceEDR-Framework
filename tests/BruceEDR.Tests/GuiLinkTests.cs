@@ -127,6 +127,9 @@ public class GuiLinkTests
         Assert.Contains("ThreatSearch = \"\"", method);                    // a typed filter must not hide the row
         Assert.Contains("SelectedTabIndex = DashboardTabIndex", method);
         Assert.Contains("SelectedThreat = row", method);
+        // The chosen row may be below the visible part of the list.
+        Assert.Contains("SelectionChanged=\"Threats_SelectionChanged\"", Gui("Views", "DashboardView.xaml"));
+        Assert.Contains("grid.ScrollIntoView(item)", Gui("Views", "DashboardView.xaml.cs"));
     }
 
     [Fact]
@@ -181,5 +184,17 @@ public class GuiLinkTests
         string vm = Gui("ViewModels", "MainViewModel.cs");
         Assert.Contains("Activity.CanShowOnDashboard = pid => IsLive && !Activity.IsViewing", vm);
         Assert.Contains("Triage.IsInShowingRun = item => IsLive && !Activity.IsViewing", vm);
+    }
+
+    [Fact]
+    public void The_Network_Maps_Destination_List_Names_The_Pid_Beside_The_Process()
+    {
+        string xaml = Gui("Views", "MapView.xaml");
+        int run = xaml.IndexOf("<Run Text=\"{Binding Pid, Mode=OneWay}\"", StringComparison.Ordinal);
+        Assert.True(run > 0);
+        string block = xaml[Math.Max(0, run - 400)..(run + 200)];
+        Assert.Contains("Binding Process, Mode=OneWay", block);
+        Assert.Contains("Brush.Mist", block);
+        Assert.DoesNotContain("Brush.Faint", block);
     }
 }

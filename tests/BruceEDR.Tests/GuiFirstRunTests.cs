@@ -129,6 +129,9 @@ public class GuiFirstRunTests
         string settingsVm = Gui("ViewModels", "SettingsViewModel.cs");
         Assert.Contains("SaveCommand = new RelayCommand(Save, () => !HasConfigProblem);", settingsVm);
         Assert.Contains("public bool HasConfigProblem => _configProblem.Length > 0;", settingsVm);
+        // A file that reads again clears the banner: Reload from disk would otherwise leave Save off for good.
+        string reload = settingsVm[settingsVm.IndexOf("private void ReloadFromDisk()", StringComparison.Ordinal)..];
+        Assert.Contains("ConfigProblem = \"\";", reload[..reload.IndexOf("catch", StringComparison.Ordinal)]);
 
         string vm = Gui("ViewModels", "MainViewModel.cs");
         Assert.Contains("Settings.ConfigProblem = Setup.LoadError;", vm);

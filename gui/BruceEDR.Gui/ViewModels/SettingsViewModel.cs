@@ -222,6 +222,8 @@ public sealed class SettingsViewModel : ViewModelBase
         try
         {
             LoadFrom(ConfigLoader.Load(_configPath));
+            // The file reads now, so the banner and the Save that it turned off no longer apply.
+            ConfigProblem = "";
             SaveFailed = false;
             SaveMessage = "Reloaded from disk.";
         }

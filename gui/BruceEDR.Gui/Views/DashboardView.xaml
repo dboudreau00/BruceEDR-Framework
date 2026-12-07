@@ -538,6 +538,7 @@
                     <Grid>
                         <DataGrid ItemsSource="{Binding Threats}"
                                   SelectedItem="{Binding SelectedThreat, Mode=TwoWay}"
+                                  SelectionChanged="Threats_SelectionChanged"
                                   Style="{StaticResource Grid.Base}" Margin="4,2,4,4">
                             <DataGrid.ContextMenu>
                                 <ContextMenu>
