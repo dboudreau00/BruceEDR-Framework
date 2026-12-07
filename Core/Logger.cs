@@ -88,6 +88,13 @@ public sealed class Logger
         Emit(new BruceEvent { Level = "WARN", Category = "system", Message = message });
     }
 
+    /// <summary>An error with no exception behind it, such as a setting the agent could not use.</summary>
+    public void Error(string message)
+    {
+        WriteLine(ConsoleColor.Magenta, "[ERR] " + message, always: true);
+        Emit(new BruceEvent { Level = "ERROR", Category = "system", Message = message });
+    }
+
     public void Error(string context, Exception ex)
     {
         string message = $"{context}: {ex.GetType().Name}: {ex.Message}";

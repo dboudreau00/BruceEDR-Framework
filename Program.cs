@@ -43,7 +43,7 @@ if (mode == LaunchMode.SelfTest)
 if (mode == LaunchMode.Install)
 {
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
-    int rc = ServiceControl.Install(ConfigLoader.Load(configPath), configPath);
+    int rc = ServiceControl.Install(ConfigLoader.Load(configPath, m => Console.Error.WriteLine("config: " + m)), configPath);
     WaitForKeyIfOwnConsole();
     return rc;
 }

@@ -126,12 +126,16 @@ public sealed class Composition : IDisposable
         // desktop run is the operator's choice, but should say so.
         if (ConfigLoader.TrustProblem(configPath) is { } trust)
             log.Info($"config: WARNING {trust}; anyone who can change it can change this agent's policy");
-        var cfg = ConfigLoader.Load(configPath, m => log.Info("config: " + m));
+        // The loader's findings are logged once the sinks exist, so they reach the event feed and the audit
+        // chain as well as the console. Logged before that, they only ever reached a console nobody watches
+        // under the service.
+        var cfg = ConfigLoader.Load(configPath);
         var clock = SystemClock.Instance;
 
         var events = new RingBufferSink(512);
         var sink = BuildSink(cfg.Telemetry, log, extraSink, events, out var auditSink);
         log.SetSink(sink);
+        LogConfigIssues(log, cfg);
 
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
         if (!cfg.Allowlist.CheckRevocation)
@@ -245,7 +249,7 @@ public sealed class Composition : IDisposable
 
         host.ExtendedAction = comp.RunExtendedAction;
         host.ImageAnalyzer = deps.AnalyzeImage;
-        comp._configWatcher = ConfigLoader.Watch(configPath, comp.ApplyIfTrusted, m => log.Info("config: " + m));
+        comp._configWatcher = ConfigLoader.Watch(configPath, comp.ApplyIfTrusted, m => log.Warn("config: " + m));
         comp.ConnectMinifilter(cfg);
         comp.StartControlServer(cfg);
 
@@ -256,6 +260,19 @@ public sealed class Composition : IDisposable
     }
 
     // ------------------------------------------------------------------- loading
+
+    /// <summary>
+    /// Tells the operator everything the loader changed or ignored in their config: one WARN line per
+    /// finding, or an ERROR line when a value was unusable and something else is running in its place.
+    /// </summary>
+    internal static void LogConfigIssues(Logger log, BruceConfig cfg)
+    {
+        foreach (var issue in cfg.Issues)
+        {
+            if (issue.IsError) log.Error("config: " + issue.Message);
+            else log.Warn("config: " + issue.Message);
+        }
+    }
 
     internal static EngineOptions BuildEngineOptions(BruceConfig cfg, bool autoKill) => new()
     {
@@ -695,10 +712,10 @@ public sealed class Composition : IDisposable
             Log.Info($"config: reload refused, {problem}; keeping current config");
             return;
         }
-        if (ConfigLoader.TryLoad(_configPath, out var next, m => Log.Info("config: " + m)))
+        if (ConfigLoader.TryLoad(_configPath, out var next, m => Log.Warn("config: " + m)))
             Apply(next);
         else
-            Log.Info("config: reload skipped; keeping current config");
+            Log.Warn("config: reload skipped; keeping current config");
     }
 
     /// <summary>The file-watch reload: the same trust check as <see cref="ReloadConfig"/>, then <see cref="Apply"/>.</summary>

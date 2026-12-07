@@ -143,4 +143,114 @@ public sealed class StrictInputTests : IDisposable
         Assert.False(sink.Any("ACTION", "Suspend"), "a program with no watchlist action was sent for containment");
         Assert.False(sink.Any("ACTION", "suspend failed"));
     }
+
+    // ================================================================ F-04: who is trusted
+
+    private const string NotepadPath = @"C:\Windows\System32\notepad.exe";
+
+    private static bool Trusts(BruceConfig cfg, string file)
+        => new AuthenticodeVerifier(cfg.Allowlist).IsTrustedFile(file);
+
+    [Fact]
+    public void The_default_config_trusts_a_microsoft_signed_program()
+    {
+        // The baseline every F-04 case is measured against, so a machine that cannot verify
+        // notepad.exe fails here instead of looking like a failure of the loader.
+        Assert.True(Trusts(Load("{}"), NotepadPath));
+    }
+
+    [Theory]
+    [InlineData("{\"allowlist\":{\"publishers\":null}}", "allowlist.publishers")]
+    [InlineData("{\"allowlist\":{\"thumbprints\":null}}", "allowlist.thumbprints")]
+    [InlineData("{\"allowlist\":null}", "allowlist")]
+    public void A_null_in_the_allowlist_does_not_mean_trust_nothing_and_is_reported(string json, string setting)
+    {
+        var messages = new List<string>();
+        var cfg = Load(json, messages);
+
+        Assert.NotNull(cfg.Allowlist.Publishers);
+        Assert.NotNull(cfg.Allowlist.Thumbprints);
+        Assert.Contains("Microsoft Windows", cfg.Allowlist.Publishers);
+        Assert.Contains(messages, m => m.Contains(setting) && m.Contains("null"));
+        Assert.Contains(cfg.Issues, i => i.Message.Contains(setting));
+        Assert.True(Trusts(cfg, NotepadPath), "notepad.exe, signed by Microsoft Windows, was left untrusted");
+    }
+
+    [Fact]
+    public void A_publisher_name_with_a_space_on_the_end_is_trimmed_and_the_trim_is_reported()
+    {
+        var cfg = Load("{\"allowlist\":{\"publishers\":[\"Microsoft Windows \", \"  \", null, \"microsoft windows\"]}}");
+
+        Assert.Equal(new[] { "Microsoft Windows" }, cfg.Allowlist.Publishers);
+        Assert.Contains(cfg.Issues, i => i.Message.Contains("'Microsoft Windows '") && i.Message.Contains("spaces"));
+        Assert.Contains(cfg.Issues, i => i.Message.Contains("blank entry"));
+        Assert.True(Trusts(cfg, NotepadPath));
+    }
+
+    [Theory]
+    [InlineData("{\"allowlist\":{\"publishers\":[]}}")]
+    [InlineData("{\"allowlist\":{\"publishers\":[\"Microsoft Windows\"],\"allowSubjectMatch\":false}}")]
+    public void An_allowlist_that_trusts_nobody_says_so_even_when_the_file_asked_for_it(string json)
+    {
+        var cfg = Load(json);
+
+        var issue = Assert.Single(cfg.Issues, i => i.Message.Contains("no program is trusted"));
+        Assert.False(issue.IsError);
+        Assert.False(Trusts(cfg, NotepadPath));
+    }
+
+    [Fact]
+    public void A_pinned_thumbprint_alone_is_a_deliberate_allowlist_and_draws_no_warning()
+    {
+        var cfg = Load("{\"allowlist\":{\"publishers\":[],\"thumbprints\":[\"0123456789ABCDEF0123456789ABCDEF01234567\"]}}");
+
+        Assert.Empty(cfg.Issues);
+    }
+
+    // ================================================================ F-05: null sections
+
+    [Theory]
+    [InlineData("{\"detection\":null}", "detection")]
+    [InlineData("{\"allowlist\":null}", "allowlist")]
+    [InlineData("{\"telemetry\":null}", "telemetry")]
+    [InlineData("{\"service\":null}", "service")]
+    [InlineData("{\"intel\":null}", "intel")]
+    [InlineData("{\"response\":null}", "response")]
+    [InlineData("{\"api\":null}", "api")]
+    [InlineData("{\"api\":{\"control\":null}}", "api.control")]
+    [InlineData("{\"api\":{\"studio\":null}}", "api.studio")]
+    [InlineData("{\"telemetry\":{\"syslog\":null}}", "telemetry.syslog")]
+    [InlineData("{\"telemetry\":{\"webhook\":null}}", "telemetry.webhook")]
+    [InlineData("{\"watchlist\":null}", "watchlist")]
+    [InlineData("{\"watchlist\":{\"entries\":null}}", "watchlist.entries")]
+    public void A_null_section_loads_as_its_defaults_and_names_itself_instead_of_crashing_later(string json, string section)
+    {
+        var cfg = Load(json);
+
+        Assert.Contains(cfg.Issues, i => i.Message.Contains("'" + section + "'") && i.Message.Contains("null"));
+
+        // Everything the start-up path dereferences, which is what used to throw.
+        var log = new Logger(new RecordingSink());
+        _ = Composition.BuildEngineOptions(cfg, cfg.Detection.AutoKill);
+        _ = Composition.LoadIntel(cfg.Intel, log);
+        _ = Composition.LoadWatchlist(cfg.Watchlist, log);
+        _ = Composition.LoadSafeProcesses(cfg.Response, log);
+        _ = new AuthenticodeVerifier(cfg.Allowlist);
+        Assert.NotNull(cfg.Telemetry.Syslog);
+        Assert.NotNull(cfg.Telemetry.Webhook);
+        Assert.NotNull(cfg.Api.Control);
+        Assert.NotNull(cfg.Api.Studio);
+        Assert.NotNull(cfg.Watchlist.Entries);
+    }
+
+    [Fact]
+    public void Setting_up_again_on_a_config_with_a_null_section_changes_it_and_does_not_crash_after_the_backup()
+    {
+        string path = WriteConfig("{\"allowlist\":null,\"response\":{\"mode\":\"enforce\"}}");
+
+        var result = SetupReset.Run(path, clearTrustMarks: false);
+
+        Assert.True(File.Exists(result.BackupPath));
+        Assert.False(ConfigLoader.Load(path).Response.IsEnforcing);
+    }
 }

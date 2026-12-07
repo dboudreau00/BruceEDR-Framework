@@ -14,8 +14,52 @@ public sealed class BruceConfig
     public ApiConfig Api { get; set; } = new();
     public WatchlistConfig Watchlist { get; set; } = new();
 
-    public void ClampAndValidate()
+    /// <summary>
+    /// Everything the loader found wrong with the file this config was read from and worked around: an
+    /// unknown key, a value that was out of range and replaced, a section left null. Empty for a clean
+    /// file and for a config built in code. Never written back to the file.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<ConfigIssue> Issues { get; internal set; } = Array.Empty<ConfigIssue>();
+
+    /// <summary>
+    /// Makes the config safe to use: fills what the file left null, trims what it padded, and pulls
+    /// out-of-range values back into range. Nothing is changed without saying so: each adjustment is
+    /// added to <paramref name="issues"/> (when given) with the setting's name and what is used instead.
+    /// </summary>
+    public void ClampAndValidate(ICollection<ConfigIssue>? issues = null)
     {
+        void Warn(string message) => issues?.Add(new ConfigIssue(ConfigSeverity.Warning, message));
+
+        // A section written as null (or an array as null) is the same as one left out of the file: the
+        // defaults. Left null it crashed later, in the start-up code that reads it.
+        T Section<T>(T? value, string name) where T : class, new()
+        {
+            if (value is not null) return value;
+            Warn($"'{name}' is null in the config; using the defaults for the whole section");
+            return new T();
+        }
+
+        Detection = Section(Detection, "detection");
+        Allowlist = Section(Allowlist, "allowlist");
+        Telemetry = Section(Telemetry, "telemetry");
+        Service = Section(Service, "service");
+        Intel = Section(Intel, "intel");
+        Response = Section(Response, "response");
+        Api = Section(Api, "api");
+        Watchlist = Section(Watchlist, "watchlist");
+        Telemetry.Syslog = Section(Telemetry.Syslog, "telemetry.syslog");
+        Telemetry.Webhook = Section(Telemetry.Webhook, "telemetry.webhook");
+        Api.Control = Section(Api.Control, "api.control");
+        Api.Studio = Section(Api.Studio, "api.studio");
+        if (Watchlist.Entries is null)
+        {
+            Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
+            Watchlist.Entries = Array.Empty<WatchlistEntryConfig>();
+        }
+
+        ValidateAllowlist(Warn);
+
         Detection.Profile = MonitoringProfiles.Normalize(Detection.Profile);
         Detection.WarnThreshold = Math.Max(1, Detection.WarnThreshold);
         Detection.QuarantineThreshold = Math.Max(Detection.WarnThreshold + 1, Detection.QuarantineThreshold);
@@ -60,6 +104,54 @@ public sealed class BruceConfig
         Api.Control.Port = Math.Clamp(Api.Control.Port, 1024, 65535);
         Api.Studio.MaxRequestsPerSecond = Math.Clamp(Api.Studio.MaxRequestsPerSecond, 0.1, 100.0);
         Api.Studio.MaxResponseBytes = Math.Clamp(Api.Studio.MaxResponseBytes, 4096L, 256L * 1024 * 1024);
+    }
+
+    /// <summary>
+    /// Who is trusted must never be decided by a typo. A null list used to mean "trust nobody" (the check
+    /// threw, and the catch answered no), a name with a space on the end never matched, and neither said so:
+    /// every Microsoft program lost its trust discount and nothing told the operator why.
+    /// </summary>
+    private void ValidateAllowlist(Action<string> warn)
+    {
+        if (Allowlist.Publishers is null)
+        {
+            Allowlist.Publishers = new AllowlistConfig().Publishers;
+            warn("'allowlist.publishers' is null; using the default trusted publishers (" +
+                 string.Join(", ", Allowlist.Publishers) + ")");
+        }
+        if (Allowlist.Thumbprints is null)
+        {
+            Allowlist.Thumbprints = Array.Empty<string>();
+            warn("'allowlist.thumbprints' is null; no thumbprints are pinned");
+        }
+        Allowlist.Publishers = CleanNames(Allowlist.Publishers, "allowlist.publishers", warn);
+        Allowlist.Thumbprints = CleanNames(Allowlist.Thumbprints, "allowlist.thumbprints", warn);
+
+        bool bySigner = Allowlist.AllowSubjectMatch && Allowlist.Publishers.Length > 0;
+        if (!bySigner && Allowlist.Thumbprints.Length == 0)
+            warn(Allowlist.Publishers.Length == 0
+                ? "no program is trusted: 'allowlist.publishers' and 'allowlist.thumbprints' are both empty, so every program, " +
+                  "Microsoft's included, is scored as untrusted"
+                : "no program is trusted: 'allowlist.allowSubjectMatch' is off and 'allowlist.thumbprints' is empty, " +
+                  "so the publishers named are never used and every program is scored as untrusted");
+    }
+
+    private static string[] CleanNames(string[] names, string setting, Action<string> warn)
+    {
+        var clean = new List<string>(names.Length);
+        foreach (var name in names)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                warn($"'{setting}' has a blank entry; it was dropped");
+                continue;
+            }
+            string trimmed = name.Trim();
+            if (trimmed != name)
+                warn($"'{setting}' entry '{name}' had spaces around it; using '{trimmed}'");
+            if (!clean.Contains(trimmed, StringComparer.OrdinalIgnoreCase)) clean.Add(trimmed);
+        }
+        return clean.ToArray();
     }
 }
 
@@ -406,37 +498,62 @@ public static class ConfigLoader
     /// was truncated mid-save would silently drop their watchlist, thresholds and
     /// control-plane settings, which is a fail-open dressed up as resilience. The
     /// watchdog passes <c>strict:false</c> because it must keep running regardless.
+    /// Whatever the loader had to work around in a file it did load is returned in
+    /// <see cref="BruceConfig.Issues"/>, and each finding is also passed to <paramref name="warn"/>.
     /// </summary>
     public static BruceConfig Load(string path, Action<string>? warn = null, bool strict = true)
     {
         if (!File.Exists(path))
-        {
-            warn?.Invoke($"config '{path}' not found; using defaults");
-            var def = new BruceConfig();
-            def.ClampAndValidate();
-            return def;
-        }
+            return Defaults($"config '{path}' not found; using defaults", ConfigSeverity.Warning, warn);
 
+        BruceConfig cfg;
         try
         {
             var json = File.ReadAllText(path);
-            var cfg = JsonSerializer.Deserialize<BruceConfig>(json, Options)
-                      ?? throw new JsonException("document is empty or null");
-            cfg.ClampAndValidate();
-            return cfg;
+            cfg = JsonSerializer.Deserialize<BruceConfig>(json, Options)
+                  ?? throw new JsonException("document is empty or null");
+            Settle(cfg, json);
         }
         catch (Exception ex) when (!strict)
         {
-            warn?.Invoke($"config load failed ({ex.Message}); using defaults");
-            var def = new BruceConfig();
-            def.ClampAndValidate();
-            return def;
+            return Defaults($"config load failed ({ex.Message}); using defaults", ConfigSeverity.Error, warn);
         }
         catch (Exception ex)
         {
             throw new InvalidOperationException(
                 $"config '{path}' exists but could not be parsed: {ex.Message}. " +
                 "Refusing to start on default (disarmed) policy. Fix the file, or delete it to start from defaults.", ex);
+        }
+
+        Report(cfg, warn);
+        return cfg;
+    }
+
+    /// <summary>A config of defaults that carries the one reason it is not the operator's own.</summary>
+    private static BruceConfig Defaults(string message, ConfigSeverity severity, Action<string>? warn)
+    {
+        var def = new BruceConfig();
+        def.ClampAndValidate();
+        def.Issues = new[] { new ConfigIssue(severity, message) };
+        Report(def, warn);
+        return def;
+    }
+
+    /// <summary>Validates a freshly read config and attaches what was wrong with it to <see cref="BruceConfig.Issues"/>.</summary>
+    private static void Settle(BruceConfig cfg, string json)
+    {
+        var issues = new List<ConfigIssue>();
+        cfg.ClampAndValidate(issues);
+        cfg.Issues = issues;
+    }
+
+    /// <summary>Hands every issue to the caller's callback. A callback that throws must not fail the load.</summary>
+    private static void Report(BruceConfig cfg, Action<string>? warn)
+    {
+        if (warn is null) return;
+        foreach (var issue in cfg.Issues)
+        {
+            try { warn(issue.Message); } catch { /* a logging callback must not break loading */ }
         }
     }
 
@@ -464,7 +581,8 @@ public static class ConfigLoader
                 config = new BruceConfig();
                 return false;
             }
-            cfg.ClampAndValidate();
+            Settle(cfg, json);
+            Report(cfg, warn);
             config = cfg;
             return true;
         }
