@@ -58,6 +58,17 @@
 
                 <TextBlock Text="Settings" Style="{StaticResource Text.Display}" Margin="0,0,0,16"/>
 
+                <!-- The config file could not be read: the fields below are defaults, not what it says, and Save is off. -->
+                <Border Margin="0,0,0,16" CornerRadius="8" Padding="14,11" MaxWidth="780" HorizontalAlignment="Left"
+                        Background="{StaticResource Brush.ThreatDim}" BorderBrush="#66F2555A" BorderThickness="1"
+                        Visibility="{Binding HasConfigProblem, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Text="{Binding ConfigProblem}" Style="{StaticResource Text.Body}" TextWrapping="Wrap"/>
+                        <TextBlock Style="{StaticResource Text.Body}" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{StaticResource Brush.Mist}"
+                                   Text="Nothing below is what the file says, so Save is off. Fix the file (Open config file is further down), or delete it to start from defaults. Nothing was changed on disk."/>
+                    </StackPanel>
+                </Border>
+
                 <!-- Response -->
                 <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
@@ -327,7 +338,9 @@
                             <Border Style="{StaticResource Pill}" Margin="0,0,6,0"><TextBlock Text="F5" Style="{StaticResource Pill.Text}"/></Border>
                             <TextBlock Text="refresh" Style="{StaticResource Caption}" Margin="0,0,14,0" VerticalAlignment="Center"/>
                             <Border Style="{StaticResource Pill}" Margin="0,0,6,0"><TextBlock Text="Ctrl+1 to Ctrl+0" Style="{StaticResource Pill.Text}"/></Border>
-                            <TextBlock Text="switch views" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                            <TextBlock Text="switch views" Style="{StaticResource Caption}" Margin="0,0,14,0" VerticalAlignment="Center"/>
+                            <Border Style="{StaticResource Pill}" Margin="0,0,6,0"><TextBlock Text="Ctrl+," Style="{StaticResource Pill.Text}"/></Border>
+                            <TextBlock Text="open Settings" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>

@@ -98,7 +98,7 @@
                 <TextBlock Text="LAYOUT" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per process, indented under its parent. Stays readable however deep the chain."/>
                 <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
-                <Button Content="Radial" Tag="radial" Style="{StaticResource LayoutChip}" ToolTip="A mind map, with this computer in the middle"/>
+                <Button Content="Radial" Tag="radial" Style="{StaticResource LayoutChip}" ToolTip="A mind map, with this computer in the middle. Drawn as an outline above 300 nodes."/>
             </StackPanel>
 
             <TextBox Grid.Column="2" Style="{StaticResource Input.Search}" Width="250" Height="30" HorizontalAlignment="Right"
@@ -122,7 +122,8 @@
                     </Grid.RowDefinitions>
                     <Grid Grid.Row="0">
                     <v:MapCanvas x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
-                                 SelectedKey="{Binding SelectedKey, Mode=TwoWay}"/>
+                                 SelectedKey="{Binding SelectedKey, Mode=TwoWay}"
+                                 Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"/>
 
                     <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="12">
                         <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Command="{Binding FitCommand}"
@@ -131,10 +132,12 @@
                         <Button Content="Fold all" Style="{StaticResource Btn.Subtle}" Command="{Binding CollapseAllCommand}"/>
                     </StackPanel>
 
-                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12,0,0" Padding="12,7" CornerRadius="8"
+                    <!-- The right margin keeps a long note (the cap, Radial turned off) clear of the Fit and Fold buttons; it wraps instead. -->
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12,330,0" Padding="12,7" CornerRadius="8"
                             Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D" BorderThickness="1"
                             Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding Note}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Watch}" FontSize="11.5"/>
+                        <TextBlock Text="{Binding Note}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Watch}" FontSize="11.5"
+                                   TextWrapping="Wrap"/>
                     </Border>
 
                     <!-- Nothing yet -->
@@ -228,6 +231,11 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <Button Content="Show on Dashboard" Style="{StaticResource Btn.Subtle}" Margin="0,12,0,0" HorizontalAlignment="Left"
+                                        ToolTipService.ShowOnDisabled="True"
+                                        ToolTip="Open this process on the Dashboard, where Suspend, Release and End are. Only a flagged process of the run on screen has a row there."
+                                        Command="{Binding DataContext.ShowOnDashboardCommand, ElementName=Root}"/>
+
                                 <TextBlock Text="WHEN" Style="{StaticResource Section}"/>
                                 <TextBlock Text="{Binding Timing}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
 
@@ -240,6 +248,11 @@
                                 <StackPanel Visibility="{Binding HasImage, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="PROGRAM" Style="{StaticResource Section}"/>
                                     <TextBox Text="{Binding Image, Mode=OneWay}" Style="{StaticResource Readout}"/>
+                                </StackPanel>
+
+                                <StackPanel Visibility="{Binding HasSignature, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="SIGNATURE" Style="{StaticResource Section}"/>
+                                    <TextBlock Text="{Binding Signature}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
                                 </StackPanel>
 
                                 <StackPanel Visibility="{Binding HasCommandLine, Converter={StaticResource BoolToVis}}">

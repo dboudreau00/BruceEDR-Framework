@@ -289,6 +289,7 @@ public sealed class ScoreRing : FrameworkElement
             "threat" => ChartInk.Get(this, "Brush.Threat", Color.FromRgb(0xF2, 0x55, 0x5A)),
             "safe" => ChartInk.Get(this, "Brush.Safe", Color.FromRgb(0x34, 0xD3, 0x99)),
             "accent" => ChartInk.Get(this, "Brush.Accent", Color.FromRgb(0x7C, 0x6C, 0xFF)),
+            "ended" => ChartInk.Get(this, "Brush.Mist", Color.FromRgb(0x99, 0xA2, 0xB8)),
             _ => ChartInk.Get(this, "Brush.Watch", Color.FromRgb(0xF2, 0xB3, 0x3D)),
         };
 

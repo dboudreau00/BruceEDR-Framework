@@ -807,16 +807,32 @@
                                Foreground="{StaticResource Brush.Faint}"/>
                     <TextBlock Text="{Binding ElapsedText}" Style="{StaticResource Mono}"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" DataContext="{Binding SceneIncident}">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Button Style="{StaticResource Btn.Icon}" Content="&#xE80F;" Margin="0,0,4,0" Width="28" Height="28"
+                            ToolTipService.ShowOnDisabled="True"
+                            ToolTip="Show this process on the Dashboard, where its Suspend, Release and End buttons are. Off for a detection from an earlier run: its process is gone."
+                            AutomationProperties.Name="Show on Dashboard"
+                            Command="{Binding ShowOnDashboardCommand}"/>
+                    <Button Style="{StaticResource Btn.Icon}" Content="&#xE8CE;" Width="28" Height="28"
+                            ToolTipService.ShowOnDisabled="True"
+                            ToolTip="Show this process on the Process map. Off for a detection from an earlier run: its process is gone."
+                            AutomationProperties.Name="Show on process map"
+                            Command="{Binding ShowOnMapCommand}"/>
+                </StackPanel>
+                <!-- The title, the pid and the two pills wrap onto a second line on a narrow window instead of running under the reader list. -->
+                <WrapPanel VerticalAlignment="Center" DataContext="{Binding SceneIncident}">
                     <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Display}" FontSize="19" MaxWidth="250"
-                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                    <Border Style="{StaticResource Source.Pill}" Margin="11,1,0,0" ToolTip="{Binding Source}">
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Title}"/>
+                    <TextBlock Text="{Binding Pid, StringFormat='PID {0}'}" Margin="9,0,0,0" VerticalAlignment="Center"
+                               FontFamily="{StaticResource Font.Data}" FontSize="11.5" Foreground="{StaticResource Brush.Mist}"
+                               ToolTip="Process id. It names a process only while it runs; Windows reuses it afterwards."/>
+                    <Border Style="{StaticResource Source.Pill}" Margin="11,0,0,0" VerticalAlignment="Center" ToolTip="{Binding Source}">
                         <TextBlock Text="{Binding SourceLabel}" Style="{StaticResource Source.Text}"/>
                     </Border>
-                    <Border Style="{StaticResource State.Pill}" Margin="6,1,0,0">
+                    <Border Style="{StaticResource State.Pill}" Margin="6,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding State}" Style="{StaticResource State.Text}"/>
                     </Border>
-                </StackPanel>
+                </WrapPanel>
             </DockPanel>
 
             <Grid Grid.Row="1">

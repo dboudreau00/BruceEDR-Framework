@@ -390,11 +390,15 @@ public sealed class MapCanvas : FrameworkElement
 
     // ---------------------------------------------------------------- frames
 
+    /// <summary>Above this many nodes the map stops pulsing (and so stops asking for frames when nothing else moves).</summary>
+    private const int PulseMaxNodes = 2000;
+
     private bool NeedsFrames(double now)
     {
         if (!IsVisible || !IsLoaded) return false;
         if (_cameraMoving) return true;
-        if (Animate && _hasPulse) return true;
+        // A flagged or melted node pulses for ever, and each frame walks every node: cheap at a thousand, a full core at fifteen thousand.
+        if (Animate && _hasPulse && _nodes.Count < PulseMaxNodes) return true;
         foreach (var v in _visuals.Values) if (now - v.Born < 0.6) return true;
         return false;
     }

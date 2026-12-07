@@ -1,0 +1,227 @@
+using System.Xml.Linq;
+using BruceEDR.Activity;
+using Xunit;
+
+namespace BruceEDR.Tests;
+
+/// <summary>
+/// What an MSI upgrade does to a PC. The package is not built or run here (installing it on a development PC is out of the
+/// question), so these read installer/Package.wxs as XML and hold it to what the owner needs: an upgrade must not leave the
+/// PC without the service it had, and an install over an older copy must replace the rule packs it ships. The built MSI's
+/// tables were read back with the Windows Installer COM API, and the checks to run on a VM are in the hand-back.
+/// </summary>
+public class InstallerUpgradeTests
+{
+    private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
+
+    private static XDocument Package() => XDocument.Load(TeachingFixtures.RepoFile("installer", "Package.wxs"));
+
+    private static string Attr(XElement e, string name) => (string?)e.Attribute(name) ?? "";
+
+    private static XElement CustomAction(XDocument doc, string id)
+        => doc.Descendants(Wix + "CustomAction").Single(c => Attr(c, "Id") == id);
+
+    // ------------------------------------------------------------ F21: the service comes back
+
+    [Fact]
+    public void The_Package_Reads_Whether_The_Service_Existed_Before_The_Old_Product_Is_Removed()
+    {
+        var prop = Package().Descendants(Wix + "Property").Single(p => Attr(p, "Id") == "BRUCE_SERVICE_PATH");
+        var search = Assert.Single(prop.Elements(Wix + "RegistrySearch"));
+
+        // AppSearch runs before MajorUpgrade's RemoveExistingProducts, so this is the state the PC was in when the upgrade began.
+        Assert.Equal("HKLM", Attr(search, "Root"));
+        Assert.Equal(@"SYSTEM\CurrentControlSet\Services\BruceEDR", Attr(search, "Key"));
+        Assert.Equal("ImagePath", Attr(search, "Name"));
+        Assert.Equal("always64", Attr(search, "Bitness"));
+        Assert.Equal("yes", Attr(prop, "Secure"));   // read client side, used by an elevated deferred action
+    }
+
+    [Fact]
+    public void After_The_Files_Are_In_Place_An_Upgrade_Runs_Install_Again_When_The_Service_Existed()
+    {
+        var doc = Package();
+        var action = CustomAction(doc, "RestoreBruceService");
+        Assert.Equal("WixQuietExec", Attr(action, "DllEntry"));
+        Assert.Equal("deferred", Attr(action, "Execute"));
+        Assert.Equal("no", Attr(action, "Impersonate"));    // as SYSTEM, like the removal
+        Assert.Equal("ignore", Attr(action, "Return"));     // never fatal: the install command says what it could not do
+
+        var set = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "RestoreBruceService");
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause", Attr(set, "Value").Replace("&quot;", "\""));
+        Assert.Equal("execute", Attr(set, "Sequence"));
+
+        var step = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "RestoreBruceService");
+        Assert.Equal("InstallFiles", Attr(step, "After"));
+        // Only when the service existed and this is an install: a repair never removed it, an uninstall must leave it removed.
+        Assert.Equal("BRUCE_SERVICE_PATH AND NOT Installed", Attr(step, "Condition"));
+        Assert.Equal(Attr(step, "Condition"), Attr(set, "Condition"));
+    }
+
+    [Fact]
+    public void Removal_Still_Stops_And_Deletes_The_Service_Before_Its_Files_Go()
+    {
+        // Putting it back is only needed because the old package removes it first, so no file is in use when it is replaced.
+        var doc = Package();
+        var set = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "RemoveBruceService");
+        Assert.Contains("--uninstall --no-pause", Attr(set, "Value"));
+
+        var step = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "RemoveBruceService");
+        Assert.Equal("RemoveFiles", Attr(step, "Before"));
+        Assert.Contains("REMOVE~=\"ALL\"", Attr(step, "Condition"));
+        // The firewall clean-up stays a full-uninstall step.
+        var fw = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "RemoveBruceFirewallRules");
+        Assert.Contains("NOT UPGRADINGPRODUCTCODE", Attr(fw, "Condition"));
+    }
+
+    [Fact]
+    public void The_Finish_Page_Does_Not_Say_Nothing_Is_Monitored_When_The_Service_Is_Put_Back()
+    {
+        var doc = Package();
+        var props = doc.Descendants(Wix + "Property").Where(p => Attr(p, "Id") == "WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT").ToList();
+        string normal = Attr(Assert.Single(props), "Value");
+        Assert.DoesNotContain("nothing is monitored", normal);
+        Assert.Contains("the app monitors nothing until you press Start", normal);
+
+        var upgraded = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT");
+        Assert.Equal("BRUCE_SERVICE_PATH", Attr(upgraded, "Condition"));
+        Assert.Equal("ui", Attr(upgraded, "Sequence"));
+        Assert.Contains("this PC stays monitored", Attr(upgraded, "Value"));
+    }
+
+    // ------------------------------------------------------------ F5: an install over a zip copy replaces the packs
+
+    private static IEnumerable<XElement> RemoveRows(XDocument doc)
+        => doc.Descendants(Wix + "Component").Single(c => Attr(c, "Id") == "ReplaceShippedContent").Elements(Wix + "RemoveFile");
+
+    private static string[] Shipped(string folder, string pattern)
+        => Directory.GetFiles(TeachingFixtures.RepoFile(folder.Split('/')), pattern).Select(Path.GetFileName).Select(n => n!).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+
+    private static string[] Removed(XDocument doc, string directoryId)
+        => RemoveRows(doc).Where(r => Attr(r, "Directory") == directoryId).Select(r => Attr(r, "Name")).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+
+    [Fact]
+    public void Every_Shipped_Rule_Pack_Safe_Process_List_And_Scenario_Is_Deleted_By_Name_Before_It_Is_Written()
+    {
+        var doc = Package();
+
+        // The test is the drift guard: a new pack that is not on the list would be kept stale by an install over a zip copy.
+        Assert.Equal(Shipped("rules/detection", "*.json"), Removed(doc, "ShippedRulesDetectionDir"));
+        Assert.Equal(Shipped("rules", "*.yar"), Removed(doc, "ShippedRulesDir"));
+        Assert.Equal(Shipped("safe-processes", "*.json"), Removed(doc, "ShippedSafeProcessesDir"));
+        Assert.Equal(Shipped("Replay/scenarios", "*.jsonl"), Removed(doc, "ShippedScenariosDir"));
+        Assert.NotEmpty(Removed(doc, "ShippedRulesDetectionDir"));
+    }
+
+    [Fact]
+    public void Nothing_An_Operator_Adds_Is_Ever_Deleted_Only_Exact_Shipped_Names()
+    {
+        var doc = Package();
+        foreach (var row in RemoveRows(doc))
+        {
+            string name = Attr(row, "Name");
+            Assert.DoesNotContain('*', name);   // a wildcard in rules\detection would delete the packs an operator wrote
+            Assert.DoesNotContain('?', name);
+            Assert.Equal("install", Attr(row, "On"));   // on install only: an uninstall must not delete what other components own
+        }
+    }
+
+    [Fact]
+    public void The_Old_Framework_Dependent_Layout_Is_Cleaned_Up_By_Name()
+    {
+        var doc = Package();
+        var legacy = Removed(doc, "InstallDir");
+
+        Assert.Equal(new[]
+        {
+            "BruceEDR.Gui.deps.json", "BruceEDR.Gui.dll", "BruceEDR.Gui.runtimeconfig.json",
+            "BruceEDR.deps.json", "BruceEDR.dll", "BruceEDR.runtimeconfig.json",
+        }.OrderBy(n => n, StringComparer.Ordinal), legacy);
+    }
+
+    [Fact]
+    public void The_Cleanup_Folders_Are_Declared_Under_The_Install_Folder_With_The_Names_The_Build_Uses()
+    {
+        var doc = Package();
+        XElement Dir(string id) => doc.Descendants(Wix + "Directory").Single(d => Attr(d, "Id") == id);
+
+        Assert.Equal("rules", Attr(Dir("ShippedRulesDir"), "Name"));
+        Assert.Equal("detection", Attr(Dir("ShippedRulesDetectionDir"), "Name"));
+        Assert.Equal("ShippedRulesDir", Attr(Dir("ShippedRulesDetectionDir").Parent!, "Id"));
+        Assert.Equal("safe-processes", Attr(Dir("ShippedSafeProcessesDir"), "Name"));
+        Assert.Equal("Replay", Attr(Dir("ShippedReplayDir"), "Name"));
+        Assert.Equal("scenarios", Attr(Dir("ShippedScenariosDir"), "Name"));
+        Assert.Equal("ShippedReplayDir", Attr(Dir("ShippedScenariosDir").Parent!, "Id"));
+
+        // The staged tree has the same folder names (publish-release.ps1 copies them).
+        string script = File.ReadAllText(TeachingFixtures.RepoFile("publish-release.ps1"));
+        Assert.Contains("(Join-Path $stage \"rules\")", script);
+        Assert.Contains("(Join-Path $stage \"safe-processes\")", script);
+        Assert.Contains("(Join-Path $stage \"Replay/scenarios\")", script);
+    }
+
+    [Fact]
+    public void The_Cleanup_Component_Is_Part_Of_The_Feature_And_Keyed_On_A_Registry_Value()
+    {
+        var doc = Package();
+        var feature = doc.Descendants(Wix + "Feature").Single(f => Attr(f, "Id") == "Main");
+        Assert.Contains(feature.Elements(Wix + "ComponentRef"), r => Attr(r, "Id") == "ReplaceShippedContent");
+
+        var component = doc.Descendants(Wix + "Component").Single(c => Attr(c, "Id") == "ReplaceShippedContent");
+        Assert.NotEqual("", Attr(component, "Guid"));
+        Assert.Equal("HKLM", Attr(component.Element(Wix + "RegistryValue")!, "Root"));
+        Assert.Equal("yes", Attr(component.Element(Wix + "RegistryValue")!, "KeyPath"));
+    }
+
+    // ------------------------------------------------------------ things XML itself rejects
+
+    [Fact]
+    public void No_Comment_In_The_Package_Contains_A_Double_Hyphen()
+    {
+        // XML forbids it, and the build fails with WIX0104, which is easy to do when a comment quotes a command line.
+        foreach (var comment in Package().DescendantNodes().OfType<XComment>())
+            Assert.DoesNotContain("--", comment.Value);
+    }
+
+    // ------------------------------------------------------------ F11: the set-up screen
+
+    [Fact]
+    public void The_Set_Up_Screen_Says_When_The_Service_Is_Monitoring_And_Why_Start_Is_Refused()
+    {
+        Assert.Equal("", ServiceNotice.Describe(false, false));
+        string running = ServiceNotice.Describe(true, false);
+        Assert.Contains("BruceEDR Windows service is running and monitoring this PC", running);
+        Assert.Contains("monitor mode", running);
+        Assert.Contains("Only one engine can run at a time", running);
+        Assert.Contains("sc stop BruceEDR", running);
+        Assert.Contains("replaying a recorded attack needs no engine", running);
+        Assert.Contains("enforce mode", ServiceNotice.Describe(true, true));
+
+        Assert.Equal("Nothing is being monitored yet.", ServiceNotice.Headline(false));
+        Assert.Equal("The BruceEDR service is already monitoring this PC.", ServiceNotice.Headline(true));
+        Assert.Contains("The Guard", ServiceNotice.Describe(true, false, "Guard"));
+    }
+
+    [Fact]
+    public void The_Set_Up_View_Model_Reads_The_Service_Each_Time_It_Loads_And_The_Screen_Shows_It()
+    {
+        string root = Path.Combine(TeachingFixtures.RepoRoot(), "gui", "BruceEDR.Gui");
+        string vm = File.ReadAllText(Path.Combine(root, "ViewModels", "SetupViewModel.cs"));
+        Assert.Contains("ReadServiceState(c.Service.ServiceName, c.Response.IsEnforcing);", vm);
+        Assert.Contains("new System.ServiceProcess.ServiceController(", vm);
+
+        string xaml = File.ReadAllText(Path.Combine(root, "Views", "SetupView.xaml"));
+        Assert.Contains("Text=\"{Binding Setup.SetupHeadline}\"", xaml);
+        Assert.Contains("Binding Setup.HasServiceNotice", xaml);
+        Assert.DoesNotContain("Text=\"Nothing is being monitored yet.\"", xaml);
+    }
+
+    [Fact]
+    public void The_Readme_Says_What_An_Upgrade_Now_Does_To_The_Service()
+    {
+        string readme = File.ReadAllText(TeachingFixtures.RepoFile("README.md"));
+        Assert.DoesNotContain("run `--install` again after an upgrade", readme);
+        Assert.Contains("An upgrade of an install that had the service then puts it", readme);
+        Assert.Contains("the shipped rule packs, safe-process lists and scenarios are replaced by name", readme);
+    }
+}

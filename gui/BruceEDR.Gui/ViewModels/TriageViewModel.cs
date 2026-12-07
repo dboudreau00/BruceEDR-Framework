@@ -218,6 +218,8 @@ public sealed class TriageViewModel : ViewModelBase
         CopyAnswerCommand = new RelayCommand(CopyAnswer, () => NarrationText.Length > 0);
         DeleteIncidentCommand = new RelayCommandP(p => { if (p is IncidentItem i) Delete(i); });
         ClearHistoryCommand = new RelayCommand(ClearHistory, () => Incidents.Count > 0);
+        ShowOnDashboardCommand = new RelayCommand(() => { if (SceneIncident is { } i) ShowOnDashboard?.Invoke(i.Pid); }, CanShowProcess);
+        ShowOnMapCommand = new RelayCommand(() => { if (SceneIncident is { } i) ShowOnMap?.Invoke(i.Pid); }, CanShowProcess);
 
         Assistant.PropertyChanged += (_, e) =>
         {
@@ -254,6 +256,19 @@ public sealed class TriageViewModel : ViewModelBase
     public ICommand CopyAnswerCommand { get; }
     public ICommand DeleteIncidentCommand { get; }
     public ICommand ClearHistoryCommand { get; }
+
+    /// <summary>
+    /// Shows the open detection's process on the Dashboard (where Suspend, Release and End are) or on the Process map.
+    /// Set by the main view model, which knows which processes the run on screen still has.
+    /// </summary>
+    public ICommand ShowOnDashboardCommand { get; }
+    public ICommand ShowOnMapCommand { get; }
+    public Action<int>? ShowOnDashboard { get; set; }
+    public Action<int>? ShowOnMap { get; set; }
+    /// <summary>True when the detection's process is part of the run that is showing (a saved detection's process is gone, and a pid names a process only while it runs).</summary>
+    public Func<IncidentItem, bool>? IsInShowingRun { get; set; }
+
+    private bool CanShowProcess() => IsSceneOpen && SceneIncident is { } i && i.Pid > 0 && (IsInShowingRun?.Invoke(i) ?? false);
 
     // ------------------------------------------------------------------ library
     public bool HasIncidents => Incidents.Count > 0;

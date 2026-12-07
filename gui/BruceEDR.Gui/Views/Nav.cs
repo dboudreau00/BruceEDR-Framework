@@ -1,10 +1,19 @@
 using System.Windows;
+using System.Windows.Controls;
 
 namespace BruceEDR.Gui.Views;
 
 /// <summary>Sidebar item decorations read by the Nav.Item template.</summary>
 public static class Nav
 {
+    // The sidebar scrolls when the window is short, so a tab chosen by Ctrl+number or from another screen
+    // must bring itself into view, or the selection would sit out of sight.
+    static Nav()
+    {
+        EventManager.RegisterClassHandler(typeof(TabItem), System.Windows.Controls.Primitives.Selector.SelectedEvent,
+            new RoutedEventHandler((sender, _) => (sender as TabItem)?.BringIntoView()));
+    }
+
     public static readonly DependencyProperty IconProperty = DependencyProperty.RegisterAttached(
         "Icon", typeof(string), typeof(Nav), new PropertyMetadata(""));
     public static string GetIcon(DependencyObject o) => (string)o.GetValue(IconProperty);

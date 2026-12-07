@@ -16,6 +16,10 @@ public sealed class TrayIcon : IDisposable
     private readonly Func<bool> _isLive;
     private bool _hiddenBalloonShown;   // educate once, then stay quiet
     private bool _disposed;
+    private int _balloonPid;             // the process the balloon on screen is about, 0 when it is about BruceEDR itself
+
+    /// <summary>Raised when the balloon is clicked, with the pid it was about (0 for none). The window has already been brought forward.</summary>
+    public event Action<int>? BalloonClicked;
 
     /// <param name="isLive">Whether an engine is running. The tray must never claim to be
     /// watching while the app sits on its set-up screen or after Stop.</param>
@@ -36,6 +40,12 @@ public sealed class TrayIcon : IDisposable
             Visible = true,
         };
         _icon.DoubleClick += (_, _) => Restore();
+        _icon.BalloonTipClicked += (_, _) =>
+        {
+            Restore();
+            try { BalloonClicked?.Invoke(_balloonPid); }
+            catch (Exception ex) { AppLog.Error("tray balloon click", ex); }
+        };
 
         try
         {
@@ -63,10 +73,11 @@ public sealed class TrayIcon : IDisposable
         catch (Exception ex) { AppLog.Error("hide to tray", ex); }
     }
 
-    /// <summary>Balloon notification (containments, monitor loss). Best-effort.</summary>
-    public void Notify(string title, string message)
+    /// <summary>Balloon notification (containments, monitor loss). Best-effort. A click brings the window forward and reports <paramref name="pid"/>.</summary>
+    public void Notify(string title, string message, int pid = 0)
     {
         if (_disposed) return;
+        _balloonPid = pid;
         try { _icon.ShowBalloonTip(4000, title, message, System.Windows.Forms.ToolTipIcon.Warning); }
         catch (Exception ex) { AppLog.Error("tray notify", ex); }
     }

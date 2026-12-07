@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Input;
+using BruceEDR.Activity;
 using BruceEDR.Core;
 using BruceEDR.Detection;
 using BruceEDR.Telemetry;
@@ -73,8 +74,6 @@ public sealed class ThreatRow : ViewModelBase
     /// process soon after, so rows are matched and actions are sent by this, never by the pid alone.
     /// </summary>
     public long Generation { get; }
-    /// <summary>When the process started, local time; "before monitoring" for one that was already running.</summary>
-    public string Started { get; private set; } = "";
     /// <summary>The process has exited (or was ended): Suspend and End have nothing left to act on.</summary>
     public bool Ended { get; private set; }
     public bool CanSuspendOrEnd => !Ended;
@@ -82,7 +81,7 @@ public sealed class ThreatRow : ViewModelBase
     public int Score { get; private set; }
     public int PeakScore { get; private set; }
     public string State { get; private set; } = "";
-    public string Severity { get; private set; } = "watch";   // safe | watch | threat
+    public string Severity { get; private set; } = "watch";   // safe | watch | threat | ended
     public bool Trusted { get; private set; }
     /// <summary>Who signed the image ("signed by Mozilla Corporation", "unsigned"), or "" when it was not looked at.</summary>
     public string Signature { get; private set; } = "";
@@ -96,6 +95,15 @@ public sealed class ThreatRow : ViewModelBase
     public string CommandLine { get; private set; } = "";
     public string IncidentId { get; private set; } = "";
     public string FirstSeen { get; private set; } = "";
+    /// <summary>Who started it: "explorer.exe (1044)", or "pid 1044" when the name is not known, or "".</summary>
+    public string Parent { get; private set; } = "";
+    public bool HasParent => Parent.Length > 0;
+    /// <summary>
+    /// When the process started, local time ("14:02:11", or "6 Dec 14:02:11" when it was not today); "before monitoring"
+    /// for one that was already running when BruceEDR started; "" when the source did not say.
+    /// </summary>
+    public string Started { get; private set; } = "";
+    public bool HasStarted => Started.Length > 0;
     public IReadOnlyList<string> Reasons { get; private set; } = Array.Empty<string>();
     public IReadOnlyList<string> StagedArchives { get; private set; } = Array.Empty<string>();
     /// <summary>MITRE ATT&amp;CK technique ids observed for this process.</summary>
@@ -108,6 +116,16 @@ public sealed class ThreatRow : ViewModelBase
     public bool HasCommandLine => CommandLine.Length > 0;
     public bool HasTechniques => Techniques.Count > 0;
     public bool HasIncident => IncidentId.Length > 0;
+
+    /// <summary>
+    /// What the action buttons may do to this row. Release gives back a process BruceEDR holds, so it is only for
+    /// a suspended one; an ended process has nothing left to suspend, release or end.
+    /// </summary>
+    public bool IsSuspended => State == "Suspended";
+    public bool IsEnded => State is "Terminated" or "Ended";
+    public bool CanRelease => ActionNotice.CanRelease(State);
+    public bool CanSuspend => ActionNotice.CanSuspend(State);
+    public bool CanEnd => ActionNotice.CanEnd(State);
 
     /// <summary>The same reasons as <see cref="Reasons"/>, each openable to show the check's own explanation. Kept between refreshes so an opened one stays open.</summary>
     public ObservableCollection<ReasonRow> ReasonRows { get; } = new();
@@ -158,7 +176,8 @@ public sealed class ThreatRow : ViewModelBase
         CommandLine = s.CommandLine;
         IncidentId = s.IncidentId;
         FirstSeen = s.FirstSeenUtc.ToLocalTime().ToString("HH:mm:ss");
-        Started = s.StartSeen ? s.StartedUtc.ToLocalTime().ToString("HH:mm:ss") : "before monitoring";
+        Parent = s.Ancestry.Count > 0 ? s.Ancestry[0] : s.ParentPid > 0 ? $"pid {s.ParentPid}" : "";
+        Started = s.StartSeen ? StartedText(s.StartedUtc) : "before monitoring";
         Ended = s.Terminated || s.Exited;
         Reasons = s.Reasons;
         SyncReasonRows(s, explainer);
@@ -170,7 +189,7 @@ public sealed class ThreatRow : ViewModelBase
                 .Select(id => { var t = AttackCatalog.Lookup(id); return new TechniqueChip(t.Id, t.Name, t.Url); })
                 .ToArray();
         }
-        var chain = s.Ancestry.Reverse().Append(s.ProcessName).ToArray();
+        var chain = s.Ancestry.Reverse().Append($"{s.ProcessName} ({s.Pid})").ToArray();
         string ancestry = s.Ancestry.Count > 0 ? string.Join(" > ", chain) : "";
         if (ancestry != Ancestry)
         {
@@ -182,13 +201,21 @@ public sealed class ThreatRow : ViewModelBase
               : s.SuspendedByAnalyst ? "Suspended"
               : s.Contained ? (!s.ContainmentSkipped ? "Contained" : monitorOnly ? "Would contain" : "Not contained")
               : "Flagged";
-        Severity = s.Terminated ? "safe"
+        Severity = s.Terminated || s.Exited ? "ended"
                  : s.Contained ? "threat"
                  : s.Trusted ? "safe"
                  : s.Score >= containAt ? "threat"
                  : "watch";
 
         OnPropertyChanged(string.Empty);
+    }
+
+    /// <summary>"14:02:11" for today, "6 Dec 14:02:11" for an earlier day, "" when the source gave no start time.</summary>
+    private static string StartedText(DateTime startedUtc)
+    {
+        if (startedUtc.Year < 2000) return "";
+        var local = startedUtc.ToLocalTime();
+        return local.Date == DateTime.Now.Date ? local.ToString("HH:mm:ss") : local.ToString("d MMM HH:mm:ss");
     }
 
     /// <summary>True when the search text matches the name, pid, path or state.</summary>
@@ -238,6 +265,12 @@ public sealed class EventRow
     public bool HasProcess { get; }
     public string Process { get; }
     public int Pid { get; }
+    /// <summary>The pid this row can be followed to: its own, or the one an action line starts with. 0 when it is about no process.</summary>
+    public int LinkedPid { get; }
+    public bool HasLink => LinkedPid > 0;
+    /// <summary>The pid as the row shows it: just the number beside a process name, "pid 4816" when the line gave no name.</summary>
+    public string PidText => (Process.Length > 0 ? "" : "pid ") + LinkedPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>Why the row is there: the reason that added the most points (the newest one for an update), else the signal kind or the message.</summary>
     public string Detail { get; }
     public int Score { get; }
     public bool HasScore => Score > 0;
@@ -262,26 +295,32 @@ public sealed class EventRow
         HasProcess = e.Pid > 0;
         Pid = e.Pid;
         Process = e.Process;
-        Detail = HasProcess && !string.IsNullOrEmpty(e.Trigger) ? e.Trigger : e.Message;
+        LinkedPid = EventReason.PidOf(e.Pid, e.Message);
+        // The raw signal kind ("FileCreate (incident update)") says what the engine looked at, not why it scored. The row leads with the reason.
+        string signal = HasProcess && !string.IsNullOrEmpty(e.Trigger) ? e.Trigger : e.Message;
+        string why = HasProcess ? EventReason.Top(e.Reasons, e.Trigger.EndsWith(EventLabels.IncidentUpdateSuffix, StringComparison.Ordinal)) : "";
+        Detail = why.Length > 0 ? why : signal;
         Score = e.Score;
         Text = HasProcess
-            ? $"pid {e.Pid} {e.Process}: {Detail}" + (e.Score > 0 ? $"  (score {e.Score})" : "")
+            ? $"pid {e.Pid} {e.Process}: {signal}" + (e.Score > 0 ? $"  (score {e.Score})" : "")
             : e.Message;
 
         SearchText = string.Join(' ',
-            Text, e.Category, e.Image,
+            Text, why, e.Category, e.Image,
             string.Join(' ', e.Techniques), string.Join(' ', e.RuleIds));
 
         var sb = new StringBuilder();
+        if (why.Length > 0 && signal.Length > 0) sb.Append("Signal: ").Append(signal).Append('\n');
         sb.Append(e.Category);
         if (e.Techniques.Count > 0) sb.Append("  ·  ").Append(string.Join(", ", e.Techniques));
         if (e.RuleIds.Count > 0) sb.Append("  ·  rules: ").Append(string.Join(", ", e.RuleIds));
         if (HasProcess && !string.IsNullOrEmpty(e.Trigger) && e.Message != e.Trigger) sb.Append('\n').Append(e.Message);
         if (!string.IsNullOrEmpty(e.Image)) sb.Append('\n').Append(e.Image);
+        if (HasLink) sb.Append("\nClick the process to open it on the Dashboard.");
         Tooltip = sb.ToString();
     }
 
     /// <summary>One clipboard-ready line.</summary>
     public string ToClipboardLine()
-        => $"{Raw.TimeUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} [{Level}] {Category} {Text}";
+        => $"{Raw.TimeUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz} [{Level}] {Category} {Text}";
 }

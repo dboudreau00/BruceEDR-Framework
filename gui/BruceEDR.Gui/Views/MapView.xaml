@@ -235,9 +235,11 @@
                                                                 <TextBlock Text="{Binding Endpoint}" FontFamily="{StaticResource Font.Data}"
                                                                            FontSize="10.5" Foreground="{StaticResource Brush.Mist}"
                                                                            TextTrimming="CharacterEllipsis"/>
-                                                                <TextBlock Text="{Binding Process}" FontSize="10"
-                                                                           Foreground="{StaticResource Brush.Faint}"
-                                                                           TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock FontSize="10" Foreground="{StaticResource Brush.Mist}"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           ToolTip="Process id. It names a process only while it runs.">
+                                                                    <Run Text="{Binding Process, Mode=OneWay}"/> <Run Text="{Binding Pid, Mode=OneWay}" FontFamily="{StaticResource Font.Data}"/>
+                                                                </TextBlock>
                                                             </StackPanel>
                                                         </Grid>
                                                     </DataTemplate>

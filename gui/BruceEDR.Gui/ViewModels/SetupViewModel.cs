@@ -244,6 +244,7 @@ public sealed class SetupViewModel : ViewModelBase
             detection = c.Detection;
             watchlistEntries = c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>();
             LoadError = "";
+            ReadServiceState(c.Service.ServiceName, c.Response.IsEnforcing);
             ConfigNotes = string.Join(Environment.NewLine, c.Issues.Select(i => "- " + i.Message));
         }
         catch (Exception ex)
@@ -274,6 +275,36 @@ public sealed class SetupViewModel : ViewModelBase
             RulesSummary = "The detection rules folder could not be read: " + ex.Message;
         }
     }
+
+    /// <summary>
+    /// Whether the BruceEDR Windows service is running. Read each time set-up is shown: an upgrade puts the service back, so
+    /// "nothing is being monitored" was untrue of the PC while the service did the monitoring.
+    /// </summary>
+    private void ReadServiceState(string serviceName, bool enforce)
+    {
+        bool running = false;
+        try
+        {
+            using var sc = new System.ServiceProcess.ServiceController(string.IsNullOrWhiteSpace(serviceName) ? "BruceEDR" : serviceName);
+            running = sc.Status == System.ServiceProcess.ServiceControllerStatus.Running;
+        }
+        catch (Exception) { /* no such service, or no permission to ask: treat as not running */ }
+        string name = string.IsNullOrWhiteSpace(serviceName) ? "BruceEDR" : serviceName;
+        ServiceNotice = BruceEDR.Activity.ServiceNotice.Describe(running, enforce, name);
+        SetupHeadline = BruceEDR.Activity.ServiceNotice.Headline(running, name);
+    }
+
+    private string _serviceNotice = "";
+    /// <summary>"" when the service is not running; else why Start is refused and what to do.</summary>
+    public string ServiceNotice
+    {
+        get => _serviceNotice;
+        private set { if (Set(ref _serviceNotice, value)) OnPropertyChanged(nameof(HasServiceNotice)); }
+    }
+    public bool HasServiceNotice => _serviceNotice.Length > 0;
+
+    private string _setupHeadline = "Nothing is being monitored yet.";
+    public string SetupHeadline { get => _setupHeadline; private set => Set(ref _setupHeadline, value); }
 
     public async Task ScanBaselineAsync(bool autoPrepopulatePublishers)
     {
