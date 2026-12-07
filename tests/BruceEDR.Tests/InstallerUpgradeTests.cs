@@ -194,6 +194,7 @@ public class InstallerUpgradeTests
         Assert.Contains("monitor mode", running);
         Assert.Contains("Only one engine can run at a time", running);
         Assert.Contains("sc stop BruceEDR", running);
+        Assert.Contains("schtasks /End /TN BruceEDRWatchdog", running);
         Assert.Contains("replaying a recorded attack needs no engine", running);
         Assert.Contains("enforce mode", ServiceNotice.Describe(true, true));
 

@@ -119,7 +119,7 @@ public sealed record IncidentCase
 
         string state = s.Terminated ? "Terminated"
                      : s.SuspendedByAnalyst ? "Suspended"
-                     : s.Contained ? (s.ContainmentSkipped ? "Would contain" : "Contained")
+                     : s.Contained ? BruceEDR.Activity.ContainmentWord.Of(s, monitorOnly)
                      : "Flagged";
         return new IncidentCase
         {

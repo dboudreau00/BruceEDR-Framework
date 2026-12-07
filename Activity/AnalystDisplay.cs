@@ -58,6 +58,19 @@ public static class ActionNotice
     public static bool CanEnd(string state) => state is not ("Terminated" or "Ended");
 }
 
+/// <summary>The one word for a contain verdict's outcome, so every screen, the console and the AI context agree.</summary>
+public static class ContainmentWord
+{
+    /// <summary>
+    /// "Contained" only when the process was frozen or ended. A verdict whose containment was skipped is "Would contain"
+    /// in monitor mode, where nothing is ever done; in enforce mode it is "Not contained" (the playbook only logged it or
+    /// blocked its network, or the guard refused), which must never read as "would", as if enforce had not been on.
+    /// "" when the process has no contain verdict.
+    /// </summary>
+    public static string Of(BruceEDR.Core.ProfileSnapshot s, bool monitorOnly)
+        => !s.Contained ? "" : !s.ContainmentSkipped ? "Contained" : monitorOnly ? "Would contain" : "Not contained";
+}
+
 /// <summary>The words that tell a reader why an event row is there.</summary>
 public static class EventReason
 {
@@ -121,8 +134,9 @@ public static class ServiceNotice
     public static string Describe(bool serviceRunning, bool configIsEnforce, string serviceName = "BruceEDR")
         => !serviceRunning ? ""
          : $"The {serviceName} Windows service is running and monitoring this PC (its config says {(configIsEnforce ? "enforce" : "monitor")} mode). " +
-           "Only one engine can run at a time, so Start here is refused while it runs. To monitor from this app, stop the service first " +
-           $"(sc stop {serviceName} as Administrator); replaying a recorded attack needs no engine and works now.";
+           "Only one engine can run at a time, so Start here is refused while it runs. To monitor from this app, stop the watchdog and then the service " +
+           $"(as Administrator: schtasks /End /TN BruceEDRWatchdog, then sc stop {serviceName}); stopping the service alone is not " +
+           "enough, because the watchdog starts it again within about 30 seconds; replaying a recorded attack needs no engine and works now.";
 
     /// <summary>The line under the title of the set-up screen.</summary>
     public static string Headline(bool serviceRunning, string serviceName = "BruceEDR")

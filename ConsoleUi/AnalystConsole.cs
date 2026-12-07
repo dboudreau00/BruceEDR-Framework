@@ -1,3 +1,4 @@
+using BruceEDR.Activity;
 using BruceEDR.Core;
 using BruceEDR.Detection;
 using BruceEDR.Hosting;
@@ -136,7 +137,7 @@ public sealed class AnalystConsole
             var s = snaps[i];
             string state = s.Terminated ? "terminated"
                          : s.SuspendedByAnalyst ? "suspended"
-                         : s.Contained ? (s.ContainmentSkipped ? "would contain" : "contained") : "flagged";
+                         : s.Contained ? ContainmentWord.Of(s, _host.MonitorOnly).ToLowerInvariant() : "flagged";
             if (s.Exited && !s.Terminated) state = "ended";
             if (s.Trusted) state += "/trusted";
             _log.Raw($"  {i + 1,-3} {s.Pid,-7} {s.Score,-6} {state,-20} {s.ProcessName}");

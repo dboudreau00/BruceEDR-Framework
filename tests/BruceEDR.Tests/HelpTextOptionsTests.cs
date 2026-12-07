@@ -40,4 +40,13 @@ public class HelpTextOptionsTests
         Assert.Null(LaunchModes.Problem(new[] { "--selftest", "--verbose" }));
         Assert.Equal(LaunchMode.SelfTest, LaunchModes.Resolve(new[] { "--selftest", "--verbose" }, runningAsService: false));
     }
+
+    [Fact]
+    public void The_Self_Test_Option_That_Passes_An_Empty_Check_Is_Documented_Where_A_Reader_Looks()
+    {
+        // --allow-empty is accepted and the self-test's own failure text points at it, so --help and the guide say it exists.
+        Assert.Null(LaunchModes.Problem(new[] { "--selftest", "--allow-empty" }));
+        Assert.Contains("--allow-empty", File.ReadAllText(TeachingFixtures.RepoFile("Program.cs")));
+        Assert.Contains("--allow-empty", File.ReadAllText(TeachingFixtures.RepoFile("GETTING_STARTED.md")));
+    }
 }

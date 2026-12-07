@@ -1134,7 +1134,7 @@ public sealed class Composition : IDisposable
         if (string.IsNullOrWhiteSpace(dir)) return null;
         try
         {
-            Activity.ApplyProfiles(Host.ListProfiles(onlyContained: false), Config.Detection.QuarantineThreshold);
+            Activity.ApplyProfiles(Host.ListProfiles(onlyContained: false), Config.Detection.QuarantineThreshold, Host.MonitorOnly);
             var snapshot = Activity.Snapshot();
             if (snapshot.Processes.Count == 0) return null;
             // The agent's own folder (ProgramData by default) is written as SYSTEM, so a folder a
