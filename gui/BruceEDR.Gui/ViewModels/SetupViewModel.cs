@@ -174,6 +174,10 @@ public sealed class SetupViewModel : ViewModelBase
     private readonly ICollectionView _baselineView;
     private UiState? _ui;
     private bool _syncingPublishers;
+    // The publishers the first-start scan put in the box, kept on screen across a replay, Stop and reopening set-up
+    // until the user saves them or takes them out.
+    private readonly PublisherProposal _proposal = new();
+    private bool _loadingPublishers;
 
     public SetupViewModel(string configPath)
     {
@@ -229,7 +233,11 @@ public sealed class SetupViewModel : ViewModelBase
         {
             var c = ConfigLoader.Load(_configPath);
             Enforce = _loadedEnforce = c.Response.IsEnforcing;
-            Publishers = _loadedPublishers = string.Join(Environment.NewLine, c.Allowlist.Publishers);
+            _loadingPublishers = true;
+            try { Publishers = _loadedPublishers = string.Join(Environment.NewLine, c.Allowlist.Publishers); }
+            finally { _loadingPublishers = false; }
+            // What the scan proposed and the user has not saved yet stays in the box, still unsaved.
+            if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
             WarnThreshold = _loadedWarn = c.Detection.WarnThreshold;
             QuarantineThreshold = _loadedQuarantine = c.Detection.QuarantineThreshold;
             Profile = _loadedProfile = MonitoringProfiles.Normalize(c.Detection.Profile);
@@ -297,12 +305,10 @@ public sealed class SetupViewModel : ViewModelBase
     {
         if (autoPrepopulatePublishers)
         {
-            MergeVerifiedPublishers(result.Publishers);
-            if (_ui is not null && !_ui.BaselineInitialized)
-            {
-                _ui.BaselineInitialized = true;
-                _ui.Save();
-            }
+            // Shown in the box and kept there until saved; the first start is over only once they are (or there were none).
+            _proposal.Propose(result.Publishers.Where(p => p.VerifiedAdminInstall).Select(p => p.Name), Publishers);
+            if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
+            else MarkBaselineInitialized();
         }
 
         var activePubs = new HashSet<string>(SplitLines(Publishers), StringComparer.OrdinalIgnoreCase);
@@ -317,9 +323,11 @@ public sealed class SetupViewModel : ViewModelBase
             BaselineItems.Add(new BaselineItemRow(entry, choice, OnBaselineItemChanged));
         }
 
-        int unsignedCount = result.Entries.Count(e => !e.Signed);
+        int unsignedCount = result.Entries.Count(e => !e.Signed && !e.SignatureUnverified);
+        int unverifiedCount = result.Entries.Count(e => e.SignatureUnverified);
         BaselineSummary = $"{result.Entries.Count} unique programs ({result.RunningProcessCount} live processes, " +
-                          $"{result.InstalledAppCount} installed apps, {unsignedCount} unsigned) · " +
+                          $"{result.InstalledAppCount} installed apps, {unsignedCount} unsigned" +
+                          (unverifiedCount > 0 ? $", {unverifiedCount} whose signature could not be verified" : "") + ") · " +
                           $"{result.Publishers.Count} signing authorit{(result.Publishers.Count == 1 ? "y" : "ies")}.";
 
         OnPropertyChanged(nameof(HasBaselineItems));
@@ -329,24 +337,11 @@ public sealed class SetupViewModel : ViewModelBase
         CommandManager.InvalidateRequerySuggested();
     }
 
-    private void MergeVerifiedPublishers(IReadOnlyList<BaselinePublisher> publishers)
+    private void MarkBaselineInitialized()
     {
-        var list = SplitLines(Publishers).ToList();
-        var seen = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
-        bool addedAny = false;
-
-        foreach (var p in publishers)
-        {
-            if (!p.VerifiedAdminInstall) continue;
-            if (seen.Add(p.Name))
-            {
-                list.Add(p.Name);
-                addedAny = true;
-            }
-        }
-
-        if (addedAny)
-            Publishers = string.Join(Environment.NewLine, list);
+        if (_ui is null || _ui.BaselineInitialized) return;
+        _ui.BaselineInitialized = true;
+        _ui.Save();
     }
 
     private void TrustAllVerifiedPublishers()
@@ -500,6 +495,8 @@ public sealed class SetupViewModel : ViewModelBase
             }
 
             ConfigLoader.Save(onDisk, _configPath);
+            // The scan's publishers are in the config now, as the user saw them: the first start is over.
+            if (_proposal.Saved(onDisk.Allowlist.Publishers)) MarkBaselineInitialized();
             Load();   // show any clamping the save applied
             return LoadError.Length == 0;
         }
@@ -650,8 +647,10 @@ public sealed class SetupViewModel : ViewModelBase
         get => _publishers;
         set
         {
-            if (Set(ref _publishers, value))
-                SyncPublisherChips();
+            if (!Set(ref _publishers, value)) return;
+            // A proposed publisher the user took out of the box (or unticked) is not put back.
+            if (!_loadingPublishers) _proposal.UserEdited(value);
+            SyncPublisherChips();
         }
     }
 
