@@ -18,6 +18,8 @@ public sealed record StoryRow(string Time, string Text, string Level);
 public sealed class ProcessDetail
 {
     public int Id { get; init; }
+    /// <summary>The OS process id, which the Dashboard and the other screens use.</summary>
+    public int Pid { get; init; }
     public string Name { get; init; } = "";
     public string Subtitle { get; init; } = "";
     public string Level { get; init; } = "info";
@@ -30,6 +32,9 @@ public sealed class ProcessDetail
     public bool HasCommandLine => CommandLine.Length > 0;
     public string Parent { get; init; } = "";
     public bool HasParent => Parent.Length > 0;
+    /// <summary>Who signed the image ("signed by Mozilla Corporation", "unsigned"), or "" when it was not looked at.</summary>
+    public string Signature { get; init; } = "";
+    public bool HasSignature => Signature.Length > 0;
     public string Timing { get; init; } = "";
     public IReadOnlyList<string> Reasons { get; init; } = Array.Empty<string>();
     /// <summary>The same reasons with their points, rule ids and the rule's own explanation, each openable.</summary>
@@ -80,6 +85,8 @@ public sealed class ProcessMapViewModel : ViewModelBase
         CollapseAllCommand = new RelayCommand(CollapseAll);
         ClearSearchCommand = new RelayCommand(() => Search = "", () => Search.Length > 0);
         ShowFilesCommand = new RelayCommand(() => { if (Selected is { } s) _hub.ShowFilesOf?.Invoke(s.Id); }, () => Selected is { FileCount: > 0 });
+        ShowOnDashboardCommand = new RelayCommand(() => { if (Selected is { } s) _hub.ShowOnDashboard?.Invoke(s.Pid); },
+            () => Selected is { Pid: > 0 } s && (_hub.CanShowOnDashboard?.Invoke(s.Pid) ?? false));
         CopyCommandLineCommand = new RelayCommand(CopyCommandLine, () => Selected is { HasCommandLine: true });
         PlayCommand = new RelayCommand(TogglePlay, () => CanScrub);
         NowCommand = new RelayCommand(() => { StopPlay(); ScrubValue = ScrubMax; }, () => CanScrub && !AtNow);
@@ -95,6 +102,8 @@ public sealed class ProcessMapViewModel : ViewModelBase
     public ICommand CollapseAllCommand { get; }
     public ICommand ClearSearchCommand { get; }
     public ICommand ShowFilesCommand { get; }
+    /// <summary>Shows the selected process on the Dashboard, the one screen with Suspend, Release and End. Off for a saved run and for a process nobody flagged.</summary>
+    public ICommand ShowOnDashboardCommand { get; }
     public ICommand CopyCommandLineCommand { get; }
     public ICommand PlayCommand { get; }
     public ICommand NowCommand { get; }
@@ -411,6 +420,9 @@ public sealed class ProcessMapViewModel : ViewModelBase
         return new ProcessDetail
         {
             Id = p.Id,
+            Pid = p.Pid,
+            Signature = p.Trusted ? (p.Signature.Length > 0 ? p.Signature + " (trusted)" : "trusted publisher")
+                      : p.Signature.Length > 0 ? p.Signature : "not checked",
             Name = p.Name.Length > 0 ? p.Name : $"pid {p.Pid}",
             Subtitle = $"pid {p.Pid}" + (p.User.Length > 0 ? " · " + p.User : ""),
             Level = p.Level, State = p.State, Score = p.Score, Image = p.Image, CommandLine = p.CommandLine,

@@ -79,6 +79,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>Raised for tray balloons: (title, message). Fired on containment and monitor loss.</summary>
     public event Action<string, string>? AlertRaised;
 
+    /// <summary>
+    /// The pid of the event that is raising the alert right now (read it inside the <see cref="AlertRaised"/> handler), or 0
+    /// when the alert is about BruceEDR itself. A click on the balloon opens that process on the Dashboard.
+    /// </summary>
+    public int LastAlertPid { get; private set; }
+
     // Events held back while the feed is paused, flushed in arrival order on resume.
     private readonly List<BruceEvent> _pendingWhilePaused = new();
     private const int FeedCap = 250;
@@ -102,6 +108,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Insights = new InsightsViewModel(Activity);
         Activity.ShowProcess = ShowProcessOnMap;
         Activity.ShowFilesOf = ShowFilesOfProcess;
+        // The screens are joined by pid: the process map, a triage scene, a Live events row and a tray balloon all end at the Dashboard.
+        Activity.ShowOnDashboard = ShowProcessOnDashboard;
+        Activity.CanShowOnDashboard = pid => IsLive && !Activity.IsViewing && Threats.Any(t => t.Pid == pid);
+        Triage.ShowOnDashboard = ShowProcessOnDashboard;
+        Triage.ShowOnMap = pid => _ = ShowPidOnMapAsync(pid);
+        Triage.IsInShowingRun = item => IsLive && !Activity.IsViewing && Threats.Any(t => t.Pid == item.Pid
+            && (item.Case.IncidentId.Length == 0 || t.IncidentId.Length == 0 || string.Equals(t.IncidentId, item.Case.IncidentId, StringComparison.OrdinalIgnoreCase)));
         // Settings and the watchlist edit the config file, so they work before an engine
         // exists. Opening the window builds nothing and monitors nothing.
         try
@@ -137,6 +150,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             () => HasSelection && !string.IsNullOrEmpty(SelectedThreat?.ImagePath));
         ExplainThreatCommand = new RelayCommand(ExplainSelectedInTriage, () => HasSelection);
         ShowThreatOnMapCommand = new RelayCommand(() => _ = ShowSelectedOnMapAsync(), () => HasSelection);
+        ShowProcessCommand = new RelayCommandP(p => ShowProcessOnDashboard(p switch { int pid => pid, EventRow row => row.LinkedPid, _ => 0 }),
+            p => p switch { int pid => pid > 0, EventRow row => row.HasLink, _ => false });
         ClearThreatSearchCommand = new RelayCommand(() => ThreatSearch = "", () => ThreatSearch.Length > 0);
         ResetEventFilterCommand = new RelayCommand(() => { EventFilter = "ALL"; EventSearch = ""; },
             () => EventFilter != "ALL" || EventSearch.Length > 0);
@@ -741,6 +756,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ICommand OpenLocationCommand { get; }
     public ICommand ExplainThreatCommand { get; }
     public ICommand ShowThreatOnMapCommand { get; }
+    /// <summary>Opens a process (a pid, or a Live events row) on the Dashboard.</summary>
+    public ICommand ShowProcessCommand { get; }
     public ICommand ClearThreatSearchCommand { get; }
     public ICommand ResetEventFilterCommand { get; }
     public ICommand ResetSurfaceFilterCommand { get; }
@@ -899,9 +916,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     // own closing line, which says whether the process was really frozen. The
                     // verdict balloon used to say "Threat contained" even when the playbook only
                     // logged, the guard refused, or the suspend failed.
+                    LastAlertPid = EventReason.PidOf(e.Pid, e.Message);
                     if (e.Level == "QUARANTINE" && !IsReplay)
                         AlertRaised?.Invoke(IsMonitorOnly ? "Threat detected (monitor only)" : "Threat detected",
-                            e.Pid > 0 ? $"pid {e.Pid} {e.Process}: {(string.IsNullOrEmpty(e.Trigger) ? e.Message : e.Trigger)}" : e.Message);
+                            e.Pid > 0 ? $"pid {e.Pid} {e.Process}: {(EventReason.Top(e.Reasons, isUpdate: false) is { Length: > 0 } why ? why : string.IsNullOrEmpty(e.Trigger) ? e.Message : e.Trigger)}" : e.Message);
                     else if (e.Level == "ACTION" && !IsReplay && e.Trigger == BruceEDR.Response.ResponseManager.ContainedTrigger)
                         AlertRaised?.Invoke("Threat contained", e.Message);
                     else if (e.Level == "ACTION" && !IsReplay && e.Trigger == BruceEDR.Response.ResponseManager.NotContainedTrigger)
@@ -1142,14 +1160,34 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private async Task ShowSelectedOnMapAsync()
+    private Task ShowSelectedOnMapAsync() => SelectedThreat is { } row ? ShowPidOnMapAsync(row.Pid) : Task.CompletedTask;
+
+    private async Task ShowPidOnMapAsync(int pid)
     {
-        var row = SelectedThreat;
-        if (row is null) return;
-        int pid = row.Pid;
+        if (pid <= 0) return;
         SelectedTabIndex = ProcessMapTabIndex;
         await Activity.RefreshAsync(true);
         ProcessMap.SelectPid(pid);
+    }
+
+    /// <summary>
+    /// The one place every screen sends a pid to: the Dashboard row for it is selected and shown, because the
+    /// Dashboard has the buttons that act on a process. A process nobody flagged has no row (or its row is gone),
+    /// so it goes to the Process map, which lists every process.
+    /// </summary>
+    public void ShowProcessOnDashboard(int pid)
+    {
+        if (pid <= 0) return;
+        var row = Threats.FirstOrDefault(t => t.Pid == pid);
+        if (row is null)
+        {
+            _ = ShowPidOnMapAsync(pid);
+            return;
+        }
+        // A filter typed earlier must not hide the row that was just asked for.
+        if (_threatSearch.Trim().Length > 0 && !row.Matches(_threatSearch.Trim())) ThreatSearch = "";
+        SelectedTabIndex = DashboardTabIndex;
+        SelectedThreat = row;
     }
 
     // -------------------------------------------------------------- refresh
@@ -1294,8 +1332,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 // Coverage gaps are known at Start; a balloon is for what changed since.
                 string alertKey = string.Join("|", lines.Take(lines.Count - (_coverageGaps.Count > 0 ? 1 : 0)));
                 if (alertKey.Length > 0 && alertKey != _lastHealthAlert && !IsReplay)
+                {
+                    LastAlertPid = 0;   // about the agent itself: a click on the balloon only brings the window forward
                     AlertRaised?.Invoke(notMonitoring ? "BruceEDR is not monitoring" : "Part of BruceEDR's monitoring stopped",
                         lines[0]);
+                }
                 _lastHealthAlert = alertKey;
             }
             return (notMonitoring, down.Count > 0 || _coverageGaps.Count > 0);

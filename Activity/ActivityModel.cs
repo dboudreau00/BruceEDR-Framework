@@ -49,6 +49,7 @@ public sealed class ActivityModel
         public int Score, PeakScore;
         public string Level = "info", State = "";
         public bool Trusted;
+        public string Signature = "";
         public IReadOnlyList<string> Reasons = Array.Empty<string>(), Techniques = Array.Empty<string>();
         public IReadOnlyList<ReasonEntry> ReasonLog = Array.Empty<ReasonEntry>();
         public readonly int[] Counts = new int[ActivityKinds.Count];
@@ -598,6 +599,7 @@ public sealed class ActivityModel
                 p.Score = s.Score;
                 p.PeakScore = Math.Max(p.PeakScore, Math.Max(s.PeakScore, s.Score));
                 p.Trusted = s.Trusted;
+                p.Signature = s.Signature;
                 p.Reasons = s.Reasons.TakeLast(8).ToArray();
                 p.ReasonLog = s.ReasonLog.TakeLast(8).ToArray();
                 p.Techniques = s.Techniques;
@@ -637,7 +639,7 @@ public sealed class ActivityModel
             {
                 Id = p.Id, Pid = p.Pid, ParentPid = p.ParentPid, ParentId = p.ParentId, Name = p.Name, Image = p.Image,
                 CommandLine = p.CommandLine, User = p.User, StartUtc = p.Start, ExitUtc = p.Exit, PreExisting = p.PreExisting,
-                Score = p.Score, PeakScore = p.PeakScore, Level = p.Level, State = p.State, Trusted = p.Trusted,
+                Score = p.Score, PeakScore = p.PeakScore, Level = p.Level, State = p.State, Trusted = p.Trusted, Signature = p.Signature,
                 Reasons = p.Reasons, ReasonLog = p.ReasonLog, Techniques = p.Techniques, Counts = (int[])p.Counts.Clone()
             }).ToArray();
 

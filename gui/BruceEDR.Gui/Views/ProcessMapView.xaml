@@ -228,6 +228,11 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <Button Content="Show on Dashboard" Style="{StaticResource Btn.Subtle}" Margin="0,12,0,0" HorizontalAlignment="Left"
+                                        ToolTipService.ShowOnDisabled="True"
+                                        ToolTip="Open this process on the Dashboard, where Suspend, Release and End are. Only a flagged process of the run on screen has a row there."
+                                        Command="{Binding DataContext.ShowOnDashboardCommand, ElementName=Root}"/>
+
                                 <TextBlock Text="WHEN" Style="{StaticResource Section}"/>
                                 <TextBlock Text="{Binding Timing}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
 
@@ -240,6 +245,11 @@
                                 <StackPanel Visibility="{Binding HasImage, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="PROGRAM" Style="{StaticResource Section}"/>
                                     <TextBox Text="{Binding Image, Mode=OneWay}" Style="{StaticResource Readout}"/>
+                                </StackPanel>
+
+                                <StackPanel Visibility="{Binding HasSignature, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="SIGNATURE" Style="{StaticResource Section}"/>
+                                    <TextBlock Text="{Binding Signature}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
                                 </StackPanel>
 
                                 <StackPanel Visibility="{Binding HasCommandLine, Converter={StaticResource BoolToVis}}">

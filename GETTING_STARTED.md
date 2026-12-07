@@ -212,8 +212,9 @@ order and `Ctrl+,` opens Settings.
   result of the last one stays beside them. The **...** button and the row's right-click
   menu hold **Allow**, **Copy report** (a plain-text hand-off for the clipboard) and
   **Open location** (reveals the image in Explorer).
-- **Live events** — search box, severity filter chips with live counts,
-  **Pause/Resume** (buffered while paused), **Export** to CSV/JSON, per-row copy.
+- **Live events** - each row leads with the reason that scored it, and its process (with
+  the pid) is a link that opens it on the Dashboard; search box, severity filter chips with
+  live counts, **Pause/Resume** (buffered while paused), **Export** to CSV/JSON, per-row copy.
 - **API surface** — search, an *only beaconing* switch, CSV export.
 - **Coverage** — techniques grouped by tactic with per-tactic coverage bars and
   links to each MITRE page.
@@ -221,7 +222,8 @@ order and `Ctrl+,` opens Settings.
   latency, rules/IOCs loaded, uptime, and a dropped-signal warning when the
   pipeline sheds telemetry.
 - **Tray icon** — minimizing keeps monitoring from the notification area and
-  containments raise a balloon alert (toggle in Settings → Interface).
+  containments raise a balloon alert (toggle in Settings → Interface); click the balloon to
+  open that process on the Dashboard.
 - **Quality of life** — window size/position and last tab persist, `F5`
   refreshes, `Ctrl+1…0` switch views and `Ctrl+,` opens Settings.
 

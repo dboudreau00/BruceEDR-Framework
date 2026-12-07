@@ -251,6 +251,12 @@ public sealed class EventRow
     public bool HasProcess { get; }
     public string Process { get; }
     public int Pid { get; }
+    /// <summary>The pid this row can be followed to: its own, or the one an action line starts with. 0 when it is about no process.</summary>
+    public int LinkedPid { get; }
+    public bool HasLink => LinkedPid > 0;
+    /// <summary>The pid as the row shows it: just the number beside a process name, "pid 4816" when the line gave no name.</summary>
+    public string PidText => (Process.Length > 0 ? "" : "pid ") + LinkedPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>Why the row is there: the reason that added the most points (the newest one for an update), else the signal kind or the message.</summary>
     public string Detail { get; }
     public int Score { get; }
     public bool HasScore => Score > 0;
@@ -275,22 +281,28 @@ public sealed class EventRow
         HasProcess = e.Pid > 0;
         Pid = e.Pid;
         Process = e.Process;
-        Detail = HasProcess && !string.IsNullOrEmpty(e.Trigger) ? e.Trigger : e.Message;
+        LinkedPid = EventReason.PidOf(e.Pid, e.Message);
+        // The raw signal kind ("FileCreate (incident update)") says what the engine looked at, not why it scored. The row leads with the reason.
+        string signal = HasProcess && !string.IsNullOrEmpty(e.Trigger) ? e.Trigger : e.Message;
+        string why = HasProcess ? EventReason.Top(e.Reasons, e.Trigger.EndsWith(EventLabels.IncidentUpdateSuffix, StringComparison.Ordinal)) : "";
+        Detail = why.Length > 0 ? why : signal;
         Score = e.Score;
         Text = HasProcess
-            ? $"pid {e.Pid} {e.Process}: {Detail}" + (e.Score > 0 ? $"  (score {e.Score})" : "")
+            ? $"pid {e.Pid} {e.Process}: {signal}" + (e.Score > 0 ? $"  (score {e.Score})" : "")
             : e.Message;
 
         SearchText = string.Join(' ',
-            Text, e.Category, e.Image,
+            Text, why, e.Category, e.Image,
             string.Join(' ', e.Techniques), string.Join(' ', e.RuleIds));
 
         var sb = new StringBuilder();
+        if (why.Length > 0 && signal.Length > 0) sb.Append("Signal: ").Append(signal).Append('\n');
         sb.Append(e.Category);
         if (e.Techniques.Count > 0) sb.Append("  ·  ").Append(string.Join(", ", e.Techniques));
         if (e.RuleIds.Count > 0) sb.Append("  ·  rules: ").Append(string.Join(", ", e.RuleIds));
         if (HasProcess && !string.IsNullOrEmpty(e.Trigger) && e.Message != e.Trigger) sb.Append('\n').Append(e.Message);
         if (!string.IsNullOrEmpty(e.Image)) sb.Append('\n').Append(e.Image);
+        if (HasLink) sb.Append("\nClick the process to open it on the Dashboard.");
         Tooltip = sb.ToString();
     }
 
