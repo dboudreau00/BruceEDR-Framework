@@ -74,7 +74,8 @@ public sealed class BruceHost : IDisposable
     private sealed class ListCommand : Command
     {
         public required bool OnlyContained { get; init; }
-        public required TaskCompletionSource<IReadOnlyList<ProfileSnapshot>> Result { get; init; }
+        /// <summary>Null result: the engine failed on the request (not "no profiles").</summary>
+        public required TaskCompletionSource<IReadOnlyList<ProfileSnapshot>?> Result { get; init; }
     }
 
     private enum ActionKind { Resume, Suspend, Kill, Info }
@@ -195,8 +196,52 @@ public sealed class BruceHost : IDisposable
     private long _responsesDropped;
     private long _scansDropped;
     private int _stopped;
+    private volatile bool _ownerAlive;
+    private readonly List<IMonitorHealth> _extraHealth = new();   // test seam; guarded by itself
 
     public string ActiveMonitors { get; private set; } = "none";
+
+    /// <summary>
+    /// False once the detection thread has ended (Stop, or a fault that killed it). Nothing that
+    /// thread owns is being updated any more, so an empty answer from it is not "no threats".
+    /// </summary>
+    public bool EngineAlive => _ownerAlive;
+
+    /// <summary>The health of every monitor this host started, read at call time.</summary>
+    public IReadOnlyList<MonitorHealth> GetMonitorHealth()
+    {
+        var list = new List<MonitorHealth>();
+        foreach (IMonitorHealth? m in new IMonitorHealth?[] { _etw, _wmi, _registry, _dns, _amsi, _procAccess })
+        {
+            if (m is null) continue;
+            try { list.Add(m.Health); } catch { }
+        }
+        lock (_extraHealth) list.AddRange(_extraHealth.Select(m => m.Health));
+        return list;
+    }
+
+    /// <summary>Test seam: a monitor whose health the host reports as if it had started it.</summary>
+    internal void AddMonitorForHealth(IMonitorHealth monitor)
+    {
+        lock (_extraHealth) _extraHealth.Add(monitor);
+    }
+
+    /// <summary>
+    /// Null while the engine is doing its job; otherwise why it is not. Only the detection thread
+    /// and the process source count here, because without either nothing is seen at all; a lost
+    /// extended monitor is a coverage gap, reported through <see cref="GetMonitorHealth"/>. The
+    /// service writes its heartbeat only while this is null, so the watchdog restarts a service
+    /// that is running but blind.
+    /// </summary>
+    public string? NotMonitoringReason()
+    {
+        if (!_ownerAlive && Volatile.Read(ref _stopped) == 0 && _ownerThread is not null)
+            return "the detection engine thread has stopped";
+        var core = GetMonitorHealth().Where(h => h.Core).ToList();
+        if (core.Count > 0 && core.All(h => h.State == MonitorState.Down))
+            return core.First(h => h.State == MonitorState.Down).Problem;
+        return null;
+    }
 
     /// <summary>
     /// The machine-wide one-engine lock (see <see cref="Core.EngineGuard"/>). Starting monitors
@@ -312,6 +357,7 @@ public sealed class BruceHost : IDisposable
         }
 
         _ownerThread = new Thread(OwnerLoop) { IsBackground = true, Name = "Bruce-Owner" };
+        _ownerAlive = true;
         _ownerThread.Start();
 
         _responseThread = new Thread(ResponseLoop) { IsBackground = true, Name = "Bruce-Response" };
@@ -489,13 +535,29 @@ public sealed class BruceHost : IDisposable
 
     // ----------------------------------------------------- console-facing API
 
+    /// <summary>
+    /// The engine's profiles, or an empty list when the engine did not answer. Callers that
+    /// show a status must use <see cref="TryListProfiles"/>: "no profiles" and "no answer"
+    /// look the same here, and an engine that stalled was shown as "All clear".
+    /// </summary>
     public IReadOnlyList<ProfileSnapshot> ListProfiles(bool onlyContained)
+        => TryListProfiles(onlyContained, out var profiles) ? profiles : Array.Empty<ProfileSnapshot>();
+
+    /// <summary>
+    /// The engine's profiles. False when the request could not be queued, the detection thread
+    /// did not answer within 10 s, or it failed on the request: then <paramref name="profiles"/>
+    /// is empty and means nothing, and the caller must say the engine is not answering.
+    /// </summary>
+    public bool TryListProfiles(bool onlyContained, out IReadOnlyList<ProfileSnapshot> profiles)
     {
-        var tcs = new TaskCompletionSource<IReadOnlyList<ProfileSnapshot>>(
+        profiles = Array.Empty<ProfileSnapshot>();
+        var tcs = new TaskCompletionSource<IReadOnlyList<ProfileSnapshot>?>(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!TryPost(new ListCommand { OnlyContained = onlyContained, Result = tcs }))
-            return Array.Empty<ProfileSnapshot>();
-        return Wait(tcs.Task, Array.Empty<ProfileSnapshot>());
+        if (!TryPost(new ListCommand { OnlyContained = onlyContained, Result = tcs })) return false;
+        var answer = Wait<IReadOnlyList<ProfileSnapshot>?>(tcs.Task, null);
+        if (answer is null) return false;
+        profiles = answer;
+        return true;
     }
 
     public ActionResult Resume(int pid) => PostAction(ActionKind.Resume, pid);
@@ -541,6 +603,9 @@ public sealed class BruceHost : IDisposable
             LatencyP95Ms = m.LatencyP95Ms,
             AutoKill = _autoKill,
             Monitors = ActiveMonitors,
+            MonitorHealth = GetMonitorHealth(),
+            EngineAlive = _ownerAlive,
+            NotMonitoringReason = NotMonitoringReason(),
         };
     }
 
@@ -557,7 +622,9 @@ public sealed class BruceHost : IDisposable
                $"scansDropped={Interlocked.Read(ref _scansDropped)} " +
                $"warns={m.Warns} quarantines={m.Quarantines} " +
                $"p95={m.LatencyP95Ms:F2}ms " +
-               $"autoKill={_autoKill} monitors=[{ActiveMonitors}]";
+               $"autoKill={_autoKill} monitors=[{ActiveMonitors}]" +
+               string.Concat(GetMonitorHealth().Where(h => !h.Alive).Select(h => $"\n  MONITOR {h.State.ToString().ToUpperInvariant()}: {h.Problem}")) +
+               string.Concat(CoverageGaps.Select(g => "\n  limited monitoring: " + g));
     }
 
     // ------------------------------------------------- owner-thread read queries
@@ -660,6 +727,7 @@ public sealed class BruceHost : IDisposable
             }
         }
         catch (Exception ex) { _log.Error("owner loop terminated", ex); }
+        finally { _ownerAlive = false; }
     }
 
     private bool _observerFailed;
@@ -823,7 +891,7 @@ public sealed class BruceHost : IDisposable
     {
         switch (cmd)
         {
-            case ListCommand lc: lc.Result.TrySetResult(Array.Empty<ProfileSnapshot>()); break;
+            case ListCommand lc: lc.Result.TrySetResult(null); break;
             case ActionCommand ac: ac.Result.TrySetResult(ActionResult.Fail("engine error")); break;
             case KillDoneCommand kd: kd.Result.TrySetResult(ActionResult.Fail("engine error")); break;
             case QueryCommand qc: qc.Result.TrySetResult(null); break;
@@ -1195,4 +1263,10 @@ public sealed record HostStats
     public double LatencyP95Ms { get; init; }
     public bool AutoKill { get; init; }
     public string Monitors { get; init; } = "";
+    /// <summary>Every started monitor's health at the time of the snapshot.</summary>
+    public IReadOnlyList<MonitorHealth> MonitorHealth { get; init; } = Array.Empty<MonitorHealth>();
+    /// <summary>False once the detection thread has ended.</summary>
+    public bool EngineAlive { get; init; }
+    /// <summary>Non-null when the agent sees nothing at all (see <see cref="BruceHost.NotMonitoringReason"/>).</summary>
+    public string? NotMonitoringReason { get; init; }
 }

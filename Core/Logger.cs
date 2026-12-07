@@ -88,6 +88,13 @@ public sealed class Logger
         Emit(new BruceEvent { Level = "WARN", Category = "system", Message = message });
     }
 
+    /// <summary>An agent failure with no exception behind it, such as a telemetry source that stopped on its own.</summary>
+    public void Error(string message)
+    {
+        WriteLine(ConsoleColor.Magenta, "[ERR] " + message, always: true);
+        Emit(new BruceEvent { Level = "ERROR", Category = "system", Message = message });
+    }
+
     public void Error(string context, Exception ex)
     {
         string message = $"{context}: {ex.GetType().Name}: {ex.Message}";

@@ -490,13 +490,34 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         var host = _host;
         if (host is null) return true;
-        List<ProfileSnapshot> frozen;
-        try { frozen = host.ListProfiles(onlyContained: false).Where(p => p.SuspendedByAnalyst && !p.Terminated).ToList(); }
-        catch (Exception ex) { AppLog.Error("list suspended", ex); return true; }
+        List<(int Pid, string Name)> frozen;
+        bool answered;
+        try
+        {
+            answered = host.TryListProfiles(onlyContained: false, out var snaps);
+            frozen = answered
+                ? snaps.Where(p => p.SuspendedByAnalyst && !p.Terminated).Select(p => (p.Pid, p.ProcessName)).ToList()
+                // The engine did not answer: an empty list here is NOT "nothing is frozen". Fall
+                // back to what the dashboard last showed as suspended.
+                : Threats.Where(t => t.State == "Suspended").Select(t => (t.Pid, t.Name)).ToList();
+        }
+        catch (Exception ex) { AppLog.Error("list suspended", ex); answered = false; frozen = new(); }
+
+        if (!answered && frozen.Count == 0)
+        {
+            var go = MessageBox.Show(
+                "BruceEDR could not check for suspended processes: the detection engine did not answer.\n\n" +
+                "Any process it suspended stays suspended after it stops. To resume one later, open Resource Monitor " +
+                "(resmon), CPU tab, right-click the process and choose Resume Process, or restart that program.\n\n" +
+                "Stop anyway?",
+                title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            return go == MessageBoxResult.Yes;
+        }
         if (frozen.Count == 0) return true;
 
         var answer = MessageBox.Show(
             $"BruceEDR has {frozen.Count} process(es) suspended, and stopping does not resume them.\n\n" +
+            (answered ? "" : "(The engine did not answer, so this is the list the dashboard last showed.)\n\n") +
             "Yes: resume them (and lift their firewall blocks), then stop.\n" +
             "No: stop and leave them suspended.\n" +
             "Cancel: keep monitoring.",
@@ -504,11 +525,22 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         if (answer == MessageBoxResult.Cancel) return false;
         if (answer == MessageBoxResult.Yes)
         {
-            foreach (var p in frozen)
+            // Resume verifies the process really runs again; whatever stayed frozen is reported
+            // here, not only in gui.log, so nobody is left with a hung program and no hint why.
+            var stillFrozen = new List<string>();
+            foreach (var (pid, name) in frozen)
             {
-                var r = host.Resume(p.Pid);
-                AppLog.Info($"resume pid {p.Pid} before stopping: {(r.Ok ? "ok" : r.Message)}");
+                var r = host.Resume(pid);
+                AppLog.Info($"resume pid {pid} before stopping: {(r.Ok ? r.Message : "FAILED: " + r.Message)}");
+                if (!r.Ok) stillFrozen.Add($"pid {pid} {name}: {r.Message}");
             }
+            if (stillFrozen.Count > 0)
+                MessageBox.Show(
+                    "These processes could not be resumed and stay suspended after BruceEDR stops:\n\n" +
+                    string.Join("\n", stillFrozen) +
+                    "\n\nTo resume one, open Resource Monitor (resmon), CPU tab, right-click it and choose Resume " +
+                    "Process, or restart that program.",
+                    title, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         return true;
     }
@@ -1055,9 +1087,24 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         try
         {
             IReadOnlyList<ProfileSnapshot> snaps;
-            try { snaps = await Task.Run(() => host.ListProfiles(onlyContained: false)); }
-            catch (Exception ex) { AppLog.Error("list profiles", ex); return; }
+            bool answered;
+            try
+            {
+                (answered, snaps) = await Task.Run(() =>
+                    host.TryListProfiles(onlyContained: false, out var list) ? (true, list) : (false, list));
+            }
+            catch (Exception ex) { AppLog.Error("list profiles", ex); answered = false; snaps = Array.Empty<ProfileSnapshot>(); }
             if (!ReferenceEquals(host, _host)) return;   // stopped meanwhile: do not repaint stale state
+            if (!answered)
+            {
+                // No answer is not "no threats". The rows keep what the engine last said, and the
+                // status says the engine is not answering instead of turning green.
+                UpdateStats(host);
+                ShowEngineHealth(host, engineAnswered: false);
+                StatusLevel = "threat";
+                StatusText = "Engine not responding";
+                return;
+            }
 
             // Settings can switch the mode live, so follow the host rather than the start value.
             IsMonitorOnly = host.MonitorOnly;
@@ -1094,24 +1141,93 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             UpdateReplayProgress();
             PublishTimeline(force: true);
 
+            var health = ShowEngineHealth(host, engineAnswered: true);
             if (!IsRunning)
             {
                 StatusLevel = "off";
                 StatusText = "Not monitoring";
             }
+            else if (health.NotMonitoring)
+            {
+                // A blind agent is never "All clear", whatever the (stale) rows say.
+                StatusLevel = "threat";
+                StatusText = "Not monitoring: a telemetry source stopped";
+                RaiseBadges();
+            }
             else
             {
                 StatusLevel = contained + wouldContain > 0 ? "threat"
                             : snaps.Count > 0 ? "watch"
+                            : health.Partial ? "watch"
                             : "none";
                 StatusText = StatusLevel == "threat" ? (contained > 0 ? "Threat contained" : "Threat detected")
-                           : StatusLevel == "watch" ? "Watching activity"
+                           : snaps.Count > 0 ? "Watching activity"
+                           : health.Partial ? "Monitoring partly down"
                            : "All clear";
                 RaiseBadges();
             }
         }
         catch (Exception ex) { AppLog.Error("refresh", ex); }
         finally { Interlocked.Exchange(ref _refreshing, 0); }
+    }
+
+    private string _lastHealthAlert = "";
+
+    /// <summary>
+    /// Puts what the engine is not seeing in the banner: an engine that does not answer, a
+    /// telemetry source that stopped (or is restarting), and what this start could not watch.
+    /// A new problem also raises the tray balloon once. Returns whether nothing at all is being
+    /// monitored, and whether part of it is down.
+    /// </summary>
+    private (bool NotMonitoring, bool Partial) ShowEngineHealth(BruceHost host, bool engineAnswered)
+    {
+        try
+        {
+            var stats = host.StatsSnapshot();
+            var lines = new List<string>();
+            bool notMonitoring = false;
+            if (!engineAnswered || !stats.EngineAlive)
+            {
+                notMonitoring = !stats.EngineAlive;
+                lines.Add(stats.EngineAlive
+                    ? "The detection engine is not responding, so the list below is the last one it gave. It may be busy " +
+                      "containing something; if this stays, Stop and Start again."
+                    : "The detection engine has stopped, so nothing new is being scored. Stop and Start again to recover.");
+            }
+            if (stats.NotMonitoringReason is { } blind)
+            {
+                notMonitoring = true;
+                if (stats.EngineAlive)
+                    lines.Add($"Monitoring stopped: {blind}. Stop and Start again to recover.");
+            }
+            var down = stats.MonitorHealth.Where(h => !h.Alive && (stats.NotMonitoringReason is null || !h.Core)).ToList();
+            foreach (var h in down) lines.Add(h.Problem + ".");
+            if (_coverageGaps.Count > 0)
+                lines.Add("Limited monitoring: " + string.Join("; ", _coverageGaps) + ".");
+
+            string text = string.Join(" ", lines);
+            if (text.Length == 0)
+            {
+                ClearProblem();
+                _lastHealthAlert = "";
+            }
+            else
+            {
+                SetProblem(text);
+                // Coverage gaps are known at Start; a balloon is for what changed since.
+                string alertKey = string.Join("|", lines.Take(lines.Count - (_coverageGaps.Count > 0 ? 1 : 0)));
+                if (alertKey.Length > 0 && alertKey != _lastHealthAlert && !IsReplay)
+                    AlertRaised?.Invoke(notMonitoring ? "BruceEDR is not monitoring" : "Part of BruceEDR's monitoring stopped",
+                        lines[0]);
+                _lastHealthAlert = alertKey;
+            }
+            return (notMonitoring, down.Count > 0 || _coverageGaps.Count > 0);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("engine health", ex);
+            return (false, false);
+        }
     }
 
     private void UpdateStats(BruceHost host)

@@ -1262,9 +1262,24 @@ public sealed class BruceWorker : BackgroundService
 
         try
         {
+            bool paused = false;
             while (!stoppingToken.IsCancellationRequested)
             {
-                if (heartbeat is not null) WriteHeartbeat(heartbeat, _composition.Log);
+                // The heartbeat says "this agent is monitoring", not "this process is alive". A
+                // service whose detection thread died, or whose kernel session was stopped for
+                // good, used to keep it fresh, so the watchdog never noticed a blind agent.
+                string? blind = _composition.Host.NotMonitoringReason();
+                if (blind is null)
+                {
+                    if (paused) { log.Info("monitoring again; heartbeat resumed"); paused = false; }
+                    if (heartbeat is not null) WriteHeartbeat(heartbeat, _composition.Log);
+                }
+                else if (!paused)
+                {
+                    paused = true;
+                    log.Error($"heartbeat paused: {blind}. Nothing is being monitored; the watchdog restarts the " +
+                              "service once the heartbeat is stale.");
+                }
                 await Task.Delay(interval, stoppingToken).ConfigureAwait(false);
             }
         }
