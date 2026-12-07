@@ -590,4 +590,71 @@ public sealed class ProcessIdentityTests
         Assert.Equal("notepad.exe", now.ProcessName);
         Assert.NotEqual(old.Key, now.Key);
     }
+    // ------------------------------------------------------------ finding 10: processes running before monitoring
+
+    private static Signal Rundown(int pid, string name, DateTime? created, int ppid = 0, string cmd = "") => new()
+    {
+        Kind = SignalKind.ProcessStart, Detail = ProcessRundown.Detail, Pid = pid, ParentPid = ppid, ProcessName = name,
+        ImagePath = name, CommandLine = cmd, TimestampUtc = created ?? T0, ProcessCreatedUtc = created
+    };
+
+    [Fact]
+    public void A_Process_Listed_By_The_Rundown_Gets_Its_Parent_Command_Line_And_Real_Start_And_Is_Not_Scored_For_Starting()
+    {
+        const int word = 70071, shell = 70073;
+        var (engine, tree, _, _) = NewEngine(resolve: _ => "somethingelse.exe");
+        var verdicts = engine.Ingest(Rundown(word, "winword.exe", T0.AddHours(-2)))
+            .Concat(engine.Ingest(Rundown(shell, "powershell.exe", T0.AddHours(-1), ppid: word, cmd: "powershell -nop"))).ToList();
+        Assert.Empty(verdicts);
+        Assert.Null(engine.SnapshotOne(shell));   // nothing is tracked until it does something
+        Assert.Equal("winword.exe -> powershell.exe", tree.Lineage(shell));
+
+        engine.Ingest(LoginData(shell, T0));
+        var s = engine.SnapshotOne(shell)!;
+        Assert.Equal("powershell.exe", s.ProcessName);
+        Assert.Equal(word, s.ParentPid);
+        Assert.Equal("powershell -nop", s.CommandLine);
+        Assert.True(s.StartSeen);
+        Assert.Equal(T0.AddHours(-1), s.StartedUtc);
+        Assert.DoesNotContain(s.Reasons, r => r.Contains("Unusual parent/child"));
+    }
+
+    [Fact]
+    public void A_Rundown_Arriving_After_A_Process_Events_Completes_Its_Profile()
+    {
+        const int pid = 70075;
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(LoginData(pid, T0));
+        engine.Ingest(Rundown(pid, "oldapp.exe", T0.AddHours(-1), ppid: 70077, cmd: "oldapp --sync"));
+        var s = engine.SnapshotOne(pid)!;
+        Assert.Equal("oldapp.exe", s.ProcessName);
+        Assert.Equal("oldapp --sync", s.CommandLine);
+        Assert.Equal(T0.AddHours(-1), s.StartedUtc);
+        Assert.True(s.StartSeen);
+
+        // A rundown entry created after the profile's first event is another process's, and changes nothing.
+        const int other = 70079;
+        engine.Ingest(LoginData(other, T0));
+        engine.Ingest(Rundown(other, "late.exe", T0.AddMinutes(5)));
+        Assert.False(engine.SnapshotOne(other)!.StartSeen);
+        Assert.NotEqual("late.exe", engine.SnapshotOne(other)!.ProcessName);
+    }
+
+    [Fact]
+    public void The_Process_Map_Draws_A_Listed_Process_With_Its_Own_Name_Parent_And_Start_Only_Once_It_Acts()
+    {
+        var model = new ActivityModel(new ActivityModelOptions { ResolveName = _ => "wrong.exe" });
+        model.Observe(Rundown(70081, "explorer.exe", T0.AddHours(-3)));
+        model.Observe(Rundown(70083, "notepad.exe", T0.AddHours(-1), ppid: 70081, cmd: "notepad a.txt"));
+        Assert.Empty(model.Snapshot().Processes);
+
+        model.Observe(new Signal { Kind = SignalKind.FileCreate, Pid = 70083, TimestampUtc = T0, FilePath = @"C:\Users\u\a.txt" });
+        var snap = model.Snapshot();
+        var notepad = snap.Processes.Single(p => p.Pid == 70083);
+        Assert.Equal("notepad.exe", notepad.Name);
+        Assert.Equal("notepad a.txt", notepad.CommandLine);
+        Assert.Equal(T0.AddHours(-1), notepad.StartUtc);
+        Assert.True(notepad.PreExisting);
+        Assert.Equal("explorer.exe", snap.Processes.Single(p => p.Id == notepad.ParentId).Name);
+    }
 }

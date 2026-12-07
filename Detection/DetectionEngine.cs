@@ -308,6 +308,12 @@ public sealed class DetectionEngine
         // profile so the reused PID starts clean and cannot inherit the prior process's
         // Contained/Terminated/Score state (which would suppress containment on a new,
         // possibly malicious, process -- a fail-open PID-reuse hole).
+        if (ProcessRundown.Is(s))
+        {
+            ApplyRundown(s);
+            return results;
+        }
+
         bool adopted = false;
         if (s.Kind == SignalKind.ProcessStart)
         {
@@ -362,7 +368,9 @@ public sealed class DetectionEngine
                 Retire(s.Pid);
                 _deps.Beacons?.Forget(s.Pid);
             }
+            bool made = !_profiles.ContainsKey(s.Pid);
             p = GetOrAdd(s.Pid, s.TimestampUtc);
+            if (made) SeedFromTree(p, s.TimestampUtc);
         }
         if (s.Kind == SignalKind.ProcessStart)
         {
@@ -458,6 +466,50 @@ public sealed class DetectionEngine
         if (r is not null) results.Add(r);
         if (s.Kind is SignalKind.NetworkConnect or SignalKind.DnsQuery) SyncSurfaceIdentity(p);
         return results;
+    }
+
+    /// <summary>
+    /// A process that was already running when monitoring began, as the kernel session listed it. Its lineage goes in the
+    /// tree (a process that started since keeps its own node), and a profile its events already made gets its identity,
+    /// parent, command line and, when it could be read, its real start. Nothing is scored: it did not just start.
+    /// </summary>
+    private void ApplyRundown(Signal s)
+    {
+        var start = s.ProcessCreatedUtc ?? DateTime.MinValue;
+        if (_deps.Tree is { } tree && tree.Get(s.Pid) is null)
+            tree.OnStart(s.Pid, s.ParentPid, s.ProcessName, s.ImagePath, s.CommandLine, start);
+        if (!_profiles.TryGetValue(s.Pid, out var p) || p.StartSeen || p.Exited) return;
+        if (s.ProcessCreatedUtc is { } created && created > p.StartedUtc + CreationSlack) return;   // another process's
+        FillIdentity(p, s.ProcessName, s.ImagePath, s.CommandLine, s.ParentPid, s.ProcessCreatedUtc);
+    }
+
+    /// <summary>
+    /// A profile made for a process seen without its start takes what the process tree knows of the process holding the
+    /// pid (from the rundown, or from a start whose profile was pruned), when that node was running at the event's time.
+    /// </summary>
+    private void SeedFromTree(ThreatProfile p, DateTime eventUtc)
+    {
+        if (_deps.Tree?.Get(p.Pid) is not { } node || node.ExitUtc is not null || node.StartUtc > eventUtc + StartSlack) return;
+        FillIdentity(p, node.Name, node.ImagePath, node.CommandLine, node.ParentPid, node.StartUtc == DateTime.MinValue ? null : node.StartUtc);
+    }
+
+    private static void FillIdentity(ThreatProfile p, string name, string image, string commandLine, int parentPid, DateTime? startedUtc)
+    {
+        string normalised = NormaliseProcessName(name);
+        if (normalised.Length > 0 && (p.ProcessName.Length == 0 || p.NameFromLookup || SameProgram(p.ProcessName, normalised)))
+        {
+            p.ProcessName = Longer(p.ProcessName, normalised);
+            p.NameFromLookup = false;
+            p.NameLookedUp = true;
+        }
+        if (!string.IsNullOrEmpty(image) && MayRefinePath(p.ImagePath, image)) p.ImagePath = Longer(p.ImagePath, image);
+        if (p.CommandLine.Length == 0 && !string.IsNullOrEmpty(commandLine)) p.CommandLine = commandLine;
+        if (p.ParentPid == 0 && parentPid > 0) p.ParentPid = parentPid;
+        if (startedUtc is { } started && started <= p.StartedUtc + CreationSlack)
+        {
+            p.StartedUtc = started;
+            p.StartSeen = true;
+        }
     }
 
     /// <summary>

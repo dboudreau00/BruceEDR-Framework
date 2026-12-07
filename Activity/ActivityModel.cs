@@ -86,6 +86,10 @@ public sealed class ActivityModel
     private readonly Dictionary<string, int> _domains = new(StringComparer.OrdinalIgnoreCase);
     private readonly long[] _totals = new long[ActivityKinds.Count];
     private readonly HashSet<int> _named = new();
+    // What the kernel session listed for each process already running when monitoring began. Such a process gets a
+    // node only once it does something (as before), and then with its real name, parent, command line and start.
+    private readonly Dictionary<int, Signal> _rundown = new();
+    private const int MaxRundown = 8192;
     private int _nextProc, _nextFile, _melted, _flagged;
     private long _version, _cachedVersion = -1;
     private ActivitySnapshot _cached = ActivitySnapshot.Empty;
@@ -128,6 +132,12 @@ public sealed class ActivityModel
         if (at < _first) _first = at;
         if (at > _last) _last = at;
         _version++;
+
+        if (ProcessRundown.Is(s))
+        {
+            if (s.Pid > 0 && (_rundown.Count < MaxRundown || _rundown.ContainsKey(s.Pid))) _rundown[s.Pid] = s;
+            return;
+        }
 
         switch (s.Kind)
         {
@@ -239,6 +249,7 @@ public sealed class ActivityModel
     {
         if (pid == 4) return "System";
         if (!_named.Add(pid)) return "";
+        if (_rundown.TryGetValue(pid, out var listed) && listed.TimestampUtc <= at && listed.ProcessName.Length > 0) return listed.ProcessName;
         DateTime? created = null;
         try { created = _o.ProcessCreated?.Invoke(pid); } catch { }
         if (created is { } c && c > at + TimeSpan.FromSeconds(2)) return "";
@@ -311,6 +322,16 @@ public sealed class ActivityModel
             if (p.Name.Length == 0 && !string.IsNullOrEmpty(s.ProcessName)) p.Name = s.ProcessName;
             return p;
         }
+        if (_rundown.Remove(s.Pid, out var listed) && listed.TimestampUtc <= s.TimestampUtc)
+        {
+            // Listed as running when monitoring began: its own name, parent, command line and start.
+            var known = NewProc(s.Pid, listed.ParentPid, listed.ProcessName, Norm(listed.ImagePath) ?? "",
+                listed.ProcessCreatedUtc ?? s.TimestampUtc, preExisting: true);
+            known.CommandLine = listed.CommandLine ?? "";
+            var parent = ParentFor(known);
+            known.ParentId = parent is not null && !WouldCycle(known, parent) ? parent.Id : 0;
+            return known;
+        }
         string name = !string.IsNullOrEmpty(s.ProcessName) ? s.ProcessName : "";
         if (name.Length == 0) name = NameOfUnseen(s.Pid, s.TimestampUtc);
         var image = Norm(s.ImagePath) ?? "";
@@ -325,6 +346,7 @@ public sealed class ActivityModel
     private void StartProcess(Signal s)
     {
         if (s.Pid <= 0) return;
+        _rundown.Remove(s.Pid);   // the pid has a new process; what the rundown listed for it is gone
         var image = Norm(s.ImagePath) ?? "";
         string name = !string.IsNullOrEmpty(s.ProcessName) ? s.ProcessName : FileNameOf(image);
 
@@ -364,6 +386,7 @@ public sealed class ActivityModel
     private void StopProcess(Signal s)
     {
         if (s.Pid <= 0) return;
+        _rundown.Remove(s.Pid);
         // A stop whose creation time (WMI reports it) is not this node's start is the pid's previous process stopping late.
         if (_live.TryGetValue(s.Pid, out var p) && p.Exit is null && s.TimestampUtc >= p.Start.AddSeconds(-1) &&
             (s.ProcessCreatedUtc is not { } created || p.Inferred || (created - p.Start).Duration() <= TimeSpan.FromSeconds(2)))
@@ -706,6 +729,7 @@ public sealed class ActivityModel
         {
             _nodes.Clear(); _live.Clear(); _recent.Clear(); _files.Clear(); _series.Clear(); _destinations.Clear(); _domains.Clear();
             _named.Clear();
+            _rundown.Clear();
             Array.Clear(_totals);
             _first = DateTime.MaxValue; _last = DateTime.MinValue;
             _curSecond = long.MinValue; _curBucket = null;

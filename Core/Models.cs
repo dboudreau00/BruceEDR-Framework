@@ -45,6 +45,17 @@ public enum SignalKind
 /// or link; the store is a <see cref="KernelGuard.Name"/>, or empty when the driver refused a
 /// name it could not resolve.
 /// </summary>
+/// <summary>
+/// <see cref="Signal.Detail"/> of a ProcessStart that is the kernel session's list of the processes already running
+/// when monitoring began (its rundown), not a process starting. It carries the process's identity, parent and command
+/// line, and its creation time in <see cref="Signal.ProcessCreatedUtc"/> when that could be read; it is not scored.
+/// </summary>
+public static class ProcessRundown
+{
+    public const string Detail = "rundown";
+    public static bool Is(Signal s) => s.Kind == SignalKind.ProcessStart && string.Equals(s.Detail, Detail, StringComparison.Ordinal);
+}
+
 public static class KernelRefusalDetail
 {
     public static string Format(string operation, string? store) => operation + ":" + store;
