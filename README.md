@@ -219,7 +219,9 @@ files is in use when it is replaced. An upgrade of an install that had the servi
 back, with its watchdog task, from the new files and starts it on your config, so the PC stays
 monitored; the finish page says so. Check with `sc query BruceEDR`. An uninstall leaves it removed.
 While the service runs the app's own Start is refused (one engine per PC), and the set-up screen
-says so.
+says so. To use the app instead, stop the watchdog and then the service
+(`schtasks /End /TN BruceEDRWatchdog`, then `sc stop BruceEDR`, as Administrator): the watchdog starts
+a stopped service again within about 30 seconds.
 
 ### Firewall rules outlive the agent
 

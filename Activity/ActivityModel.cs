@@ -681,7 +681,7 @@ public sealed class ActivityModel
     /// the node of the process it was about, matched by its start time: a snapshot taken before its pid passed
     /// to another process is not painted on that one.
     /// </summary>
-    public void ApplyProfiles(IEnumerable<ProfileSnapshot> profiles, int containAt)
+    public void ApplyProfiles(IEnumerable<ProfileSnapshot> profiles, int containAt, bool monitorOnly = true)
     {
         lock (_gate)
         {
@@ -700,7 +700,7 @@ public sealed class ActivityModel
                 p.ReasonLog = s.ReasonLog.TakeLast(8).ToArray();
                 p.Techniques = s.Techniques;
                 p.State = s.Terminated ? "Terminated" : s.SuspendedByAnalyst ? "Suspended"
-                        : s.Contained ? (s.ContainmentSkipped ? "Would contain" : "Contained") : s.Score > 0 ? "Flagged" : "";
+                        : s.Contained ? ContainmentWord.Of(s, monitorOnly) : s.Score > 0 ? "Flagged" : "";
                 p.Level = s.Terminated ? "safe" : s.Contained ? "threat" : s.Trusted ? "safe"
                         : s.Score >= containAt ? "threat" : s.Score > 0 ? "watch" : "info";
             }

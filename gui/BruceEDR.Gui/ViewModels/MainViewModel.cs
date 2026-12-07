@@ -1112,7 +1112,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         if (model is null) return;
         try
         {
-            model.ApplyProfiles(snaps, ContainAt);
+            model.ApplyProfiles(snaps, ContainAt, IsMonitorOnly);
             var counts = model.Counters;
             ProcessMapBadge = counts.Flagged;
             FileMapBadge = counts.Melted;

@@ -377,7 +377,8 @@ static void PrintUsage()
         "  BruceEDR.exe --uninstall        stop + remove the service and watchdog task\n" +
         "  BruceEDR.exe --watchdog         run the heartbeat watchdog (used by the scheduled task)\n" +
         "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created (admin)\n" +
-        "  BruceEDR.exe --selftest         validate rule packs + replay detection scenarios (no admin)\n" +
+        "  BruceEDR.exe --selftest         check the config, rule packs and safe-process lists, and replay the scenarios (no admin)\n" +
+        "      --allow-empty                    pass even when a folder or file to check is missing\n" +
         "      --rules <dir>                    override the detection rule directory\n" +
         "      --scenarios <dir>                override the replay scenario directory\n" +
         "      --verbose                        print each scenario's summary and the rule behind every reason\n" +
