@@ -248,6 +248,12 @@ public sealed class DetectionEngine
         }
         if (s.Pid <= 0) return results;
 
+        // The System process (pid 4) does file I/O on everyone's behalf: the cache manager writing back other programs'
+        // files is charged to it, so Edge's Local State, the Widgets' WebView store and Discord's leveldb arrived as reads
+        // by System, which then sat at the top of the list as "would contain" on every clean machine. None of it says
+        // anything about pid 4, which nothing can contain anyway, so its file events are not scored.
+        if (s.Pid == SystemPid && s.Kind == SignalKind.FileCreate) return results;
+
         if (s.Pid == _deps.SelfPid)
         {
             // Keep the lineage (the agent's children still name it as their parent) and score nothing.
@@ -783,6 +789,7 @@ public sealed class DetectionEngine
     }
 
     private const int MaxChangedTargets = 3;
+    private const int SystemPid = 4;
     private const int MaxFlaggedEgress = 3;
 
     /// <summary>
