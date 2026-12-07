@@ -576,6 +576,50 @@ public sealed class FirstInstallScoreTests
         _out.WriteLine(ScenarioTotals());
     }
 
+    /// <summary>
+    /// What the VM's first day looks like now: no ordinary program is listed under the neutral profile a new install
+    /// starts on, and none reaches contain under aggressive (7-Zip archiving the user's Documents still warns there, by
+    /// design). Both should-score cases are contained under both profiles.
+    /// </summary>
+    [Fact]
+    public void On_the_first_install_evidence_ordinary_software_stays_quiet_and_the_stealers_are_contained()
+    {
+        foreach (var row in EvidenceRows())
+        {
+            var aggressive = Run(row, Aggressive);
+            var neutral = Run(row, Neutral);
+            if (row.Program.StartsWith("SHOULD SCORE", StringComparison.Ordinal))
+            {
+                Assert.True(aggressive.Verdict == "Q" && neutral.Verdict == "Q", $"{row.Program}: {aggressive.Raw} / {neutral.Raw}");
+                continue;
+            }
+            Assert.True(neutral.Verdict == "A", $"{row.Program} is listed under neutral at {neutral.Raw}: {neutral.Detail}");
+            Assert.True(aggressive.Verdict != "Q", $"{row.Program} reaches contain under aggressive at {aggressive.Raw}: {aggressive.Detail}");
+        }
+
+        var miss = ModelledRows().Single(r => r.Program.StartsWith("SHOULD SCORE", StringComparison.Ordinal));
+        Assert.Equal("Q", Run(miss, Aggressive).Verdict);
+        Assert.Equal("Q", Run(miss, Neutral).Verdict);
+    }
+
+    [Fact]
+    public void The_four_replay_scenarios_still_end_as_the_detections_they_describe()
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "Replay", "scenarios");
+        var finals = new Dictionary<string, IReadOnlyDictionary<int, int>>();
+        foreach (var file in Directory.GetFiles(dir, "*.jsonl"))
+        {
+            var result = new TraceReplay(clock => new ScenarioEngine(clock)).Run(TraceFormat.Load(file));
+            Assert.True(result.Success, Path.GetFileName(file) + ": " + string.Join("; ", result.UnmetExpectations));
+            finals[Path.GetFileNameWithoutExtension(file)] = result.FinalScores;
+        }
+        // Totals before one-observation scoring were 765, 360 and 265; each observation now counts once.
+        Assert.Equal(405, finals["infostealer-chain"][4816]);
+        Assert.Equal(225, finals["melted-dropper"][5300]);
+        Assert.Equal(170, finals["rat-beacon"][6620]);
+        Assert.All(finals["benign-developer-day"].Values, score => Assert.True(score < 40));
+    }
+
     /// <summary>The four shipped replay scenarios as --selftest runs them: final score per pid and the verdicts raised.</summary>
     internal static string ScenarioTotals()
     {
