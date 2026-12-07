@@ -392,10 +392,10 @@ truncation, chained token captures, secret redaction) rather than only against m
 
 ## Configuration — `bruce.config.json`
 
-Thresholds, allowlist (publishers + pinned thumbprints), detection rules path, score decay,
+Thresholds, the trusted-publisher list (`allowlist`: publishers + pinned thumbprints), detection rules path, score decay,
 beaconing, intel feeds, response mode, playbook and vault, telemetry format and sinks, the
 control API, API Studio safety policy, and service/heartbeat settings. Editing the file
-**hot-reloads** posture, `response.mode`, allowlist, detection rules and indicator feeds live;
+**hot-reloads** posture, `response.mode`, the trusted-publisher list, detection rules and indicator feeds live;
 a malformed edit keeps the last-good config. Scan-engine, telemetry-format and control-API
 changes take effect on restart.
 

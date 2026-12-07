@@ -106,7 +106,7 @@ instrument-panel dashboard. It shows current posture, a live table of contained 
 flagged processes with one-click **Release / Suspend / End process** and **Allow** (for a
 program you trust: it is no longer scored and leaves the list), a live event
 feed, and a Settings editor that writes `bruce.config.json` (threshold and
-allowlist changes apply live).
+trusted-publisher changes apply live).
 
 ### Watchlist — writing your own detections
 
@@ -341,7 +341,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\simulate-benign-stealer.ps1
 It reproduces the **collect -> archive -> exfil** shape without stealing anything:
 it writes a dummy file on a path containing `\Google\Chrome\User Data\...\Login
 Data` under `%TEMP%`, zips it into `%TEMP%`, and opens/closes a TCP connection to
-`1.1.1.1:443`. That crosses the quarantine threshold. In **monitor mode** (the
+`1.1.1.1:443`. That reaches the contain score. In **monitor mode** (the
 default) BruceEDR records the verdict and logs
 `monitor mode, nothing done; enforce would run ... -> Suspend, ...`; nothing is
 touched. To watch containment happen, switch to **enforce** first (set-up screen,
@@ -468,7 +468,8 @@ Key settings:
   agent by full path; see `safe-processes\README.md`. Read at startup.
 - `response.allowPlaybookIsolation` - must be `true` before a playbook may isolate the
   host. Default `false`.
-- `detection.warnThreshold` / `quarantineThreshold` - scoring cutoffs.
+- `detection.warnThreshold` / `quarantineThreshold` - scoring cutoffs: the warn score and the
+  contain score (the key keeps its old name; it has nothing to do with the quarantine vault).
 - `detection.profile` - `"aggressive"` (default) or `"neutral"`: under neutral a program reading a
   folder named after itself is not flagged (rules use the `ownStore` field). The set-up screen fills
   the two cutoffs from the profile; the engine reads only this setting, live.
@@ -483,8 +484,9 @@ Key settings:
 - `detection.kernelBlocking` - enforce through the minifilter, if installed (section 9).
   Off by default. `detection.kernelExemptStores` leaves stores unguarded by name;
   `detection.kernelTrustedImages` lets more programs in, such as a backup agent.
-- `allowlist.publishers` / `thumbprints` - signed apps to de-prioritise (e.g. your
-  legitimate RMM tools); pin exact SHA-1 thumbprints for strongest trust.
+- `allowlist.publishers` / `thumbprints` - the **trusted-publisher list**: programs signed by
+  these get a score discount (e.g. your legitimate RMM tools); pin exact SHA-1 thumbprints for
+  strongest trust. Signed by anyone else is signed, not trusted.
 - `intel.feedPath` - drop hash/domain/IP/CIDR indicator files in here (see
   `intel/feeds/README.md`).
 - `response.useEncryptedVault` - quarantine files into an AES-256-GCM vault instead of
@@ -500,7 +502,7 @@ Key settings:
   read-only unless you also set `allowActions`.
 - `api.studio.allowedHosts` - API Studio sends nothing until a host is listed here.
 
-Editing the file **hot-reloads** the detection posture, allowlist, **detection rules and
+Editing the file **hot-reloads** the detection posture, the trusted-publisher list, **detection rules and
 indicator feeds** live (the console prints `config applied: ...` / `rules reloaded: N`).
 Scan-engine, telemetry-format and control-API changes take effect on restart.
 

@@ -241,8 +241,9 @@ malicious ones.
 
 ## Style guide for contributed rules
 
-1. **Score conservatively.** The default quarantine threshold is 70 and quarantine suspends
-   a live process. A single rule scoring 70+ is asserting "this alone justifies freezing a
+1. **Score conservatively.** The default contain score is 70 (the config key is still called
+   `quarantineThreshold`) and a contain verdict suspends a live process in enforce mode. A
+   single rule scoring 70+ is asserting "this alone justifies freezing a
    process on someone's machine". Very few things do. Prefer several 20–45 point rules that
    have to combine.
 2. **Restrict `kinds`.** A rule with no `kinds` is evaluated against every signal on a busy

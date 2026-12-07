@@ -11,10 +11,10 @@ keep `benign-developer-day.jsonl` clean.
 
 | File | What it is |
 | --- | --- |
-| `infostealer-chain.jsonl` | Maldoc → hidden encoded PowerShell → browser credential stores → zip staged in `%TEMP%` → dynamic-DNS C2 → upload. Expects a quarantine on the PowerShell child and none on Word. |
+| `infostealer-chain.jsonl` | Maldoc → hidden encoded PowerShell → browser credential stores → zip staged in `%TEMP%` → dynamic-DNS C2 → upload. Expects a contain verdict on the PowerShell child and none on Word. |
 | `rat-beacon.jsonl` | Dropped `%APPDATA%` executable loads a RAT core module, opens a control pipe, persists, then beacons twelve times to one host at a ~30 s cadence with jitter. Expects at least a warn. |
-| `melted-dropper.jsonl` | A script on a mounted disk image drops `kb5004.exe` in Temp and runs it; the payload calls out, drops and starts a second program that persists itself, reads the browser's saved logins, stages a zip, renames the user's documents and uploads. `kb5004.exe` is then removed by a `cmd.exe` it started, a third program deletes itself on close, and an ordinary installer is deleted after it ran. Built to show the file map's "melted" files; expects no quarantine on Explorer, Chrome or svchost. |
-| `benign-developer-day.jsonl` | One developer, one morning: git, npm, msbuild, two release archives. Expects **no quarantine for any pid**. This is the false-positive regression guard and it is as load-bearing as the attack traces. |
+| `melted-dropper.jsonl` | A script on a mounted disk image drops `kb5004.exe` in Temp and runs it; the payload calls out, drops and starts a second program that persists itself, reads the browser's saved logins, stages a zip, renames the user's documents and uploads. `kb5004.exe` is then removed by a `cmd.exe` it started, a third program deletes itself on close, and an ordinary installer is deleted after it ran. Built to show the file map's "melted" files, and what the engine does not flag (see its `description`); expects no contain verdict on Explorer, Chrome or svchost, and the second program caught. |
+| `benign-developer-day.jsonl` | One developer, one morning: git, npm, msbuild, two release archives. Expects **no contain verdict for any pid**. This is the false-positive regression guard and it is as load-bearing as the attack traces. |
 
 ## What replay does and does not prove
 
@@ -109,7 +109,7 @@ true only when every one of them holds; each failure is reported as
 
 | Expectation | Holds when |
 | --- | --- |
-| `quarantine:pid=4242` | a Quarantine verdict was raised for that pid |
+| `quarantine:pid=4242` | a Quarantine verdict (the contain verdict: this is its name in the code) was raised for that pid |
 | `warn:pid=4242` | a verdict of Warn **or higher** was raised for that pid |
 | `no-quarantine:pid=900` | no Quarantine verdict was raised for that pid |
 | `score>=70:pid=4242` | final score comparison; operators are `>=`, `>`, `<=`, `<`, `==` (`=` is accepted as an alias for `==`) |
@@ -208,8 +208,8 @@ Before committing a recording:
    fails. `--verbose` also prints each scenario's summary and, for every process, the reasons
    that scored it with the rule id behind each: read it to see that **your** rule fired and
    what else already covers the behaviour, then assert it with `rule:<id>`.
-5. Run the whole suite, including `benign-developer-day.jsonl`. A new detection that
-   quarantines a build is not a detection.
+5. Run the whole suite, including `benign-developer-day.jsonl`. A new detection that gets
+   a contain verdict for a build is not a detection.
 6. If your rule is prone to a specific false positive, add the benign counter-example to
    `benign-developer-day.jsonl` in the same pull request rather than a separate one.
 
