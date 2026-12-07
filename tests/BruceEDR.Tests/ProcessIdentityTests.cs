@@ -249,4 +249,68 @@ public sealed class ProcessIdentityTests
         Assert.Equal("averylongprocessname.exe", s.ProcessName);
         Assert.Equal(@"C:\Apps\averylongprocessname.exe", s.ImagePath);
     }
+    // ------------------------------------------------------------ finding 2: the process map and file map
+
+    [Fact]
+    public void P6_A_Late_File_Event_Of_The_Previous_Process_Is_Drawn_On_Its_Own_Node()
+    {
+        const int pid = 70015;
+        var model = new ActivityModel();
+        model.Observe(Start(pid, "stealer.exe", T0));
+        model.Observe(Stop(pid, "stealer.exe", T0.AddSeconds(3)));
+        model.Observe(Start(pid, "notepad.exe", T0.AddSeconds(4)));
+        model.Observe(new Signal { Kind = SignalKind.FileCreate, Pid = pid, TimestampUtc = T0.AddSeconds(2), FilePath = @"C:\Users\u\AppData\Local\Temp\payload.dll" });
+
+        var snap = model.Snapshot();
+        var file = snap.Files.Single(f => f.Name == "payload.dll");
+        Assert.Equal("stealer.exe", snap.Processes.Single(p => p.Id == file.CreatorId).Name);
+    }
+
+    [Fact]
+    public void P6_An_Event_From_A_Process_The_Map_Never_Saw_Is_Not_Given_To_The_Process_Holding_The_Pid_Now()
+    {
+        const int pid = 70016;
+        var model = new ActivityModel(new ActivityModelOptions { ResolveName = _ => "notepad.exe" });
+        model.Observe(Start(pid, "notepad.exe", T0.AddSeconds(10)));
+        model.Observe(new Signal { Kind = SignalKind.FileCreate, Pid = pid, TimestampUtc = T0, FilePath = @"C:\Users\u\AppData\Local\Temp\drop.dll" });
+
+        var snap = model.Snapshot();
+        var creator = snap.Processes.Single(p => p.Id == snap.Files.Single(f => f.Name == "drop.dll").CreatorId);
+        Assert.NotEqual("notepad.exe", creator.Name);
+        Assert.True(creator.PreExisting);
+        Assert.Equal(T0.AddSeconds(10), creator.ExitUtc);
+    }
+
+    [Fact]
+    public void P7_A_Verdict_Taken_Before_The_Pid_Was_Reused_Is_Painted_On_The_Process_It_Was_About()
+    {
+        const int pid = 70017;
+        var model = new ActivityModel();
+        model.Observe(Start(pid, "stealer.exe", T0));
+        var stale = new ProfileSnapshot
+        {
+            Pid = pid, ProcessName = "stealer.exe", ImagePath = @"C:\Temp\stealer.exe", Score = 90, Trusted = false,
+            Contained = true, SuspendedByAnalyst = false, Terminated = false, Reasons = new[] { "[+50] cred store" },
+            StagedArchives = Array.Empty<string>(), FirstSeenUtc = T0, LastUpdatedUtc = T0, StartedUtc = T0, StartSeen = true
+        };
+        model.Observe(Stop(pid, "stealer.exe", T0.AddSeconds(3)));
+        model.Observe(Start(pid, "notepad.exe", T0.AddSeconds(4)));
+        model.ApplyProfiles(new[] { stale }, 70);
+
+        var snap = model.Snapshot();
+        Assert.Equal(0, snap.Processes.Single(p => p.Name == "notepad.exe").Score);
+        Assert.Equal("", snap.Processes.Single(p => p.Name == "notepad.exe").State);
+        Assert.Equal(90, snap.Processes.Single(p => p.Name == "stealer.exe").Score);
+    }
+
+    [Fact]
+    public void P4_A_Wmi_Stop_Carrying_Another_Creation_Time_Does_Not_End_The_Map_Node()
+    {
+        const int pid = 70018;
+        var model = new ActivityModel();
+        model.Observe(Start(pid, "oldapp.exe", T0));
+        model.Observe(Start(pid, "malware.exe", T0.AddSeconds(10)));
+        model.Observe(Stop(pid, "oldapp.exe", T0.AddSeconds(10.2), created: T0));
+        Assert.Null(model.Snapshot().Processes.Single(p => p.Name == "malware.exe").ExitUtc);
+    }
 }
