@@ -34,6 +34,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private int _refreshing;   // guards against overlapping refreshes
     private bool _stopping;    // a Stop is disposing the previous engine off the UI thread
     private Task? _stopTask;
+    /// <summary>What this run's start could not watch; shown in the banner until Stop.</summary>
+    private IReadOnlyList<string> _coverageGaps = Array.Empty<string>();
 
     private GeoIpDatabase _geo = GeoIpDatabase.Empty;
 
@@ -229,10 +231,19 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             running = await Task.Run(() =>
             {
-                built = Composition.Build(_configPath, sink);
+                // Takes the one-engine-per-PC lock before anything is opened, and refuses a
+                // config a standard user can change, exactly as the service and the console do.
+                built = Composition.BuildForMonitoring(_configPath, EngineHolder.DesktopApp, sink);
                 built.SessionDirectory = built.Config.Telemetry.SaveSessions ? AppPaths.SessionRoot : null;
                 return built.Host.Start();
             });
+        }
+        catch (EngineStartRefusedException refused)
+        {
+            // Already in words for the person reading it (who holds the engine, what to do).
+            AppLog.Info("engine start refused: " + refused.Message);
+            AbandonStart(built, refused.Message);
+            return;
         }
         catch (Exception ex)
         {
@@ -270,10 +281,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (!IsRunning)
             {
                 // A live state that watches nothing is worse than none: go back to set-up.
-                AbandonStart(_composition, "No monitor could be started. BruceEDR has to run as Administrator.");
+                AbandonStart(_composition, _host.StartProblem.Length > 0
+                    ? _host.StartProblem
+                    : "No telemetry source could start. The usual cause is running without administrator rights.");
                 return;
             }
-            ClearProblem();
+            // A start that lost a source is not full protection: say what is not watched, and
+            // keep saying it until Stop (the refresh never clears this banner).
+            _coverageGaps = _host.CoverageGaps;
+            if (_coverageGaps.Count > 0)
+                SetProblem("Limited monitoring: " + string.Join("; ", _coverageGaps) + ".");
+            else
+                ClearProblem();
             AppLog.Info("Engine started. Monitors: " + Monitors +
                         (IsMonitorOnly ? " (monitor mode)" : " (ENFORCE mode)"));
 
@@ -574,6 +593,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         IsReplay = false;
         IsLive = false;
         Monitors = "not started";
+        _coverageGaps = Array.Empty<string>();
         ClearProblem();
         StatusLevel = "off";
         StatusText = "Not monitoring";

@@ -198,6 +198,23 @@ public sealed class BruceHost : IDisposable
 
     public string ActiveMonitors { get; private set; } = "none";
 
+    /// <summary>
+    /// The machine-wide one-engine lock (see <see cref="Core.EngineGuard"/>). Starting monitors
+    /// without it is refused: two engines on one PC blind each other. The composition that takes
+    /// it owns and releases it; the host only checks that it is there.
+    /// </summary>
+    internal EngineGuard? EngineGuard { get; set; }
+
+    /// <summary>Why <see cref="Start"/> returned false, in words a person can act on. Empty after a successful start.</summary>
+    public string StartProblem { get; private set; } = "";
+
+    /// <summary>
+    /// What a successful start could NOT watch, one plain sentence per gap (the kernel session
+    /// failed and only the WMI fallback runs, an extended monitor was unavailable). Empty when
+    /// every configured source started.
+    /// </summary>
+    public IReadOnlyList<string> CoverageGaps { get; private set; } = Array.Empty<string>();
+
     /// <summary>Counters and latency percentiles, safe to read from any thread.</summary>
     public BruceMetrics Metrics { get; }
 
@@ -284,6 +301,16 @@ public sealed class BruceHost : IDisposable
 
     public bool Start()
     {
+        // Fail closed: every monitor clears "leaked" sessions of its fixed name on start, which
+        // is only safe when no other engine on this machine can own a session of that name.
+        if (_options.StartMonitors && EngineGuard is null)
+        {
+            StartProblem = "BruceEDR did not start its monitors: the one-engine-per-PC lock was not taken first. " +
+                           "This is a bug in how this mode starts the engine; please report it.";
+            _log.Error("startup", new InvalidOperationException(StartProblem));
+            return false;
+        }
+
         _ownerThread = new Thread(OwnerLoop) { IsBackground = true, Name = "Bruce-Owner" };
         _ownerThread.Start();
 
@@ -291,6 +318,8 @@ public sealed class BruceHost : IDisposable
         _responseThread.Start();
 
         var active = new List<string>();
+        var gaps = new List<string>();
+        string? firstError = null;
 
         if (!_options.StartMonitors)
         {
@@ -310,17 +339,22 @@ public sealed class BruceHost : IDisposable
         catch (Exception ex)
         {
             _log.Error("ETW start failed; trying WMI fallback", ex);
+            firstError = ex.Message;
             SafeDispose(ref _etw);
             try
             {
                 _wmi = new WmiProcessMonitor(EnqueueSignal, _log);
                 _wmi.Start();
                 active.Add("WMI(process)");
+                gaps.Add($"the kernel event session could not start ({ex.Message}), so only process starts are seen " +
+                         "(through WMI): file, image-load and network activity are NOT watched");
             }
             catch (Exception ex2)
             {
                 _log.Error("WMI start failed", ex2);
                 SafeDispose(ref _wmi);
+                gaps.Add($"no process source could start (kernel session: {ex.Message}; WMI: {ex2.Message}), so " +
+                         "process starts, file, image-load and network activity are NOT watched");
             }
         }
 
@@ -333,6 +367,8 @@ public sealed class BruceHost : IDisposable
         catch (Exception ex)
         {
             _log.Error("file monitor start failed (continuing)", ex);
+            firstError ??= ex.Message;
+            gaps.Add($"the staged-archive file watcher could not start ({ex.Message})");
             SafeDispose(ref _files);
         }
 
@@ -342,30 +378,40 @@ public sealed class BruceHost : IDisposable
         // rather than degrading the agent as a whole.
         if (_options.EnableExtendedMonitors)
         {
-            TryStartMonitor(active, "Registry",
+            TryStartMonitor(active, gaps, "Registry", "registry persistence and defence-evasion writes",
                 () => { _registry = new RegistryMonitor(EnqueueSignal, _log); _registry.Start(); },
                 () => SafeDispose(ref _registry));
-            TryStartMonitor(active, "DNS",
+            TryStartMonitor(active, gaps, "DNS", "DNS lookups",
                 () => { _dns = new DnsMonitor(EnqueueSignal, _log); _dns.Start(); },
                 () => SafeDispose(ref _dns));
-            TryStartMonitor(active, "AMSI",
+            TryStartMonitor(active, gaps, "AMSI", "script content (AMSI)",
                 () => { _amsi = new AmsiMonitor(EnqueueSignal, _log); _amsi.Start(); },
                 () => SafeDispose(ref _amsi));
-            TryStartMonitor(active, "ProcessAccess",
+            TryStartMonitor(active, gaps, "ProcessAccess", "one process opening another (credential theft, injection)",
                 () => { _procAccess = new ProcessAccessMonitor(EnqueueSignal, _log); _procAccess.Start(); },
                 () => SafeDispose(ref _procAccess));
         }
 
         ActiveMonitors = active.Count > 0 ? string.Join(", ", active) : "none";
-        return active.Count > 0;
+        CoverageGaps = gaps;
+        if (active.Count == 0)
+        {
+            StartProblem = "No telemetry source could start" + (firstError is null ? "" : $": {firstError}") +
+                           ". The usual cause is running without administrator rights.";
+            return false;
+        }
+        foreach (var gap in gaps) _log.Warn("limited monitoring: " + gap);
+        return true;
     }
 
-    private void TryStartMonitor(List<string> active, string name, Action start, Action cleanup)
+    private void TryStartMonitor(List<string> active, List<string> gaps, string name, string watches,
+        Action start, Action cleanup)
     {
         try { start(); active.Add(name); }
         catch (Exception ex)
         {
             _log.Error($"{name} monitor unavailable (continuing without it)", ex);
+            gaps.Add($"the {name} monitor could not start ({ex.Message}), so BruceEDR does not see {watches}");
             try { cleanup(); } catch { }
         }
     }

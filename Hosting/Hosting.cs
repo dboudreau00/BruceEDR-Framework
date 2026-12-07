@@ -19,6 +19,16 @@ namespace BruceEDR.Hosting;
 public sealed record WorkerOptions(string ConfigPath);
 
 /// <summary>
+/// The engine was not started, for a reason the operator can act on (another engine holds the
+/// machine, or the config is one a standard user could change). The message is written for the
+/// person reading it, so callers show it as it is.
+/// </summary>
+public sealed class EngineStartRefusedException : InvalidOperationException
+{
+    public EngineStartRefusedException(string message) : base(message) { }
+}
+
+/// <summary>
 /// Composition root: builds every component from a BruceConfig and wires hot
 /// reload. Used by both the interactive console mode and the Windows Service.
 /// </summary>
@@ -117,6 +127,60 @@ public sealed class Composition : IDisposable
         _intelHolder = intelHolder;
         _watchHolder = watchHolder;
         ApiPolicy = apiPolicy;
+    }
+
+    /// <summary>The one-engine lock this composition holds; released last in <see cref="Dispose"/>.</summary>
+    private EngineGuard? _engineGuard;
+
+    /// <summary>
+    /// Builds a composition whose host may start monitors: the service, the console agent and the
+    /// desktop app's Start all come through here, so they refuse the same things the same way.
+    /// The machine-wide engine guard is taken FIRST, before the audit log or any other sink is
+    /// opened, because a second engine writing to the same audit chain breaks it for good. Then a
+    /// config a standard user could change is refused, in every mode, with advice that works.
+    /// Throws <see cref="EngineStartRefusedException"/> for both.
+    /// </summary>
+    public static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink = null)
+        => BuildForMonitoring(configPath, holder, extraSink, EngineGuard.MachineWideName, p => ConfigLoader.TrustProblem(p));
+
+    /// <summary>Test seam: a guard name of the test's own and a stand-in for the ACL check.</summary>
+    internal static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink,
+        string guardName, Func<string, string?> trustProblem)
+    {
+        var guard = EngineGuard.TryAcquire(holder, out string refusal, guardName)
+                    ?? throw new EngineStartRefusedException(refusal);
+        try
+        {
+            if (trustProblem(configPath) is { } trust)
+                throw new EngineStartRefusedException(ConfigTrustRefusal(configPath, trust));
+            var comp = Build(configPath, extraSink);
+            comp._engineGuard = guard;
+            comp.Host.EngineGuard = guard;
+            comp.ConfigTrustCheck = trustProblem;
+            return comp;
+        }
+        catch
+        {
+            guard.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The refusal for a config a standard user can change. It used to say "move the config under
+    /// Program Files and reinstall", which did nothing for a file already there (the installer
+    /// never rewrites the config's permissions). The fix is to take the write permission away.
+    /// </summary>
+    internal static string ConfigTrustRefusal(string configPath, string problem)
+    {
+        string full;
+        try { full = Path.GetFullPath(configPath); } catch { full = configPath; }
+        return $"BruceEDR did not start: {problem}. Whoever can change that file can switch this agent off or " +
+               "drive it, so it only runs on a config that only administrators can change. To fix it, from an " +
+               $"administrator prompt run:  icacls \"{full}\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:R  " +
+               "(SYSTEM and Administrators keep full control, users can only read it). If the problem named is the " +
+               "folder, not the file, move bruce.config.json into a folder only administrators can change, such as " +
+               "the BruceEDR folder under Program Files, and point --config at it.";
     }
 
     public static Composition Build(string configPath, IEventSink? extraSink = null)
@@ -992,6 +1056,9 @@ public sealed class Composition : IDisposable
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }
         if (_scanner is IDisposable d) { try { d.Dispose(); } catch { } }
+        // Last: the sessions are stopped and the audit log is closed, so the next engine may start.
+        try { _engineGuard?.Dispose(); } catch { }
+        _engineGuard = null;
     }
 }
 
@@ -1161,22 +1228,28 @@ public sealed class BruceWorker : BackgroundService
     {
         // The service runs as SYSTEM on whatever this file says. One a standard user can write
         // (or create) would let them disarm it or arm its control plane with their own token,
-        // so refuse to start on it. The Windows Service logger writes this to the event log.
-        if (ConfigLoader.TrustProblem(_options.ConfigPath) is { } trust)
+        // so BuildForMonitoring refuses it, as it refuses a second engine on this PC. The Windows
+        // Service logger writes the reason to the event log, and the failing exit code makes the
+        // SCM report an error instead of "the service did not report an error".
+        try
+        {
+            _composition = Composition.BuildForMonitoring(_options.ConfigPath, EngineHolder.Service);
+        }
+        catch (Exception ex)
         {
             Microsoft.Extensions.Logging.LoggerExtensions.LogCritical(_logger,
-                "BruceEDR refused to start: {Problem}. Move the config under Program Files or ProgramData\\BruceEDR " +
-                "with an admin-only ACL and reinstall.", trust);
+                ex is EngineStartRefusedException ? "{Reason}" : "BruceEDR could not start: {Reason}", ex.Message);
+            Environment.ExitCode = 1;
             _lifetime.StopApplication();
             return;
         }
-
-        _composition = Composition.Build(_options.ConfigPath);
-        _composition.ConfigTrustCheck = p => ConfigLoader.TrustProblem(p);
         _composition.SessionDirectory = _composition.ConfiguredSessionDirectory;
         if (!_composition.Host.Start())
         {
-            _composition.Log.Error("startup", new InvalidOperationException("no monitor could start"));
+            string problem = _composition.Host.StartProblem;
+            _composition.Log.Error("startup", new InvalidOperationException(problem));
+            Microsoft.Extensions.Logging.LoggerExtensions.LogCritical(_logger, "BruceEDR did not start: {Reason}", problem);
+            Environment.ExitCode = 1;
             _lifetime.StopApplication();
             return;
         }
