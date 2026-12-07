@@ -236,10 +236,12 @@ public sealed class SetupViewModel : ViewModelBase
             detection = c.Detection;
             watchlistEntries = c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>();
             LoadError = "";
+            ConfigNotes = string.Join(Environment.NewLine, c.Issues.Select(i => "- " + i.Message));
         }
         catch (Exception ex)
         {
             LoadError = "bruce.config.json could not be read: " + ex.Message;
+            ConfigNotes = "";
             return;
         }
 
@@ -748,6 +750,18 @@ public sealed class SetupViewModel : ViewModelBase
         }
     }
     public bool HasLoadError => _loadError.Length > 0;
+
+    private string _configNotes = "";
+    /// <summary>
+    /// What the loader changed or ignored in a config it could read: a mistyped setting, a value that was
+    /// out of range, a null section. One line each. Empty for a clean file. It does not block Start.
+    /// </summary>
+    public string ConfigNotes
+    {
+        get => _configNotes;
+        set { if (Set(ref _configNotes, value)) OnPropertyChanged(nameof(HasConfigNotes)); }
+    }
+    public bool HasConfigNotes => _configNotes.Length > 0;
     public bool CanStart => _loadError.Length == 0;
 
     private string _message = "";

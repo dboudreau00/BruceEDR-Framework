@@ -190,6 +190,21 @@
                         </StackPanel>
                     </Border>
 
+                    <Border Style="{StaticResource SectionCard}" Background="{StaticResource Brush.WatchDim}"
+                            BorderBrush="{StaticResource Brush.Watch}"
+                            Visibility="{Binding Setup.HasConfigNotes, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" Foreground="{StaticResource Brush.Watch}" Margin="0,0,8,0"/>
+                                <TextBlock Text="BruceEDR changed or ignored part of the configuration" Style="{StaticResource Text.Title}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Setup.ConfigNotes}" Style="{StaticResource Text.Body}"
+                                       TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <TextBlock Text="BruceEDR runs with what is described above. To change that, fix bruce.config.json and reopen BruceEDR."
+                                       Style="{StaticResource Caption}"/>
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,14">

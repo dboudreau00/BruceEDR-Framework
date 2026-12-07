@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using BruceEDR.Telemetry;
 
 namespace BruceEDR.Configuration;
 
@@ -60,12 +61,35 @@ public sealed class BruceConfig
 
         ValidateAllowlist(Warn);
 
-        Detection.Profile = MonitoringProfiles.Normalize(Detection.Profile);
+        // Closed sets. A value outside one used to fall back without a word (response.mode "enforse" ran in
+        // monitor mode, profile "nuetral" ran as aggressive); the fallback is still the safe one, but it is said.
+        Detection.Profile = Choice(Detection.Profile, "detection.profile",
+            new[] { MonitoringProfiles.Aggressive, MonitoringProfiles.Neutral }, MonitoringProfiles.Aggressive, "", issues);
+        Detection.MemoryScanEngine = Choice(Detection.MemoryScanEngine, "detection.memoryScanEngine",
+            new[] { "builtin", "yara" }, "builtin", "", issues);
+        Response.Mode = Choice(Response.Mode, "response.mode",
+            new[] { ResponseModes.Monitor, ResponseModes.Enforce }, ResponseModes.Monitor,
+            ", so nothing is suspended, blocked, quarantined or killed automatically", issues);
+        Telemetry.Syslog.Protocol = Choice(Telemetry.Syslog.Protocol, "telemetry.syslog.protocol",
+            new[] { "udp", "tcp" }, "udp", "", issues);
+        if (!EventFormatters.TryResolve(Telemetry.Format, out _) && !string.IsNullOrWhiteSpace(Telemetry.Format))
+        {
+            string? near = ConfigKeyCheck.Nearest(Telemetry.Format.Trim(), EventFormatters.Names);
+            issues?.Add(new ConfigIssue(ConfigSeverity.Error,
+                $"'telemetry.format' is '{Telemetry.Format.Trim()}', which is not one of {List(EventFormatters.Names)}" +
+                (near is null ? "" : $" (did you mean '{near}'?)") + "; using 'native'"));
+            Telemetry.Format = "native";
+        }
+        else if (string.IsNullOrWhiteSpace(Telemetry.Format))
+        {
+            Warn("'telemetry.format' is empty; using 'native'");
+            Telemetry.Format = "native";
+        }
+
         Detection.WarnThreshold = Math.Max(1, Detection.WarnThreshold);
         Detection.QuarantineThreshold = Math.Max(Detection.WarnThreshold + 1, Detection.QuarantineThreshold);
         if (Detection.CorrelationWindowSeconds <= 0) Detection.CorrelationWindowSeconds = 30;
         Detection.TrustDiscount = Math.Max(0, Detection.TrustDiscount);
-        if (string.IsNullOrWhiteSpace(Detection.MemoryScanEngine)) Detection.MemoryScanEngine = "builtin";
         if (string.IsNullOrWhiteSpace(Detection.RulesPath)) Detection.RulesPath = "rules/detection";
         Detection.ScoreDecayPoints = Math.Max(0, Detection.ScoreDecayPoints);
         Detection.ScoreDecayIntervalSeconds = Math.Max(10, Detection.ScoreDecayIntervalSeconds);
@@ -87,11 +111,8 @@ public sealed class BruceConfig
         Service.WatchdogStaleSeconds = Math.Max(Service.HeartbeatIntervalSeconds * 3, Service.WatchdogStaleSeconds);
         if (string.IsNullOrWhiteSpace(Service.ServiceName)) Service.ServiceName = "BruceEDR";
 
-        if (string.IsNullOrWhiteSpace(Telemetry.Format)) Telemetry.Format = "native";
         if (string.IsNullOrWhiteSpace(Response.QuarantineVaultPath)) Response.QuarantineVaultPath = "quarantine";
         Response.SafeProcessesPath ??= "";
-        // Only an explicit "enforce" arms automatic response; a typo stays hands-off.
-        Response.Mode = Response.IsEnforcing ? ResponseModes.Enforce : ResponseModes.Monitor;
 
         foreach (var w in Watchlist.Entries)
         {
@@ -105,6 +126,34 @@ public sealed class BruceConfig
         Api.Studio.MaxRequestsPerSecond = Math.Clamp(Api.Studio.MaxRequestsPerSecond, 0.1, 100.0);
         Api.Studio.MaxResponseBytes = Math.Clamp(Api.Studio.MaxResponseBytes, 4096L, 256L * 1024 * 1024);
     }
+
+    /// <summary>
+    /// A setting that takes one of a few words. Returns the canonical word, or <paramref name="fallback"/> when
+    /// the file has something else, which is an error that names the setting, the word typed and the nearest
+    /// valid one. Only an explicit "enforce" arms automatic response; a typo stays hands-off.
+    /// </summary>
+    private static string Choice(string? value, string setting, IReadOnlyList<string> valid, string fallback,
+        string consequence, ICollection<ConfigIssue>? issues)
+    {
+        string typed = (value ?? "").Trim();
+        if (typed.Length == 0)
+        {
+            issues?.Add(new ConfigIssue(ConfigSeverity.Warning, $"'{setting}' is empty; using '{fallback}'{consequence}"));
+            return fallback;
+        }
+        foreach (var word in valid)
+            if (string.Equals(word, typed, StringComparison.OrdinalIgnoreCase)) return word;
+
+        string? near = ConfigKeyCheck.Nearest(typed, valid);
+        issues?.Add(new ConfigIssue(ConfigSeverity.Error,
+            $"'{setting}' is '{typed}', which is not {List(valid)}" +
+            (near is null ? "" : $" (did you mean '{near}'?)") + $"; using '{fallback}'{consequence}"));
+        return fallback;
+    }
+
+    private static string List(IReadOnlyList<string> words)
+        => words.Count == 1 ? $"'{words[0]}'"
+            : string.Join(", ", words.Take(words.Count - 1).Select(w => $"'{w}'")) + $" or '{words[^1]}'";
 
     /// <summary>
     /// Who is trusted must never be decided by a typo. A null list used to mean "trust nobody" (the check
@@ -542,7 +591,7 @@ public static class ConfigLoader
     /// <summary>Validates a freshly read config and attaches what was wrong with it to <see cref="BruceConfig.Issues"/>.</summary>
     private static void Settle(BruceConfig cfg, string json)
     {
-        var issues = new List<ConfigIssue>();
+        var issues = new List<ConfigIssue>(ConfigKeyCheck.Inspect(json));
         cfg.ClampAndValidate(issues);
         cfg.Issues = issues;
     }
@@ -560,6 +609,7 @@ public static class ConfigLoader
     /// <summary>
     /// Strict loader for hot-reload: returns false (and leaves <paramref name="config"/>
     /// as a throwaway default) when the file is missing, unparsable, or partially written,
+    /// or holds a value that had to be replaced (an <see cref="ConfigIssue.IsError"/> issue),
     /// so the caller can KEEP its current tuned posture/allowlist instead of silently
     /// reverting to defaults. Use Load (not this) for first-time startup.
     /// </summary>
@@ -583,6 +633,14 @@ public static class ConfigLoader
             }
             Settle(cfg, json);
             Report(cfg, warn);
+            if (cfg.Issues.Any(i => i.IsError))
+            {
+                // A running agent keeps what it has: applying "monitor" because "enforce" was mistyped would
+                // quietly disarm it, and applying a clamped number would run something nobody wrote.
+                warn?.Invoke("config reload refused: a setting above could not be used; keeping current config");
+                config = new BruceConfig();
+                return false;
+            }
             config = cfg;
             return true;
         }
