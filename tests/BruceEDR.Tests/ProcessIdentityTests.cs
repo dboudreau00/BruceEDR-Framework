@@ -657,4 +657,17 @@ public sealed class ProcessIdentityTests
         Assert.True(notepad.PreExisting);
         Assert.Equal("explorer.exe", snap.Processes.Single(p => p.Id == notepad.ParentId).Name);
     }
+    // ------------------------------------------------------------ finding 11: the WMI fallback says what it misses
+
+    [Fact]
+    public void The_Wmi_Fallback_Is_Shown_As_A_Coverage_Gap_That_Says_What_Process_Identity_Loses()
+    {
+        Assert.Contains("less than half a second", BruceHost.WmiIdentityGap);
+        Assert.Contains("already running", BruceHost.WmiIdentityGap);
+        string host = File.ReadAllText(RepoFile("Core", "BruceHost.cs"));
+        Assert.Contains("gaps.Add(WmiIdentityGap);", host);
+        string wmi = File.ReadAllText(RepoFile("Monitoring", "WmiProcessMonitor.cs"));
+        Assert.Contains("ProcessCreatedUtc = CreationOf(target)", wmi);
+        Assert.Contains("TimestampUtc = created ?? EventTime(ev)", wmi);
+    }
 }

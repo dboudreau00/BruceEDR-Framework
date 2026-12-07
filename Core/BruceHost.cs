@@ -415,6 +415,9 @@ public sealed class BruceHost : IDisposable
                 active.Add("WMI(process)");
                 gaps.Add($"the kernel event session could not start ({ex.Message}), so only process starts are seen " +
                          "(through WMI): file, image-load and network activity are NOT watched");
+                // WMI is polled twice a second: a process that lives less than that is never seen, and the processes
+                // that were already running are not listed, so their parents and command lines stay unknown.
+                gaps.Add(WmiIdentityGap);
             }
             catch (Exception ex2)
             {
@@ -698,6 +701,11 @@ public sealed class BruceHost : IDisposable
 
     /// <summary>Number of process profiles the engine is currently tracking.</summary>
     public int TrackedProcesses() => Query(() => _engine.TrackedProcesses, 0);
+
+    /// <summary>The coverage gap stated while process starts and stops come from the WMI fallback.</summary>
+    internal const string WmiIdentityGap =
+        "processes are seen through WMI, checked twice a second: a program that runs for less than half a second " +
+        "is missed, and the parent and command line of programs already running when monitoring began are unknown";
 
     private ActionResult PostAction(ActionKind kind, int pid, long generation)
     {
