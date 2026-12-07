@@ -364,6 +364,8 @@ public sealed class ThreatProfile
     public string Sha256 { get; set; } = "";
     /// <summary>The image was hashed, or could not be, for a verdict: it is not tried again.</summary>
     public bool Sha256Tried { get; set; }
+    /// <summary>Name, image and trust last given to the network map, so they are sent again only when they change.</summary>
+    public string SurfaceIdentity { get; set; } = "";
     /// <summary>Whether <see cref="PlatformName"/> has been looked up; it is resolved once, when a rule first needs it.</summary>
     public bool PlatformChecked { get; set; }
     /// <summary>Canonical name of the Windows component this process really is (verified by image location), or null.</summary>

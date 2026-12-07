@@ -319,7 +319,7 @@ public sealed class DetectionEngine
             {
                 Retire(s.Pid);
                 _deps.Beacons?.Forget(s.Pid);
-                _deps.Surface?.Forget(s.Pid);
+                _deps.Surface?.Retire(s.Pid);
             }
             _targetNames.Remove(s.Pid);
             _deps.Tree?.OnStart(s.Pid, s.ParentPid, s.ProcessName, s.ImagePath, s.CommandLine, s.TimestampUtc);
@@ -456,7 +456,22 @@ public sealed class DetectionEngine
         // through ApplyMemoryHits. See fix for the concurrency-starvation issue.
         var r = Decide(p, s.Kind.ToString(), s.TimestampUtc);
         if (r is not null) results.Add(r);
+        if (s.Kind is SignalKind.NetworkConnect or SignalKind.DnsQuery) SyncSurfaceIdentity(p);
         return results;
+    }
+
+    /// <summary>
+    /// Gives the network map the process's name, image and trust as the engine knows them. Kernel connection events
+    /// carry no name, and nothing else ever told the inventory, so every endpoint showed no process and "untrusted".
+    /// Sent when they change, only for a process that made connections, and only while it holds its pid.
+    /// </summary>
+    private void SyncSurfaceIdentity(ThreatProfile p)
+    {
+        if (_deps.Surface is not { } surface || !OwnsPid(p)) return;
+        string identity = p.ProcessName + "|" + p.ImagePath + "|" + (p.Trusted ? "1" : "0");
+        if (string.Equals(identity, p.SurfaceIdentity, StringComparison.Ordinal)) return;
+        p.SurfaceIdentity = identity;
+        surface.SetProcessInfo(p.Pid, p.ProcessName, p.ImagePath, p.Trusted);
     }
 
     public IReadOnlyList<ProfileSnapshot> Snapshot(bool onlyContained)

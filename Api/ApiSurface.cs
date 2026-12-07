@@ -50,6 +50,13 @@ public sealed record SurfaceEndpoint
     public string ProcessName { get; init; } = "";
     public string ImagePath { get; init; } = "";
 
+    /// <summary>
+    /// 0 while <see cref="Pid"/> still belongs to the process that made these connections. Once another process takes
+    /// the pid, the earlier one's endpoints are kept (an analyst usually looks after the process is gone) under a
+    /// number of their own, so the new process's connections, name and trust never merge into them.
+    /// </summary>
+    public int Retired { get; init; }
+
     /// <summary>How many NetworkConnect signals were folded into this endpoint.</summary>
     public int Connections { get; init; }
 
@@ -78,7 +85,7 @@ public sealed record SurfaceEndpoint
     /// refined after the endpoint is created (a late DNS correlation renames the host);
     /// keying on them would split one destination into several rows.
     /// </summary>
-    public string Key => KeyFor(Pid, Address, Port);
+    public string Key => KeyFor(Pid, Address, Port) + (Retired > 0 ? "#" + Retired.ToString(CultureInfo.InvariantCulture) : "");
 
     internal static string KeyFor(int pid, string address, int port) =>
         pid.ToString(CultureInfo.InvariantCulture) + "|" +
@@ -210,7 +217,7 @@ public sealed class ApiSurfaceInventory
         foreach (var node in _byKey.Values)
         {
             var e = node.Value;
-            if (e.Pid != pid) continue;
+            if (e.Pid != pid || e.Retired != 0) continue;
             if (!string.Equals(e.Address, address, StringComparison.OrdinalIgnoreCase)) continue;
             if (port != 0 && e.Port != port) continue;
 
@@ -257,6 +264,33 @@ public sealed class ApiSurfaceInventory
             _byKey.Remove(key);
         }
 
+        _dns.Remove(pid);
+        _procs.Remove(pid);
+    }
+
+    private int _retiredSeq;
+
+    /// <summary>
+    /// Another process took <paramref name="pid"/>. The endpoints the earlier one used stay listed, under their own
+    /// key, until they age out or are evicted, and its name and trust stay on them; its DNS memory and identity are
+    /// dropped, so nothing the new process does is joined to them. <see cref="Forget"/> deleted them, and the network
+    /// map lost a process's connections the moment its pid was reused.
+    /// </summary>
+    public void Retire(int pid)
+    {
+        var moving = new List<KeyValuePair<string, LinkedListNode<Entry>>>();
+        foreach (var kv in _byKey)
+            if (kv.Value.Value.Pid == pid && kv.Value.Value.Retired == 0) moving.Add(kv);
+        if (moving.Count > 0)
+        {
+            int seq = ++_retiredSeq;
+            foreach (var (key, node) in moving)
+            {
+                _byKey.Remove(key);
+                node.Value.Retired = seq;
+                _byKey[node.Value.ToRecord().Key] = node;
+            }
+        }
         _dns.Remove(pid);
         _procs.Remove(pid);
     }
@@ -554,7 +588,7 @@ public sealed class ApiSurfaceInventory
         foreach (var node in _byKey.Values)
         {
             var e = node.Value;
-            if (e.Pid != pid) continue;
+            if (e.Pid != pid || e.Retired != 0) continue;
             e.ProcessName = p.Name;
             e.ImagePath = p.ImagePath;
             e.Trusted = p.Trusted;
@@ -568,7 +602,7 @@ public sealed class ApiSurfaceInventory
             var last = _lru.Last;
             if (last is null) return;
             _lru.RemoveLast();
-            _byKey.Remove(SurfaceEndpoint.KeyFor(last.Value.Pid, last.Value.Address, last.Value.Port));
+            _byKey.Remove(last.Value.ToRecord().Key);
         }
     }
 
@@ -760,6 +794,7 @@ public sealed class ApiSurfaceInventory
         public bool Beaconing;
         public double BeaconConfidence;
         public bool HostFromDns;
+        public int Retired;
         public readonly List<string> ResolvedFrom = new();
 
         public SurfaceEndpoint ToRecord() => new()
@@ -771,6 +806,7 @@ public sealed class ApiSurfaceInventory
             Pid = Pid,
             ProcessName = ProcessName,
             ImagePath = ImagePath,
+            Retired = Retired,
             Connections = Connections,
             FirstSeenUtc = FirstSeenUtc,
             LastSeenUtc = LastSeenUtc,

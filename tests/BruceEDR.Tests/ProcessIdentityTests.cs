@@ -565,4 +565,29 @@ public sealed class ProcessIdentityTests
         Assert.Null(standing.ProcessCreatedUtc);
         Assert.NotNull(Security.ImageStanding.Of(self, "").ProcessCreatedUtc);
     }
+    // ------------------------------------------------------------ finding 9: the network map
+
+    [Fact]
+    public void P8_The_Network_Map_Names_The_Process_And_Keeps_Its_Connections_When_The_Pid_Is_Reused()
+    {
+        const int pid = 70019;
+        var (engine, _, surface, _) = NewEngine();
+        engine.Ingest(Start(pid, "beacon.exe", T0));
+        engine.Ingest(new Signal { Kind = SignalKind.NetworkConnect, Pid = pid, RemoteAddress = "203.0.113.7", RemotePort = 8443, TimestampUtc = T0.AddSeconds(1) });
+        var before = Assert.Single(surface.All());
+        Assert.Equal("beacon.exe", before.ProcessName);
+
+        engine.Ingest(Stop(pid, "beacon.exe", T0.AddSeconds(2)));
+        engine.Ingest(Start(pid, "notepad.exe", T0.AddSeconds(3)));
+        engine.Ingest(new Signal { Kind = SignalKind.NetworkConnect, Pid = pid, RemoteAddress = "203.0.113.7", RemotePort = 8443, TimestampUtc = T0.AddSeconds(4) });
+
+        var all = surface.All();
+        Assert.Equal(2, all.Count);
+        var old = Assert.Single(all, e => e.Retired > 0);
+        Assert.Equal("beacon.exe", old.ProcessName);
+        Assert.Equal(1, old.Connections);
+        var now = Assert.Single(all, e => e.Retired == 0);
+        Assert.Equal("notepad.exe", now.ProcessName);
+        Assert.NotEqual(old.Key, now.Key);
+    }
 }
