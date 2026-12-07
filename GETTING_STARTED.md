@@ -144,7 +144,7 @@ refused outright.
   "enabled": true,
   "entries": [
     { "match": "name",    "value": "mimikatz",  "action": "quarantine", "note": "red-team tooling" },
-    { "match": "hash",    "value": "<sha256>",  "action": "quarantine", "note": "IOC from IR-2451" },
+    { "match": "hash",    "value": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "action": "quarantine", "note": "IOC from IR-2451" },
     { "match": "cmdline", "value": "-enc",      "action": "score", "score": 25 },
     { "match": "path",    "value": "\\appdata\\local\\temp\\", "action": "warn" },
     { "match": "path",    "value": "C:\\Program Files\\Monitor\\monitor.exe", "action": "allow" }

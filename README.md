@@ -37,6 +37,10 @@ reports.
 | **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A PC you own and can restart**, after you have tried replay. |
 | **Enforce mode** and the **kernel driver** | Enforce suspends, firewall-blocks, vaults files and can end processes by itself, and a wrong guess can freeze software you need. The driver refuses file access inside Windows and is signed with a lab certificate only. | **A disposable VM with a snapshot**, never a machine you care about. |
 
+A few everyday words (contain, quarantine, trusted, triage, profile, covered) have exactly one meaning
+here, and [`docs/GLOSSARY.md`](docs/GLOSSARY.md) says which. How a single event becomes a score, a
+verdict and an action is walked through in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 <div align="center">
 <img src="docs/dashboard.png" alt="BruceEDR dashboard: a replayed credential-theft chain with its score, lineage, command line and ATT&CK techniques" width="880" />
 </div>
@@ -323,7 +327,7 @@ Rules describe *behaviour*. When you already know the *identity* of what you are
   "enabled": true,
   "entries": [
     { "match": "name",    "value": "mimikatz", "action": "quarantine", "note": "red-team tooling" },
-    { "match": "hash",    "value": "<sha256>", "action": "quarantine", "note": "IOC from IR-2451" },
+    { "match": "hash",    "value": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "action": "quarantine", "note": "IOC from IR-2451" },
     { "match": "cmdline", "value": "-enc",     "action": "score", "score": 25 },
     { "match": "path",    "value": "\\appdata\\local\\temp\\", "action": "warn" },
     { "match": "path",    "value": "C:\\Program Files\\Monitor\\monitor.exe", "action": "allow" }
@@ -332,7 +336,9 @@ Rules describe *behaviour*. When you already know the *identity* of what you are
 ```
 
 Match on **name**, **path**, **hash** or **cmdline** (names and paths take `*`/`?` globs); act
-with **quarantine**, **warn**, **score** or **allow**. Two properties make it more than a blocklist:
+with **quarantine** (the config's name for *contain on sight*: it contains the process, it does not
+move a file into the vault), **warn**, **score** or **allow**. Two properties make it more than a
+blocklist:
 
 - **A `quarantine` entry outranks a valid Authenticode signature.** If you named the binary by
   hand, "but it's signed" is not a defence — that is the entire point of naming it.
@@ -489,6 +495,7 @@ BruceEDR.sln              Console + GUI + Tests (VS2022, x64)
 ├─ gui/BruceEDR.Gui/              WPF app (dashboard/events/surface/map/watchlist/coverage)
 ├─ kernel/BruceFilter/                C file-system minifilter (built with the WDK)
 ├─ rules/detection/                    JSON detection rule packs (+ authoring guide)
+├─ docs/                               glossary, architecture walk-through, screenshots
 ├─ safe-processes/                     programs containment leaves alone, by full path
 ├─ intel/feeds/                        drop your indicator feeds here
 ├─ intel/geo/                          offline IP->country + world outline for the map
