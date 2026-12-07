@@ -254,7 +254,7 @@
                         <TextBlock Text="Activity" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Border Style="{StaticResource LegendSwatch}" Background="{StaticResource Brush.Threat}"/>
-                            <TextBlock Text="quarantine" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
+                            <TextBlock Text="contain verdict" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
                             <Border Style="{StaticResource LegendSwatch}" Background="{StaticResource Brush.Watch}"/>
                             <TextBlock Text="warn" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
                             <Border Style="{StaticResource LegendSwatch}" Background="{StaticResource Brush.Info}"/>

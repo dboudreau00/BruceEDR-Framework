@@ -158,14 +158,7 @@ public sealed class EventRow
         Raw = e;
         Time = e.TimeUtc.ToLocalTime().ToString("HH:mm:ss");
         Level = e.Level;
-        LevelLabel = e.Level switch
-        {
-            "QUARANTINE" => "QUARANTINE",
-            "WARN" => "WARN",
-            "ACTION" => "ACTION",
-            "ERROR" => "ERROR",
-            _ => "INFO",
-        };
+        LevelLabel = EventLabels.Level(e.Level, e.Trigger);
         Category = e.Category;
         HasProcess = e.Pid > 0;
         Pid = e.Pid;

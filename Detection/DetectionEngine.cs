@@ -1332,11 +1332,11 @@ public sealed class DetectionEngine
             if (trusted)
             {
                 p.Trusted = true;
-                p.Reasons.Add($"[-{_trustDiscount}] Signed by allowlisted publisher");
+                p.Reasons.Add($"[-{_trustDiscount}] Signed by a trusted publisher");
                 p.ReasonLog.Add(new ReasonEntry
                 {
                     Points = -_trustDiscount,
-                    Text = "Signed by allowlisted publisher",
+                    Text = "Signed by a trusted publisher",
                     RuleId = "builtin-trust-discount",
                     TimeUtc = nowUtc
                 });

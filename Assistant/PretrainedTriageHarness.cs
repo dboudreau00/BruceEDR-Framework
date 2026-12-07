@@ -294,7 +294,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             StepKind.Dns =>
                 $"The process looked up an unusual domain name ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). {DnsLesson(DnsFlavourOf(step))}",
             StepKind.TrustDiscount =>
-                $"BruceEDR applied a trust offset ({delta} points, score now {step.ScoreAfter}) because the executable is signed by an allowlisted publisher. A valid signature lowers noise on benign tools without excusing high-scoring attack chains.",
+                $"BruceEDR applied a trust offset ({delta} points, score now {step.ScoreAfter}) because the executable is signed by a publisher on your trusted-publisher list. A valid signature lowers noise on benign tools without excusing high-scoring attack chains.",
             _ =>
                 $"BruceEDR recorded {firstTechName} evidence ({rawSummary}), changing the risk score by {delta} to {step.ScoreAfter}. Correlating each step in sequence helps separate real multi-stage attacks from isolated admin activity."
         };

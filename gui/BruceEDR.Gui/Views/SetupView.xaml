@@ -209,7 +209,7 @@
                                         </Border>
                                     </StackPanel>
                                     <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                               Text="Detects and logs threats, and shows what it would have done. It never suspends, blocks, quarantines or ends a process on its own."/>
+                                               Text="Detects and logs threats, and shows what it would have done. It never suspends, blocks or ends a process, or moves a file to the vault, on its own."/>
                                 </StackPanel>
                             </RadioButton>
 
@@ -218,12 +218,12 @@
                                 <StackPanel>
                                     <TextBlock Text="Enforce" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
                                     <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                               Text="Runs the response playbook by itself: high-scoring unsigned processes are suspended, cut off the network and have their staged files quarantined."/>
+                                               Text="Runs the response playbook by itself: a process that scores high and is not from a publisher you trust is suspended, cut off from the network, and has its staged files moved to the vault. Script hosts such as PowerShell lose network access at a lower score, trusted or not."/>
                                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                         <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="11"
                                                    Foreground="{StaticResource Brush.Watch}" Margin="0,0,6,0" VerticalAlignment="Top"/>
                                         <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Watch}" Margin="0"
-                                                   Text="Watch monitor mode on this machine first. Unsigned tools you build or run yourself can score high."/>
+                                                   Text="Watch monitor mode on this machine first. Software you build yourself, or that is signed by a publisher you have not trusted, can score high."/>
                                     </StackPanel>
                                 </StackPanel>
                             </RadioButton>

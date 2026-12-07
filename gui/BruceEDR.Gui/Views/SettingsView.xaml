@@ -77,7 +77,7 @@
                                         <TextBlock Text="ENFORCING" Style="{StaticResource Pill.Text}" Foreground="{StaticResource Brush.Threat}"/>
                                     </Border>
                                 </StackPanel>
-                                <TextBlock Text="Off is monitor mode: threats are logged with what would have been done, and nothing is suspended, blocked, quarantined or ended. Applies live."
+                                <TextBlock Text="Off is monitor mode: threats are logged with what would have been done, and no process is suspended, blocked or ended and no file is moved to the vault. Applies live."
                                            Style="{StaticResource Caption}"/>
                             </StackPanel>
                             <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top"
@@ -159,12 +159,12 @@
 
                         <Grid>
                             <StackPanel>
-                                <TextBlock Text="Automatically end confirmed threats" Style="{StaticResource Text.Body}"/>
-                                <TextBlock Text="Enforce mode only. Off (recommended) keeps contained processes suspended so a false positive can be released."
+                                <TextBlock Text="Automatically end processes that reach the contain score" Style="{StaticResource Text.Body}"/>
+                                <TextBlock Text="Enforce mode only. A score is a suspicion, not a confirmation. Off (recommended) suspends a contained process so a false positive can be released, unless a playbook rule orders an end."
                                            Style="{StaticResource Caption}"/>
                             </StackPanel>
                             <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                          IsChecked="{Binding AutoKill}" AutomationProperties.Name="Automatically end confirmed threats"/>
+                                          IsChecked="{Binding AutoKill}" AutomationProperties.Name="Automatically end processes that reach the contain score"/>
                         </Grid>
 
                         <Grid Margin="0,14,0,0">

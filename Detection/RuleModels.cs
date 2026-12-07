@@ -223,7 +223,7 @@ public sealed record RuleContext
     /// <summary>Current risk score of the subject process, before this signal is scored.</summary>
     public int Score { get; init; }
 
-    /// <summary>True when the image is signed by an allowlisted publisher.</summary>
+    /// <summary>True when the image is signed by a trusted publisher.</summary>
     public bool Trusted { get; init; }
 
     /// <summary>
