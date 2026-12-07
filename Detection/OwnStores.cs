@@ -6,10 +6,11 @@ namespace BruceEDR.Detection;
 /// only it reads them. The store rules cannot tell that from an infostealer reading someone else's
 /// browser, so they ask here.
 ///
-/// It is by name: a folder under AppData or ProgramData whose name is the program's own name (or the
-/// name of the folder it is installed in). A program that reads a folder named after a different
-/// program, or after a browser, is not exempt. A stealer named after the folder it reads is, but only
-/// for a folder that is its own.
+/// Two answers. <see cref="IsImageOwn"/>, used under both profiles, starts from the program's verified,
+/// signed image and where it is installed. <see cref="IsOwn"/>, used only under the neutral profile, is by
+/// name: a folder under AppData or ProgramData whose name is the program's own name (or the name of the
+/// folder it is installed in). A program that reads a folder named after a different program, or after a
+/// browser, is not exempt. A stealer named after the folder it reads is, but only for a folder that is its own.
 /// </summary>
 public static class OwnStores
 {
@@ -23,6 +24,12 @@ public static class OwnStores
     };
 
     private static readonly string[] Roots = { "appdata", "programdata" };
+
+    // Folders many programs share: a program sitting directly in one owns nothing else that is there.
+    private static readonly HashSet<string> SharedFolders = new(StringComparer.Ordinal)
+    {
+        "programfiles", "programfilesx86", "desktop", "downloads", "documents", "onedrive",
+    };
 
     /// <summary>True when <paramref name="filePath"/> lies under an AppData or ProgramData folder named after this process.</summary>
     public static bool IsOwn(string? processName, string? imagePath, string? filePath)
@@ -66,6 +73,101 @@ public static class OwnStores
             string key = Key(name);
             if (key.Length >= 4 && !Generic.Contains(key)) keys.Add(key);
         }
+    }
+
+    /// <summary>
+    /// Stores a browser or chat vendor's own programs keep, and the publisher whose signature alone may claim them. A
+    /// program signed by anyone else, wherever it is installed, is never the owner of these.
+    /// </summary>
+    private static readonly (string Fragment, string Publisher)[] PinnedStores =
+    {
+        (@"\google\chrome\", "Google LLC"),
+        (@"\microsoft\edge\", "Microsoft Corporation"),
+        (@"\mozilla\", "Mozilla Corporation"),
+        (@"\thunderbird\", "Mozilla Corporation"),
+        (@"\discord\", "Discord Inc."),
+        (@"\discordptb\", "Discord Inc."),
+        (@"\discordcanary\", "Discord Inc."),
+    };
+
+    /// <summary>
+    /// True when <paramref name="filePath"/> is the own store of the program whose verified image is
+    /// <paramref name="imagePath"/>. The caller has already checked that a valid Authenticode signature covers that image
+    /// and passes the publisher it names. Used by both profiles, because it rests on the file that is running rather than
+    /// on a name: Chrome's updater under Program Files\Google\Chrome reading Chrome's Local State, Steam's web helper under
+    /// Steam reading AppData\Local\Steam, Discord under AppData\Local\Discord reading AppData\Roaming\discord.
+    ///
+    /// The image owns the store when the store is under the image's own install folder, under an AppData or ProgramData
+    /// folder with the vendor and product folder names the image is installed under, under a folder named after the image
+    /// file itself, or in the browser owner table for the image's file name. A store in <see cref="PinnedStores"/> is owned
+    /// only by an image its vendor signed.
+    ///
+    /// What an attacker can still do: a program with any valid code-signing certificate, installed in a folder named like
+    /// another program's data folder (AppData\Local\Slack\x.exe reading Slack's cookies), or inside that data folder, is not
+    /// flagged by the store rules for that store. Chrome, Edge, Firefox, Thunderbird and Discord stores also need that
+    /// vendor's signature. Code loaded into the genuine program (a DLL planted beside a per-user app) reads as the program.
+    /// </summary>
+    public static bool IsImageOwn(string? imagePath, string? publisher, string? filePath)
+    {
+        if (string.IsNullOrEmpty(imagePath) || string.IsNullOrEmpty(filePath) || !Path.IsPathFullyQualified(imagePath)) return false;
+        string file = filePath.ToLowerInvariant();
+        foreach (var (fragment, pinned) in PinnedStores)
+            if (file.Contains(fragment, StringComparison.Ordinal) && !string.Equals(publisher, pinned, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+        string exe = Path.GetFileName(imagePath);
+        foreach (var (proc, fragment) in Core.IocDatabase.CredentialStoreOwners)
+            if (string.Equals(exe, proc, StringComparison.OrdinalIgnoreCase) && file.Contains(fragment, StringComparison.Ordinal))
+                return true;
+
+        // Data kept beside the program (portable installs, Tor Browser's profile), unless the program sits loose in a folder
+        // everyone shares, such as AppData\Local itself, Program Files or Temp.
+        string dir = Path.GetDirectoryName(imagePath) ?? "";
+        string folder = Key(Path.GetFileName(dir.TrimEnd('\\', '/')));
+        if (folder.Length >= 4 && !Generic.Contains(folder) && !SharedFolders.Contains(folder)
+            && file.StartsWith(dir.ToLowerInvariant().TrimEnd('\\') + "\\", StringComparison.Ordinal))
+            return true;
+
+        var mine = ProductKeys(imagePath);
+        foreach (var key in ProductKeys(filePath))
+            if (mine.Contains(key)) return true;
+
+        return IsOwn(exe, imagePath, filePath);
+    }
+
+    /// <summary>
+    /// The vendor and vendor-plus-product names of the folder a path sits in under Program Files, ProgramData or AppData
+    /// (Local\Programs, Local, Roaming, LocalLow): "Google\Chrome\Application\chrome.exe" gives "googlechrome", and
+    /// "Steam\htmlcache\Local State" gives "steam" and "steamhtmlcache". A single folder name that says nothing about who
+    /// owns it ("Google", "Microsoft", "Programs") is left out; two together ("Google\Chrome") are specific.
+    /// </summary>
+    private static HashSet<string> ProductKeys(string path)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var segments = path.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        int start = -1;
+        for (int i = 0; i < segments.Length && start < 0; i++)
+        {
+            string s = segments[i].ToLowerInvariant();
+            if (s is "program files" or "program files (x86)" or "programdata") start = i + 1;
+            else if (s == "appdata" && i + 1 < segments.Length &&
+                     segments[i + 1].ToLowerInvariant() is "local" or "roaming" or "locallow")
+            {
+                start = i + 2;
+                if (start < segments.Length && segments[start].Equals("programs", StringComparison.OrdinalIgnoreCase)) start++;
+            }
+        }
+        int last = segments.Length - 1;   // the file itself names nothing
+        if (start < 0 || start >= last) return keys;
+
+        string first = Key(segments[start]);
+        if (first.Length >= 4 && !Generic.Contains(first)) keys.Add(first);
+        if (start + 1 < last)
+        {
+            string both = first + Key(segments[start + 1]);
+            if (both.Length >= 4) keys.Add(both);
+        }
+        return keys;
     }
 
     /// <summary>Lower case letters and digits only, so "Example Bot", "example-bot" and "ExampleBot" are one name.</summary>

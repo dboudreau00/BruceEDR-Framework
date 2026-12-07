@@ -270,7 +270,14 @@ public sealed class NotepadAndTuningTests
         var engine = new DetectionEngine(
             new EngineOptions(),
             _ => false,
-            new EngineDependencies { Rules = ShippedRules() });
+            new EngineDependencies
+            {
+                Rules = ShippedRules(),
+                // Discord PTB is the Discord-signed build installed under its own folder; python is nobody's.
+                Standing = (pid, known) => pid == 8002
+                    ? new Security.ImageStanding(true, "Discord Inc.", false, false, @"C:\Users\alice\AppData\Local\DiscordPTB\app-1.0.1000\DiscordPTB.exe")
+                    : Security.ImageStanding.Unknown,
+            });
 
         // 1. Non-owner reading Discord Local Storage\leveldb scores (the built-in credential-store check and the chat-token
         //    rule describe the one read, and it counts once, as the heavier rule); Discord PTB reading its own does not

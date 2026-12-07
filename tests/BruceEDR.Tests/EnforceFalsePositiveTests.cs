@@ -48,7 +48,8 @@ public sealed class EnforceFalsePositiveTests
         public readonly List<DetectionResult> Verdicts = new();
         private int _tick;
 
-        public Box(Dictionary<int, string>? platform = null, int self = 0, bool rules = true)
+        public Box(Dictionary<int, string>? platform = null, int self = 0, bool rules = true,
+                   Func<int, string, Security.ImageStanding>? standing = null)
         {
             Engine = new DetectionEngine(new EngineOptions(), _ => false, new EngineDependencies
             {
@@ -56,6 +57,7 @@ public sealed class EnforceFalsePositiveTests
                 ResolveProcessName = pid => pid == LsassPid ? "lsass" : "notepad",
                 IdentifyPlatform = platform is null ? null : pid => platform.GetValueOrDefault(pid),
                 SelfPid = self,
+                Standing = standing,
             });
         }
 
@@ -289,7 +291,9 @@ public sealed class EnforceFalsePositiveTests
     [Fact]
     public void The_browser_owner_exclusion_holds_when_the_name_came_from_the_registry_monitor()
     {
-        var box = new Box(rules: false);
+        // The owner is the signed image that runs; the name the monitor reported only has to not get in the way.
+        const string Edge = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        var box = new Box(rules: false, standing: (_, _) => new Security.ImageStanding(true, "Microsoft Corporation", true, false, Edge));
         box.Registry(900, "msedge", @"HKCU\Software\Microsoft\Edge\Foo", null, "set-value");
         box.File(900, @"C:\Users\u\AppData\Local\Microsoft\Edge\User Data\Default\Login Data");
         Assert.Equal(0, box.Score(900));

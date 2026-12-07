@@ -239,9 +239,15 @@ public sealed record RuleContext
 
     /// <summary>
     /// True under the neutral monitoring profile: the <c>ownStore</c> field is then "true" for a file in a folder named
-    /// after the process. Under the aggressive profile it is always "false", so a rule that skips own stores skips none.
+    /// after the process. Used only when <see cref="OwnStoreLookup"/> is not set (a rule evaluated outside the engine).
     /// </summary>
     public bool OwnStoreExemption { get; init; }
+
+    /// <summary>
+    /// The engine's answer to "is this file the process's own store", which also looks at the signed image the process
+    /// runs (under both profiles). When set, the <c>ownStore</c> field asks it instead of the by-name check above.
+    /// </summary>
+    public Func<string?, bool>? OwnStoreLookup { get; init; }
 
     /// <summary>Context for a signal with no known process history.</summary>
     public static readonly RuleContext Empty = new();
@@ -411,7 +417,10 @@ internal static class RuleFields
             case RuleField.Platform:
                 return FieldValues.One(ctx.Platform.Length > 0 ? ctx.Platform : ctx.PlatformLookup?.Invoke() ?? "");
             case RuleField.OwnStore:
-                return FieldValues.One(ctx.OwnStoreExemption && OwnStores.IsOwn(ctx.ProcessName, ctx.ImagePath, s.FilePath) ? "true" : "false");
+                bool own = ctx.OwnStoreLookup is { } lookup
+                    ? lookup(s.FilePath)
+                    : ctx.OwnStoreExemption && OwnStores.IsOwn(ctx.ProcessName, ctx.ImagePath, s.FilePath);
+                return FieldValues.One(own ? "true" : "false");
             default: return FieldValues.None;
         }
     }

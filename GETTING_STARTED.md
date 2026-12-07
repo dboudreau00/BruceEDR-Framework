@@ -204,7 +204,7 @@ monitoring**. **Stop monitoring** in the status bar returns to set-up, and offer
 any process BruceEDR suspended (stopping never resumes them by itself).
 
 Step 3 of the set-up screen is the **monitoring profile**: **Aggressive** (warn at 40, contain at
-70; flags a program even for reading its own cookies or settings, as BruceEDR always did) or
+70; flags an unsigned program even for reading its own cookies or settings) or
 **Neutral** (warn at 50, contain at 80; a program reading a folder named after itself, such as
 `AppData\Roaming\Example Bot\Network\Cookies` for `Example Bot.exe`, is not flagged). Choosing one fills the
 two scores, which you can still edit. Neutral still flags that program for reading a browser's or
@@ -446,7 +446,8 @@ Key settings:
 - `detection.warnThreshold` / `quarantineThreshold` - scoring cutoffs.
 - `detection.profile` - `"neutral"` (what a new install ships with) or `"aggressive"` (what a config
   without the setting gets, so an existing config keeps its behaviour): under neutral a program reading a
-  folder named after itself is not flagged (rules use the `ownStore` field). The set-up screen fills
+  folder named after itself is not flagged (rules use the `ownStore` field, which under both profiles is
+  also true for a validly signed program reading the store that belongs where it is installed). The set-up screen fills
   the two cutoffs from the profile; the engine reads only this setting, live.
 - `detection.autoKill` - `false` = suspend only (recommended for beta).
 - `detection.memoryScanEngine` - `"builtin"` or `"yara"`.

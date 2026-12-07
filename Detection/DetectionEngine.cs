@@ -558,9 +558,7 @@ public sealed class DetectionEngine
         // scored 35 per file under its own User Data folder and crossed the quarantine
         // threshold in milliseconds -- suspending and firewall-blocking the user's browser.
         string? artifact = FirstMatch(IocDatabase.CredentialArtifacts, file);
-        if (artifact is not null && !OwnsCredentialStore(p.ProcessName, file) && !OwnsWebViewStore(p, file)
-            && !(_deps.OwnStoreExemption?.Invoke() == true && OwnStores.IsOwn(p.ProcessName, p.ImagePath, s.FilePath))
-            && p.FiredOnce.Add("credstore:" + artifact))
+        if (artifact is not null && !OwnsStore(p, s.FilePath) && p.FiredOnce.Add("credstore:" + artifact))
         {
             p.CredentialAccessUtc = s.TimestampUtc;
             Observe(p, 35, $"Touched sensitive credential/secret store ({artifact})",
@@ -1046,6 +1044,7 @@ public sealed class DetectionEngine
             Score = p.Score + heldPoints,
             Trusted = p.Trusted,
             OwnStoreExemption = _deps.OwnStoreExemption?.Invoke() == true,
+            OwnStoreLookup = path => OwnsStore(p, path),
             PlatformLookup = () => PlatformOf(p)
         };
 
@@ -1820,19 +1819,23 @@ public sealed class DetectionEngine
     }
 
     /// <summary>
-    /// True when this process is the application that legitimately owns the credential store
-    /// it just touched -- Chrome reading Chrome's own Login Data. Name-based, so it is a
-    /// false-positive suppressor rather than a security boundary; the Authenticode trust
-    /// check is what separates the real browser from something merely named like it.
+    /// True when the store this process touched is its own: Chrome reading Chrome's Login Data, Discord its cookies,
+    /// Steam's web helper its htmlcache. Asked by the built-in credential-store check and, as the <c>ownStore</c> field,
+    /// by the store rules. Under both profiles it starts from the image that is running, not from a name: the image must
+    /// carry a valid signature, and the store must belong to it where it is installed (<see cref="OwnStores.IsImageOwn"/>;
+    /// Chrome, Edge, Firefox, Thunderbird and Discord stores also need that vendor's signature). An unsigned chrome.exe in
+    /// Temp reading Chrome's Login Data is not the owner. The genuine WebView2 runtime owns the EBWebView stores of the
+    /// Windows pages it hosts. Under the neutral profile, a folder named after the process is its own as well, by name.
     /// </summary>
-    private static bool OwnsCredentialStore(string processName, string lowerFilePath)
+    private bool OwnsStore(ThreatProfile p, string? filePath)
     {
-        if (string.IsNullOrEmpty(processName)) return false;
-        foreach (var (proc, fragment) in IocDatabase.CredentialStoreOwners)
-            if (string.Equals(processName, proc, StringComparison.OrdinalIgnoreCase)
-                && lowerFilePath.Contains(fragment, StringComparison.Ordinal))
-                return true;
-        return false;
+        if (string.IsNullOrEmpty(filePath)) return false;
+        if (OwnsWebViewStore(p, filePath.ToLowerInvariant())) return true;
+        var standing = StandingOf(p);
+        if (standing.Signed &&
+            OwnStores.IsImageOwn(standing.ImagePath.Length > 0 ? standing.ImagePath : p.ImagePath, standing.Publisher, filePath))
+            return true;
+        return _deps.OwnStoreExemption?.Invoke() == true && OwnStores.IsOwn(p.ProcessName, p.ImagePath, filePath);
     }
 
     /// <summary>

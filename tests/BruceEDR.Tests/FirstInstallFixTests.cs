@@ -118,4 +118,73 @@ public sealed class FirstInstallFixTests
         sim.Open(5100, Lsass, 0x0C3A);                  // CREATE_THREAD | VM_OPERATION | VM_WRITE | VM_READ
         Assert.True(sim.Score(5100) >= 60);
     }
+
+    // ===================================================== a signed program's own storage, under both profiles
+
+    private const string ChromeData = @"C:\Users\lab\AppData\Local\Google\Chrome\User Data";
+
+    public static TheoryData<string, string, string, bool, string[]> OwnStores => new()
+    {
+        // Steam's web helper, signed by Valve, in a Steam folder the user can write (as on the VM).
+        { @"C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe", "Valve Corp.", "steamwebhelper.exe", false,
+          new[] { @"C:\Users\lab\AppData\Local\Steam\htmlcache\Local State", @"C:\Users\lab\AppData\Local\Steam\htmlcache\Default\Cookies-journal",
+                  @"C:\Users\lab\AppData\Local\Steam\htmlcache\Default\Login Data", @"C:\Users\lab\AppData\Local\Steam\htmlcache\Default\Network\Cookies" } },
+        // Discord, per user, signed by Discord Inc.
+        { Discord, "Discord Inc.", "Discord.exe", false,
+          new[] { @"C:\Users\lab\AppData\Roaming\discord\Cookies-journal", @"C:\Users\lab\AppData\Roaming\discord\Network\Cookies",
+                  @"C:\Users\lab\AppData\Roaming\discord\Local State", @"C:\Users\lab\AppData\Roaming\discord\Local Storage\leveldb\000005.ldb" } },
+        // Chrome's updater, run as SYSTEM, on Chrome's store in the system profile.
+        { @"C:\Program Files\Google\Chrome\Application\158.0.8127.108\os_update_handler.exe", "Google LLC", "os_update_handler.exe", true,
+          new[] { @"C:\Windows\system32\config\systemprofile\AppData\Local\Google\Chrome\User Data\Local State" } },
+        // VS Code, installed for all users, on its own AppData\Roaming\Code.
+        { @"C:\Program Files\Microsoft VS Code\Code.exe", "Microsoft Corporation", "Code.exe", true,
+          new[] { @"C:\Users\lab\AppData\Roaming\Code\Local State", @"C:\Users\lab\AppData\Roaming\Code\Cookies-journal",
+                  @"C:\Users\lab\AppData\Roaming\Code\Network\Cookies" } },
+        // Chrome itself, installed per user.
+        { @"C:\Users\lab\AppData\Local\Google\Chrome\Application\chrome.exe", "Google LLC", "chrome.exe", false,
+          new[] { ChromeData + @"\Local State", ChromeData + @"\Default\Login Data", ChromeData + @"\Default\Network\Cookies" } },
+    };
+
+    [Theory]
+    [MemberData(nameof(OwnStores))]
+    public void A_signed_program_reading_its_own_store_is_not_flagged_under_aggressive_either(
+        string image, string publisher, string name, bool adminOnly, string[] files)
+    {
+        var sim = new Sim(Aggressive);
+        sim.Start(1000, 900, name, image, new ImageStanding(true, publisher, adminOnly, false, image));
+        foreach (var f in files) sim.File(1000, f);
+        Assert.Equal(0, sim.Score(1000));               // was 40 to 125 on the VM, under aggressive
+    }
+
+    [Fact]
+    public void An_unsigned_chrome_exe_in_Temp_reading_Chromes_stores_is_a_stealer_not_the_browser()
+    {
+        foreach (var profile in new[] { Aggressive, Neutral })
+        {
+            const string Fake = @"C:\Users\lab\AppData\Local\Temp\chrome.exe";
+            var sim = new Sim(profile);
+            sim.Start(1000, 900, "chrome.exe", Fake, Unsigned(false, Fake));
+            sim.File(1000, ChromeData + @"\Default\Login Data");
+            sim.File(1000, ChromeData + @"\Default\Network\Cookies");
+            sim.File(1000, ChromeData + @"\Local State");
+            Assert.Equal(125, sim.Score(1000));         // was 0 in both: the exclusions went by process name
+            Assert.Equal("Q", sim.VerdictOf(1000, out _, out _));
+        }
+    }
+
+    [Fact]
+    public void Only_the_vendors_signature_owns_a_browser_or_Discord_store()
+    {
+        // Signed by somebody, placed where per-user Chrome lives: still not Chrome.
+        const string Planted = @"C:\Users\lab\AppData\Local\Google\Chrome\Application\chrome.exe";
+        var sim = new Sim(Aggressive);
+        sim.Start(1000, 900, "chrome.exe", Planted, SignedUser("Cheap Certificates Ltd", Planted));
+        sim.File(1000, ChromeData + @"\Default\Login Data");
+        Assert.Equal(45, sim.Score(1000));
+
+        // Discord's genuine program reading Chrome's store is not reading its own.
+        sim.Start(1001, 900, "Discord.exe", Discord, SignedUser("Discord Inc.", Discord));
+        sim.File(1001, ChromeData + @"\Default\Network\Cookies");
+        Assert.Equal(40, sim.Score(1001));
+    }
 }

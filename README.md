@@ -123,8 +123,8 @@ engine with no monitors and every action off, which is the safe way to see the a
   automatically. Switch to **Enforce** on the set-up screen or in Settings once monitor mode
   looks right on that machine. Developer and gaming PCs run plenty of unsigned software that
   can score high. For a program you trust, select it on the Dashboard and press **Allow**.
-- **Two monitoring profiles.** **Aggressive** flags anything unusual, including a program reading its
-  own cookies or settings (warn at 40, contain at 70); it is how BruceEDR always behaved, and what
+- **Two monitoring profiles.** **Aggressive** flags anything unusual, including an unsigned program reading its
+  own cookies or settings (warn at 40, contain at 70); its scores are the ones BruceEDR always used, and it is what
   an existing config that names no profile keeps. A new install starts on **Neutral**, which does not flag a program for reading a folder named
   after itself, which every Electron app does, and wants a little more evidence before listing a
   process (warn at 50, contain at 80). Pick one on the set-up screen; the scores stay editable.
