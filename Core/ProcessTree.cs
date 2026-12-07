@@ -145,13 +145,20 @@ public sealed class ProcessTree
     ///
     /// A duplicate exit keeps the FIRST timestamp. ETW can deliver the same stop event twice
     /// across providers, and letting the later copy win would silently extend retention.
+    ///
+    /// An exit that is not this node's is dropped: one stamped before the node started, or one whose
+    /// <paramref name="createdUtc"/> (WMI reports the process's creation time) is another start. That is
+    /// the pid's previous process stopping late, and it must not end the process holding the pid now.
     /// </summary>
-    public void OnExit(int pid, DateTime whenUtc)
+    public void OnExit(int pid, DateTime whenUtc, DateTime? createdUtc = null)
     {
         if (pid <= 0) return;
         if (!_nodes.TryGetValue(pid, out var entry)) return;
         if (entry.Node.ExitUtc.HasValue) return;
-        entry.Node = entry.Node with { ExitUtc = ToUtc(whenUtc) };
+        var exit = ToUtc(whenUtc);
+        if (exit < entry.Node.StartUtc) return;
+        if (createdUtc is { } created && (ToUtc(created) - entry.Node.StartUtc).Duration() > TimeSpan.FromSeconds(2)) return;
+        entry.Node = entry.Node with { ExitUtc = exit };
     }
 
     /// <summary>The node for a pid, or null when it is unknown or has been evicted.</summary>

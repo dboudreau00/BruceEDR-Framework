@@ -204,9 +204,28 @@ public sealed class DetectionEngine
 
     // Exited profiles a new tenant displaced from their pid, still reachable by telemetry
     // stamped before their stop (see ExitedOwner). Only queue latency can deliver that.
-    private readonly Dictionary<int, ThreatProfile> _tombstones = new();
+    // A few per pid, oldest first: a busy machine can hand one pid on twice inside the TTL.
+    private readonly Dictionary<int, List<ThreatProfile>> _tombstones = new();
     private const int MaxTombstones = 4096;
+    private const int MaxTombstonesPerPid = 4;
     private static readonly TimeSpan TombstoneTtl = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How far before a process's seen start an event stamped by the same clock may still be its own. The
+    /// kernel writes a process's start before any of its threads run, so its own events are later; this
+    /// only absorbs rounding between event sessions.
+    /// </summary>
+    private static readonly TimeSpan StartSlack = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// A kernel refusal carries the time the agent RECEIVED it (the driver sends none), so it happened at or
+    /// before that time. This is how far before it the refusal may have happened, for matching it to a process
+    /// that has since exited.
+    /// </summary>
+    private static readonly TimeSpan RefusalLag = TimeSpan.FromSeconds(10);
+
+    /// <summary>How far a creation time a source reports may sit from the start BruceEDR recorded and still be the same process.</summary>
+    private static readonly TimeSpan CreationSlack = TimeSpan.FromSeconds(2);
 
     public DetectionEngine(EngineOptions opt, Func<int, bool> isTrusted)
         : this(opt, isTrusted, EngineDependencies.Empty) { }
@@ -290,19 +309,31 @@ public sealed class DetectionEngine
         }
         else if (s.Kind == SignalKind.ProcessStop)
         {
-            _deps.Tree?.OnExit(s.Pid, s.TimestampUtc);
+            _deps.Tree?.OnExit(s.Pid, s.TimestampUtc, s.ProcessCreatedUtc);
             _deps.Beacons?.Forget(s.Pid);
             _targetNames.Remove(s.Pid);
             // A stop that predates this tenant's start belongs to the PREVIOUS occupant of
             // the pid, delivered late. Marking the new process exited on its behalf would
             // exempt it from containment (a verdict on an exited row is only reported).
+            // So does a stop whose creation time (WMI reports it) is not this tenant's start.
             // A duplicate stop keeps the first time, so it cannot widen ExitedOwner's window.
-            if (_profiles.TryGetValue(s.Pid, out var gone) && !gone.Exited && s.TimestampUtc >= gone.StartedUtc)
+            _profiles.TryGetValue(s.Pid, out var gone);
+            if (gone is { Exited: false } && s.TimestampUtc >= gone.StartedUtc && SameCreation(gone, s))
                 gone.ExitUtc = s.TimestampUtc;
+            else if (gone is null || !gone.Exited)
+                // A process BruceEDR has no profile for (it ran before monitoring, or was pruned) exited, or a
+                // previous tenant's stop arrived late. Its last events can still be queued behind this stop, and
+                // must not be scored on whatever holds the pid next: they go to this stub.
+                AddStopStub(s);
             return results;   // a dead process cannot be contained; nothing further to score
         }
 
-        var p = s.Kind == SignalKind.ProcessStart ? null : ExitedOwner(s);
+        bool predatesCurrent = false;
+        var p = s.Kind == SignalKind.ProcessStart ? null : ExitedOwner(s, out predatesCurrent);
+        // Stamped before the process holding the pid now had started, and matching no process that held it
+        // before: it is not this process's, and BruceEDR no longer knows whose it is. Scoring it here would
+        // charge one program with another's evidence.
+        if (p is null && predatesCurrent) return results;
         if (p is null)
         {
             // Never build on an exited row. Telemetry stamped after the stop means Windows
@@ -314,10 +345,19 @@ public sealed class DetectionEngine
                 Retire(s.Pid);
                 _deps.Beacons?.Forget(s.Pid);
             }
-            p = GetOrAdd(s.Pid);
+            p = GetOrAdd(s.Pid, s.TimestampUtc);
         }
         if (s.Kind == SignalKind.ProcessStart) { p.StartedUtc = s.TimestampUtc; p.StartSeen = true; }
-        if (!string.IsNullOrEmpty(s.ProcessName)) p.ProcessName = s.ProcessName;
+        // Without its start, the earliest event seen is the best bound on when the process started.
+        else if (!p.StartSeen && s.TimestampUtc < p.StartedUtc) p.StartedUtc = s.TimestampUtc;
+        // A name or path a signal carries fills a gap or refines what is there (a file name into its full path,
+        // a looked-up name into the process's own), but never renames the process into another one: the late
+        // event of the pid's previous process did exactly that.
+        if (!string.IsNullOrEmpty(s.ProcessName) && (p.NameFromLookup || SameProgram(p.ProcessName, s.ProcessName)))
+        {
+            p.ProcessName = Longer(p.ProcessName, s.ProcessName);
+            p.NameFromLookup = false;
+        }
         else if (p.ProcessName.Length == 0 && !p.NameLookedUp && s.Kind != SignalKind.ProcessStart)
         {
             // A process that started before the agent sends no ProcessStart, so its events carry
@@ -325,8 +365,9 @@ public sealed class DetectionEngine
             // watchlist, the pid-reuse check and the incident all saw "" for csrss and svchost.
             p.NameLookedUp = true;
             p.ProcessName = ResolveTargetName(s.Pid);
+            p.NameFromLookup = p.ProcessName.Length > 0;
         }
-        if (!string.IsNullOrEmpty(s.ImagePath)) p.ImagePath = s.ImagePath;
+        if (!string.IsNullOrEmpty(s.ImagePath) && MayRefinePath(p.ImagePath, s.ImagePath)) p.ImagePath = Longer(p.ImagePath, s.ImagePath);
         if (!string.IsNullOrEmpty(s.CommandLine)) p.CommandLine = s.CommandLine;
         if (s.ParentPid > 0) p.ParentPid = s.ParentPid;
 
@@ -417,7 +458,8 @@ public sealed class DetectionEngine
     public ProfileSnapshot? SnapshotOf(int pid, long generation)
     {
         if (_profiles.TryGetValue(pid, out var p) && p.Generation == generation) return ToSnapshot(p);
-        return _tombstones.TryGetValue(pid, out var gone) && gone.Generation == generation ? ToSnapshot(gone) : null;
+        var gone = _tombstones.TryGetValue(pid, out var list) ? list.Find(t => t.Generation == generation) : null;
+        return gone is null ? null : ToSnapshot(gone);
     }
 
     private int _listedWatchlistVersion;
@@ -1685,13 +1727,36 @@ public sealed class DetectionEngine
     /// deliver a process's last events after its stop, even after the pid's next tenant has
     /// started. Anything stamped at or before an applied stop is still the exited process's
     /// own evidence, unless the tenant holding the pid now had already started by then.
+    /// <paramref name="predatesCurrent"/> is true when the signal is null's because it was stamped before the
+    /// current tenant's seen start and no earlier process of the pid matches it: it belongs to nobody known.
     /// </summary>
-    private ThreatProfile? ExitedOwner(Signal s)
+    private ThreatProfile? ExitedOwner(Signal s, out bool predatesCurrent)
     {
+        predatesCurrent = false;
         _profiles.TryGetValue(s.Pid, out var current);
-        if (current is { Exited: true } && s.TimestampUtc <= current.ExitUtc) return current;
-        if (current is { Exited: false } && s.TimestampUtc >= current.StartedUtc) return null;
-        return _tombstones.TryGetValue(s.Pid, out var gone) && s.TimestampUtc <= gone.ExitUtc ? gone : null;
+        bool refusal = s.Kind == SignalKind.KernelRefusal;
+        // A refusal names the image the driver refused; it can only be the process running that image.
+        bool foreign = refusal && current is not null && !SameProgram(current.ProcessName, s.ProcessName);
+        if (current is { Exited: true } && s.TimestampUtc <= current.ExitUtc && !foreign &&
+            (!current.StartSeen || s.TimestampUtc >= current.StartedUtc - StartSlack)) return current;
+        if (current is { Exited: false } && !foreign && (!current.StartSeen || s.TimestampUtc >= current.StartedUtc)) return null;
+
+        // Stamped before the current tenant started, after an exited one stopped, or naming another image: an
+        // earlier process of this pid, if one is kept. The one whose life covers the stamp, the earliest first.
+        var lag = refusal ? RefusalLag : TimeSpan.Zero;
+        if (_tombstones.TryGetValue(s.Pid, out var gone))
+            foreach (var t in gone)
+            {
+                if (t.ExitUtc is not { } exit || s.TimestampUtc - lag > exit) continue;
+                if (t.StartSeen && s.TimestampUtc < t.StartedUtc - StartSlack) continue;
+                if (refusal && !SameProgram(t.ProcessName, s.ProcessName)) continue;
+                return t;
+            }
+
+        // A receive-stamped refusal is never the current tenant's when that tenant started after it was received.
+        if (current is { Exited: false } && !foreign && !refusal && s.TimestampUtc >= current.StartedUtc - StartSlack) return null;
+        predatesCurrent = current is not null && (foreign || current.StartSeen && s.TimestampUtc < current.StartedUtc);
+        return null;
     }
 
     /// <summary>
@@ -1701,9 +1766,70 @@ public sealed class DetectionEngine
     private void Retire(int pid)
     {
         if (!_profiles.Remove(pid, out var gone) || !gone.Exited) return;
-        if (_tombstones.Count >= MaxTombstones && !_tombstones.ContainsKey(pid))
-            _tombstones.Remove(_tombstones.MinBy(kv => kv.Value.ExitUtc).Key);
-        _tombstones[pid] = gone;
+        AddTombstone(gone);
+    }
+
+    private void AddTombstone(ThreatProfile gone)
+    {
+        int pid = gone.Pid;
+        if (!_tombstones.TryGetValue(pid, out var list))
+        {
+            if (_tombstones.Count >= MaxTombstones)
+                _tombstones.Remove(_tombstones.MinBy(kv => kv.Value[^1].ExitUtc).Key);
+            _tombstones[pid] = list = new List<ThreatProfile>(1);
+        }
+        list.Add(gone);
+        list.Sort((a, b) => Nullable.Compare(a.ExitUtc, b.ExitUtc));
+        if (list.Count > MaxTombstonesPerPid) list.RemoveAt(0);
+    }
+
+    /// <summary>
+    /// Records the stop of a process BruceEDR kept no profile for, so that its events still queued behind the stop
+    /// land on it and not on the pid's next process. It starts after the last process known on that pid stopped.
+    /// </summary>
+    private void AddStopStub(Signal s)
+    {
+        if (_tombstones.TryGetValue(s.Pid, out var list) && list.Exists(t => t.ExitUtc == s.TimestampUtc)) return;
+        var stub = new ThreatProfile(s.Pid, s.TimestampUtc) { ProcessName = s.ProcessName, ExitUtc = s.TimestampUtc };
+        if (s.ProcessCreatedUtc is { } created) { stub.StartedUtc = created; stub.StartSeen = true; }
+        else stub.StartedUtc = list is { Count: > 0 } && list[^1].ExitUtc is { } before && before < s.TimestampUtc ? before : DateTime.MinValue;
+        AddTombstone(stub);
+    }
+
+    /// <summary>False when the signal reports a creation time that is not the start recorded for <paramref name="p"/>.</summary>
+    private static bool SameCreation(ThreatProfile p, Signal s)
+        => s.ProcessCreatedUtc is not { } created || !p.StartSeen || (created - p.StartedUtc).Duration() <= CreationSlack;
+
+    /// <summary>
+    /// True when two names or paths name the same program file: either is empty, the file names match, or one is the
+    /// kernel's 15-character cut of the other's file name.
+    /// </summary>
+    internal static bool SameProgram(string? a, string? b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return true;
+        string x = Path.GetFileName(a), y = Path.GetFileName(b);
+        if (string.Equals(x, y, StringComparison.OrdinalIgnoreCase)) return true;
+        const int KernelNameLength = 14;
+        string shorter = x.Length <= y.Length ? x : y, longer = x.Length <= y.Length ? y : x;
+        return shorter.Length >= KernelNameLength && longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A path a signal carries may fill an empty one or turn the program's file name into its full path; one full path never replaces another.</summary>
+    private static bool MayRefinePath(string current, string offered)
+    {
+        if (current.Length == 0) return true;
+        if (current.IndexOfAny(new[] { '\\', '/' }) < 0) return SameProgram(current, offered);
+        return string.Equals(current, offered, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Of two forms of one name or path, the one that says more: a full path over a file name, a whole name over a cut one.</summary>
+    private static string Longer(string current, string offered)
+    {
+        if (current.Length == 0) return offered;
+        bool currentHasDir = current.IndexOfAny(new[] { '\\', '/' }) >= 0;
+        bool offeredHasDir = offered.IndexOfAny(new[] { '\\', '/' }) >= 0;
+        if (currentHasDir != offeredHasDir) return currentHasDir ? current : offered;
+        return offered.Length >= current.Length ? offered : current;
     }
 
     /// <summary>
@@ -1713,12 +1839,15 @@ public sealed class DetectionEngine
     private bool OwnsPid(ThreatProfile p)
         => _profiles.TryGetValue(p.Pid, out var current) && ReferenceEquals(current, p);
 
-    private ThreatProfile GetOrAdd(int pid)
+    // A profile starts at the time of the event that made it, on the event clock: its start, stop and tombstone
+    // windows are compared with other events' times, and the agent's processing clock runs behind those by
+    // however long the queue is. Mixing the two made a pre-existing process's stop look older than its start.
+    private ThreatProfile GetOrAdd(int pid, DateTime eventUtc)
     {
         if (!_profiles.TryGetValue(pid, out var p))
         {
             EnforceProfileCap();
-            p = new ThreatProfile(pid, _clock.UtcNow);
+            p = new ThreatProfile(pid, eventUtc);
             _profiles[pid] = p;
         }
         return p;
@@ -1756,8 +1885,11 @@ public sealed class DetectionEngine
         _deps.Tree?.Prune(TimeSpan.FromMinutes(10));
         _deps.Surface?.Prune(TimeSpan.FromHours(12));
 
-        foreach (var pid in _tombstones.Where(kv => kv.Value.ExitUtc < now - TombstoneTtl).Select(kv => kv.Key).ToList())
-            _tombstones.Remove(pid);
+        foreach (var (pid, list) in _tombstones.ToList())
+        {
+            list.RemoveAll(t => t.ExitUtc < now - TombstoneTtl);
+            if (list.Count == 0) _tombstones.Remove(pid);
+        }
 
         var cutoff = now - TimeSpan.FromMinutes(10);
         List<int>? dead = null;

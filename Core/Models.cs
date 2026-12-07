@@ -90,6 +90,12 @@ public sealed record Signal
     public string? PipeName { get; init; }
     /// <summary>Owning user (DOMAIN\user) when the monitor can attribute one.</summary>
     public string? User { get; init; }
+    /// <summary>
+    /// ProcessStart / ProcessStop: the process's own creation time when the source reports it (WMI's
+    /// CreationDate). A stop whose creation time differs from the start BruceEDR saw for the pid belongs to
+    /// another process that held the same pid.
+    /// </summary>
+    public DateTime? ProcessCreatedUtc { get; init; }
 
     /// <summary>
     /// The single most descriptive path-like field for this signal, used by rule
@@ -344,6 +350,8 @@ public sealed class ThreatProfile
     public int SignatureAttempts { get; set; }
     /// <summary>Whether the name of a process first seen without one has been looked up.</summary>
     public bool NameLookedUp { get; set; }
+    /// <summary>The name came from a live lookup by pid, not from the process's own events: a name an event carries may replace it.</summary>
+    public bool NameFromLookup { get; set; }
     /// <summary>Whether <see cref="PlatformName"/> has been looked up; it is resolved once, when a rule first needs it.</summary>
     public bool PlatformChecked { get; set; }
     /// <summary>Canonical name of the Windows component this process really is (verified by image location), or null.</summary>

@@ -1,6 +1,8 @@
+using BruceEDR.Activity;
 using BruceEDR.Api;
 using BruceEDR.Core;
 using BruceEDR.Detection;
+using BruceEDR.Telemetry;
 using Xunit;
 
 namespace BruceEDR.Tests;
@@ -97,5 +99,154 @@ public sealed class ProcessIdentityTests
             if (File.Exists(probe)) return probe;
         }
         throw new FileNotFoundException("repo file not found: " + string.Join("/", parts));
+    }
+    // ------------------------------------------------------------ engine helpers (as in the review's probes)
+
+    private static (DetectionEngine Engine, ProcessTree Tree, ApiSurfaceInventory Surface, ManualClock Clock) NewEngine(
+        Func<int, string?>? resolve = null)
+    {
+        var clock = new ManualClock(T0);
+        var tree = new ProcessTree(clock);
+        var surface = new ApiSurfaceInventory(clock);
+        var engine = new DetectionEngine(
+            new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70, TrustDiscount = 30 },
+            _ => false,
+            new EngineDependencies { Clock = clock, Tree = tree, Surface = surface, ResolveProcessName = resolve });
+        return (engine, tree, surface, clock);
+    }
+
+    private static Signal Start(int pid, string name, DateTime at, int ppid = 0) => new()
+    {
+        Kind = SignalKind.ProcessStart, Pid = pid, ParentPid = ppid, ProcessName = name,
+        ImagePath = @"C:\Temp\" + name, CommandLine = name, TimestampUtc = at
+    };
+
+    private static Signal Stop(int pid, string name, DateTime at, DateTime? created = null) => new()
+    { Kind = SignalKind.ProcessStop, Pid = pid, ProcessName = name, TimestampUtc = at, ProcessCreatedUtc = created };
+
+    private static Signal LoginData(int pid, DateTime at) => new()
+    {
+        Kind = SignalKind.FileCreate, Pid = pid, TimestampUtc = at,
+        FilePath = @"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\Login Data"
+    };
+
+    private static Signal Loot(int pid, DateTime at) => new()
+    { Kind = SignalKind.FileCreate, Pid = pid, TimestampUtc = at, FilePath = @"C:\Users\u\AppData\Local\Temp\loot.zip" };
+
+    // ------------------------------------------------------------ finding 3: one process's evidence on the next
+
+    [Fact]
+    public void P2_A_Late_Kernel_Refusal_Of_The_Previous_Process_Neither_Scores_Nor_Renames_The_New_One()
+    {
+        const int pid = 70003;
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(Start(pid, "stealer.exe", T0));
+        engine.Ingest(Stop(pid, "stealer.exe", T0.AddSeconds(3)));
+        engine.Ingest(Start(pid, "notepad.exe", T0.AddSeconds(4)));
+        // Stamped when the agent received it, which is after the stealer stopped.
+        var verdicts = engine.Ingest(new Signal
+        {
+            Kind = SignalKind.KernelRefusal, Pid = pid, ProcessName = "stealer.exe", ImagePath = @"C:\Temp\stealer.exe",
+            FilePath = @"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+            Detail = KernelRefusalDetail.Format("open", "chrome"), TimestampUtc = T0.AddSeconds(3.5)
+        });
+
+        var y = engine.SnapshotOne(pid)!;
+        Assert.Equal("notepad.exe", y.ProcessName);
+        Assert.Equal(@"C:\Temp\notepad.exe", y.ImagePath);
+        Assert.Equal(0, y.Score);
+        Assert.Equal(T0.AddSeconds(4), y.StartedUtc);
+        Assert.All(verdicts, v => Assert.Equal("stealer.exe", v.Snapshot.ProcessName));
+    }
+
+    [Fact]
+    public void P3_A_Process_That_Ran_Before_Monitoring_Keeps_Its_Late_Evidence_Off_The_Next_Process()
+    {
+        const int pid = 70005;
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(Stop(pid, "oldapp.exe", T0.AddSeconds(3)));            // no profile: a stub now
+        engine.Ingest(Start(pid, "notepad.exe", T0.AddSeconds(4)));
+        var late = engine.Ingest(LoginData(pid, T0.AddSeconds(2))).Concat(engine.Ingest(Loot(pid, T0.AddSeconds(2.5)))).ToList();
+
+        var y = engine.SnapshotOne(pid)!;
+        Assert.Equal("notepad.exe", y.ProcessName);
+        Assert.Equal(0, y.Score);
+        // The evidence is the old process's, and the verdict says so (and that it had already exited).
+        Assert.NotEmpty(late);
+        Assert.All(late, v => { Assert.Equal("oldapp.exe", v.Snapshot.ProcessName); Assert.True(v.Snapshot.Exited); });
+    }
+
+    [Fact]
+    public void P4_A_Wmi_Stop_Carrying_Another_Creation_Time_Does_Not_End_The_Process_Holding_The_Pid()
+    {
+        const int pid = 70007;
+        var (engine, tree, _, _) = NewEngine();
+        engine.Ingest(Start(pid, "oldapp.exe", T0));
+        engine.Ingest(Start(pid, "malware.exe", T0.AddSeconds(10)));
+        // The old process's deletion event, reported by the same poll after the new one's creation.
+        engine.Ingest(Stop(pid, "oldapp.exe", T0.AddSeconds(10.2), created: T0));
+        engine.Ingest(LoginData(pid, T0.AddSeconds(11)));
+        engine.Ingest(Loot(pid, T0.AddSeconds(12)));
+
+        Assert.False(tree.Get(pid)!.Exited);
+        var y = engine.SnapshotOne(pid)!;
+        Assert.False(y.Exited);
+        Assert.Equal("malware.exe", y.ProcessName);
+        Assert.Equal(@"C:\Temp\malware.exe", y.ImagePath);
+        Assert.Equal(T0.AddSeconds(10), y.StartedUtc);
+        Assert.True(y.Score >= 70, "the running process's own evidence must still count");
+
+        // The matching stop does end it.
+        engine.Ingest(Stop(pid, "malware.exe", T0.AddSeconds(20), created: T0.AddSeconds(10)));
+        Assert.True(engine.SnapshotOne(pid)!.Exited);
+        Assert.True(tree.Get(pid)!.Exited);
+    }
+
+    [Fact]
+    public void P15_A_Profile_Starts_On_The_Event_Clock_So_The_Stop_Of_A_Process_Seen_Late_Is_Applied()
+    {
+        const int pid = 70037;
+        var (engine, _, _, clock) = NewEngine(resolve: _ => "oldapp.exe");
+        clock.Set(T0.AddSeconds(2));                                  // processed 2 s after it happened
+        engine.Ingest(LoginData(pid, T0));
+        engine.Ingest(Stop(pid, "oldapp.exe", T0.AddSeconds(1)));
+        var x = engine.SnapshotOne(pid)!;
+        Assert.True(x.Exited);
+        Assert.Equal(T0, x.StartedUtc);
+        Assert.False(x.StartSeen);
+
+        engine.Ingest(Start(pid, "notepad.exe", T0.AddSeconds(3)));
+        engine.Ingest(Loot(pid, T0.AddSeconds(0.5)));
+        var y = engine.SnapshotOne(pid)!;
+        Assert.Equal("notepad.exe", y.ProcessName);
+        Assert.Equal(0, y.Score);
+    }
+
+    [Fact]
+    public void An_Event_Stamped_Before_The_Current_Process_Started_And_Matching_No_Earlier_One_Is_Not_Scored_On_It()
+    {
+        const int pid = 70039;
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(Start(pid, "notepad.exe", T0.AddSeconds(10)));
+        engine.Ingest(LoginData(pid, T0));
+        engine.Ingest(Loot(pid, T0.AddSeconds(1)));
+        Assert.Equal(0, engine.SnapshotOne(pid)!.Score);
+    }
+
+    [Fact]
+    public void A_Name_Carried_By_An_Event_Fills_Or_Refines_But_Never_Renames_A_Process()
+    {
+        const int pid = 70041;
+        var (engine, _, _, _) = NewEngine();
+        engine.Ingest(new Signal { Kind = SignalKind.ProcessStart, Pid = pid, ProcessName = "averylongprocessname.exe", ImagePath = "averylongproce", TimestampUtc = T0 });
+        engine.Ingest(new Signal { Kind = SignalKind.RegistryWrite, Pid = pid, ProcessName = "svchost", ImagePath = @"C:\Windows\svchost.exe", RegistryKey = @"HKCU\Software\x", TimestampUtc = T0.AddSeconds(1) });
+        var s = engine.SnapshotOne(pid)!;
+        Assert.Equal("averylongprocessname.exe", s.ProcessName);
+        Assert.Equal("averylongproce", s.ImagePath);
+
+        engine.Ingest(new Signal { Kind = SignalKind.RegistryWrite, Pid = pid, ProcessName = "averylongprocessname", ImagePath = @"C:\Apps\averylongprocessname.exe", RegistryKey = @"HKCU\Software\y", TimestampUtc = T0.AddSeconds(2) });
+        s = engine.SnapshotOne(pid)!;
+        Assert.Equal("averylongprocessname.exe", s.ProcessName);
+        Assert.Equal(@"C:\Apps\averylongprocessname.exe", s.ImagePath);
     }
 }
