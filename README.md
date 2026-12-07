@@ -37,6 +37,11 @@ reports.
 | **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A PC you own and can restart**, after you have tried replay. |
 | **Enforce mode** and the **kernel driver** | Enforce suspends, firewall-blocks, vaults files and can end processes by itself, and a wrong guess can freeze software you need. The driver refuses file access inside Windows and is signed with a lab certificate only. | **A disposable VM with a snapshot**, never a machine you care about. |
 
+**New here? Replay first, then follow [`docs/FIRST_HOUR.md`](docs/FIRST_HOUR.md):** four replays, and at
+each one what the attacker does, which signal fires and why, what an analyst would check next and what
+a false positive of the same signal looks like. (The app's set-up screen has a button that opens the
+same guides.)
+
 A few everyday words (contain, quarantine, trusted, triage, profile, covered) have exactly one meaning
 here, and [`docs/GLOSSARY.md`](docs/GLOSSARY.md) says which. How a single event becomes a score, a
 verdict and an action is walked through in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

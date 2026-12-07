@@ -21,6 +21,10 @@ Windows event tracing (ETW) reports. Where you run it decides how much it can hu
 | **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A PC you own and can restart**, after you have tried replay. |
 | **Enforce mode** and the **kernel driver** | Enforce suspends, firewall-blocks, vaults files and can end processes by itself, and a wrong guess can freeze software you need. The driver refuses file access inside Windows and is signed with a lab certificate only. | **A disposable VM with a snapshot**, never a machine you care about. |
 
+New to EDR and SOC work? Start with [`docs/FIRST_HOUR.md`](docs/FIRST_HOUR.md), a guided hour of
+replays, and keep [`docs/GLOSSARY.md`](docs/GLOSSARY.md) open. When you want to change what it
+detects, [`docs/FIRST_RULE.md`](docs/FIRST_RULE.md) writes a rule with you.
+
 This guide builds BruceEDR from source and then walks the beta loop, which is mostly the third
 row: **do sections 5 to 9 in a disposable Windows 10/11 x64 VM** (Hyper-V, VMware or VirtualBox),
 and **take a snapshot first** so you can roll back. If you only want to see it work, install the

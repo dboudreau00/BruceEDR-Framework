@@ -427,6 +427,16 @@
                                     <TextBlock Text="Replay selected scenario"/>
                                 </StackPanel>
                             </Button>
+                            <!-- The guides are plain files beside the app (docs\): a guided first hour tied to these scenarios, then writing a rule. -->
+                            <Button Style="{StaticResource Btn.Subtle}" Margin="0,6,0,0" HorizontalAlignment="Stretch" Click="OpenGuides_Click"
+                                    AutomationProperties.Name="Open the guides"
+                                    ToolTip="Opens the docs folder beside the app: a guided first hour for these scenarios, writing your first rule, a glossary and how an event becomes a score.">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"
+                                               Foreground="{StaticResource Brush.Accent}"/>
+                                    <TextBlock Text="Guides: a first hour with these replays"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </Border>
 
