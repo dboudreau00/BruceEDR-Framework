@@ -413,6 +413,16 @@ public sealed class Playbook
         name = name.Trim();
         label = $"rule[{index}] '{name}'";
 
+        // A key nothing reads is a rule that does less than it says. "action" for "actions" used to load as a rule
+        // with nothing to do and no message.
+        string[] known = { "name", "minScore", "requiredTechniques", "processNameGlobs", "requireUntrusted", "actions", "stop" };
+        foreach (var field in element.EnumerateObject())
+        {
+            if (Array.Exists(known, k => string.Equals(k, field.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            string? near = BruceEDR.Configuration.ConfigKeyCheck.Nearest(field.Name, known);
+            errs.Add($"{label}: unknown field '{field.Name}' is ignored" + (near is null ? "" : $" (did you mean '{near}'?)"));
+        }
+
         if (seenNames.Contains(name))
         {
             // Duplicates are rejected so PlaybookDecision.MatchedRule stays unambiguous
@@ -493,6 +503,14 @@ public sealed class Playbook
                 }
                 if (!actions.Contains(parsed)) actions.Add(parsed);
             }
+        }
+
+        // A rule that orders nothing and does not stop the ones after it can never change what happens.
+        if (actions.Count == 0 && !stop)
+        {
+            errs.Add($"{label}: it has no actions and does not stop the rules after it, so it can never do anything " +
+                     "(is 'actions' spelled right?); rule skipped");
+            return null;
         }
 
         return new PlaybookRule

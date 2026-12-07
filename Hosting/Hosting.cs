@@ -371,7 +371,20 @@ public sealed class Composition : IDisposable
         if (!i.Enabled) return new IocFeed();
         var dir = ResolveContentDir(i.FeedPath, "intel", log);
         if (dir is null) return new IocFeed();
-        return IocFeed.LoadDirectory(dir, m => log.Info("intel: " + m));
+        // One line per bad indicator used to reach every sink, the incident log and the audit chain included: a
+        // 200,000-line feed in the wrong format wrote 200,000 records. The first few say what is wrong; the rest are counted.
+        const int Shown = 20;
+        int problems = 0;
+        bool csv = false;
+        var feed = IocFeed.LoadDirectory(dir, m =>
+        {
+            if (++problems <= Shown) log.Info("intel: " + m);
+            csv |= m.Contains(".csv:", StringComparison.OrdinalIgnoreCase);
+        });
+        if (problems > Shown)
+            log.Warn($"intel: {problems - Shown} more problem(s) in the indicator feeds were not shown" +
+                     (csv ? "; a .csv feed is read as one indicator per line, not as columns" : ""));
+        return feed;
     }
 
     /// <summary>
@@ -439,13 +452,15 @@ public sealed class Composition : IDisposable
         try
         {
             var path = ResolvePath(r.PlaybookPath);
+            // The default playbook is the most aggressive one (suspend, firewall block, vault, kill for credential theft),
+            // so falling back to it from a playbook the operator wrote is said as a warning, not an Info line.
             if (!File.Exists(path))
             {
-                log.Info($"playbook '{path}' not found; using the default playbook");
+                log.Warn($"playbook '{path}' not found; using the default playbook");
                 return Playbook.Default();
             }
             var pb = Playbook.FromJson(File.ReadAllText(path), out var errors);
-            foreach (var e in errors) log.Info("playbook: " + e);
+            foreach (var e in errors) log.Warn("playbook: " + e);
             return pb;
         }
         catch (Exception ex)
