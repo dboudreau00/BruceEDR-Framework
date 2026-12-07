@@ -58,6 +58,19 @@ public static class ActionNotice
     public static bool CanEnd(string state) => state is not ("Terminated" or "Ended");
 }
 
+/// <summary>The one word for a contain verdict's outcome, so every screen, the console and the AI context agree.</summary>
+public static class ContainmentWord
+{
+    /// <summary>
+    /// "Contained" only when the process was frozen or ended. A verdict whose containment was skipped is "Would contain"
+    /// in monitor mode, where nothing is ever done; in enforce mode it is "Not contained" (the playbook only logged it or
+    /// blocked its network, or the guard refused), which must never read as "would", as if enforce had not been on.
+    /// "" when the process has no contain verdict.
+    /// </summary>
+    public static string Of(BruceEDR.Core.ProfileSnapshot s, bool monitorOnly)
+        => !s.Contained ? "" : !s.ContainmentSkipped ? "Contained" : monitorOnly ? "Would contain" : "Not contained";
+}
+
 /// <summary>The words that tell a reader why an event row is there.</summary>
 public static class EventReason
 {

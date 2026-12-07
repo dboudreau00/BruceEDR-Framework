@@ -95,7 +95,7 @@ public sealed class IncidentItem : ViewModelBase
     public int Pid => Case.Pid;
     public int Score => Case.Score;
     public string State => Case.State;
-    public string Severity => Case.State is "Contained" or "Would contain" || Case.Score >= Case.ContainAt ? "threat" : "watch";
+    public string Severity => Case.State is "Contained" or "Would contain" or "Not contained" || Case.Score >= Case.ContainAt ? "threat" : "watch";
     public bool IsReplay => Case.IsReplay;
     public string SourceLabel => Case.IsReplay ? "REPLAY" : "LIVE";
     public string Source => Case.Source;
