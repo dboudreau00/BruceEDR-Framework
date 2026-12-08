@@ -46,6 +46,8 @@ public sealed class BruceConfig
     public ResponseConfig Response { get; set; } = new();
     public ApiConfig Api { get; set; } = new();
     public WatchlistConfig Watchlist { get; set; } = new();
+    /// <summary>Scout: exact-name tripwires with their own switch, separate from <c>response.mode</c>. Off by default.</summary>
+    public ScoutConfig Scout { get; set; } = new();
 
     /// <summary>
     /// Everything the loader found wrong with the file this config was read from and worked around: an
