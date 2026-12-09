@@ -342,6 +342,7 @@ public sealed class ScoutLockdownManager
         try { r = Reapply(e); } catch (Exception ex) { r = ScoutActResult.Failed($"{ex.GetType().Name}: {ex.Message}"); }
         _event(new BruceEvent
         {
+            Level = r.Ok ? "ACTION" : "ERROR", Category = "response",
             Trigger = r.Ok ? "Scout lockdown re-applied" : "Scout lockdown re-apply failed",
             Reasons = new[] { "rule: " + e.Kind, "target: " + e.Target },
             Message = $"Scout lockdown: {item} had been undone; re-applied: {r.Message}"

@@ -339,6 +339,12 @@ public sealed class ScoutEngine : IDisposable
         // started, so only its ProcessCreatedUtc counts.
         DateTime? started = s.ProcessCreatedUtc ?? (p.FromScan ? null : s.TimestampUtc);
         int session = s.Pid > 0 && _o.Processes is { } reader ? reader.SessionOf(s.Pid) : -1;
+        // A live process-start signal names the file but carries no full path. Read it from the process now, checked
+        // against the start time, so QuarantineImage, BRUCE_SCOUT_IMAGE_PATH and the match event have the real file.
+        string image = s.ImagePath;
+        if ((image.Length == 0 || !Path.IsPathFullyQualified(image)) && s.Pid > 0
+            && _o.Processes?.FullImageName(s.Pid, started) is { Length: > 0 } resolved)
+            image = resolved;
         foreach (var rule in rules)
         {
             string mode = ScoutPlanner.EffectiveMode(set.Scout, rule);
@@ -354,7 +360,7 @@ public sealed class ScoutEngine : IDisposable
             var match = new ScoutMatch
             {
                 RunId = NewRunId(), RuleId = rule.Id.Trim(), ConfiguredName = rule.Names.First(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)),
-                Pid = s.Pid, ProcessName = name, ImagePath = s.ImagePath, ParentPid = s.ParentPid, ProcessStartUtc = started,
+                Pid = s.Pid, ProcessName = name, ImagePath = image, ParentPid = s.ParentPid, ProcessStartUtc = started,
                 SessionId = session, FromStartupScan = p.FromScan
             };
             var run = BuildRun(set, rule, match, mode);
@@ -918,6 +924,9 @@ public sealed class ScoutEngine : IDisposable
         Thread[] runners;
         lock (_gate) runners = _runners.ToArray();
         foreach (var t in runners) t.Join(TimeSpan.FromSeconds(5));
+        // Leave a last status that says the engine stopped, so an open desktop app stops showing it as watching now
+        // and not only when the file goes stale two minutes later.
+        WriteStatusFile();
     }
 }
 

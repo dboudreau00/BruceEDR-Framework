@@ -62,6 +62,18 @@ public class ScoutEngineTests
     // ------------------------------------------------------------------ schedule
 
     [Fact]
+    public void A_live_start_without_a_full_path_gets_the_path_read_from_the_process()
+    {
+        // The kernel's process-start event names the file only; QuarantineImage and BRUCE_SCOUT_IMAGE_PATH need the path.
+        using var rig = new ScoutRig(Armed(Rule("r1", new[] { "q.exe" }, Step("s1", "Log"))));
+        rig.Reader.FullNames[310] = @"C:\lab\q.exe";
+        rig.Start(310, "q.exe", Created, image: "q.exe");
+        rig.WaitRuns(1);
+        var match = Assert.Single(rig.Events, e => e.Trigger == "Scout match");
+        Assert.Equal(@"C:\lab\q.exe", match.Image);
+    }
+
+    [Fact]
     public void Steps_run_in_offset_then_list_order()
     {
         using var rig = new ScoutRig(Armed(Rule("r1", new[] { "a.exe" },

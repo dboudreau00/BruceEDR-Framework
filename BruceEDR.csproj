@@ -58,6 +58,13 @@
     <None Remove="installer/**/*" />
   </ItemGroup>
 
+  <!-- artifacts/ is publish-release.ps1's output (staged release folders, the MSI). Never compile or copy from it. -->
+  <ItemGroup>
+    <Compile Remove="artifacts/**/*.cs" />
+    <None Remove="artifacts/**/*" />
+    <EmbeddedResource Remove="artifacts/**/*" />
+  </ItemGroup>
+
   <ItemGroup>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>BruceEDR.Tests</_Parameter1>
