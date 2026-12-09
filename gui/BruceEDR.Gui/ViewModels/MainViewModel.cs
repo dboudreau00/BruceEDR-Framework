@@ -18,6 +18,7 @@ using BruceEDR.Core;
 using BruceEDR.Detection;
 using BruceEDR.Hosting;
 using BruceEDR.Replay;
+using BruceEDR.Scout;
 using BruceEDR.Gui.Services;
 using BruceEDR.Telemetry;
 
@@ -194,7 +195,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ToastVisible = false; };
 
         // Scout answers to its own state, not the engine's refresh: the banner and chips must be right with nothing live, too.
-        Scout.AttachService(ScoutWiring.Offline(configPath));
+        AttachScout(ScoutWiring.Offline(configPath));
         Scout.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(ScoutViewModel.ArmedBadge)) OnPropertyChanged(nameof(ScoutBadge));
@@ -331,7 +332,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             _composition = built!;
             _host = _composition.Host;
             Activity.AttachLive(_composition.Activity);
-            Scout.AttachService(ScoutWiring.ForEngine(_composition) ?? ScoutWiring.Offline(_configPath));
+            AttachScout(ScoutWiring.ForEngine(_composition) ?? ScoutWiring.Offline(_configPath));
             var comp = _composition;
             _detection = () => comp.Config.Detection;
             IsLive = true;
@@ -376,6 +377,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             AppLog.Error("engine start", ex);
             AbandonStart(_composition, "BruceEDR could not start its engine: " + ex.Message);
         }
+    }
+
+    /// <summary>Hands the Scout tab the service of whichever host runs Scout now (this app's engine, or the offline one), and what goes with it.</summary>
+    private void AttachScout(IScoutService? service)
+    {
+        Scout.PowerOffGate = ScoutWiring.PowerOffGate(service);
+        Scout.AttachService(service);
     }
 
     private void StartRefreshTimer()
@@ -708,7 +716,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         IsLive = false;
         Monitors = "not started";
         Settings.KernelConnected = null;
-        Scout.AttachService(ScoutWiring.Offline(_configPath));
+        AttachScout(ScoutWiring.Offline(_configPath));
         _coverageGaps = Array.Empty<string>();
         ClearProblem();
         StatusLevel = "off";

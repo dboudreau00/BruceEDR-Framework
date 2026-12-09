@@ -282,8 +282,9 @@ public class ScoutGuiViewTextTests
         Assert.Contains("public static IScoutService? Offline(string configPath)", wiring);
 
         string main = Gui("ViewModels", "MainViewModel.cs");
-        Assert.Contains("ScoutWiring.Offline(configPath)", main);
-        Assert.Contains("ScoutWiring.ForEngine(_composition) ?? ScoutWiring.Offline(_configPath)", main);
+        Assert.Contains("AttachScout(ScoutWiring.Offline(configPath))", main);
+        Assert.Contains("AttachScout(ScoutWiring.ForEngine(_composition) ?? ScoutWiring.Offline(_configPath))", main);
+        Assert.Contains("Scout.PowerOffGate = ScoutWiring.PowerOffGate(service);", main);
 
         // The three real sources only read: no new HTTP client, no process started, nothing written.
         string sources = Gui("Services", "ScoutSources.cs");
@@ -299,6 +300,6 @@ public class ScoutGuiViewTextTests
             Gui("Views", "ScoutView.xaml"), Gui("Views", "ScoutView.xaml.cs"), Gui("MainWindow.xaml"), Gui("MainWindow.xaml.cs"),
             Gui("Services", "ScoutWiring.cs"), Gui("Services", "ScoutSources.cs"), Gui("Views", "SetupView.xaml"),
         })
-            Assert.DoesNotContain("—", file);
+            Assert.DoesNotContain(((char)0x2014).ToString(), file);   // the release script rejects em dashes
     }
 }

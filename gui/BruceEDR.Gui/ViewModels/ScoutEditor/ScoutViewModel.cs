@@ -333,6 +333,9 @@ public sealed partial class ScoutViewModel : ScoutObservable
 
     private void Apply(ScoutConfig sc, string? keepSelectedId)
     {
+        // Blocks the operator had open stay open when the file is read back after a save.
+        var expanded = new HashSet<(string, string)>(
+            Rules.SelectMany(r => r.Steps.Where(s => s.IsExpanded).Select(s => (r.Id.ToLowerInvariant(), s.Id.ToLowerInvariant()))));
         _loading = true;
         try
         {
@@ -347,6 +350,9 @@ public sealed partial class ScoutViewModel : ScoutObservable
             SelectedRule = Rules.FirstOrDefault(r => string.Equals(r.Id, keepSelectedId, StringComparison.OrdinalIgnoreCase))
                            ?? Rules.FirstOrDefault();
             PopulateAllPickers();
+            foreach (var r in Rules)
+                foreach (var st in r.Steps)
+                    st.IsExpanded = expanded.Contains((r.Id.ToLowerInvariant(), st.Id.ToLowerInvariant()));
             IsDirty = false;
         }
         finally { _loading = false; }
@@ -380,6 +386,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
     private void OnEdited()
     {
         if (_loading) return;
+        SyncTestName();
         IsDirty = true;
         Revalidate();
         RefreshRuleStates();
@@ -657,8 +664,14 @@ public sealed partial class ScoutViewModel : ScoutObservable
     /// Rebuilds the list "+ Add step" offers. RunCommand is there, but cannot be added until custom commands are on and
     /// acknowledged and host-level steps are allowed; the reason is said beside it.
     /// </summary>
+    private string _choicesKey = "";
+
     private void RebuildChoices()
     {
+        // The list is rebuilt on every status tick; leave it alone (and a click on it in one piece) unless something it shows changed.
+        string key = $"{_allowCustom}|{_allowHost}|{_status.CustomCommandsAcknowledged}|{CustomCommandsReady}|{AccountShort}|{_selected?.Steps.Count}|{(_selected is null ? "" : "sel")}";
+        if (key == _choicesKey && ActionChoices.Count > 0) return;
+        _choicesKey = key;
         ActionChoices.Clear();
         foreach (var info in ScoutActionCatalog.Actions)
         {
@@ -794,6 +807,18 @@ public sealed partial class ScoutViewModel : ScoutObservable
     public bool HasTestBlocked => _testBlocked.Length > 0;
     public string TestTitle { get => _testTitle; private set => Set(ref _testTitle, value); }
     public bool HasTest { get => _hasTest; private set => Set(ref _hasTest, value); }
+
+    /// <summary>The list of names the dry run can pretend has started follows the rule's names; the chosen one stays while it is still a name.</summary>
+    private void SyncTestName()
+    {
+        OnPropertyChanged(nameof(TestNameOptions));
+        var names = _selected?.Names.Select(n => n.Text).ToList() ?? new List<string>();
+        if (!names.Contains(_testProcessName, StringComparer.OrdinalIgnoreCase))
+        {
+            _testProcessName = names.FirstOrDefault() ?? "";
+            OnPropertyChanged(nameof(TestProcessName));
+        }
+    }
 
     private void ClearTest()
     {
