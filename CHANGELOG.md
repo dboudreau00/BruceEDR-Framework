@@ -2,6 +2,52 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.6.0] - 2026-12-09
+
+Scout: exact-name tripwires that run an ordered schedule of responses, with their own switch, so they can act while the detection engine stays in monitor mode.
+
+### Read before upgrading
+
+- **Scout is off** in a new or upgraded install, and the shipped example rules are dry runs. Nothing changes until you turn it on and arm a rule.
+- **An armed Scout rule acts even in monitor mode.** That is its purpose. The status bar, the set-up screen and the tray say so whenever a rule is armed; "Monitor only" no longer reads as "nothing can happen to this PC".
+- **Exact names are easy to trigger on purpose.** Anyone who can start a program can rename it to a watched name. Scout has a cooldown per rule and a cap on runs that touch the whole machine per hour, but treat every armed host-level step as something any user of the PC can set off.
+- **Custom commands run with BruceEDR's own rights**: SYSTEM under the service, the signed-in administrator in the desktop app. They are off by default, need their own switch and a typed acknowledgement, and the warning is repeated at every start while they are on.
+
+### Added
+
+- **Scout**, a light watcher inside the agent. Per process start it does one case-insensitive lookup of the exact image file name; a match runs the rule's schedule. Rules are off, dry run or armed, under a global Scout mode that is separate from `response.mode`. See `docs/SCOUT.md`.
+- **A schedule per rule**, edited on the new Scout tab like blocks in a calendar day: each step has a time offset, the top one runs first, and you reorder by dragging, with Up and Down, or with Alt+Up and Alt+Down.
+- **19 actions**:
+  - alerting and notification: Log, Notify, MessageUser;
+  - DNS and evidence: FlushDns (optionally recording the cache first), CollectTriage, MemoryDump (into the encrypted vault);
+  - acting on the matched process: Suspend, Kill, FirewallBlock, QuarantineImage, BlockImage (stops the name from starting again);
+  - the user's session: LockSession, LogOffUser;
+  - the whole machine: NetworkCut (physical adapters), UsbLock (new USB storage only, never a keyboard or mouse), IsolateHost, PowerOff (virtual machines unless allowed);
+  - locking down: RequireUnlock;
+  - custom commands: RunCommand.
+- **Lockdown and unlock.** Reversible changes are recorded before they are made, survive a reboot, and are undone by a local unlock password (`--scout-set-password`, `--scout-unlock`, or the Scout tab). A change undone by hand is put back, at most five times per change per hour, then Scout stops and says so. A passkey or YubiKey unlock is planned next.
+- **Already running processes** are acted on when a rule is armed or the agent starts, except power-off. A per-rule override allows power-off too, behind a four-stage acknowledgement, with an optional immediate power-off that tells no program first.
+- **A boot loop breaker**: when a rule has powered the machine off shortly after boot on N boots in a row (1 to 10, default 2), the next boot holds that power-off back, says why, and waits for a re-arm (`--scout-rearm`). Recovery through Safe Mode is documented.
+- **Commands**: `--scout-test` (a dry run that executes nothing), `--scout-set-password`, `--scout-unlock`, `--scout-ack-commands`, `--scout-ack-poweroff`, `--scout-rearm`; console `scout status|test|history|unlock`; a read-only Scout section in the control API status and a dry-run route.
+- **Example rules** in `scout\starter-rules.json`: credential and Kerberos attack tools whose only use is attack, every rule a dry run. Dual-use admin tools are left out on purpose.
+- `--selftest` checks the Scout config and the example rules.
+
+### Fixed (found in the live VM test before release)
+
+- QuarantineImage and `BRUCE_SCOUT_IMAGE_PATH` now get the program's full path for a live start; the process-start event carries only the file name, so the path is read from the process at match time, checked against its start time.
+- The release no longer ships Scout's C# source files in `scout\`; only `starter-rules.json` is copied, and the build fails if anything else lands there.
+- When the engine stops, it writes a last Scout status that says so, so an open desktop app stops showing Scout as watching straight away instead of two minutes later.
+- Re-applying a lockdown change that was undone by hand is logged at ACTION level (ERROR if it fails), like every other change Scout makes.
+
+### Known limits
+
+- Scout reacts to a process start about a second after it happens, so a fast tool can finish first; BlockImage stops the next start.
+- Names only: a renamed binary, a process started under another name, and code injected into another process are not seen.
+- The unlock password protects against someone at the keyboard, not against an administrator, who can stop the service.
+- A per-program firewall block from FirewallBlock is not undone by the unlock; release it from the dashboard or with `--cleanup`.
+- A MemoryDump size limit is checked against the process's private memory before the dump; the file also holds mapped images, so it can be larger than the limit.
+- UsbLock was checked in a VM with USB keyboard and mouse (both kept working) but without a USB stick attached.
+
 ## [3.5.0] - 2026-12-07
 
 A review of 3.4.6 end to end (a first install with well-known programs, failure cases on a live install, the process model, the
