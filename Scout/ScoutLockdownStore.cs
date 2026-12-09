@@ -70,7 +70,7 @@ public sealed class ScoutLockdownStore
     /// <summary>Runs <paramref name="work"/> under the machine-wide Scout mutex. Re-entrant on the same thread.</summary>
     public T WithLock<T>(Func<T> work)
     {
-        using var held = ScoutStateLock.Acquire(_paths.MutexName, LockWait);
+        using var held = ScoutStateLock.Acquire(_paths.MutexName, LockWait, _paths.MutexOwnerAllowed);
         return work();
     }
 

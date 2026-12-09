@@ -768,6 +768,7 @@ public sealed class ScoutEngine : IDisposable
         foreach (var r in set.Rules.Where(r => ScoutPlanner.EffectiveMode(set.Scout, r) == ScoutModes.Armed))
             problems.AddRange(ScoutPlanner.RunGate(GateContext(set, r, false, false, false) with { FolderProblem = _o.Paths.ExistingFolderProblem() }).Problems);
         if (_o.Paths.ExistingFolderProblem() is { } folder) problems.Add("the Scout folder cannot be trusted: " + folder);
+        if (_o.Paths.LockProblem() is { } squatted) problems.Add(squatted);
         foreach (var id in set.Invalid)
             problems.Add($"rule '{id}' did not load: " + (set.Issues.FirstOrDefault(i => i.Severity == ScoutIssueSeverity.Error && i.RuleId == id)?.Message ?? "it has an error"));
         bool ackd = _ack.IsAcknowledged;

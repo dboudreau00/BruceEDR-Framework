@@ -89,6 +89,7 @@ public sealed class ScoutService : IScoutService
                                                      r.Steps.Any(s => ScoutActions.IsNeedsUnlock(ScoutValidation.CanonicalAction(s.Action)))))
             problems.Add("no unlock password is set, so armed rules with a step only an unlock can undo run as dry runs");
         if (cfg.Scout.AllowCustomCommands && !ack) problems.Add("custom commands are switched on in the config but not acknowledged, so RunCommand steps are skipped");
+        if (_paths.LockProblem() is { } squatted) problems.Add(squatted);
         if (fresh) problems.AddRange(statusFile!.Status!.Problems.Where(p => !problems.Contains(p)));
         return new ScoutStatus
         {

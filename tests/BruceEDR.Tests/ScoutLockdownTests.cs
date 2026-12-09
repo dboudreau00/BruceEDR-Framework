@@ -156,6 +156,63 @@ public class ScoutLockdownTests
         Assert.Empty(rig.Act.Calls);
     }
 
+    /// <summary>
+    /// A standard user who creates the state lock first must not be able to switch Scout's response off silently. These
+    /// use a test-only Local name, never the machine-wide object, and an owner rule that accepts only SYSTEM and
+    /// Administrators, so the object this (unelevated) test creates stands in for one a standard user planted.
+    /// </summary>
+    [Fact]
+    public void A_squatted_state_lock_refuses_the_write_raises_an_error_and_shows_in_the_status()
+    {
+        string name = @"Local\BruceEDR-Scout-Squat-" + Guid.NewGuid().ToString("N");
+        using var squatter = new Mutex(false, name);   // created first, with this account as its owner
+        string dir = Links.NewDir();
+        try
+        {
+            var paths = new ScoutPaths(Path.Combine(dir, "scout"), name, p => { Directory.CreateDirectory(p); return null; })
+            {
+                MutexOwnerAllowed = owner => Security.SafePaths.IsAdministrative(owner)
+            };
+            Assert.Contains("squatted", paths.LockProblem());
+            Assert.Throws<ScoutLockSquattedException>(() => new ScoutLockdownStore(paths).WithLock(() => { }));
+
+            var act = new FakeScoutActuators();
+            var events = new List<BruceEvent>();
+            var mgr = new ScoutLockdownManager(new ScoutLockdownStore(paths), act, events.Add);
+            var r = mgr.NetworkCut(new ScoutMatch { RuleId = "r1", RunId = "x" }, null);
+            Assert.False(r.Ok);
+            Assert.False(act.Called("DisableAdapter"));
+            Assert.Contains(events, e => e.Level == "ERROR" && e.Message.Contains(name) && e.Message.Contains("squatted"));
+            Assert.False(File.Exists(paths.State));
+
+            var factor = new PasswordUnlockFactor(paths, 1000);
+            var svc = ScoutService.Offline(Path.Combine(dir, "none.json"), paths, act, factor, "test");
+            Assert.Contains(svc.Status().Problems, p => p.Contains(name) && p.Contains("squatted"));
+            Assert.False(svc.Unlock(ScoutRigSecrets.Password).Ok);
+        }
+        finally { Links.Clean(dir); }
+    }
+
+    [Fact]
+    public void The_state_lock_is_created_for_system_and_administrators_only_and_reused()
+    {
+        string name = @"Local\BruceEDR-Scout-Lock-" + Guid.NewGuid().ToString("N");
+        string dir = Links.NewDir();
+        try
+        {
+            var paths = new ScoutPaths(Path.Combine(dir, "scout"), name, p => { Directory.CreateDirectory(p); return null; });
+            Assert.Null(paths.LockProblem());   // not created by a status read
+            var store = new ScoutLockdownStore(paths);
+            store.WithLock(() => store.WithLock(() => { }));   // re-entrant on one thread
+            Assert.Null(paths.LockProblem());
+            // The object now carries the protected SYSTEM + Administrators descriptor, so this unelevated account cannot
+            // open it by name: exactly what keeps a standard user from holding it.
+            if (!Security.SafePaths.ProcessIsAdministrative)
+                Assert.Throws<UnauthorizedAccessException>(() => Mutex.OpenExisting(name).Dispose());
+        }
+        finally { Links.Clean(dir); }
+    }
+
     [Fact]
     public void Two_unlockers_never_interleave()
     {

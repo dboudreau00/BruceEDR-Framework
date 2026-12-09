@@ -44,6 +44,7 @@ public sealed class ScoutLockdownManager
         try { seq = _store.AddIntent(m.RuleId, m.RunId, kind, target, previous, detail, _now()); }
         catch (Exception ex)
         {
+            if (ex is ScoutLockSquattedException) _event(new BruceEvent { Level = "ERROR", Trigger = "Scout state lock squatted", Message = "Scout: " + ex.Message });
             return ScoutActResult.Failed($"not done: the change could not be recorded in the lockdown state first ({ex.GetType().Name}: {ex.Message}), " +
                                          "and Scout never makes a change it could not undo");
         }
@@ -436,6 +437,7 @@ public sealed class ScoutLockdownManager
         }
         catch (Exception ex)
         {
+            if (ex is ScoutLockSquattedException) _event(new BruceEvent { Level = "ERROR", Trigger = "Scout state lock squatted", Message = "Scout: " + ex.Message });
             return ScoutResult.Fail($"Unlock did not run: {ex.GetType().Name}: {ex.Message}");
         }
     }
