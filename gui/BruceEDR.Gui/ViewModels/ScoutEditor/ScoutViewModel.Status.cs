@@ -127,7 +127,7 @@ public sealed partial class ScoutViewModel
         {
             nameof(Status), nameof(HeaderText), nameof(HeaderIsAlert), nameof(HonestyText), nameof(StatusBarText), nameof(StatusLevel), nameof(StatusTooltip),
             nameof(HostActionsText), nameof(HostActionsAtCap), nameof(ShowHostActions), nameof(ShowCustomChip), nameof(CustomChipText),
-            nameof(ShowPowerOffChip), nameof(PowerOffChipText), nameof(TrayLine), nameof(SetupLine),
+            nameof(ShowPowerOffChip), nameof(PowerOffChipText), nameof(TrayLine), nameof(SetupLine), nameof(ArmedBadge), nameof(ShowAlertStrip),
             nameof(ShowLockdown), nameof(LockdownTitle), nameof(LockdownChanges), nameof(HasDrift), nameof(DriftTitle),
             nameof(DriftLines), nameof(DriftStopped), nameof(UnlockRetryText), nameof(NoPassword), nameof(PasswordBannerText),
             nameof(NeedsAcknowledgement), nameof(AccountShort), nameof(AccountPhrase), nameof(AccountLong),
@@ -264,11 +264,17 @@ public sealed partial class ScoutViewModel
     public string CustomChipText
         => "CUSTOM COMMANDS: " + AccountShort + (_status.CustomCommandsAcknowledged ? "" : " (not acknowledged, commands are skipped)");
 
+    /// <summary>The strip above the status bar holds the chips that must not be missed. It takes no room while none of them is showing.</summary>
+    public bool ShowAlertStrip => ShowCustomChip || ShowPowerOffChip || ShowHostActions;
+
     /// <summary>The chip on every screen while any saved rule can power the PC off for a program that is already running.</summary>
     public bool ShowPowerOffChip => _diskPowerOffRules.Count > 0;
 
     public string PowerOffChipText
         => "POWER-OFF ON RUNNING MATCH" + (_diskPowerOffRules.Count > 1 ? $" ({_diskPowerOffRules.Count} rules)" : "");
+
+    /// <summary>The count on the sidebar entry: rules that are armed now. Zero hides it.</summary>
+    public int ArmedBadge => _service is not null && _status.Watching ? _status.ArmedRules : 0;
 
     /// <summary>The second line of the tray tooltip.</summary>
     public string TrayLine

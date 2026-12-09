@@ -405,7 +405,7 @@ public class ScoutGuiViewModelTests
         Assert.Contains("Turn on custom commands", Choice().DisabledReason);
         Assert.Null(vm.AddStepOf(ScoutActions.RunCommand));
         Assert.False(vm.AddStepCommand.CanExecute(Choice()));
-        Assert.Equal(1, vm.SelectedRule!.Steps.Count);
+        Assert.Single(vm.SelectedRule!.Steps);
 
         vm.RequestCustomCommands(true);
         vm.TypedPhrase = ScoutWarnings.CustomCommandsPhrase;
@@ -1032,7 +1032,7 @@ public class ScoutGuiViewModelTests
         Assert.True(env.Vm.ShowLockdown);
 
         Assert.False(env.Vm.Unlock("").Ok);                         // an empty box never reaches the service
-        Assert.Equal(1, env.Service.UnlockAttempts.Count);
+        Assert.Single(env.Service.UnlockAttempts);
 
         Assert.True(env.Vm.Unlock(FakeScoutService.GoodPassword).Ok);
         Assert.False(env.Vm.UnlockMessageIsError);

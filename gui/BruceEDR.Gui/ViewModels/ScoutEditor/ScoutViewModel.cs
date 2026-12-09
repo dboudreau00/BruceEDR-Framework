@@ -30,7 +30,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
     private ScoutConfig _disk = new();
     private string _globalMode = ScoutModes.Off;
     private bool _allowHost, _allowCustom;
-    private bool _loading, _dirty;
+    private bool _loading, _dirty, _loadedOnce;
     private string _message = "";
     private bool _messageIsError;
     private ScoutRuleRow? _selected;
@@ -40,6 +40,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
     {
         _configPath = configPath;
 
+        SelectRuleCommand = Cmd(p => { if (p is ScoutRuleRow r && Rules.Contains(r)) SelectedRule = r; });
         AddRuleCommand = Cmd(AddRule, () => Editable);
         DuplicateRuleCommand = Cmd(DuplicateRule, () => Editable && _selected is not null);
         DeleteRuleCommand = Cmd(DeleteRule, () => Editable && _selected is not null);
@@ -58,6 +59,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
         TestCommand = Cmd(RunTest, () => Editable && _selected is not null);
         SaveCommand = Cmd(() => Save(), () => Editable);
         ReloadCommand = Cmd(() => { if (LoadFromDisk()) Say("Reloaded from disk."); }, () => !IsModalOpen);
+        ToggleHistoryCommand = Cmd(p => { if (p is ScoutRunRow r) r.IsExpanded = !r.IsExpanded; });
 
         ConfirmArmCommand = Cmd(() => ConfirmArm(), () => PendingArm is not null);
         CancelArmCommand = Cmd(CancelArm, () => PendingArm is not null);
@@ -146,7 +148,8 @@ public sealed partial class ScoutViewModel : ScoutObservable
         }
         else
         {
-            LoadFromDisk();
+            // The service changes when the engine starts or stops. Edits that are not saved yet are not thrown away for that.
+            if (!_loadedOnce || !_dirty) LoadFromDisk();
             RefreshStatus();
         }
         Revalidate();
@@ -183,6 +186,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
     public string DirtyText => _dirty ? "Unsaved changes. Save to apply them." : "";
 
     // -------------------------------------------------------------- commands
+    public ScoutCommand SelectRuleCommand { get; }
     public ScoutCommand AddRuleCommand { get; }
     public ScoutCommand DuplicateRuleCommand { get; }
     public ScoutCommand DeleteRuleCommand { get; }
@@ -200,6 +204,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
     public ScoutCommand TestCommand { get; }
     public ScoutCommand SaveCommand { get; }
     public ScoutCommand ReloadCommand { get; }
+    public ScoutCommand ToggleHistoryCommand { get; }
     public ScoutCommand ConfirmArmCommand { get; }
     public ScoutCommand CancelArmCommand { get; }
     public ScoutCommand ToggleCustomCommandsCommand { get; }
@@ -222,7 +227,10 @@ public sealed partial class ScoutViewModel : ScoutObservable
         get => _selected;
         set
         {
+            var before = _selected;
             if (!Set(ref _selected, value)) return;
+            if (before is not null) before.IsSelected = false;
+            if (value is not null) value.IsSelected = true;
             NameInput = "";
             ClearTest();
             _addStepOpen = false;
@@ -305,6 +313,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
         {
             var cfg = ConfigLoader.Load(_configPath);
             Apply(cfg.Scout ?? new ScoutConfig(), _selected?.Id);
+            _loadedOnce = true;
             return true;
         }
         catch (Exception ex)

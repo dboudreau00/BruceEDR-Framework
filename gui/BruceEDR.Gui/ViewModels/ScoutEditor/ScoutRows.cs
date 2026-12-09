@@ -773,6 +773,14 @@ public sealed class ScoutRuleRow : ScoutObservable
         _ => Names[0].Text + ", " + Names[1].Text + " and " + (Names.Count - 2) + " more",
     };
 
+    private bool _isSelected;
+    /// <summary>True for the rule shown in the editor; the rules list draws it as chosen.</summary>
+    public bool IsSelected { get => _isSelected; internal set => Set(ref _isSelected, value); }
+
+    /// <summary>True when a step of this rule is PowerOff, which is when the running-match and boot limit options mean something.</summary>
+    public bool HasPowerOffStep => Steps.Any(s => s.Action == ScoutActions.PowerOff);
+    public bool ShowPowerOffOptions => HasPowerOffStep || _powerOffOnRunning;
+
     public bool HasHostSteps => Steps.Any(s => s.IsHostLevel);
     public bool HasUnlockSteps => Steps.Any(s => s.NeedsUnlock);
 
@@ -847,6 +855,7 @@ public sealed class ScoutRuleRow : ScoutObservable
         {
             if (!Set(ref _powerOffOnRunning, value)) return;
             OnPropertyChanged(nameof(HasPowerOffChip));
+            OnPropertyChanged(nameof(ShowPowerOffOptions));
             Edited?.Invoke();
         }
     }
@@ -878,7 +887,12 @@ public sealed class ScoutRuleRow : ScoutObservable
     // -------------------------------------------------------------- the schedule
     private ScoutStepRow Wire(ScoutStepRow row)
     {
-        row.Edited = () => Edited?.Invoke();
+        row.Edited = () =>
+        {
+            OnPropertyChanged(nameof(HasPowerOffStep));
+            OnPropertyChanged(nameof(ShowPowerOffOptions));
+            Edited?.Invoke();
+        };
         row.OffsetCommitted = OnOffsetCommitted;
         row.Owner = _owner;
         return row;
@@ -983,10 +997,14 @@ public sealed class ScoutRuleRow : ScoutObservable
             Steps[i].SetPlace(i + 1, Steps.Count, i == 0 ? null : Steps[i - 1].AfterSeconds);
         OnPropertyChanged(nameof(HasHostSteps));
         OnPropertyChanged(nameof(HasUnlockSteps));
+        OnPropertyChanged(nameof(HasPowerOffStep));
+        OnPropertyChanged(nameof(ShowPowerOffOptions));
         OnPropertyChanged(nameof(StepCount));
+        OnPropertyChanged(nameof(NoSteps));
     }
 
     public int StepCount => Steps.Count;
+    public bool NoSteps => Steps.Count == 0;
 
     // -------------------------------------------------------------- names
     public bool HasName(string name) => Names.Any(n => string.Equals(n.Text, name, StringComparison.OrdinalIgnoreCase));

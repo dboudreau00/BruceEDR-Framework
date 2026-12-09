@@ -277,7 +277,10 @@ public class GuiResourceTests
             Path.Combine("ViewModels", "SetupViewModel.cs"),
             Path.Combine("ViewModels", "SettingsViewModel.cs"),
             Path.Combine("ViewModels", "WatchlistViewModel.cs"),
-            Path.Combine("ViewModels", "TriageViewModel.cs"));
+            Path.Combine("ViewModels", "TriageViewModel.cs"),
+            // The set-up screen shows Scout's state through MainViewModel.Scout.
+            Path.Combine("ViewModels", "ScoutEditor", "ScoutViewModel.cs"),
+            Path.Combine("ViewModels", "ScoutEditor", "ScoutViewModel.Status.cs"));
         known.Add("Count");
 
         Assert.Contains("MessageIsError", known);
