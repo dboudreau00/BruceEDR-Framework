@@ -348,6 +348,18 @@ public class ScoutLockdownTests
     }
 
     [Fact]
+    public void A_command_file_that_cannot_be_held_open_is_refused()
+    {
+        using var rig = CommandRig("collect.ps1");
+        rig.Files.Problem = "it resolves to C:\\elsewhere\\collect.ps1";
+        rig.Start(1, "a.exe", Created);
+        rig.WaitRuns(1);
+        Assert.Empty(rig.Act.FakeLaunch.Plans);
+        Assert.Equal(ScoutStepOutcome.Failed, rig.Runs()[0].Steps[0].Outcome);
+        Assert.Contains(rig.Events, e => e.Trigger == "Scout command refused" && e.Message.Contains("resolves to"));
+    }
+
+    [Fact]
     public void The_matched_process_reaches_the_command_only_through_its_environment()
     {
         using var rig = CommandRig("collect.ps1", new[] { "-Quick" });
