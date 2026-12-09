@@ -157,6 +157,38 @@ public class ScoutHostingTests
     }
 
     [Fact]
+    public void The_scout_examples_in_the_docs_load_through_the_real_loader_without_an_error()
+    {
+        var fences = DocsExampleTests.Fences("docs/SCOUT.md").Where(f => f.Lang == "json").ToList();
+        var config = fences.Single(f => f.Text.TrimStart().StartsWith("\"scout\"", StringComparison.Ordinal));
+        string dir = Links.NewDir();
+        try
+        {
+            string path = Path.Combine(dir, "bruce.config.json");
+            File.WriteAllText(path, "{" + config.Text + "}");
+            var cfg = ConfigLoader.Load(path);
+            Assert.DoesNotContain(cfg.Issues, i => i.IsError);
+            Assert.Equal(2, cfg.Scout.Rules.Length);
+            Assert.All(cfg.Scout.Rules, r => Assert.Equal(ScoutModes.DryRun, r.Mode));
+            Assert.Equal(new[] { "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11" },
+                ScoutValidation.ExecutionOrder(cfg.Scout.Rules[0].Steps).Select(s => s.Id));
+
+            var command = fences.Single(f => f.Text.Contains("\"RunCommand\""));
+            var step = System.Text.Json.JsonSerializer.Deserialize<ScoutStepConfig>(command.Text,
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+            var withCommand = new ScoutConfig
+            {
+                AllowHostActions = true, AllowCustomCommands = true,
+                Rules = new[] { new ScoutRuleConfig { Id = "r", Names = new[] { "a.exe" }, Steps = new[] { step } } }
+            };
+            Assert.DoesNotContain(ScoutValidation.Validate(withCommand), i => i.Severity == ScoutIssueSeverity.Error);
+            Assert.Contains(ScoutWarnings.CustomCommands, DocsExampleTests.Read("docs/SCOUT.md"));
+            Assert.Contains(ScoutWarnings.UnlockIsNotABoundary, DocsExampleTests.Read("docs/SCOUT.md"));
+        }
+        finally { Links.Clean(dir); }
+    }
+
+    [Fact]
     public void A_composition_exposes_scout_and_its_status()
     {
         string path = Config(new ScoutConfig { Mode = ScoutModes.Off });
