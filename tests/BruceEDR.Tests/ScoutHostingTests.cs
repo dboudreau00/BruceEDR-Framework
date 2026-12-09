@@ -1,0 +1,174 @@
+using BruceEDR.Api;
+using BruceEDR.Configuration;
+using BruceEDR.Hosting;
+using BruceEDR.Scout;
+using Xunit;
+
+namespace BruceEDR.Tests;
+
+/// <summary>The Scout commands, the self-test, the starter rules and what the control API may ask.</summary>
+public class ScoutHostingTests
+{
+    [Theory]
+    [InlineData("--scout-set-password", LaunchMode.ScoutSetPassword)]
+    [InlineData("--scout-unlock", LaunchMode.ScoutUnlock)]
+    [InlineData("--scout-ack-commands", LaunchMode.ScoutAckCommands)]
+    [InlineData("--scout-ack-poweroff", LaunchMode.ScoutAckPowerOff)]
+    public void The_scout_commands_are_accepted(string option, LaunchMode mode)
+    {
+        Assert.Null(LaunchModes.Problem(new[] { option }));
+        Assert.Equal(mode, LaunchModes.Resolve(new[] { option }, runningAsService: false));
+        Assert.Null(LaunchModes.Problem(new[] { option, "--config", "x.json" }));
+    }
+
+    [Theory]
+    [InlineData("--scout-test", LaunchMode.ScoutTest)]
+    [InlineData("--scout-rearm", LaunchMode.ScoutRearm)]
+    public void The_scout_commands_with_a_value_need_one_and_run_alone(string option, LaunchMode mode)
+    {
+        Assert.Equal(mode, LaunchModes.Resolve(new[] { option, "mimikatz.exe" }, runningAsService: false));
+        Assert.Contains("needs a value", LaunchModes.Problem(new[] { option }));
+        Assert.Contains("needs a value", LaunchModes.Problem(new[] { option, "--install" }));
+        Assert.Contains("cannot be used together", LaunchModes.Problem(new[] { option, "x", "--install" }));
+        Assert.Contains("cannot be used together", LaunchModes.Problem(new[] { "--scout-unlock", option, "x" }));
+        Assert.Equal("mimikatz.exe", LaunchModes.Value(new[] { option, "mimikatz.exe" }, option));
+    }
+
+    [Fact]
+    public void Two_scout_commands_together_are_refused()
+        => Assert.Contains("cannot be used together", LaunchModes.Problem(new[] { "--scout-unlock", "--scout-set-password" }));
+
+    [Fact]
+    public void Help_lists_every_scout_command()
+    {
+        string program = File.ReadAllText(TeachingFixtures.RepoFile("Program.cs"));
+        foreach (var o in new[] { "--scout-test <rule-id|name>", "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff", "--scout-rearm <rule-id>" })
+            Assert.Contains(o, program);
+    }
+
+    private static string Config(ScoutConfig scout)
+    {
+        string dir = Links.NewDir();
+        string path = Path.Combine(dir, "bruce.config.json");
+        ConfigLoader.Save(new BruceConfig { Scout = scout }, path);
+        return path;
+    }
+
+    [Fact]
+    public void Scout_test_matches_a_rule_id_or_a_name_and_executes_nothing()
+    {
+        var rule = new ScoutRuleConfig
+        {
+            Id = "dumpers", Mode = ScoutModes.Armed, Names = new[] { "mimikatz.exe" },
+            Steps = new[] { new ScoutStepConfig { Id = "s1", Action = "Suspend" }, new ScoutStepConfig { Id = "s2", Action = "Kill", AfterSeconds = 5 } }
+        };
+        string path = Config(new ScoutConfig { Mode = ScoutModes.DryRun, Rules = new[] { rule } });
+        try
+        {
+            var byId = new StringWriter();
+            Assert.Equal(0, ScoutCommandLine.Test(path, "dumpers", byId));
+            Assert.Contains("nothing below is executed", byId.ToString());
+            Assert.Contains("T+   5 s", byId.ToString());
+            var byName = new StringWriter();
+            Assert.Equal(0, ScoutCommandLine.Test(path, "MIMIKATZ.EXE", byName));
+            Assert.Contains("Rule 'dumpers'", byName.ToString());
+            Assert.Equal(2, ScoutCommandLine.Test(path, "notepad.exe", new StringWriter()));
+        }
+        finally { Links.Clean(Path.GetDirectoryName(path)!); }
+    }
+
+    [Fact]
+    public void The_shipped_starter_rules_are_dry_runs_with_notes_and_pass_the_self_test()
+    {
+        string file = TeachingFixtures.RepoFile("scout", "starter-rules.json");
+        var rules = ScoutEngine.LoadStarterRules(file, out var problem);
+        Assert.Null(problem);
+        Assert.NotEmpty(rules);
+        Assert.All(rules, r =>
+        {
+            Assert.Equal(ScoutModes.DryRun, r.Mode);
+            Assert.False(string.IsNullOrWhiteSpace(r.Note));
+            Assert.DoesNotContain(r.Steps, s => s.Action is "RunCommand" or "PowerOff");
+            Assert.All(r.Names, n => Assert.Null(ScoutValidation.NameProblem(n)));
+        });
+        // Dual-use administration tools never ship as tripwires.
+        foreach (var dual in new[] { "procdump.exe", "procdump64.exe", "psexec.exe", "sharphound.exe", "powershell.exe", "rundll32.exe" })
+            Assert.DoesNotContain(rules.SelectMany(r => r.Names), n => string.Equals(n, dual, StringComparison.OrdinalIgnoreCase));
+
+        var w = new StringWriter();
+        Assert.Equal(0, SelfTest.CheckScout(null, file, w, allowEmpty: false));
+        Assert.Contains("all dry runs", w.ToString());
+    }
+
+    [Fact]
+    public void The_self_test_fails_on_an_armed_starter_rule_and_on_a_rule_that_cannot_load()
+    {
+        string dir = Links.NewDir();
+        try
+        {
+            string starter = Path.Combine(dir, "starter-rules.json");
+            File.WriteAllText(starter, """{ "rules": [ { "id": "x", "note": "n", "mode": "armed", "names": ["a.exe"], "steps": [ { "id": "s1", "action": "PowerOff" } ] } ] }""");
+            var w = new StringWriter();
+            Assert.True(SelfTest.CheckScout(null, starter, w, false) >= 2);
+            Assert.Contains("ships as a dry run", w.ToString());
+            Assert.Contains("RunCommand or PowerOff", w.ToString());
+
+            string config = Config(new ScoutConfig
+            {
+                AllowCustomCommands = true,
+                Rules = new[] { new ScoutRuleConfig { Id = "bad", Names = new[] { "a.exe" }, Steps = new[] { new ScoutStepConfig { Id = "s1", Action = "Kil" } } } }
+            });
+            var v = new StringWriter();
+            Assert.Equal(1, SelfTest.CheckScout(config, TeachingFixtures.RepoFile("scout", "starter-rules.json"), v, false));
+            Assert.Contains("Scout rule 'bad' cannot load", v.ToString());
+            Assert.Contains(ScoutWarnings.CustomCommands, v.ToString());
+            Links.Clean(Path.GetDirectoryName(config)!);
+        }
+        finally { Links.Clean(dir); }
+    }
+
+    [Fact]
+    public void The_build_copies_the_starter_rules_beside_the_agent()
+        => Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, "scout", "starter-rules.json")) ||
+                       File.ReadAllText(TeachingFixtures.RepoFile("BruceEDR.csproj")).Contains(@"scout\starter-rules.json"));
+
+    [Fact]
+    public void The_control_api_reads_scout_and_dry_runs_it_but_can_never_arm_acknowledge_or_unlock()
+    {
+        var members = typeof(IControlBackend).GetMethods().Select(m => m.Name).ToArray();
+        Assert.Contains("ScoutTest", members);
+        Assert.DoesNotContain(members, m => m.Contains("Unlock", StringComparison.OrdinalIgnoreCase) ||
+                                            m.Contains("Acknowledge", StringComparison.OrdinalIgnoreCase) ||
+                                            m.Contains("Arm", StringComparison.OrdinalIgnoreCase) ||
+                                            m.Contains("Password", StringComparison.OrdinalIgnoreCase));
+        var backend = new ApiControlFakeBackend();
+        foreach (var route in new[] { "scout/unlock", "scout/arm", "scout/ack", "scout/password", "scout/rearm" })
+        {
+            Assert.Equal(404, ControlServer.Route("POST", "/api/v1/" + route, null, backend, allowActions: true).status);
+            Assert.Equal(404, ControlServer.Route("GET", "/api/v1/" + route, null, backend, allowActions: true).status);
+        }
+        Assert.Equal(405, ControlServer.Route("POST", "/api/v1/scout/test", "name=a.exe", backend, true).status);
+        Assert.Equal(400, ControlServer.Route("GET", "/api/v1/scout/test", null, backend, true).status);
+        Assert.Equal(200, ControlServer.Route("GET", "/api/v1/scout/test", "name=a.exe", backend, true).status);
+        var backendSource = File.ReadAllText(TeachingFixtures.RepoFile("Hosting", "ControlBackend.cs"));
+        Assert.DoesNotContain(".Unlock(", backendSource);
+        foreach (var call in new[] { ".AcknowledgeCustomCommands(", ".AcknowledgePowerOff(", ".RearmPowerOff(", ".SetUnlockPassword(" })
+            Assert.DoesNotContain(call, backendSource);
+    }
+
+    [Fact]
+    public void A_composition_exposes_scout_and_its_status()
+    {
+        string path = Config(new ScoutConfig { Mode = ScoutModes.Off });
+        try
+        {
+            using var comp = Composition.Build(path);
+            Assert.NotNull(comp.Scout);
+            var stats = comp.Host.StatsSnapshot();
+            Assert.NotNull(stats.Scout);
+            Assert.Equal(ScoutModes.Off, stats.Scout!.Mode);
+            Assert.StartsWith("SCOUT:", ScoutText.Headline(stats.Scout));
+        }
+        finally { Links.Clean(Path.GetDirectoryName(path)!); }
+    }
+}

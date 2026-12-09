@@ -721,7 +721,7 @@ public sealed class ScoutEngine : IDisposable
         var set = _set;
         var ctx = new ScoutGateContext
         {
-            Scout = scout, Rule = rule, PasswordSet = _unlock.IsConfigured, FolderProblem = _o.Paths.FolderProblem(),
+            Scout = scout, Rule = rule, PasswordSet = _unlock.IsConfigured, FolderProblem = _o.Paths.ExistingFolderProblem(),
             CustomCommandsAcknowledged = _ack.IsAcknowledged, PowerOffAcknowledged = _powerAck.IsAcknowledged,
             PowerOffHeld = _bootLoop.IsHeld(rule.Id?.Trim() ?? ""), Account = _o.EngineInDesktopApp ? "the signed-in administrator" : "SYSTEM"
         };

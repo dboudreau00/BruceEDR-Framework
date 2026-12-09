@@ -129,7 +129,7 @@ public sealed class ScoutService : IScoutService
         var cfg = LoadConfig();
         var ctx = new ScoutGateContext
         {
-            Scout = scout, Rule = rule, PasswordSet = _unlock.IsConfigured, FolderProblem = _paths.FolderProblem(),
+            Scout = scout, Rule = rule, PasswordSet = _unlock.IsConfigured, FolderProblem = _paths.ExistingFolderProblem(),
             CustomCommandsAcknowledged = new ScoutAckStore(_paths).IsAcknowledged, PowerOffAcknowledged = new ScoutPowerOffAckStore(_paths).IsAcknowledged,
             PowerOffHeld = new ScoutBootLoop(_paths).IsHeld(rule.Id?.Trim() ?? ""), Account = "SYSTEM (under the service) or the signed-in administrator (under the app)"
         };

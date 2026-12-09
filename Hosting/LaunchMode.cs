@@ -15,6 +15,18 @@ public enum LaunchMode
     DesktopApp,
     /// <summary>Run the live agent in this console. Only ever reached through --console.</summary>
     Console,
+    /// <summary>--scout-test &lt;rule-id|name&gt;: a Scout dry run. Executes nothing, needs no administrator.</summary>
+    ScoutTest,
+    /// <summary>--scout-set-password: set or replace the Scout unlock password at a console prompt.</summary>
+    ScoutSetPassword,
+    /// <summary>--scout-unlock: lift a Scout lockdown with the password, with or without a running engine.</summary>
+    ScoutUnlock,
+    /// <summary>--scout-ack-commands: read the custom commands warning and type the phrase.</summary>
+    ScoutAckCommands,
+    /// <summary>--scout-ack-poweroff: tick the four PowerOff override consequences one at a time.</summary>
+    ScoutAckPowerOff,
+    /// <summary>--scout-rearm &lt;rule-id&gt;: lift the boot loop breaker's hold on a rule's PowerOff.</summary>
+    ScoutRearm,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -42,11 +54,23 @@ public static class LaunchModes
         if (Has(args, "--uninstall")) return LaunchMode.Uninstall;
         if (Has(args, "--watchdog")) return LaunchMode.Watchdog;
         if (Has(args, "--cleanup")) return LaunchMode.Cleanup;
+        if (Has(args, "--scout-test")) return LaunchMode.ScoutTest;
+        if (Has(args, "--scout-set-password")) return LaunchMode.ScoutSetPassword;
+        if (Has(args, "--scout-unlock")) return LaunchMode.ScoutUnlock;
+        if (Has(args, "--scout-ack-commands")) return LaunchMode.ScoutAckCommands;
+        if (Has(args, "--scout-ack-poweroff")) return LaunchMode.ScoutAckPowerOff;
+        if (Has(args, "--scout-rearm")) return LaunchMode.ScoutRearm;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
 
-    private static readonly string[] Commands = { "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup" };
+    private static readonly string[] Commands =
+    {
+        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup",
+        "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff"
+    };
+    /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
+    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm" };
     private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose" };
     private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios" };
 
@@ -56,7 +80,7 @@ public static class LaunchModes
     /// </summary>
     public static string? Problem(IReadOnlyList<string> args)
     {
-        var all = Commands.Concat(Switches).Concat(OptionsWithValue).ToArray();
+        var all = Commands.Concat(CommandsWithValue).Concat(Switches).Concat(OptionsWithValue).ToArray();
         var commands = new List<string>();
         for (int i = 0; i < args.Count; i++)
         {
@@ -67,6 +91,14 @@ public static class LaunchModes
                 // missing value rather than a rules folder called "--scenarios".
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                     return $"'{a}' needs a value after it, for example {a} <path>";
+                i++;
+                continue;
+            }
+            if (CommandsWithValue.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                    return $"'{a}' needs a value after it, for example {a} <rule-id>";
+                if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
                 i++;
                 continue;
             }
@@ -85,6 +117,14 @@ public static class LaunchModes
                        : near is not null ? $" (did you mean '{near}'?)" : "");
         }
         return commands.Count > 1 ? $"{commands[0]} and {commands[1]} cannot be used together; run one at a time" : null;
+    }
+
+    /// <summary>The word after <paramref name="option"/>, or null.</summary>
+    public static string? Value(IReadOnlyList<string> args, string option)
+    {
+        for (int i = 0; i + 1 < args.Count; i++)
+            if (string.Equals(args[i], option, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
+        return null;
     }
 
     private static bool Has(IReadOnlyList<string> args, string flag)

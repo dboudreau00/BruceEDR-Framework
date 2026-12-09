@@ -48,7 +48,11 @@ public static class SelfTest
         w.WriteLine("=======================");
         w.WriteLine();
 
-        failures += CheckConfig(configPath, ResolveFile(configPath, "bruce.config.json"), w, allow);
+        string? configFile = ResolveFile(configPath, "bruce.config.json");
+        failures += CheckConfig(configPath, configFile, w, allow);
+
+        w.WriteLine();
+        failures += CheckScout(configFile, ResolveFile(null, Path.Combine("scout", "starter-rules.json")), w, allow);
 
         w.WriteLine();
         var rulesDir = Resolve(rulesPath, "rules/detection");
@@ -121,7 +125,86 @@ public static class SelfTest
         foreach (var issue in cfg.Issues.Take(25))
             w.WriteLine($"      - {(issue.IsError ? "error" : "warning")}: {issue.Message}");
         if (cfg.Issues.Count > 25) w.WriteLine($"      ... and {cfg.Issues.Count - 25} more");
-        return cfg.Issues.Count;
+        // The custom commands warning and the PowerOff override line say a switch the operator turned on is on: they are
+        // repeated at every start on purpose, and they do not fail the check (an error would refuse every reload).
+        return cfg.Issues.Count(i => !IsScoutNotice(i));
+    }
+
+    private static bool IsScoutNotice(ConfigIssue i)
+        => !i.IsError && (i.Message == ScoutWarnings.CustomCommands || i.Message.StartsWith(ScoutWarnings.PowerOffOverride, StringComparison.Ordinal));
+
+    // ------------------------------------------------------------------- Scout
+
+    /// <summary>
+    /// Scout's rules and the shipped starter rules: counts, every finding, and a failure for a rule that cannot load.
+    /// The starter rules must all be dry runs with no RunCommand and no PowerOff. Nothing is armed or run here.
+    /// </summary>
+    internal static int CheckScout(string? configFile, string? starterFile, TextWriter w, bool allowEmpty)
+    {
+        w.WriteLine("[Scout] exact-name tripwires");
+        int failures = 0;
+        if (configFile is not null)
+        {
+            BruceConfig cfg;
+            try { cfg = ConfigLoader.Load(configFile); }
+            catch (Exception ex) { w.WriteLine("    FAIL: " + ex.Message); return 1; }
+            var s = cfg.Scout;
+            var issues = BruceEDR.Scout.ScoutValidation.Validate(s, BruceEDR.Scout.ScoutValidationContext.ForMachine(cfg.Response));
+            var invalid = BruceEDR.Scout.ScoutValidation.InvalidRuleIds(issues);
+            w.WriteLine($"    mode      : {s.Mode}{(s.AllowHostActions ? ", host actions allowed" : "")}{(s.AllowCustomCommands ? ", CUSTOM COMMANDS ON" : "")}");
+            w.WriteLine($"    rules     : {s.Rules.Length} ({s.Rules.Count(r => BruceEDR.Scout.ScoutPlanner.EffectiveMode(s, r) == ScoutModes.Armed)} armed, " +
+                        $"{s.Rules.Count(r => BruceEDR.Scout.ScoutPlanner.EffectiveMode(s, r) == ScoutModes.DryRun)} dry run, {invalid.Count} that cannot load), " +
+                        $"{s.Rules.SelectMany(r => r.Names).Distinct(StringComparer.OrdinalIgnoreCase).Count()} name(s), {s.Rules.Sum(r => r.Steps.Length)} step(s)");
+            foreach (var issue in issues)
+                w.WriteLine($"      - {(issue.Severity == BruceEDR.Scout.ScoutIssueSeverity.Error ? "error" : "warning")}: {issue.Message}");
+            foreach (var id in invalid)
+            {
+                w.WriteLine($"    FAIL: Scout rule '{id}' cannot load, so it never fires.");
+                failures++;
+            }
+        }
+
+        if (starterFile is null)
+        {
+            if (allowEmpty) { w.WriteLine("    starter rules: scout\\starter-rules.json not found; skipped (--allow-empty)"); return failures; }
+            w.WriteLine("    FAIL: scout\\starter-rules.json not found beside the agent.");
+            return failures + 1;
+        }
+        string json = File.ReadAllText(starterFile);
+        ScoutConfig? starter;
+        try
+        {
+            starter = System.Text.Json.JsonSerializer.Deserialize<ScoutConfig>(json, new System.Text.Json.JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true, ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true
+            });
+        }
+        catch (Exception ex) { w.WriteLine($"    FAIL: {starterFile}: {ex.Message}"); return failures + 1; }
+        var rules = starter?.Rules ?? Array.Empty<ScoutRuleConfig>();
+        foreach (var key in ConfigKeyCheck.Inspect("{\"scout\":" + json + "}"))
+        {
+            w.WriteLine($"    FAIL: starter rules: {key.Message}");
+            failures++;
+        }
+        var starterIssues = BruceEDR.Scout.ScoutValidation.Validate(new ScoutConfig { Mode = ScoutModes.DryRun, AllowHostActions = true, Rules = rules },
+            new BruceEDR.Scout.ScoutValidationContext());
+        foreach (var e in starterIssues.Where(i => i.Severity == BruceEDR.Scout.ScoutIssueSeverity.Error))
+        {
+            w.WriteLine($"    FAIL: starter rules: {e.Message}");
+            failures++;
+        }
+        foreach (var r in rules.Where(r => r is not null))
+        {
+            if (!string.Equals(r.Mode, ScoutModes.DryRun, StringComparison.OrdinalIgnoreCase))
+            { w.WriteLine($"    FAIL: starter rule '{r.Id}' is '{r.Mode}'; every starter rule ships as a dry run"); failures++; }
+            if (r.Steps.Any(st => BruceEDR.Scout.ScoutValidation.CanonicalAction(st.Action) is ScoutActions.RunCommand or ScoutActions.PowerOff))
+            { w.WriteLine($"    FAIL: starter rule '{r.Id}' holds RunCommand or PowerOff, which starter rules never do"); failures++; }
+            if (string.IsNullOrWhiteSpace(r.Note))
+            { w.WriteLine($"    FAIL: starter rule '{r.Id}' has no note saying why its names are there"); failures++; }
+        }
+        w.WriteLine($"    starter   : {starterFile}: {rules.Length} rule(s), {rules.SelectMany(r => r.Names).Count()} name(s), " +
+                    $"{rules.Sum(r => r.Steps.Length)} step(s), all dry runs");
+        return failures;
     }
 
     // ------------------------------------------------------------------- rules

@@ -26,6 +26,33 @@ internal sealed class ControlBackend : IControlBackend
 
     public string AgentVersion => EventFormatters.AgentVersion;
 
+    public string ScoutTest(string processName)
+    {
+        var cfg = _composition.Config.Scout;
+        var plans = cfg.Rules.Where(r => r.Names.Any(n => string.Equals(n, processName, StringComparison.OrdinalIgnoreCase)))
+            .Select(r => new { rule = r.Id, plan = _composition.Scout.Test(r, cfg, processName) })
+            .Select(x => new
+            {
+                x.rule, blocked = x.plan.Blocked,
+                steps = x.plan.Steps.Select(s => new { s.StepId, s.Action, s.AfterSeconds, outcome = s.Outcome.ToString(), s.Message })
+            });
+        return JsonSerializer.Serialize(new { dryRun = true, processName, rules = plans });
+    }
+
+    private object ScoutStatusJson()
+    {
+        var s = _composition.Scout.Status();
+        return new
+        {
+            watching = s.Watching, notWatching = s.NotWatchingReason, mode = s.Mode, armedRules = s.ArmedRules, dryRunRules = s.DryRunRules,
+            invalidRules = s.InvalidRules, customCommandsSwitch = s.CustomCommandsSwitch, customCommandsAcknowledged = s.CustomCommandsAcknowledged,
+            customCommandsActive = s.CustomCommandsActive, lockdown = s.Lockdown is not null, lockdownChanges = s.Lockdown?.Changes ?? Array.Empty<string>(),
+            hostActionRunsLastHour = s.HostActionRunsLastHour, maxHostActionRunsPerHour = s.MaxHostActionRunsPerHour,
+            powerOffHeldBack = s.PowerOffHeldBack,
+            lastTrigger = s.LastRun is { } r ? new { r.RunId, r.RuleId, r.ProcessName, r.TriggeredUtc, r.DryRun } : null
+        };
+    }
+
     public string Status()
     {
         var host = _composition.Host;
@@ -57,7 +84,9 @@ internal sealed class ControlBackend : IControlBackend
             signals = m.Signals,
             dropped = m.Dropped,
             warns = m.Warns,
-            quarantines = m.Quarantines
+            quarantines = m.Quarantines,
+            // Read only: the control API can see Scout and dry-run a rule; it can never arm, edit, acknowledge or unlock.
+            scout = ScoutStatusJson()
         }, Json);
     }
 
