@@ -178,18 +178,26 @@ public static class ScoutCommands
         catch { return Encoding.Latin1.GetString(bytes, 0, count); }
     }
 
-    /// <summary>The lines a dry run shows for a RunCommand step: what would run, as whom, with what. Executes nothing.</summary>
-    public static string Describe(ScoutLaunchPlan plan, string account, string? fileProblem, string? sha256)
+    /// <summary>
+    /// What a dry run shows for a RunCommand step: the program by full path and the interpreter that starts it, the
+    /// arguments from the config, the account, the command line, the timeout, the file check's verdict and the file's
+    /// SHA-256 now, and the BRUCE_SCOUT_* environment the hypothetical start would get. The matched process's details appear
+    /// only in that environment list, never in the program, the arguments or the command line. Executes nothing.
+    /// </summary>
+    public static string Describe(ScoutLaunchPlan plan, IReadOnlyList<string> arguments, string account, string? fileProblem, string? sha256)
     {
         var sb = new StringBuilder();
-        sb.Append("would run ").Append(plan.Script).Append(" as ").Append(account);
+        sb.Append("run ").Append(plan.Script).Append(" as ").Append(account);
         if (!string.Equals(plan.ApplicationName, plan.Script, StringComparison.OrdinalIgnoreCase))
             sb.Append(" through ").Append(plan.ApplicationName);
+        sb.Append("; arguments: ").Append(arguments.Count == 0 ? "none" : string.Join(" ", arguments.Select(a => "'" + a + "'")));
         sb.Append("; command line: ").Append(plan.CommandLine);
         sb.Append("; timeout ").Append(plan.TimeoutSeconds).Append(" s");
-        sb.Append("; file check: ").Append(fileProblem ?? "only administrators can change it");
+        sb.Append("; file check: ").Append(fileProblem is null
+            ? "passed, only administrators can change it"
+            : "FAILED, " + fileProblem + ", so the step would be refused when it runs");
         if (sha256 is not null) sb.Append("; SHA-256 now ").Append(sha256);
-        sb.Append("; environment: ").Append(string.Join(" ", plan.Environment.Where(p => p.Key.StartsWith("BRUCE_SCOUT_", StringComparison.Ordinal))
+        sb.Append("; environment for this start: ").Append(string.Join(" ", plan.Environment.Where(p => p.Key.StartsWith("BRUCE_SCOUT_", StringComparison.Ordinal))
             .Select(p => p.Key + "=" + p.Value)));
         return sb.ToString();
     }

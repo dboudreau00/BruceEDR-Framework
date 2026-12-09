@@ -125,14 +125,15 @@ public static class ScoutPlanner
         {
             var gated = Gate(step, c, run);
             string action = ScoutValidation.CanonicalAction(step.Action);
+            string? command = null;
+            if (action == ScoutActions.RunCommand && describeCommand is not null)
+            {
+                try { command = describeCommand(step); }
+                catch (Exception ex) { command = $"the command could not be resolved ({ex.GetType().Name})"; }
+            }
             if (gated is null || gated.Outcome == ScoutStepOutcome.WouldRun)
             {
-                string what = WhatItDoes(step, action, c);
-                if (action == ScoutActions.RunCommand && describeCommand is not null)
-                {
-                    try { what = describeCommand(step); }
-                    catch (Exception ex) { what = $"the command could not be resolved ({ex.GetType().Name})"; }
-                }
+                string what = command ?? WhatItDoes(step, action, c);
                 string prefix = gated is null ? (mode == ScoutModes.Armed && !run.DryRun ? "would run for real: " : "would run: ") : gated.Message + ". ";
                 steps.Add(new ScoutStepResult
                 {
@@ -140,6 +141,9 @@ public static class ScoutPlanner
                     Message = prefix + what
                 });
             }
+            // A RunCommand step that a switch skips still shows what it would run, so the operator can check it before turning the switch on.
+            else if (command is not null && gated.Outcome == ScoutStepOutcome.Skipped)
+                steps.Add(gated with { Message = gated.Message + "; once allowed it would " + command });
             else steps.Add(gated);
         }
         return new ScoutPlan { Steps = steps, Blocked = blocked };

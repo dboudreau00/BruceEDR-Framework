@@ -742,7 +742,7 @@ public sealed class ScoutEngine : IDisposable
             ImagePath = @"<the matched program's path>", ProcessStartUtc = null
         };
         var plan = ScoutCommands.BuildPlan(s, hypothetical, installDir, Path.Combine(paths.Runs, "<run id>"), false, out string error);
-        if (plan is null) return "would be refused: " + error;
+        if (plan is null) return "refuse to start the command: " + error;
         string? problem = fileProblem(plan.Script);
         string? sha = null;
         if (problem is null)
@@ -750,7 +750,7 @@ public sealed class ScoutEngine : IDisposable
             try { using var fs = File.Open(plan.Script, FileMode.Open, FileAccess.Read, FileShare.Read); sha = Convert.ToHexString(SHA256.HashData(fs)); }
             catch (Exception ex) { problem = $"it could not be read ({ex.GetType().Name})"; }
         }
-        return ScoutCommands.Describe(plan, account, problem, sha);
+        return ScoutCommands.Describe(plan, s.Arguments ?? Array.Empty<string>(), account, problem, sha);
     }
 
     public IReadOnlyList<ScoutIssue> Validate(ScoutConfig scout) => ScoutValidation.Validate(scout, new ScoutValidationContext

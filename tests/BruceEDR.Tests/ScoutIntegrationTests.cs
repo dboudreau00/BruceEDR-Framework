@@ -182,6 +182,82 @@ public class ScoutIntegrationTests
         Assert.Equal("SYSTEM (under the service) or the signed-in administrator (under the app)", ScoutText.Account(host));
     }
 
+    // -------------------------------------------------------------- item 9: what a RunCommand dry run shows
+    private static ScoutConfig CommandRule(string name) => new()
+    {
+        Mode = ScoutModes.DryRun, AllowHostActions = true, AllowCustomCommands = true,
+        Rules = new[]
+        {
+            Rule("collect", ScoutModes.DryRun, new[] { name },
+                new ScoutStepConfig { Id = "s1", Action = ScoutActions.RunCommand, Command = "collect.ps1", Arguments = new[] { "-Quick", "two words" }, TimeoutSeconds = 45 })
+        }
+    };
+
+    private static string Between(string text, string from, string to)
+    {
+        int a = text.IndexOf(from, StringComparison.Ordinal);
+        Assert.True(a >= 0, $"'{from}' not in: {text}");
+        int b = text.IndexOf(to, a + from.Length, StringComparison.Ordinal);
+        return b < 0 ? text[(a + from.Length)..] : text[(a + from.Length)..b];
+    }
+
+    [Theory]
+    [InlineData(ScoutEngineHosts.Service, "SYSTEM")]
+    [InlineData(ScoutEngineHosts.App, "the signed-in administrator")]
+    [InlineData(ScoutEngineHosts.Console, "the administrator who started the console")]
+    public void Test_This_Rule_Shows_The_Program_Arguments_Account_And_File_Check_Of_A_RunCommand_Step(string host, string account)
+    {
+        const string name = "mimi&kat%z.exe";                     // a matched name with cmd metacharacters in it
+        using var seam = new Seam(CommandRule(name));
+        string script = Path.Combine(seam.Rig.Dir, "scout", "commands", "collect.ps1");
+        Directory.CreateDirectory(Path.GetDirectoryName(script)!);
+        File.WriteAllText(script, "Write-Output 'collected'");
+        string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(script)));
+        seam.Rig.EngineHost = host;
+        seam.Rig.Restart();
+        var svc = ScoutService.ForEngine(seam.Rig.Engine, "test");
+        Assert.True(svc.AcknowledgeCustomCommands(ScoutWarnings.CustomCommandsPhrase).Ok);
+        var vm = seam.View(svc);
+
+        vm.RunTest();
+
+        var row = Assert.Single(vm.TestRows);
+        Assert.Equal("Would run (dry run)", row.OutcomeText);
+        string m = row.Message;
+        string powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        Assert.StartsWith($"dry run: nothing is done. run {script} as {account} through {powershell}; ", m);
+        Assert.Contains("; arguments: '-Quick' 'two words'; ", m);
+        Assert.Contains("; timeout 45 s; ", m);
+        Assert.Contains("; file check: passed, only administrators can change it; ", m);
+        Assert.Contains("; SHA-256 now " + sha + ";", m);
+        Assert.Contains("BRUCE_SCOUT_PROCESS_NAME=" + name, m);         // the matched name is only in the environment
+
+        string commandLine = Between(m, "; command line: ", "; timeout");
+        Assert.Contains("-NoProfile", commandLine);
+        Assert.Contains("\"two words\"", commandLine);
+        Assert.DoesNotContain("mimi", commandLine);
+        Assert.DoesNotContain("matched program", commandLine);
+        Assert.DoesNotContain("mimi", Between(m, "nothing is done. run ", "; command line: "));   // nor in the program or the arguments
+        Assert.Empty(seam.Rig.Act.FakeLaunch.Plans);                         // nothing was started
+    }
+
+    [Fact]
+    public void A_RunCommand_Step_A_Switch_Skips_Still_Shows_What_It_Would_Run_And_A_Failed_File_Check_Says_So()
+    {
+        using var seam = new Seam(CommandRule("a.exe"));
+        seam.Rig.CommandProblem = "a standard account can change it: BUILTIN\\Users can write the folder";
+        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));   // custom commands not acknowledged
+
+        vm.RunTest();
+
+        var row = Assert.Single(vm.TestRows);
+        Assert.Equal("Skipped", row.OutcomeText);
+        Assert.Contains("not acknowledged", row.Message);
+        Assert.Contains("; once allowed it would run " + Path.Combine(seam.Rig.Dir, "scout", "commands", "collect.ps1") + " as SYSTEM", row.Message);
+        Assert.Contains("file check: FAILED, a standard account can change it: BUILTIN\\Users can write the folder, so the step would be refused when it runs", row.Message);
+        Assert.Empty(seam.Rig.Act.FakeLaunch.Plans);
+    }
+
     // -------------------------------------------------------------- item 7: lockdown drift, engine lines to banner
     [Fact]
     public void The_Lockdown_Banner_Shows_The_Engines_Drift_Lines_And_Marks_The_One_Scout_Stopped_Reapplying()
