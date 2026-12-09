@@ -174,10 +174,12 @@ public class ScoutLockdownTests
         };
         var a = ScoutService.Offline("x", rig.Paths, rig.Act, new PasswordUnlockFactor(rig.Paths, 1000), "one");
         var b = ScoutService.Offline("x", rig.Paths, rig.Act, new PasswordUnlockFactor(rig.Paths, 1000), "two");
-        var t1 = Task.Run(() => a.Unlock(ScoutRigSecrets.Password));
-        var t2 = Task.Run(() => b.Unlock(ScoutRigSecrets.Password));
-        Task.WaitAll(t1, t2);
-        Assert.True(t1.Result.Ok && t2.Result.Ok);
+        ScoutResult? r1 = null, r2 = null;
+        var t1 = new Thread(() => r1 = a.Unlock(ScoutRigSecrets.Password));
+        var t2 = new Thread(() => r2 = b.Unlock(ScoutRigSecrets.Password));
+        t1.Start(); t2.Start();
+        Assert.True(t1.Join(30_000) && t2.Join(30_000));
+        Assert.True(r1!.Ok && r2!.Ok);
         Assert.Equal(1, max);
         Assert.Equal(3, rig.Act.Calls.Count(c => c.StartsWith("SetServiceStart")));
     }
@@ -443,15 +445,16 @@ public class ScoutLockdownTests
     {
         var server = new System.IO.Pipes.AnonymousPipeServerStream(System.IO.Pipes.PipeDirection.In);
         var client = new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.Out, server.ClientSafePipeHandle);
-        var writer = Task.Run(() =>
+        var writer = new Thread(() =>
         {
             var line = System.Text.Encoding.UTF8.GetBytes("user " + Environment.MachineName + " line\x07\n");
             for (int i = 0; i < 40_000; i++) client.Write(line, 0, line.Length);   // about 1 MB: far past any pipe buffer
             client.Dispose();
         });
+        writer.Start();
         var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle(server.SafePipeHandle.DangerousGetHandle(), ownsHandle: false);
         string output = WindowsProcessLauncher.Drain(handle);
-        Assert.True(writer.Wait(10_000));
+        Assert.True(writer.Join(10_000));
         server.Dispose();
         Assert.True(output.Length <= ScoutLimits.CommandOutputChars);
         Assert.Contains("characters of output not kept", output);
