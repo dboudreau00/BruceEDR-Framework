@@ -25,11 +25,15 @@ public sealed record ScoutValidationContext
     /// <summary>True when the engine runs inside the desktop app, whose session a LogOffUser step can end.</summary>
     public bool EngineInDesktopApp { get; init; }
 
+    /// <summary>Whether the multi-stage PowerOff acknowledgement is on record; null skips that check.</summary>
+    public bool? PowerOffAcknowledged { get; init; }
+
     /// <summary>The checks the config loader runs on this machine.</summary>
     public static ScoutValidationContext ForMachine(ResponseConfig? response) => new()
     {
         IsolationAllowlistEmpty = response is null ? null : (response.IsolationAllowlist ?? Array.Empty<string>()).Length == 0,
-        CommandFileProblem = ScoutCommandPath.MachineProblem
+        CommandFileProblem = ScoutCommandPath.MachineProblem,
+        PowerOffAcknowledged = new ScoutPowerOffAckStore(ScoutPaths.Machine).IsAcknowledged
     };
 }
 
@@ -86,9 +90,12 @@ public static class ScoutValidation
     public static string RuleLabel(ScoutRuleConfig? rule, int index)
         => rule is not null && !string.IsNullOrWhiteSpace(rule.Id) ? rule.Id.Trim() : $"#{index + 1}";
 
+    /// <summary>Fields whose error does not keep the rule from loading: the rule runs with that switch off.</summary>
+    public static readonly IReadOnlyList<string> FallbackFields = new[] { "powerOffOnRunningMatch", "immediate" };
+
     /// <summary>The ids of the rules an error keeps from loading.</summary>
     public static ISet<string> InvalidRuleIds(IEnumerable<ScoutIssue> issues)
-        => issues.Where(i => i.Severity == ScoutIssueSeverity.Error && i.RuleId.Length > 0)
+        => issues.Where(i => i.Severity == ScoutIssueSeverity.Error && i.RuleId.Length > 0 && !FallbackFields.Contains(i.Field))
             .Select(i => i.RuleId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Everything wrong with <paramref name="scout"/>. Changes nothing.</summary>
@@ -118,6 +125,10 @@ public static class ScoutValidation
         if (rules.Length > ScoutLimits.MaxRules)
             issues.Add(Error("", "", "rules", $"'scout.rules' holds {rules.Length} rules; at most {ScoutLimits.MaxRules} are loaded, " +
                                               $"the rest are not running"));
+
+        var overrides = OverrideRules(scout);
+        if (overrides.Count > 0)
+            issues.Add(Warn("", "", "powerOffOnRunningMatch", ScoutWarnings.PowerOffOverride + " " + string.Join(", ", overrides)));
 
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < rules.Length; i++)
@@ -150,6 +161,7 @@ public static class ScoutValidation
 
         CheckChoice(issues, label, "", "mode", where + " mode", rule.Mode, ScoutModes.All, ScoutModes.DryRun,
             ", so it only logs what it would do");
+        CheckRange(issues, label, "", "bootLoopLimit", where + " bootLoopLimit", rule.BootLoopLimit, ScoutLimits.BootLoopLimit);
 
         var names = rule.Names;
         if (names is null)
@@ -243,7 +255,32 @@ public static class ScoutValidation
         }
 
         CheckOrder(issues, label, where, steps, context);
+
+        const string howToAck = "tick the four consequences in the Scout tab, or run BruceEDR.exe --scout-ack-poweroff as an administrator";
+        if (rule.PowerOffOnRunningMatch)
+        {
+            if (!steps.Any(s => CanonicalAction(s.Action) == ScoutActions.PowerOff))
+                issues.Add(Warn(label, "", "powerOffOnRunningMatch", $"{where}: 'powerOffOnRunningMatch' is on but the rule has no PowerOff step"));
+            if (context.PowerOffAcknowledged == false)
+                issues.Add(Error(label, "", "powerOffOnRunningMatch",
+                    $"{where}: 'powerOffOnRunningMatch' is on but the PowerOff acknowledgement is not recorded, so the rule runs as if " +
+                    $"it were off (no power-off for a running match or in the first 10 minutes after boot). To record it, {howToAck}"));
+        }
+        foreach (var step in steps.Where(s => s.Immediate && CanonicalAction(s.Action) == ScoutActions.PowerOff))
+        {
+            if (context.PowerOffAcknowledged == false)
+                issues.Add(Error(label, step.Id ?? "", "immediate",
+                    $"{where} step '{step.Id}': 'immediate' is on but the PowerOff acknowledgement is not recorded, so the step uses " +
+                    $"the forced shutdown request instead. To record it, {howToAck}"));
+        }
     }
+
+    /// <summary>The ids of the rules with powerOffOnRunningMatch or an immediate PowerOff step.</summary>
+    public static IReadOnlyList<string> OverrideRules(ScoutConfig? scout)
+        => (scout?.Rules ?? Array.Empty<ScoutRuleConfig>()).Select((r, i) => (r, i))
+            .Where(p => p.r is not null && (p.r.PowerOffOnRunningMatch ||
+                        (p.r.Steps ?? Array.Empty<ScoutStepConfig>()).Any(s => s is not null && s.Immediate && CanonicalAction(s.Action) == ScoutActions.PowerOff)))
+            .Select(p => RuleLabel(p.r, p.i)).ToArray();
 
     private static void ValidateCommand(List<ScoutIssue> issues, ScoutConfig scout, string label, string stepLabel, string at,
         ScoutStepConfig step, ScoutValidationContext context)
@@ -303,6 +340,7 @@ public static class ScoutValidation
         Unused(step.DenyRemovableStorage, "denyRemovableStorage", ScoutActions.UsbLock);
         Unused(step.IncludeConnected, "includeConnected", ScoutActions.UsbLock);
         Unused(step.AllowOnPhysicalHost, "allowOnPhysicalHost", ScoutActions.PowerOff);
+        Unused(step.Immediate, "immediate", ScoutActions.PowerOff);
         Unused(step.RecordCache, "recordCache", ScoutActions.FlushDns);
         Unused(step.MaxMegabytes is not null, "maxMegabytes", ScoutActions.MemoryDump);
         Unused(step.Sessions is not null, "sessions", ScoutActions.LockSession, ScoutActions.LogOffUser, ScoutActions.MessageUser);

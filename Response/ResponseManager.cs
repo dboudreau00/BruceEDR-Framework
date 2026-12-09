@@ -381,13 +381,26 @@ public sealed class ResponseManager
 
     private bool AddOutboundFirewallBlock(string imagePath, int pid)
     {
+        var r = BlockProgramOutbound(imagePath, pid, m => _log.Action(m));
+        _log.Action(r.Ok
+            ? $"pid {pid}: outbound firewall block added"
+            : $"pid {pid}: outbound block for {Path.GetFileName(imagePath)} NOT added: {r.Message}");
+        return r.Ok;
+    }
+
+    /// <summary>
+    /// The per-program outbound block, under the same rule name containment uses, so Release and --cleanup remove it.
+    /// Scout's FirewallBlock step calls it with the path read from the pinned process handle.
+    /// </summary>
+    internal static ActionResult BlockProgramOutbound(string imagePath, int pid, Action<string>? note = null)
+    {
         string ruleName = OutboundBlockRuleName(pid, imagePath);
 
         // Delete-then-add. netsh 'add rule' will happily create a SECOND rule with the
         // same name, so containing the same binary repeatedly would otherwise accumulate
         // duplicates that an analyst has to unpick by hand.
         var removed = RemoveOutboundFirewallBlock(pid, imagePath);
-        if (!removed.Ok) _log.Action($"firewall: pre-add cleanup failed: {removed.Message}");
+        if (!removed.Ok) note?.Invoke($"firewall: pre-add cleanup failed: {removed.Message}");
 
         var args = new[]
         {
@@ -396,11 +409,9 @@ public sealed class ResponseManager
             "dir=out", "action=block", $"program={imagePath}", "enable=yes"
         };
 
-        bool added = RunNetsh(args, out string detail, out _);
-        _log.Action(added
-            ? $"pid {pid}: outbound firewall block added"
-            : $"pid {pid}: outbound block for {Path.GetFileName(imagePath)} NOT added: {detail}");
-        return added;
+        return RunNetsh(args, out string detail, out _)
+            ? ActionResult.Success($"outbound traffic of {Path.GetFileName(imagePath)} blocked by firewall rule '{ruleName}' (Release or --cleanup removes it)")
+            : ActionResult.Fail(detail);
     }
 
     /// <summary>
