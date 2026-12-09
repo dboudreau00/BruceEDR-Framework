@@ -121,6 +121,43 @@ public class ScoutGuiViewModelTests
         Assert.Equal(seconds, ScoutTime.TryParse(ScoutTime.Format(seconds)).Seconds);   // what the box shows reads back the same
     }
 
+    [Theory]
+    [InlineData(0, "0 s")]
+    [InlineData(59, "59 s")]
+    [InlineData(60, "1 min")]
+    [InlineData(90, "1 min 30 s")]
+    [InlineData(3600, "1 h")]
+    [InlineData(3601, "1 h 1 s")]
+    [InlineData(5400, "1 h 30 min")]
+    public void Offsets_Are_Shown_In_Plain_Units_That_Fit_The_Ruler(int seconds, string shown)
+    {
+        Assert.Equal(shown, ScoutTime.Format(seconds));
+    }
+
+    [Fact]
+    public void A_Message_Is_Green_Only_For_Something_That_Was_Done_And_Red_For_A_Refusal()
+    {
+        using var env = new Env(Scout(FiveSteps()));
+        var vm = env.Vm;
+
+        env.Vm.SelectedRule!.Note = "x";
+        Assert.True(vm.Save(), vm.Message);
+        Assert.True(vm.MessageIsGood);
+        Assert.False(vm.MessageIsError);
+
+        vm.SetRuleMode(vm.SelectedRule!, ScoutModes.Armed);
+        vm.Save();
+        vm.CancelArm();                                   // "Not saved. Nothing was armed." is a plain note, not good news
+        Assert.False(vm.MessageIsGood);
+        Assert.False(vm.MessageIsError);
+
+        vm.SelectedRule!.Steps[0].OffsetText = "soon";
+        vm.SetRuleMode(vm.SelectedRule!, ScoutModes.DryRun);
+        Assert.False(vm.Save());
+        Assert.True(vm.MessageIsError);
+        Assert.False(vm.MessageIsGood);
+    }
+
     [Fact]
     public void Move_Up_Swaps_With_An_Equal_Offset_And_Takes_The_Earlier_Offset_Of_A_Lower_One()
     {
@@ -605,7 +642,7 @@ public class ScoutGuiViewModelTests
         Assert.Contains(info.HostSteps, h => h.Contains("NetworkCut"));
         Assert.Equal(new[] { "pid 4816  Mimikatz.exe" }, info.Running);
         Assert.Equal(new[] { "mimikatz.exe", "lazagne.exe" }, env.Procs.Asked.Last());   // asked through the source, with the rule's names
-        Assert.Contains("PowerOff never runs for them", request.Intro);
+        Assert.Contains("PowerOff never runs for a program that was already running", request.Intro);
         Assert.Contains("Dry run", request.GlobalNote);
     }
 
@@ -940,6 +977,9 @@ public class ScoutGuiViewModelTests
         Assert.Equal("Scout runs in this app.", env.Vm.HeaderText);
         Assert.Contains("not prevention", env.Vm.HonestyText);
         Assert.Contains("install the service", env.Vm.HonestyText);
+        Assert.Contains("renamed copy", env.Vm.HonestyMore);
+        Assert.Contains("script host", env.Vm.HonestyMore);
+        Assert.Contains("BlockImage", env.Vm.HonestyMore);
     }
 
     [Fact]
@@ -1366,10 +1406,12 @@ public class ScoutGuiViewModelTests
     {
         using var env = new Env(Scout(FiveSteps()), attach: false);
         var vm = env.Vm;
+        vm.AttachService(null);                                           // what the app does while this build has no engine code
         string before = env.DiskText();
 
         Assert.False(vm.IsReady);
         Assert.False(vm.Editable);
+        Assert.Equal(5, vm.SelectedRule!.Steps.Count);                    // the rules in the file are shown, read only
         Assert.Equal("Scout engine not available in this build.", vm.HeaderText);
         Assert.Equal("SCOUT: not in this build", vm.StatusBarText);
         Assert.False(vm.Save());

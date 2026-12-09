@@ -58,7 +58,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
         ToggleExpandCommand = Cmd(p => { if (p is ScoutStepRow r) r.IsExpanded = !r.IsExpanded; });
         TestCommand = Cmd(RunTest, () => Editable && _selected is not null);
         SaveCommand = Cmd(() => Save(), () => Editable);
-        ReloadCommand = Cmd(() => { if (LoadFromDisk()) Say("Reloaded from disk."); }, () => !IsModalOpen);
+        ReloadCommand = Cmd(() => { if (LoadFromDisk()) Say("Reloaded from disk.", good: true); }, () => !IsModalOpen);
         ToggleHistoryCommand = Cmd(p => { if (p is ScoutRunRow r) r.IsExpanded = !r.IsExpanded; });
 
         ConfirmArmCommand = Cmd(() => ConfirmArm(), () => PendingArm is not null);
@@ -144,6 +144,8 @@ public sealed partial class ScoutViewModel : ScoutObservable
         {
             _status = new ScoutStatus();
             _history.Clear();
+            // The rules in the file are still shown, so the operator can see them, but nothing can be edited or saved.
+            if (!_loadedOnce) LoadFromDisk();
             RaiseStatus();
         }
         else
@@ -165,10 +167,15 @@ public sealed partial class ScoutViewModel : ScoutObservable
     public string Message { get => _message; private set => Set(ref _message, value); }
     public bool MessageIsError { get => _messageIsError; private set => Set(ref _messageIsError, value); }
 
-    private void Say(string text, bool error = false)
+    private bool _messageIsGood;
+    /// <summary>True for a message that reports something done (saved, turned on): green. Errors are red; anything else is plain.</summary>
+    public bool MessageIsGood { get => _messageIsGood; private set => Set(ref _messageIsGood, value); }
+
+    private void Say(string text, bool error = false, bool good = false)
     {
         Message = text;
         MessageIsError = error;
+        MessageIsGood = good && !error;
     }
 
     public bool IsReady => _service is not null;
@@ -952,7 +959,9 @@ public sealed partial class ScoutViewModel : ScoutObservable
         string hostNote = !_allowHost && infos.Any(i => i.HasHostSteps)
             ? "Host-level steps are switched off, so the ones listed here are skipped until you allow them."
             : "";
-        string intro = "Arming acts on the programs listed below at once, like a new start, if they are already running. " + ScoutArmRequest.PowerOffNote;
+        bool override_ = infos.Any(i => i.HasPowerOffWarning);
+        string intro = "Arming acts on the programs listed below at once, as if they had just started, if they are already running."
+                       + (override_ ? "" : " " + ScoutArmRequest.PowerOffNote);
         return new ScoutArmRequest(title, intro, infos, global, hostNote);
     }
 
@@ -990,7 +999,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
             ConfigLoader.Save(onDisk, _configPath);
             Apply(ConfigLoader.Load(_configPath).Scout ?? next, _selected?.Id);
             RefreshStatus();
-            Say("Saved. Scout applies it within a couple of seconds, no restart needed.");
+            Say("Saved. Scout applies it within a couple of seconds, no restart needed.", good: true);
             return true;
         }
         catch (Exception ex)

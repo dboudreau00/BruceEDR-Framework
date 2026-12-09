@@ -212,6 +212,40 @@
             </Setter>
         </Style>
 
+        <!-- A row of the add-step list: the whole row is the button, its content runs from the left -->
+        <Style x:Key="ChoiceRow" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,0,5"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" CornerRadius="6" BorderThickness="1" Padding="10,8"
+                                Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}">
+                            <ContentPresenter HorizontalAlignment="Stretch"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.55"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Look}" Value="host">
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Watch}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Look}" Value="danger">
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Threat}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- Small caption for the offset box -->
         <Style x:Key="MiniInput" TargetType="TextBox" BasedOn="{StaticResource Input}">
             <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
@@ -290,8 +324,11 @@
                         <TextBlock Text="{Binding Message}" TextWrapping="Wrap" TextAlignment="Right" HorizontalAlignment="Right" MaxWidth="560">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                    <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
                                     <Style.Triggers>
+                                        <DataTrigger Binding="{Binding MessageIsGood}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding MessageIsError}" Value="True">
                                             <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
                                         </DataTrigger>
@@ -308,7 +345,16 @@
             </Border>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="22,18,22,18">
+                <StackPanel Margin="22,18,22,18" IsEnabled="{Binding IsReady}">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsReady}" Value="False">
+                                    <Setter Property="Opacity" Value="0.5"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
 
                     <!-- Title and where Scout runs -->
                     <Grid Margin="0,0,0,8">
@@ -340,7 +386,10 @@
                                        AutomationProperties.Name="Where Scout runs"/>
                         </Border>
                     </Grid>
-                    <TextBlock Text="{Binding HonestyText}" Style="{StaticResource Cap}" Margin="0,0,0,14"/>
+                    <TextBlock Text="{Binding HonestyText}" Style="{StaticResource Cap}"/>
+                    <Expander Header="What Scout does not catch" Margin="0,2,0,12" Foreground="{StaticResource Brush.Mist}" FontSize="11.5">
+                        <TextBlock Text="{Binding HonestyMore}" Style="{StaticResource Cap}" Margin="0,4,0,0"/>
+                    </Expander>
 
                     <!-- Problems the engine reports that stop a rule from arming or a step from running -->
                     <ItemsControl ItemsSource="{Binding ProblemLines}" Margin="0,0,0,10"
@@ -427,7 +476,7 @@
                                     </TextBlock>
                                     <TextBlock Text="{Binding PasswordBannerText}" Style="{StaticResource Cap}"
                                                Visibility="{Binding PasswordBannerText, Converter={StaticResource NonEmptyToVis}}"/>
-                                    <TextBlock Text="{Binding UnlockNote}" Style="{StaticResource Cap}" Foreground="{StaticResource Brush.Faint}"/>
+                                    <TextBlock Text="{Binding UnlockNote}" Style="{StaticResource Cap}"/>
                                 </StackPanel>
                                 <Button Grid.Column="1" Style="{StaticResource Btn.Subtle}" Margin="14,0,0,0" VerticalAlignment="Top"
                                         Command="{Binding OpenSetPasswordCommand}">
@@ -445,7 +494,7 @@
                                     </TextBlock>
                                 </Button>
                             </Grid>
-                            <TextBlock Text="{Binding LimitsSentence}" Style="{StaticResource Cap}" Foreground="{StaticResource Brush.Faint}" Margin="0,10,0,0"/>
+                            <TextBlock Text="{Binding LimitsSentence}" Style="{StaticResource Cap}" Margin="0,10,0,0"/>
                         </StackPanel>
                     </Border>
 
@@ -510,7 +559,8 @@
                                                 <TextBlock Text="{Binding PowerOffChipText}" Style="{StaticResource Cap}" Foreground="{StaticResource Brush.Threat}"
                                                            FontWeight="SemiBold" Margin="0,3,0,0"
                                                            Visibility="{Binding HasPowerOffChip, Converter={StaticResource BoolToVis}}"/>
-                                                <TextBlock Text="{Binding FirstError}" Style="{StaticResource Err}" Margin="0,3,0,0"
+                                                <TextBlock Text="{Binding FirstError}" Style="{StaticResource Err}" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding FirstError}"
                                                            Visibility="{Binding HasFirstError, Converter={StaticResource BoolToVis}}"/>
                                             </StackPanel>
                                         </Button>
@@ -527,7 +577,7 @@
                                 <StackPanel>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="170"/>
+                                            <ColumnDefinition Width="230"/>
                                             <ColumnDefinition Width="12"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
@@ -700,7 +750,7 @@
                                             <DataTemplate DataType="{x:Type vm:ScoutStepRow}">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="84"/>
+                                                        <ColumnDefinition Width="100"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
 
@@ -756,7 +806,7 @@
                                                                 </StackPanel>
                                                                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                                                     <StackPanel Margin="0,0,8,0">
-                                                                        <TextBox x:Name="OffsetBox" Style="{StaticResource MiniInput}" Width="82" HorizontalContentAlignment="Right"
+                                                                        <TextBox x:Name="OffsetBox" Style="{StaticResource MiniInput}" Width="96" HorizontalContentAlignment="Right"
                                                                                  Text="{Binding OffsetText, UpdateSourceTrigger=LostFocus}"
                                                                                  ToolTip="Earliest start, after the program is seen. Type 30, 2 min or 1 h, then press Enter. The block moves to where its time belongs."
                                                                                  PreviewKeyDown="OnOffsetKeyDown"
@@ -813,7 +863,7 @@
                                                                     </TextBlock.Style>
                                                                 </TextBlock>
                                                             </StackPanel>
-                                                            <TextBlock Text="{Binding InactiveNote}" Style="{StaticResource Cap}" Foreground="{StaticResource Brush.Faint}" FontStyle="Italic" Margin="0,4,0,0"
+                                                            <TextBlock Text="{Binding InactiveNote}" Style="{StaticResource Cap}" FontStyle="Italic" Margin="0,4,0,0"
                                                                        Visibility="{Binding HasInactiveNote, Converter={StaticResource BoolToVis}}"/>
 
                                                             <!-- the settings of the step -->
@@ -1090,23 +1140,9 @@
                         <ItemsControl ItemsSource="{Binding ActionChoices}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="{x:Type vm:ScoutActionChoice}">
-                                    <Button Margin="0,0,0,4" HorizontalContentAlignment="Stretch" Cursor="Hand" IsEnabled="{Binding IsEnabled}"
+                                    <Button Style="{StaticResource ChoiceRow}" IsEnabled="{Binding IsEnabled}"
                                             Command="{Binding DataContext.AddStepCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
                                             AutomationProperties.Name="{Binding AutomationName}">
-                                        <Button.Style>
-                                            <Style TargetType="Button" BasedOn="{StaticResource Btn.Subtle}">
-                                                <Setter Property="Padding" Value="10,7"/>
-                                                <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Look}" Value="host">
-                                                        <Setter Property="BorderBrush" Value="{StaticResource Brush.Watch}"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding Look}" Value="danger">
-                                                        <Setter Property="BorderBrush" Value="{StaticResource Brush.Threat}"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="34"/>

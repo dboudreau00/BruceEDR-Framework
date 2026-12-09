@@ -98,78 +98,88 @@
 
         <!-- Banners that stay on every screen until the cause is gone: a lockdown, and a power-off Scout held back. -->
         <StackPanel Grid.Row="0">
-            <Border x:Name="LockdownBanner" Background="#3A1015" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,9"
+            <Border x:Name="LockdownBanner" Background="#3A1015" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8"
                     Visibility="{Binding Scout.ShowLockdown, Converter={StaticResource BoolToVis}}">
-                <StackPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Threat}" Margin="0,1,10,0" VerticalAlignment="Top"/>
-                            <TextBlock Text="{Binding Scout.LockdownTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="640"
+                            <TextBlock Text="{Binding Scout.LockdownTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
                                        AutomationProperties.Name="Lockdown"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
-                            <PasswordBox x:Name="UnlockBox" Style="{StaticResource Input.Password}" Width="190" Padding="8,4" KeyDown="OnUnlockBoxKeyDown"
-                                         AutomationProperties.Name="Unlock password"/>
-                            <Button Content="Unlock" Style="{StaticResource Btn.Danger}" Padding="14,5" Margin="8,0,0,0" Click="OnUnlockClick"
-                                    AutomationProperties.Name="Unlock this PC"/>
-                        </StackPanel>
-                    </Grid>
-                    <TextBlock Text="{Binding Scout.UnlockMessage}" Margin="26,4,0,0" TextWrapping="Wrap" FontSize="11.5"
-                               Visibility="{Binding Scout.UnlockMessage, Converter={StaticResource NonEmptyToVis}}">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                                <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Scout.UnlockMessageIsError}" Value="True">
-                                        <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                    <TextBlock Text="{Binding Scout.UnlockRetryText}" Style="{StaticResource Text.Body}" FontSize="11.5" Margin="26,2,0,0" Foreground="{StaticResource Brush.Watch}"
-                               Visibility="{Binding Scout.UnlockRetryText, Converter={StaticResource NonEmptyToVis}}"/>
 
-                    <!-- Partly undone: what was changed back by hand, how often Scout put it back, and what it gave up on -->
-                    <StackPanel Margin="26,6,0,0" Visibility="{Binding Scout.HasDrift, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding Scout.DriftTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap"/>
-                        <ItemsControl ItemsSource="{Binding Scout.DriftLines}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                                                <Setter Property="FontSize" Value="11.5"/>
-                                                <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Stopped}" Value="True">
-                                                        <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                                                        <Setter Property="FontWeight" Value="Bold"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <!-- Partly undone: what was changed back by hand, how often Scout put it back, and what it gave up on -->
+                        <StackPanel Margin="26,5,0,0" Visibility="{Binding Scout.HasDrift, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding Scout.DriftTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap"/>
+                            <ItemsControl ItemsSource="{Binding Scout.DriftLines}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                                    <Setter Property="FontSize" Value="11.5"/>
+                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Stopped}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                                            <Setter Property="FontWeight" Value="Bold"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <Expander Margin="22,3,0,0" Header="What is locked down" Foreground="{StaticResource Brush.Mist}" FontSize="11.5">
+                            <ItemsControl ItemsSource="{Binding Scout.LockdownChanges}" Margin="0,4,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" Style="{StaticResource Text.Body}" FontSize="11.5" Foreground="{StaticResource Brush.Mist}" Margin="0,1,0,0"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Expander>
                     </StackPanel>
 
-                    <Expander Margin="22,4,0,0" Header="What is locked down" Foreground="{StaticResource Brush.Mist}" FontSize="11.5">
-                        <ItemsControl ItemsSource="{Binding Scout.LockdownChanges}" Margin="0,4,0,0">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding}" Style="{StaticResource Text.Body}" FontSize="11.5" Foreground="{StaticResource Brush.Mist}" Margin="0,1,0,0"/>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </Expander>
-                    <TextBlock Text="{Binding Scout.UnlockNote}" Style="{StaticResource Text.Body}" FontSize="10.5" Margin="26,2,0,0" Foreground="{StaticResource Brush.Faint}" TextWrapping="Wrap"/>
-                </StackPanel>
+                    <!-- The unlock box, with its result and the plain statement of what the password is not -->
+                    <StackPanel Grid.Column="1" Margin="18,0,0,0" Width="300">
+                        <TextBlock Text="UNLOCK PASSWORD" Style="{StaticResource Text.Label}" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <PasswordBox x:Name="UnlockBox" Style="{StaticResource Input.Password}" Padding="8,4" KeyDown="OnUnlockBoxKeyDown"
+                                         AutomationProperties.Name="Unlock password"/>
+                            <Button Grid.Column="1" Content="Unlock" Style="{StaticResource Btn.Danger}" Padding="14,5" Margin="8,0,0,0" Click="OnUnlockClick"
+                                    AutomationProperties.Name="Unlock this PC"/>
+                        </Grid>
+                        <TextBlock Text="{Binding Scout.UnlockMessage}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="11.5"
+                                   Visibility="{Binding Scout.UnlockMessage, Converter={StaticResource NonEmptyToVis}}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Scout.UnlockMessageIsError}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding Scout.UnlockRetryText}" Style="{StaticResource Text.Body}" FontSize="11.5" Foreground="{StaticResource Brush.Watch}"
+                                   Visibility="{Binding Scout.UnlockRetryText, Converter={StaticResource NonEmptyToVis}}"/>
+                        <TextBlock Text="{Binding Scout.UnlockNote}" Style="{StaticResource Text.Body}" FontSize="10.5" Margin="0,5,0,0" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Grid>
             </Border>
 
             <ItemsControl ItemsSource="{Binding Scout.HeldBack}">

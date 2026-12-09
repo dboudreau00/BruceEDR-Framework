@@ -171,5 +171,6 @@ public sealed class ScoutArmRequest
     public string HostNote { get; }
     public bool HasHostNote => HostNote.Length > 0;
 
-    public const string PowerOffNote = "Programs already running are acted on like a new start. PowerOff never runs for them.";
+    /// <summary>Said unless a rule has the power-off-on-running-match switch on, which says its own words in red.</summary>
+    public const string PowerOffNote = "PowerOff never runs for a program that was already running.";
 }

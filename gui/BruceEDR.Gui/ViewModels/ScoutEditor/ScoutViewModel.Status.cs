@@ -125,7 +125,7 @@ public sealed partial class ScoutViewModel
     {
         foreach (var n in new[]
         {
-            nameof(Status), nameof(HeaderText), nameof(HeaderIsAlert), nameof(HonestyText), nameof(StatusBarText), nameof(StatusLevel), nameof(StatusTooltip),
+            nameof(Status), nameof(HeaderText), nameof(HeaderIsAlert), nameof(HonestyText), nameof(HonestyMore), nameof(StatusBarText), nameof(StatusLevel), nameof(StatusTooltip),
             nameof(HostActionsText), nameof(HostActionsAtCap), nameof(ShowHostActions), nameof(ShowCustomChip), nameof(CustomChipText),
             nameof(ShowPowerOffChip), nameof(PowerOffChipText), nameof(TrayLine), nameof(SetupLine), nameof(ArmedBadge), nameof(ShowAlertStrip),
             nameof(ShowLockdown), nameof(LockdownTitle), nameof(LockdownChanges), nameof(HasDrift), nameof(DriftTitle),
@@ -197,9 +197,12 @@ public sealed partial class ScoutViewModel
 
     /// <summary>What Scout does not do, said where the rules are, so a first-time reader does not think a rule is a guarantee.</summary>
     public string HonestyText
-        => "Scout answers a process start; it is not prevention. A tool that finishes in about a second can be done before Scout sees it. " +
-           "It matches exact file names only, so a renamed copy, fileless code or a program run inside another (a script host, rundll32) is not caught. " +
-           "It watches only while an engine runs: install the service to keep it watching when this app is closed.";
+        => "Scout answers a process start; it is not prevention. It watches only while an engine runs: install the service to keep it watching when this app is closed.";
+
+    /// <summary>The rest of what Scout does not catch, one click away under <see cref="HonestyText"/>.</summary>
+    public string HonestyMore
+        => "A tool that finishes in about a second can be done before Scout sees it: a name seen late is answered late, and BlockImage is what stops the next start. " +
+           "It matches exact file names only, so a renamed copy, fileless code or a program run inside another (a script host, rundll32) is not caught.";
 
     // -------------------------------------------------------------- the status bar, the set-up screen and the tray
     private static string Plural(int n, string one, string many) => n.ToString(CultureInfo.InvariantCulture) + " " + (n == 1 ? one : many);
@@ -419,7 +422,7 @@ public sealed partial class ScoutViewModel
         if (r.Ok)
         {
             IsSetPasswordOpen = false;
-            Say("Unlock password set.");
+            Say("Unlock password set.", good: true);
             RaiseStatus();
             RefreshRuleStates();
         }
@@ -497,7 +500,7 @@ public sealed partial class ScoutViewModel
                 WriteOne(c => c.AllowCustomCommands = false);
                 _allowCustom = false;
                 _disk.AllowCustomCommands = false;
-                Say("Custom commands are off. RunCommand steps are skipped.");
+                Say("Custom commands are off. RunCommand steps are skipped.", good: true);
             }
             catch (Exception ex)
             {
@@ -570,7 +573,7 @@ public sealed partial class ScoutViewModel
 
         _allowCustom = true;
         _disk.AllowCustomCommands = true;
-        Say($"Custom commands are on and acknowledged. RunCommand steps will run as {AccountShort}.");
+        Say($"Custom commands are on and acknowledged. RunCommand steps will run as {AccountShort}.", good: true);
         AfterCustomChange();
         return true;
     }
@@ -702,7 +705,7 @@ public sealed partial class ScoutViewModel
             Fail("scout rearm", ex);
             r = ScoutResult.Fail(ex.Message);
         }
-        Say(r.Ok ? $"Power-off is re-armed for rule {row.RuleId}." : $"Power-off was not re-armed for rule {row.RuleId}: {r.Message}", error: !r.Ok);
+        Say(r.Ok ? $"Power-off is re-armed for rule {row.RuleId}." : $"Power-off was not re-armed for rule {row.RuleId}: {r.Message}", error: !r.Ok, good: r.Ok);
         RefreshStatus();
         return r.Ok;
     }

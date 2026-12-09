@@ -84,11 +84,12 @@ public static class ScoutTime
     {
         if (seconds < 0) seconds = 0;
         if (seconds < 60) return seconds.ToString(CultureInfo.InvariantCulture) + " s";
-        if (seconds % 3600 == 0) return (seconds / 3600).ToString(CultureInfo.InvariantCulture) + " h";
-        int m = seconds / 60, s = seconds % 60;
-        return s == 0
-            ? m.ToString(CultureInfo.InvariantCulture) + " min"
-            : m.ToString(CultureInfo.InvariantCulture) + " min " + s.ToString(CultureInfo.InvariantCulture) + " s";
+        int h = seconds / 3600, m = seconds % 3600 / 60, s = seconds % 60;
+        var parts = new List<string>(3);
+        if (h > 0) parts.Add(h.ToString(CultureInfo.InvariantCulture) + " h");
+        if (m > 0) parts.Add(m.ToString(CultureInfo.InvariantCulture) + " min");
+        if (s > 0) parts.Add(s.ToString(CultureInfo.InvariantCulture) + " s");
+        return string.Join(" ", parts);
     }
 
     /// <summary>"+25 s": how long after the block above this one starts. "" when both start at the same moment.</summary>
