@@ -61,6 +61,21 @@ public sealed class ScoutRuleConfig
     /// app writes the list back in execution order, so the file reads top to bottom as it runs.
     /// </summary>
     public ScoutStepConfig[] Steps { get; set; } = Array.Empty<ScoutStepConfig>();
+
+    /// <summary>
+    /// Lets this rule's PowerOff step run for a process that was already running (an armed rule, an agent start, a
+    /// reload), and lifts the 10-minute-after-boot guard for this rule. Default false. Needs the recorded multi-stage
+    /// acknowledgement of <see cref="ScoutWarnings.PowerOffStages"/>; without it the loader reports an error and the
+    /// rule runs as if this were false.
+    /// </summary>
+    public bool PowerOffOnRunningMatch { get; set; }
+
+    /// <summary>
+    /// The boot power-off loop breaker: after this many boots in a row on which this rule powered the machine off within
+    /// 10 minutes of boot, its PowerOff step runs as a dry run (the other steps still act) until the operator re-arms it
+    /// on the Scout tab or with <c>--scout-rearm</c>. 1 to 10, default 2.
+    /// </summary>
+    public int BootLoopLimit { get; set; } = 2;
 }
 
 /// <summary>
@@ -97,6 +112,13 @@ public sealed class ScoutStepConfig
 
     /// <summary>PowerOff: allow it on a machine that is not a virtual machine. Default false.</summary>
     public bool AllowOnPhysicalHost { get; set; }
+
+    /// <summary>
+    /// PowerOff: power off through NtShutdownSystem(ShutdownPowerOff), which tells no program first, instead of the forced
+    /// InitiateShutdownW request. Default false. Needs the same recorded acknowledgement as
+    /// <see cref="ScoutRuleConfig.PowerOffOnRunningMatch"/>; without it the step uses the forced request and says so.
+    /// </summary>
+    public bool Immediate { get; set; }
 
     /// <summary>FlushDns: write the names in the resolver cache into the step's result before flushing it (capped).</summary>
     public bool RecordCache { get; set; }
@@ -212,6 +234,7 @@ public static class ScoutLimits
     public static readonly (int Min, int Max) NameLength = (1, 255);
     public static readonly (int Min, int Max) TimeoutSeconds = (1, 600);
     public static readonly (int Min, int Max) MaxMegabytes = (16, 512);
+    public static readonly (int Min, int Max) BootLoopLimit = (1, 10);
 
     public const int MaxRules = 100;
     public const int MaxNamesPerRule = 200;
@@ -263,6 +286,43 @@ public static class ScoutWarnings
     /// longer counts, so the operator reads the new words before RunCommand works again.
     /// </summary>
     public const int CustomCommandsVersion = 1;
+
+    /// <summary>
+    /// The four consequences the operator ticks, one at a time, before <c>powerOffOnRunningMatch</c> or a PowerOff step's
+    /// <c>immediate</c> can be turned on. Recorded with <see cref="PowerOffVersion"/>.
+    /// </summary>
+    public static readonly IReadOnlyList<string> PowerOffStages = new[]
+    {
+        "PowerOff cuts power immediately. Unsaved work in every program is lost, and with Immediate no program is told " +
+        "first, so open files and disks can be left inconsistent.",
+        "If a watched name is running when Windows starts, this rule powers the machine off at every boot, until Scout " +
+        "holds it back after {bootLoopLimit} boots in a row. To recover: start Windows in Safe Mode (the BruceEDR service " +
+        "does not run there) and turn the rule off, or edit bruce.config.json from another system.",
+        "Anyone who can start a program can rename it to a watched name and power this machine off.",
+        "On a physical machine this also needs the step's Allow on a physical machine setting. I have tested this rule as " +
+        "a dry run first."
+    };
+
+    /// <summary>Stage <paramref name="index"/> of <see cref="PowerOffStages"/> with the rule's boot loop limit filled in.</summary>
+    public static string PowerOffStageText(int index, int bootLoopLimit)
+        => PowerOffStages[index].Replace("{bootLoopLimit}", bootLoopLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>The banner and ERROR event when the loop breaker holds a rule's PowerOff back; {0} is the rule id, {1} the count.</summary>
+    public const string PowerOffHeldBack =
+        "Scout held back power-off for {0}: it powered this machine off at the last {1} boots. Re-arm it on the Scout tab " +
+        "(or with BruceEDR.exe --scout-rearm {0}) when the cause is gone.";
+
+    /// <summary>Bumped whenever <see cref="PowerOffStages"/> change in substance; an older acknowledgement no longer counts.</summary>
+    public const int PowerOffVersion = 1;
+
+    /// <summary>
+    /// The one line the config loader, <c>--selftest</c>, the console and the status bar repeat at every start while any rule
+    /// has <c>powerOffOnRunningMatch</c> or a PowerOff step has <c>immediate</c>; the rule ids follow it.
+    /// </summary>
+    public const string PowerOffOverride =
+        "PowerOff override is ON: a watched name that is already running, or that starts in the first 10 minutes after " +
+        "boot, powers this machine off (with Immediate, no program is told first). If it powers off at every boot, start " +
+        "Windows in Safe Mode and turn the rule off. Rules:";
 
     /// <summary>Said beside the unlock box and in the docs: the password is a consent gate, not a wall against an administrator.</summary>
     public const string UnlockIsNotABoundary =

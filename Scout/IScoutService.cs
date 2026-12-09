@@ -47,6 +47,19 @@ public interface IScoutService
     /// when the phrase does not match exactly. It does not switch custom commands on; the config does that.
     /// </summary>
     ScoutResult AcknowledgeCustomCommands(string typedPhrase);
+
+    /// <summary>
+    /// Records that the operator ticked every consequence of <see cref="ScoutWarnings.PowerOffStages"/>, in order: who,
+    /// when, and the text's version, in an admin-only file. <paramref name="stagesTicked"/> must hold one true per stage;
+    /// anything else is refused. It does not switch the override on; the config does that.
+    /// </summary>
+    ScoutResult AcknowledgePowerOff(IReadOnlyList<bool> stagesTicked);
+
+    /// <summary>
+    /// Lifts the boot loop breaker's hold on <paramref name="ruleId"/>'s PowerOff step and clears its count of
+    /// consecutive boot power-offs. Local only; the control API never offers it.
+    /// </summary>
+    ScoutResult RearmPowerOff(string ruleId);
 }
 
 public sealed record ScoutStatus
@@ -75,6 +88,17 @@ public sealed record ScoutStatus
     public bool CustomCommandsAcknowledged { get; init; }
     /// <summary>RunCommand steps will really run: the switch is on, the acknowledgement is recorded and host actions are allowed.</summary>
     public bool CustomCommandsActive { get; init; }
+
+    /// <summary>The multi-stage PowerOff acknowledgement for the current text version is on record.</summary>
+    public bool PowerOffAcknowledged { get; init; }
+    /// <summary>Rules with <c>powerOffOnRunningMatch</c> or an <c>immediate</c> PowerOff step; the chip says "powers off on running match".</summary>
+    public IReadOnlyList<string> PowerOffOverrideRules { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// One line per rule whose PowerOff the boot loop breaker holds back (<see cref="ScoutWarnings.PowerOffHeldBack"/>),
+    /// shown as a red banner on every screen until the rule is re-armed.
+    /// </summary>
+    public IReadOnlyList<string> PowerOffHeldBack { get; init; } = Array.Empty<string>();
 
     /// <summary>Runs with a host-level step in the last hour, and the cap they count against.</summary>
     public int HostActionRunsLastHour { get; init; }
