@@ -102,7 +102,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Scout = new ScoutViewModel(configPath)
         {
             LogError = AppLog.Error,
-            ProcessSource = new SystemProcessSource(),
             AdapterSource = new SystemAdapterSource(),
             CommandSource = new CommandFolderSource(),
         };

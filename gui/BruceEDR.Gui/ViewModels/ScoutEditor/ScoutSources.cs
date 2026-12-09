@@ -1,11 +1,12 @@
+using BruceEDR.Configuration;
+using BruceEDR.Scout;
+
 namespace BruceEDR.Gui.ViewModels;
 
-// Three things the Scout screen needs to show that IScoutService does not offer. Each is a small read-only question that
-// the screen asks through one of these interfaces, never by the view model reading the machine itself. Real versions that read
-// the machine are in Services/ScoutSources.cs; the tests and the offscreen harness use fakes.
-
-/// <summary>A process running now, named by pid and image file name. Nothing else about it is read.</summary>
-public sealed record ScoutRunningProcess(int Pid, string Name);
+// Small read-only questions the Scout screen asks, each through one of these interfaces, never by the view model reading the
+// machine itself. Which programs run now under a watched name goes to Scout's own service (IScoutService.RunningMatches), so
+// the arming confirmation lists what the engine would act on. The adapter and command-file pickers have real versions in
+// Services/ScoutSources.cs; the tests and the offscreen harness use fakes.
 
 /// <summary>The answer to "what is running now that this rule watches": the list, or why it could not be read (never a silent empty list).</summary>
 public sealed record ScoutRunningScan(bool Ok, string Problem, IReadOnlyList<ScoutRunningProcess> Processes)
@@ -18,9 +19,36 @@ public interface IScoutRunningProcessSource
 {
     /// <summary>
     /// The processes running now whose image file name equals one of <paramref name="names"/>, compared whole and without
-    /// regard to case, like Scout's own matcher. Reads names only: it opens no process.
+    /// regard to case, like Scout's own matcher.
     /// </summary>
     ScoutRunningScan Find(IReadOnlyCollection<string> names);
+}
+
+/// <summary>
+/// Asks Scout's service which processes run now under the names (<see cref="IScoutService.RunningMatches"/>). When the service
+/// cannot list them, or there is no service, the answer says so and why, so the confirmation never reads "none running" for
+/// "unknown".
+/// </summary>
+public sealed class ScoutServiceProcessSource : IScoutRunningProcessSource
+{
+    private readonly Func<IScoutService?> _service;
+
+    public ScoutServiceProcessSource(Func<IScoutService?> service) => _service = service;
+
+    public ScoutRunningScan Find(IReadOnlyCollection<string> names)
+    {
+        var svc = _service();
+        if (svc is null) return ScoutRunningScan.Failed("Scout's service is not available");
+        try
+        {
+            var found = svc.RunningMatches(new ScoutRuleConfig { Names = names.ToArray() });
+            return ScoutRunningScan.Found(found.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Pid).ToList());
+        }
+        catch (Exception ex)
+        {
+            return ScoutRunningScan.Failed(ex.Message);
+        }
+    }
 }
 
 /// <summary>A network adapter present now. <see cref="Id"/> is its interface GUID, which is what a NetworkCut step stores.</summary>

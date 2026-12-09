@@ -120,12 +120,19 @@ public sealed partial class ScoutViewModel : ScoutObservable
         catch { return "the signed-in administrator"; }
     }
 
-    private IScoutRunningProcessSource _processSource = NoScoutSources.Instance;
+    private IScoutRunningProcessSource? _processSource;
     private IScoutAdapterSource _adapterSource = NoScoutSources.Instance;
     private IScoutCommandFileSource _commandSource = NoScoutSources.Instance;
 
-    /// <summary>Where the arming confirmation learns which watched programs are running now.</summary>
-    public IScoutRunningProcessSource ProcessSource { get => _processSource; set => _processSource = value ?? NoScoutSources.Instance; }
+    /// <summary>
+    /// Where the arming confirmation learns which watched programs are running now. By default it asks the attached service
+    /// (<see cref="IScoutService.RunningMatches"/>), so it lists what the engine would act on.
+    /// </summary>
+    public IScoutRunningProcessSource ProcessSource
+    {
+        get => _processSource ??= new ScoutServiceProcessSource(() => _service);
+        set => _processSource = value;
+    }
     public IScoutAdapterSource AdapterSource { get => _adapterSource; set { _adapterSource = value ?? NoScoutSources.Instance; PopulateAllPickers(); } }
     public IScoutCommandFileSource CommandSource { get => _commandSource; set { _commandSource = value ?? NoScoutSources.Instance; PopulateAllPickers(); } }
 
@@ -955,7 +962,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
                 .Select(s => $"Step {s.Position}, {s.Title}, at {s.RulerLabel}: {s.HostLine}").ToList();
 
             ScoutRunningScan scan;
-            try { scan = _processSource.Find(rule.Names.Select(n => n.Text).ToList()); }
+            try { scan = ProcessSource.Find(rule.Names.Select(n => n.Text).ToList()); }
             catch (Exception ex)
             {
                 Fail("scout running scan", ex);

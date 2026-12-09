@@ -1,7 +1,6 @@
 using BruceEDR.Configuration;
 using BruceEDR.Gui.ViewModels;
 using BruceEDR.Scout;
-using ScoutRunningProcess = BruceEDR.Gui.ViewModels.ScoutRunningProcess;
 
 namespace BruceEDR.Tests;
 
@@ -100,12 +99,15 @@ public sealed class FakeScoutService : IScoutService, IScoutPowerOffGate
 
     // ----- what runs now
     /// <summary>The processes "running now" that <see cref="RunningMatches"/> picks from.</summary>
-    public List<BruceEDR.Scout.ScoutRunningProcess> RunningNow { get; } = new();
+    public List<ScoutRunningProcess> RunningNow { get; } = new();
     /// <summary>When set, <see cref="RunningMatches"/> throws with this message, like a process list that cannot be read.</summary>
     public string? RunningProblem { get; set; }
     public List<IReadOnlyList<string>> RunningAsked { get; } = new();
 
-    public IReadOnlyList<BruceEDR.Scout.ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule)
+    /// <summary>A process running now under <paramref name="name"/>, as the engine's process reader reports one.</summary>
+    public void Run(int pid, string name) => RunningNow.Add(new ScoutRunningProcess(pid, name, @"C:\Users\lab\Downloads\" + name, null));
+
+    public IReadOnlyList<ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule)
     {
         var names = rule.Names ?? Array.Empty<string>();
         RunningAsked.Add(names.ToList());
@@ -206,21 +208,6 @@ public sealed class FakeScoutService : IScoutService, IScoutPowerOffGate
     {
         int Rank(string m) => m == ScoutModes.Armed ? 2 : m == ScoutModes.DryRun ? 1 : 0;
         return Rank(a) <= Rank(b) ? a : b;
-    }
-}
-
-/// <summary>Stands in for the list of running processes: the arming confirmation asks it which watched names are running now.</summary>
-public sealed class FakeProcessSource : IScoutRunningProcessSource
-{
-    public List<ScoutRunningProcess> Running { get; } = new();
-    public string? Problem { get; set; }
-    public List<IReadOnlyCollection<string>> Asked { get; } = new();
-
-    public ScoutRunningScan Find(IReadOnlyCollection<string> names)
-    {
-        Asked.Add(names.ToList());
-        if (Problem is not null) return ScoutRunningScan.Failed(Problem);
-        return ScoutRunningScan.Found(Running.Where(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase)).ToList());
     }
 }
 

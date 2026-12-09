@@ -1,7 +1,6 @@
 using BruceEDR.Configuration;
 using BruceEDR.Gui.ViewModels;
 using BruceEDR.Scout;
-using ScoutRunningProcess = BruceEDR.Gui.ViewModels.ScoutRunningProcess;
 using Xunit;
 
 namespace BruceEDR.Tests;
@@ -25,7 +24,6 @@ public class ScoutGuiViewModelTests
         public readonly string Dir = Path.Combine(Path.GetTempPath(), "scout-gui-" + Guid.NewGuid().ToString("N"));
         public string ConfigPath => Path.Combine(Dir, "bruce.config.json");
         public readonly FakeScoutService Service = new();
-        public readonly FakeProcessSource Procs = new();
         public ScoutViewModel Vm { get; }
 
         public Env(ScoutConfig? scout = null, bool attach = true, Action<BruceConfig>? other = null)
@@ -34,7 +32,7 @@ public class ScoutGuiViewModelTests
             var cfg = new BruceConfig { Scout = scout ?? new ScoutConfig() };
             other?.Invoke(cfg);
             ConfigLoader.Save(cfg, ConfigPath);
-            Vm = new ScoutViewModel(ConfigPath) { ProcessSource = Procs, CurrentAccountName = @"LAB\admin" };
+            Vm = new ScoutViewModel(ConfigPath) { CurrentAccountName = @"LAB\admin" };
             if (attach) Vm.AttachService(Service);
         }
 
@@ -627,8 +625,8 @@ public class ScoutGuiViewModelTests
     {
         using var env = new Env(Scout(Rule("dumpers", ScoutModes.DryRun, new[] { "mimikatz.exe", "lazagne.exe" },
             Step("s1", ScoutActions.Kill), Step("s2", ScoutActions.IsolateHost, 5), Step("s3", ScoutActions.NetworkCut, 5), Step("s4", ScoutActions.Log, 6))));
-        env.Procs.Running.Add(new ScoutRunningProcess(4816, "Mimikatz.exe"));
-        env.Procs.Running.Add(new ScoutRunningProcess(10, "notepad.exe"));
+        env.Service.Run(4816, "Mimikatz.exe");
+        env.Service.Run(10, "notepad.exe");
         var vm = env.Vm;
         vm.SetGlobalMode(ScoutModes.DryRun);
         vm.SetRuleMode(vm.SelectedRule!, ScoutModes.Armed);
@@ -642,7 +640,7 @@ public class ScoutGuiViewModelTests
         Assert.Contains(info.HostSteps, h => h.Contains("IsolateHost") && h.Contains("Unlock reverses it."));
         Assert.Contains(info.HostSteps, h => h.Contains("NetworkCut"));
         Assert.Equal(new[] { "pid 4816  Mimikatz.exe" }, info.Running);
-        Assert.Equal(new[] { "mimikatz.exe", "lazagne.exe" }, env.Procs.Asked.Last());   // asked through the source, with the rule's names
+        Assert.Equal(new[] { "mimikatz.exe", "lazagne.exe" }, env.Service.RunningAsked.Last());   // asked through the source, with the rule's names
         Assert.Contains("PowerOff never runs for a program that was already running", request.Intro);
         Assert.Contains("Dry run", request.GlobalNote);
     }
@@ -651,7 +649,7 @@ public class ScoutGuiViewModelTests
     public void When_The_Running_Processes_Cannot_Be_Listed_The_Confirmation_Says_So_Instead_Of_Listing_None()
     {
         using var env = new Env(Scout(Rule("r", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.Kill))));
-        env.Procs.Problem = "access denied";
+        env.Service.RunningProblem = "access denied";
         env.Vm.SetRuleMode(env.Vm.SelectedRule!, ScoutModes.Armed);
 
         env.Vm.Save();
@@ -1343,7 +1341,7 @@ public class ScoutGuiViewModelTests
     public void Arming_A_Rule_That_Powers_Off_For_A_Running_Match_Says_So_In_Red_On_The_Confirmation()
     {
         using var env = PowerOffEnv();
-        env.Procs.Running.Add(new ScoutRunningProcess(77, "a.exe"));
+        env.Service.Run(77, "a.exe");
         var vm = env.Vm;
         var rule = vm.SelectedRule!;
         vm.RequestPowerOffOnRunningMatch(rule, true);
@@ -1358,7 +1356,7 @@ public class ScoutGuiViewModelTests
         Assert.Contains("one is running now", info.PowerOffWarning);
         Assert.Contains("powers off as soon as you confirm", info.PowerOffWarning);
 
-        env.Procs.Running.Clear();
+        env.Service.RunningNow.Clear();
         Assert.Contains("None is running now", vm.BuildArmRequest().Rules.Single().PowerOffWarning);
     }
 

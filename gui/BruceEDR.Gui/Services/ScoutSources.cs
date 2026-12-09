@@ -1,42 +1,11 @@
-using System.Diagnostics;
 using System.IO;
 using System.Net.NetworkInformation;
 using BruceEDR.Gui.ViewModels;
 
 namespace BruceEDR.Gui.Services;
 
-// The real answers to the three small questions the Scout tab asks (see ViewModels/ScoutEditor/ScoutSources.cs). They only read:
-// they open no process, change no adapter and write no file.
-
-/// <summary>Which programs run now under a watched name. It reads the process list's names and ids and opens none of the processes.</summary>
-public sealed class SystemProcessSource : IScoutRunningProcessSource
-{
-    public ScoutRunningScan Find(IReadOnlyCollection<string> names)
-    {
-        try
-        {
-            var watched = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
-            var found = new List<ScoutRunningProcess>();
-            foreach (var p in Process.GetProcesses())
-            {
-                using (p)
-                {
-                    // Process.ProcessName leaves ".exe" off; a watched name is the whole file name.
-                    string bare = p.ProcessName;
-                    string full = bare + ".exe";
-                    if (watched.Contains(full)) found.Add(new ScoutRunningProcess(p.Id, full));
-                    else if (watched.Contains(bare)) found.Add(new ScoutRunningProcess(p.Id, bare));
-                }
-            }
-            return ScoutRunningScan.Found(found.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Pid).ToList());
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("scout running scan", ex);
-            return ScoutRunningScan.Failed(ex.Message);
-        }
-    }
-}
+// The real answers to the two picker questions the Scout tab asks (see ViewModels/ScoutEditor/ScoutSources.cs). They only read:
+// they change no adapter and write no file. Which programs run now is asked of Scout's own service, not here.
 
 /// <summary>The Ethernet, Wi-Fi and mobile broadband adapters present now, by interface GUID (what a NetworkCut step stores).</summary>
 public sealed class SystemAdapterSource : IScoutAdapterSource

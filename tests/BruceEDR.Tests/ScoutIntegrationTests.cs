@@ -95,6 +95,40 @@ public class ScoutIntegrationTests
         Assert.StartsWith("NOT watching: no engine is running", vm.HeaderText);
     }
 
+    // -------------------------------------------------------------- item 2: running processes for the arming confirmation
+    [Fact]
+    public void The_Arming_Confirmation_Lists_What_The_Engines_Own_Process_Reader_Finds()
+    {
+        var scout = new ScoutConfig { Mode = ScoutModes.Armed, Rules = new[] { Rule("dumpers", ScoutModes.DryRun, new[] { "mimikatz.exe" }, Step("s1", ScoutActions.Kill)) } };
+        using var seam = new Seam(scout);
+        seam.Rig.Reader.List.Add(new ScoutRunningProcess(4816, "mimikatz.exe", @"C:\Users\x\Downloads\MIMIKATZ.EXE", DateTime.UtcNow));
+        seam.Rig.Reader.List.Add(new ScoutRunningProcess(10, "notepad.exe", @"C:\Windows\notepad.exe", DateTime.UtcNow));
+        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));
+        vm.SetRuleMode(vm.SelectedRule!, ScoutModes.Armed);
+
+        Assert.False(vm.Save());                                         // it asks first
+
+        var info = Assert.Single(vm.PendingArm!.Rules);
+        Assert.Equal(new[] { "pid 4816  mimikatz.exe" }, info.Running);
+        Assert.Empty(seam.Rig.Act.Calls);                               // listing acts on nothing
+    }
+
+    [Fact]
+    public void When_The_Engine_Cannot_List_Processes_The_Confirmation_Says_It_Could_Not_Instead_Of_None()
+    {
+        var scout = new ScoutConfig { Mode = ScoutModes.Armed, Rules = new[] { Rule("dumpers", ScoutModes.DryRun, new[] { "mimikatz.exe" }, Step("s1", ScoutActions.Kill)) } };
+        using var seam = new Seam(scout);
+        seam.Rig.Reader.Problem = "access denied";
+        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));
+        vm.SetRuleMode(vm.SelectedRule!, ScoutModes.Armed);
+        vm.Save();
+
+        var info = Assert.Single(vm.PendingArm!.Rules);
+        Assert.True(info.ScanFailed);
+        Assert.False(info.NothingRunning);
+        Assert.Equal("access denied", info.ScanProblem);
+    }
+
     [Fact]
     public void The_Wiring_Hands_The_Tab_The_Engines_Service_Or_The_Offline_One()
     {

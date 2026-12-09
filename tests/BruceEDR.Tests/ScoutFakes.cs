@@ -124,8 +124,10 @@ internal sealed class FakeProcessReader : IScoutProcessReader
     public Dictionary<int, string> FullNames = new();
     public int FullNameCalls;
     public int? CallerThread;
+    /// <summary>When set, <see cref="Running"/> throws with it, like a process list that cannot be read.</summary>
+    public string? Problem;
 
-    public IReadOnlyList<ScoutRunningProcess> Running() => List;
+    public IReadOnlyList<ScoutRunningProcess> Running() => Problem is null ? List : throw new InvalidOperationException(Problem);
 
     public string? FullImageName(int pid, DateTime? expectedStart)
     {
