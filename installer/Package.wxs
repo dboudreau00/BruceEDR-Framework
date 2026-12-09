@@ -70,6 +70,7 @@
       </Files>
       <ComponentRef Id="Config" />
       <ComponentRef Id="ReplaceShippedContent" />
+      <ComponentRef Id="ScoutFolders" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
     </Feature>
@@ -89,6 +90,10 @@
         <Directory Id="ShippedRulesDetectionDir" Name="detection" />
       </Directory>
       <Directory Id="ShippedSafeProcessesDir" Name="safe-processes" />
+      <Directory Id="ShippedScoutDir" Name="scout">
+        <Directory Id="ScoutCommandsDir" Name="commands" />
+        <Directory Id="ScoutBlockedDir" Name="blocked" />
+      </Directory>
       <Directory Id="ShippedReplayDir" Name="Replay">
         <Directory Id="ShippedScenariosDir" Name="scenarios" />
       </Directory>
@@ -116,6 +121,8 @@
         <RemoveFile Id="StaleSafeVirtualization" Directory="ShippedSafeProcessesDir" Name="virtualization.json" On="install" />
         <RemoveFile Id="StaleSafeWindows" Directory="ShippedSafeProcessesDir" Name="windows.json" On="install" />
 
+        <RemoveFile Id="StaleScoutStarterRules" Directory="ShippedScoutDir" Name="starter-rules.json" On="install" />
+
         <RemoveFile Id="StaleScenarioBenign" Directory="ShippedScenariosDir" Name="benign-developer-day.jsonl" On="install" />
         <RemoveFile Id="StaleScenarioInfostealer" Directory="ShippedScenariosDir" Name="infostealer-chain.jsonl" On="install" />
         <RemoveFile Id="StaleScenarioMelted" Directory="ShippedScenariosDir" Name="melted-dropper.jsonl" On="install" />
@@ -127,6 +134,16 @@
         <RemoveFile Id="LegacyGuiDeps" Directory="InstallDir" Name="BruceEDR.Gui.deps.json" On="install" />
         <RemoveFile Id="LegacyAgentRuntimeConfig" Directory="InstallDir" Name="BruceEDR.runtimeconfig.json" On="install" />
         <RemoveFile Id="LegacyGuiRuntimeConfig" Directory="InstallDir" Name="BruceEDR.Gui.runtimeconfig.json" On="install" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Scout's folders under the install folder, made empty: scout\commands holds the scripts a RunCommand step may
+         name by bare file name, and scout\blocked is where BlockImage's Debugger value points (at a file that never
+         exists). Both inherit the install folder's admin-only permissions. -->
+    <DirectoryRef Id="ScoutCommandsDir">
+      <Component Id="ScoutFolders" Guid="{7D2B4E61-3C8A-4F15-9B0E-62A1D5C7E9F3}">
+        <CreateFolder />
+        <CreateFolder Directory="ScoutBlockedDir" />
       </Component>
     </DirectoryRef>
 
