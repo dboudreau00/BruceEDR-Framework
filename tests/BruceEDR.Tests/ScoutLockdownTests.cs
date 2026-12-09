@@ -175,8 +175,8 @@ public class ScoutLockdownTests
 
     /// <summary>
     /// A standard user who creates the state lock first must not be able to switch Scout's response off silently. These
-    /// use a test-only Local name, never the machine-wide object, and an owner rule that accepts only SYSTEM and
-    /// Administrators, so the object this (unelevated) test creates stands in for one a standard user planted.
+    /// use a test-only Local name, never the machine-wide object, and an owner rule that accepts only SYSTEM, so the
+    /// object this test creates (elevated or not) stands in for one a standard user planted.
     /// </summary>
     [Fact]
     public void A_squatted_state_lock_refuses_the_write_raises_an_error_and_shows_in_the_status()
@@ -188,7 +188,8 @@ public class ScoutLockdownTests
         {
             var paths = new ScoutPaths(Path.Combine(dir, "scout"), name, p => { Directory.CreateDirectory(p); return null; })
             {
-                MutexOwnerAllowed = owner => Security.SafePaths.IsAdministrative(owner)
+                // Only SYSTEM: the test account (elevated on CI, unelevated on a desk) then always stands in for the squatter.
+                MutexOwnerAllowed = owner => owner?.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalSystemSid) == true
             };
             Assert.Contains("squatted", paths.LockProblem());
             Assert.Throws<ScoutLockSquattedException>(() => new ScoutLockdownStore(paths).WithLock(() => { }));
