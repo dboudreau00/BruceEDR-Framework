@@ -98,6 +98,15 @@
       }
     ]
   },
+  "scout": {
+    "mode": "off",
+    "allowHostActions": false,
+    "allowCustomCommands": false,
+    "cooldownSeconds": 60,
+    "maxHostActionRunsPerHour": 3,
+    "loadStarterRules": false,
+    "rules": []
+  },
   "service": {
     "serviceName": "BruceEDR",
     "heartbeatPath": "C:\\ProgramData\\BruceEDR\\heartbeat",

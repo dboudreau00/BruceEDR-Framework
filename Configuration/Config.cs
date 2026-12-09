@@ -88,6 +88,8 @@ public sealed class BruceConfig
         Telemetry.Webhook = Section(Telemetry.Webhook, "telemetry.webhook");
         Api.Control = Section(Api.Control, "api.control");
         Api.Studio = Section(Api.Studio, "api.studio");
+        Scout = Section(Scout, "scout");
+        SettleScout(issues);
         if (Watchlist.Entries is null)
         {
             Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
@@ -230,6 +232,32 @@ public sealed class BruceConfig
             $"'{setting}' is '{typed}', which is not {List(valid)}" +
             (near is null ? "" : $" (did you mean '{near}'?)") + $"; using '{fallback}'{consequence}"));
         return fallback;
+    }
+
+    /// <summary>
+    /// The Scout part of <see cref="ClampAndValidate"/>. Every finding comes from <see cref="BruceEDR.Scout.ScoutValidation"/>,
+    /// the same checks the Scout tab and <c>--selftest</c> show. Only what would crash a reader is changed here (a null
+    /// list becomes empty, a null entry is dropped) and the global settings are pulled into range; a rule is never
+    /// rewritten or removed, because the desktop app saves by read-modify-write and would delete it from the file. The
+    /// engine skips a rule with an error, and a hot reload with any error is refused as for every other setting.
+    /// </summary>
+    private void SettleScout(ICollection<ConfigIssue>? issues)
+    {
+        var found = BruceEDR.Scout.ScoutValidation.Validate(Scout, BruceEDR.Scout.ScoutValidationContext.ForMachine(Response));
+        foreach (var f in found)
+            issues?.Add(new ConfigIssue(f.Severity == BruceEDR.Scout.ScoutIssueSeverity.Error ? ConfigSeverity.Error : ConfigSeverity.Warning,
+                f.Message));
+
+        Scout.Mode = BruceEDR.Scout.ScoutValidation.CanonicalMode(Scout.Mode, ScoutModes.Off);
+        Scout.CooldownSeconds = Math.Clamp(Scout.CooldownSeconds, ScoutLimits.CooldownSeconds.Min, ScoutLimits.CooldownSeconds.Max);
+        Scout.MaxHostActionRunsPerHour = Math.Clamp(Scout.MaxHostActionRunsPerHour,
+            ScoutLimits.MaxHostActionRunsPerHour.Min, ScoutLimits.MaxHostActionRunsPerHour.Max);
+        Scout.Rules = (Scout.Rules ?? Array.Empty<ScoutRuleConfig>()).Where(r => r is not null).ToArray();
+        foreach (var rule in Scout.Rules)
+        {
+            rule.Names ??= Array.Empty<string>();
+            rule.Steps = (rule.Steps ?? Array.Empty<ScoutStepConfig>()).Where(s => s is not null).ToArray();
+        }
     }
 
     private static string List(IReadOnlyList<string> words)
