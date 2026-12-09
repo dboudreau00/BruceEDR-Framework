@@ -1361,7 +1361,7 @@ public class ScoutGuiViewModelTests
     }
 
     [Fact]
-    public void A_Build_Whose_Contract_Cannot_Hold_The_PowerOff_Options_Refuses_To_Save_Them_And_One_That_Can_Round_Trips_Them()
+    public void The_PowerOff_Options_Are_Saved_To_The_File_And_Read_Back()
     {
         using var env = PowerOffEnv();
         var vm = env.Vm;
@@ -1369,27 +1369,57 @@ public class ScoutGuiViewModelTests
         vm.RequestPowerOffOnRunningMatch(rule, true);
         foreach (var c in vm.PowerOffModal!.Consequences) c.IsTicked = true;
         vm.ConfirmPowerOff();
+        var step = rule.Steps.Single(s => s.Action == ScoutActions.PowerOff);
+        vm.RequestImmediate(step, true);
+        foreach (var c in vm.PowerOffModal!.Consequences) c.IsTicked = true;
+        vm.ConfirmPowerOff();
         rule.BootLoopLimitText = "4";
-        string before = env.DiskText();
 
-        bool saved = vm.Save();
+        Assert.True(vm.Save(), vm.Message);
 
-        if (!ScoutPowerOffFields.Supported)
-        {
-            // Today's contract has no field for them: a save would silently lose what the operator just acknowledged.
-            Assert.False(saved);
-            Assert.True(vm.MessageIsError);
-            Assert.Contains("cannot write the power-off options", vm.Message);
-            Assert.Equal(before, env.DiskText());
-        }
-        else
-        {
-            Assert.True(saved, vm.Message);
-            var onDisk = env.Disk().Rules.Single();
-            Assert.True(ScoutPowerOffFields.ReadRuleSwitch(onDisk));
-            Assert.Equal(4, ScoutPowerOffFields.ReadBootLoopLimit(onDisk));
-        }
+        var onDisk = env.Disk().Rules.Single();
+        Assert.True(onDisk.PowerOffOnRunningMatch);
+        Assert.Equal(4, onDisk.BootLoopLimit);
+        Assert.True(onDisk.Steps.Single(s => s.Action == ScoutActions.PowerOff).Immediate);
+
+        Assert.True(vm.LoadFromDisk());
+        Assert.True(vm.SelectedRule!.PowerOffOnRunningMatch);
+        Assert.Equal("4", vm.SelectedRule.BootLoopLimitText);
+        Assert.True(vm.SelectedRule.Steps.Single(s => s.Action == ScoutActions.PowerOff).Immediate);
     }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("11")]
+    [InlineData("two")]
+    public void A_Boot_Limit_Outside_The_Contracts_Range_Is_Refused_At_Save(string typed)
+    {
+        using var env = PowerOffEnv();
+        var vm = env.Vm;
+        string before = env.DiskText();
+        vm.SelectedRule!.BootLoopLimitText = typed;
+
+        Assert.False(vm.Save());
+
+        Assert.Equal($"Type a whole number from {ScoutLimits.BootLoopLimit.Min} to {ScoutLimits.BootLoopLimit.Max}.", vm.SelectedRule.BootLoopError);
+        Assert.Equal(before, env.DiskText());
+    }
+
+    [Fact]
+    public void A_Boot_Limit_Out_Of_Range_In_A_Hand_Edited_File_Is_Shown_As_Written_With_The_Reason_And_Not_Saved()
+    {
+        var rule = Rule("r", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.PowerOff));
+        rule.BootLoopLimit = 50;
+        using var env = new Env(Scout(rule));
+
+        Assert.Equal("50", env.Vm.SelectedRule!.BootLoopLimitText);
+        Assert.True(env.Vm.SelectedRule.HasBootLoopError);
+        Assert.False(env.Vm.Save());
+    }
+
+    [Fact]
+    public void A_New_Rule_Starts_With_The_Contracts_Default_Boot_Limit()
+        => Assert.Equal(new ScoutRuleConfig().BootLoopLimit, new ScoutRuleRow().BootLoopLimit);
 
     [Fact]
     public void The_Power_Off_Chip_Shows_On_Every_Screen_While_Any_Saved_Rule_Has_The_Switch_On()

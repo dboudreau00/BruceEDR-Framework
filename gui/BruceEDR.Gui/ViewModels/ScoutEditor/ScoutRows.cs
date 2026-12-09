@@ -128,17 +128,10 @@ public sealed class ScoutStepRow : ScoutObservable
         _command = c.Command;
         _arguments = c.Arguments;
         _timeoutSeconds = c.TimeoutSeconds;
-        _immediate = ScoutPowerOffFields.ReadImmediate(c);
+        _immediate = c.Immediate;
     }
 
-    public ScoutStepConfig ToConfig()
-    {
-        var c = BuildConfig();
-        ScoutPowerOffFields.WriteImmediate(c, _immediate);
-        return c;
-    }
-
-    private ScoutStepConfig BuildConfig() => new()
+    public ScoutStepConfig ToConfig() => new()
     {
         Id = _id,
         Action = _action,
@@ -155,6 +148,7 @@ public sealed class ScoutStepRow : ScoutObservable
         Command = _command,
         Arguments = _arguments,
         TimeoutSeconds = _timeoutSeconds,
+        Immediate = _immediate,
     };
 
     private void Touch() => Edited?.Invoke();
@@ -672,7 +666,7 @@ public sealed class ScoutRuleRow : ScoutObservable
     private string _mode = ScoutModes.DryRun;
     private string _armBlocked = "";
     private bool _powerOffOnRunning;
-    private int _bootLoopLimit = ScoutPowerOffFields.BootLoopDefault;
+    private int _bootLoopLimit = DefaultBootLoopLimit;
     private string _bootLoopTyped = "";      // what was typed when it could not be read; "" when the limit is fine
     private string _bootLoopError = "";
     private string _firstError = "";
@@ -693,6 +687,14 @@ public sealed class ScoutRuleRow : ScoutObservable
         }
     }
 
+    /// <summary>The contract's default <c>bootLoopLimit</c> (a new rule's value).</summary>
+    public static readonly int DefaultBootLoopLimit = new ScoutRuleConfig().BootLoopLimit;
+
+    private static string BootLoopRangeError
+        => $"Type a whole number from {ScoutLimits.BootLoopLimit.Min} to {ScoutLimits.BootLoopLimit.Max}.";
+
+    private static bool InBootLoopRange(int n) => n >= ScoutLimits.BootLoopLimit.Min && n <= ScoutLimits.BootLoopLimit.Max;
+
     public ScoutRuleRow() { }
 
     public ScoutRuleRow(ScoutRuleConfig c)
@@ -700,8 +702,14 @@ public sealed class ScoutRuleRow : ScoutObservable
         _id = c.Id ?? "";
         _note = c.Note ?? "";
         _mode = c.Mode ?? ScoutModes.DryRun;
-        _powerOffOnRunning = ScoutPowerOffFields.ReadRuleSwitch(c);
-        _bootLoopLimit = ScoutPowerOffFields.ReadBootLoopLimit(c);
+        _powerOffOnRunning = c.PowerOffOnRunningMatch;
+        _bootLoopLimit = c.BootLoopLimit;
+        if (!InBootLoopRange(_bootLoopLimit))
+        {
+            // A file edited by hand can hold any number: show it as typed, with the reason, and refuse to save it.
+            _bootLoopTyped = _bootLoopLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _bootLoopError = BootLoopRangeError;
+        }
         foreach (var n in c.Names ?? Array.Empty<string>()) Names.Add(new ScoutNameChip(n ?? ""));
         foreach (var s in c.Steps ?? Array.Empty<ScoutStepConfig>())
             if (s is not null) Steps.Add(Wire(new ScoutStepRow(s)));
@@ -793,20 +801,16 @@ public sealed class ScoutRuleRow : ScoutObservable
 
     public bool HasArmBlockedReason => _armBlocked.Length > 0;
 
-    public ScoutRuleConfig ToConfig()
+    public ScoutRuleConfig ToConfig() => new()
     {
-        var c = new ScoutRuleConfig
-        {
-            Id = _id,
-            Note = _note,
-            Mode = _mode,
-            Names = Names.Select(n => n.Text).ToArray(),
-            Steps = Steps.Select(s => s.ToConfig()).ToArray(),
-        };
-        ScoutPowerOffFields.WriteRuleSwitch(c, _powerOffOnRunning);
-        ScoutPowerOffFields.WriteBootLoopLimit(c, _bootLoopLimit);
-        return c;
-    }
+        Id = _id,
+        Note = _note,
+        Mode = _mode,
+        Names = Names.Select(n => n.Text).ToArray(),
+        Steps = Steps.Select(s => s.ToConfig()).ToArray(),
+        PowerOffOnRunningMatch = _powerOffOnRunning,
+        BootLoopLimit = _bootLoopLimit,
+    };
 
     /// <summary>
     /// How many boots in a row on which this rule powered the machine off within 10 minutes of start-up Scout waits before it
@@ -824,7 +828,7 @@ public sealed class ScoutRuleRow : ScoutObservable
             bool hadError = _bootLoopError.Length > 0;
             bool changed = false;
             if (int.TryParse(t, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n)
-                && n >= ScoutPowerOffFields.BootLoopMin && n <= ScoutPowerOffFields.BootLoopMax)
+                && InBootLoopRange(n))
             {
                 changed = n != _bootLoopLimit;
                 _bootLoopLimit = n;
@@ -834,7 +838,7 @@ public sealed class ScoutRuleRow : ScoutObservable
             else
             {
                 _bootLoopTyped = value ?? "";
-                _bootLoopError = $"Type a whole number from {ScoutPowerOffFields.BootLoopMin} to {ScoutPowerOffFields.BootLoopMax}.";
+                _bootLoopError = BootLoopRangeError;
             }
             OnPropertyChanged(nameof(BootLoopLimit));
             OnPropertyChanged(nameof(BootLoopLimitText));
@@ -876,12 +880,9 @@ public sealed class ScoutRuleRow : ScoutObservable
         c.Note = "";
         c.Mode = ScoutModes.Armed;
         c.Names = c.Names.Select(n => n.ToLowerInvariant()).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        // The two PowerOff options are read by name (see ScoutPowerOffFields), so they are named here as well: a rule that gains
-        // either one must be confirmed again even on a build whose contract cannot hold them.
-        return System.Text.Json.JsonSerializer.Serialize(c)
-               + "|poorm=" + _powerOffOnRunning
-               + "|bll=" + _bootLoopLimit
-               + "|immediate=" + string.Join(",", Steps.Select(s => s.Immediate));
+        // The PowerOff options (powerOffOnRunningMatch, bootLoopLimit, a step's immediate) are part of the config, so a rule that
+        // gains or changes one is confirmed again.
+        return System.Text.Json.JsonSerializer.Serialize(c);
     }
 
     // -------------------------------------------------------------- the schedule

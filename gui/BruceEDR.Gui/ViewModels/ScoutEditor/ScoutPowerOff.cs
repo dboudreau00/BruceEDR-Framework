@@ -1,52 +1,16 @@
 using System.Collections.ObjectModel;
-using System.Reflection;
 using BruceEDR.Configuration;
 using BruceEDR.Scout;
 
 namespace BruceEDR.Gui.ViewModels;
 
 // The owner's decisions 1a and 1b (SCOUT-SPEC.md section 0): a per-rule switch that lets PowerOff run for a process that was
-// already running, an "Immediate" option on a PowerOff step, and a boot loop breaker (bootLoopLimit) that holds PowerOff back for
-// a rule that keeps powering the machine off at boot until the operator re-arms it. The contract commit that adds the three
-// config fields, the acknowledgement store and the held-back state is engine-side work that is not on this branch yet, so the
-// screen reaches them through the small things in this file and nothing else in the screen names them:
-//   * ScoutPowerOffFields   reads and writes the config fields by name, and says whether this build's contract has them;
-//   * IScoutPowerOffGate    records the acknowledgement, lists the rules held back and re-arms one (a fake in tests, an adapter
-//                           over the real store once it lands);
+// already running (ScoutRuleConfig.PowerOffOnRunningMatch), an "Immediate" option on a PowerOff step (ScoutStepConfig.Immediate),
+// and a boot loop breaker (ScoutRuleConfig.BootLoopLimit, ScoutLimits.BootLoopLimit) that holds PowerOff back for a rule that
+// keeps powering the machine off at boot until the operator re-arms it. The rows read and write those fields directly; this file
+// holds the acknowledgement modal and what the screen says about them.
+//   * IScoutPowerOffGate    records the acknowledgement, lists the rules held back and re-arms one;
 //   * ScoutPowerOffText     the four consequences, word for word from the decision (the second one names the limit).
-// When the contract lands, ScoutPowerOffFields can become direct property access and the texts can come from ScoutWarnings.
-
-/// <summary>
-/// Reads and writes <c>ScoutRuleConfig.PowerOffOnRunningMatch</c>, <c>ScoutRuleConfig.BootLoopLimit</c> and
-/// <c>ScoutStepConfig.Immediate</c> by name. When the contract does not have them (this branch today) <see cref="Supported"/>
-/// is false: the screen can show the switch and walk through the acknowledgement, but it refuses to save a rule that has either
-/// option on or a limit other than the default, because the file could not hold it.
-/// </summary>
-public static class ScoutPowerOffFields
-{
-    private static readonly PropertyInfo? RuleProperty = Find(typeof(ScoutRuleConfig), "PowerOffOnRunningMatch", typeof(bool));
-    private static readonly PropertyInfo? LimitProperty = Find(typeof(ScoutRuleConfig), "BootLoopLimit", typeof(int));
-    private static readonly PropertyInfo? StepProperty = Find(typeof(ScoutStepConfig), "Immediate", typeof(bool));
-
-    /// <summary>The range of <c>bootLoopLimit</c> and its default, as the owner set them (decision 1b).</summary>
-    public const int BootLoopMin = 1, BootLoopMax = 10, BootLoopDefault = 2;
-
-    private static PropertyInfo? Find(Type type, string name, Type valueType)
-    {
-        var p = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
-        return p is { CanRead: true, CanWrite: true } && p.PropertyType == valueType ? p : null;
-    }
-
-    /// <summary>True when the contract has all three fields, so a rule that uses them can be written to the file and read back.</summary>
-    public static bool Supported => RuleProperty is not null && StepProperty is not null && LimitProperty is not null;
-
-    public static bool ReadRuleSwitch(ScoutRuleConfig rule) => RuleProperty?.GetValue(rule) is true;
-    public static void WriteRuleSwitch(ScoutRuleConfig rule, bool on) => RuleProperty?.SetValue(rule, on);
-    public static int ReadBootLoopLimit(ScoutRuleConfig rule) => LimitProperty?.GetValue(rule) is int n ? n : BootLoopDefault;
-    public static void WriteBootLoopLimit(ScoutRuleConfig rule, int limit) => LimitProperty?.SetValue(rule, limit);
-    public static bool ReadImmediate(ScoutStepConfig step) => StepProperty?.GetValue(step) is true;
-    public static void WriteImmediate(ScoutStepConfig step, bool on) => StepProperty?.SetValue(step, on);
-}
 
 /// <summary>A rule whose PowerOff Scout is holding back because it powered the machine off at the last <see cref="Boots"/> boots.</summary>
 public sealed record ScoutPowerOffHold(string RuleId, int Boots);

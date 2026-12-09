@@ -118,7 +118,7 @@ public sealed partial class ScoutViewModel
         var rules = (_disk.Rules ?? Array.Empty<ScoutRuleConfig>()).Where(r => r is not null).ToList();
         _diskArmedHost = rules.Any(r => r.Mode == ScoutModes.Armed
                                         && (r.Steps ?? Array.Empty<ScoutStepConfig>()).Any(s => s is not null && ScoutActions.IsHostLevel(s.Action)));
-        _diskPowerOffRules = rules.Where(ScoutPowerOffFields.ReadRuleSwitch).Select(r => r.Id ?? "").ToList();
+        _diskPowerOffRules = rules.Where(r => r.PowerOffOnRunningMatch).Select(r => r.Id ?? "").ToList();
     }
 
     private void RaiseStatus()
@@ -643,7 +643,7 @@ public sealed partial class ScoutViewModel
         if (step.Immediate) return;
         var rule = RuleOf(step);
         PowerOffModal = new ScoutPowerOffModal($"Step {step.Position} ({step.Id}) of rule {rule?.Id}: PowerOff, Immediate", true, null, step,
-            rule?.BootLoopLimit ?? ScoutPowerOffFields.BootLoopDefault);
+            rule?.BootLoopLimit ?? ScoutRuleRow.DefaultBootLoopLimit);
     }
 
     /// <summary>

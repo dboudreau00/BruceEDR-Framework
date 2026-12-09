@@ -910,13 +910,6 @@ public sealed partial class ScoutViewModel : ScoutObservable
             }
         }
 
-        if (!ScoutPowerOffFields.Supported
-            && Rules.Any(r => r.PowerOffOnRunningMatch || r.BootLoopLimit != ScoutPowerOffFields.BootLoopDefault || r.Steps.Any(s => s.Immediate)))
-        {
-            Say("Not saved. This build cannot write the power-off options (power off on a running match, Immediate or the boot limit) to the file, so they would be lost.", error: true);
-            return false;
-        }
-
         ScoutConfig onDisk;
         try { onDisk = ConfigLoader.Load(_configPath).Scout ?? new ScoutConfig(); }
         catch (Exception ex)
