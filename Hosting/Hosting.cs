@@ -315,12 +315,13 @@ public sealed class Composition : IDisposable
         Composition? compRef = null;
         var scoutPaths = ScoutPaths.Machine;
         bool inApp = InDesktopApp();
+        string engineHost = ScoutEngineHost(inApp);
         var scoutBridge = new ScoutHostBridge
         {
             HostAct = (kind, pid, identity, runId) => hostRef?.ScoutAct(kind, pid, identity, runId) ?? ActionResult.Fail("the engine is not running"),
             RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
             CollectTriage = m => compRef?.ScoutTriage(m) ?? ActionResult.Fail("the engine is not running"),
-            Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp
+            Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp, EngineHost = engineHost
         };
         var scout = new ScoutEngine(new ScoutEngineOptions
         {
@@ -329,7 +330,7 @@ public sealed class Composition : IDisposable
             Emit = e => EmitScout(log, e),
             Processes = new WindowsProcessReader(),
             CommandFiles = new WindowsCommandFiles(),
-            EngineHost = ScoutEngineHost(inApp),
+            EngineHost = engineHost,
             EngineInDesktopApp = inApp,
             NotWatchingReason = () => hostRef is null ? "no engine is running" : !hostRef.EngineAlive ? "the engine stopped"
                 : hostRef.NotMonitoringReason() is { } why ? "the process monitors are not running: " + why : null
@@ -426,7 +427,7 @@ public sealed class Composition : IDisposable
         bool system;
         try { using var id = System.Security.Principal.WindowsIdentity.GetCurrent(); system = id.IsSystem; }
         catch { system = false; }
-        return system ? "the BruceEDR service (SYSTEM)" : inApp ? "this app (administrator)" : "this console (administrator)";
+        return system ? ScoutEngineHosts.Service : inApp ? ScoutEngineHosts.App : ScoutEngineHosts.Console;
     }
 
     /// <summary>Scout's CollectTriage step: the forensic package of the matched process, exactly as the playbook action writes it.</summary>

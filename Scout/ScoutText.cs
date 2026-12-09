@@ -16,6 +16,18 @@ public static class ScoutText
         return "SCOUT: off" + invalid;
     }
 
+    /// <summary>
+    /// The account a RunCommand step runs as in <paramref name="engineHost"/> (one of <see cref="ScoutEngineHosts"/>), for the
+    /// dry run, the audit events and the status. An unknown or empty host names both, rather than guess.
+    /// </summary>
+    public static string Account(string? engineHost) => engineHost switch
+    {
+        ScoutEngineHosts.Service => "SYSTEM",
+        ScoutEngineHosts.App => "the signed-in administrator",
+        ScoutEngineHosts.Console => "the administrator who started the console",
+        _ => "SYSTEM (under the service) or the signed-in administrator (under the app)"
+    };
+
     public static string Status(ScoutStatus s)
     {
         var sb = new StringBuilder();
@@ -25,7 +37,12 @@ public static class ScoutText
           .Append(", ").Append(s.Names).AppendLine(" name(s) watched");
         if (s.CustomCommandsSwitch)
         {
-            sb.Append("  CUSTOM COMMANDS: ").Append(s.EngineHost.Contains("SYSTEM", StringComparison.Ordinal) ? "SYSTEM" : "ADMINISTRATOR")
+            sb.Append("  CUSTOM COMMANDS: ").Append(s.EngineHost switch
+              {
+                  ScoutEngineHosts.Service => "SYSTEM",
+                  ScoutEngineHosts.App or ScoutEngineHosts.Console => "ADMINISTRATOR",
+                  _ => "SYSTEM OR ADMINISTRATOR"
+              })
               .AppendLine(s.CustomCommandsAcknowledged ? "" : " (not acknowledged, commands are skipped)");
             sb.Append("  ").AppendLine(ScoutWarnings.CustomCommands);
         }

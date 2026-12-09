@@ -163,24 +163,25 @@ public sealed partial class ScoutViewModel
     }
 
     // -------------------------------------------------------------- where Scout runs, and as whom
-    private enum HostKind { Unknown, Service, App }
+    private enum HostKind { Unknown, Service, App, Console }
 
-    private HostKind Host
+    /// <summary>
+    /// Where the engine runs, from the exact value the engine writes (<see cref="ScoutEngineHosts"/>). Anything else, an empty value
+    /// included, is Unknown, and every sentence about the account then names both possibilities rather than guess.
+    /// </summary>
+    private HostKind Host => (_status.EngineHost ?? "") switch
     {
-        get
-        {
-            string h = _status.EngineHost ?? "";
-            if (h.Contains("service", StringComparison.OrdinalIgnoreCase) || h.Contains("SYSTEM", StringComparison.Ordinal)) return HostKind.Service;
-            if (h.Contains("app", StringComparison.OrdinalIgnoreCase) || h.Contains("administrator", StringComparison.OrdinalIgnoreCase)) return HostKind.App;
-            return HostKind.Unknown;
-        }
-    }
+        ScoutEngineHosts.Service => HostKind.Service,
+        ScoutEngineHosts.App => HostKind.App,
+        ScoutEngineHosts.Console => HostKind.Console,
+        _ => HostKind.Unknown,
+    };
 
     /// <summary>The account a RunCommand step runs as in the host that runs Scout now: SYSTEM, ADMINISTRATOR, or both when no engine runs yet.</summary>
     public string AccountShort => Host switch
     {
         HostKind.Service => "SYSTEM",
-        HostKind.App => "ADMINISTRATOR",
+        HostKind.App or HostKind.Console => "ADMINISTRATOR",
         _ => "SYSTEM OR ADMINISTRATOR",
     };
 
@@ -188,6 +189,7 @@ public sealed partial class ScoutViewModel
     {
         HostKind.Service => "SYSTEM",
         HostKind.App => "the signed-in administrator",
+        HostKind.Console => "the administrator who started the console",
         _ => "SYSTEM or the signed-in administrator",
     };
 
@@ -196,7 +198,9 @@ public sealed partial class ScoutViewModel
     {
         HostKind.Service => @"NT AUTHORITY\SYSTEM, because the BruceEDR service runs Scout",
         HostKind.App => $"{CurrentAccountName}, the signed-in administrator, because this app runs Scout",
-        _ => $@"NT AUTHORITY\SYSTEM if the BruceEDR service runs Scout, or {CurrentAccountName}, the signed-in administrator, if this app runs it. No engine is running yet.",
+        HostKind.Console => "the administrator who started BruceEDR.exe --console, because that console runs Scout",
+        _ => $@"NT AUTHORITY\SYSTEM if the BruceEDR service runs Scout, or {CurrentAccountName}, the signed-in administrator, if this app runs it. "
+             + (string.IsNullOrEmpty(_status.EngineHost) ? "No engine is running yet." : $"The engine reports itself as '{_status.EngineHost}', which this app does not know."),
     };
 
     // -------------------------------------------------------------- the header of the tab
@@ -214,6 +218,7 @@ public sealed partial class ScoutViewModel
             {
                 HostKind.Service => "Scout runs in the BruceEDR service.",
                 HostKind.App => "Scout runs in this app.",
+                HostKind.Console => "Scout runs in a BruceEDR console (BruceEDR.exe --console).",
                 _ => "Scout runs in " + (_status.EngineHost.Length > 0 ? _status.EngineHost : "an engine on this PC") + ".",
             };
         }

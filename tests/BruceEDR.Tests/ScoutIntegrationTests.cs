@@ -137,6 +137,51 @@ public class ScoutIntegrationTests
         Assert.Contains("ScoutService.Offline(configPath, OfflineCaller)", wiring);
     }
 
+    // -------------------------------------------------------------- item 8: where the engine runs, and as whom
+    [Theory]
+    [InlineData(ScoutEngineHosts.Service, "Scout runs in the BruceEDR service.", "SYSTEM", "SYSTEM", "SYSTEM")]
+    [InlineData(ScoutEngineHosts.App, "Scout runs in this app.", "ADMINISTRATOR", "the signed-in administrator", "the signed-in administrator")]
+    [InlineData(ScoutEngineHosts.Console, "Scout runs in a BruceEDR console (BruceEDR.exe --console).", "ADMINISTRATOR",
+        "the administrator who started the console", "the administrator who started the console")]
+    public void Each_Engine_Host_Is_Named_Exactly_And_So_Is_The_Account_Its_Commands_Run_As(string host, string header, string chip, string phrase, string engineAccount)
+    {
+        Assert.Equal(engineAccount, ScoutText.Account(host));
+
+        var scout = new ScoutConfig { Mode = ScoutModes.DryRun, AllowCustomCommands = true, Rules = new[] { Rule("r1", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.Log)) } };
+        using var seam = new Seam(scout);
+        seam.Rig.EngineHost = host;
+        seam.Rig.Restart();
+        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));
+
+        Assert.Equal(host, vm.Status.EngineHost);
+        Assert.Equal(header, vm.HeaderText);
+        Assert.Equal(chip, vm.AccountShort);
+        Assert.Equal(phrase, vm.AccountPhrase);
+        Assert.StartsWith("CUSTOM COMMANDS: " + chip, vm.CustomChipText);
+        Assert.Contains("CUSTOM COMMANDS: " + chip, ScoutText.Status(vm.Status));   // the console's own status says the same
+    }
+
+    [Fact]
+    public void Where_The_Hosting_Code_Says_Scout_Runs_Is_One_Of_The_Three_Names_The_App_Knows()
+    {
+        string hosting = File.ReadAllText(TeachingFixtures.RepoFile("Hosting", "Hosting.cs"));
+        Assert.Contains("return system ? ScoutEngineHosts.Service : inApp ? ScoutEngineHosts.App : ScoutEngineHosts.Console;", hosting);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("the BruceEDR service")]
+    [InlineData("THIS APP (ADMINISTRATOR)")]
+    public void An_Engine_Host_The_App_Does_Not_Know_Names_Both_Accounts_Rather_Than_Guess(string host)
+    {
+        using var seam = new Seam(new ScoutConfig());
+        var fake = new FakeScoutService { StatusValue = new ScoutStatus { Watching = true, EngineHost = host } };
+        var vm = seam.View(fake);
+        Assert.Equal("SYSTEM OR ADMINISTRATOR", vm.AccountShort);
+        Assert.Equal("SYSTEM or the signed-in administrator", vm.AccountPhrase);
+        Assert.Equal("SYSTEM (under the service) or the signed-in administrator (under the app)", ScoutText.Account(host));
+    }
+
     // -------------------------------------------------------------- item 7: lockdown drift, engine lines to banner
     [Fact]
     public void The_Lockdown_Banner_Shows_The_Engines_Drift_Lines_And_Marks_The_One_Scout_Stopped_Reapplying()

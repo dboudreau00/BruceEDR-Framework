@@ -40,8 +40,8 @@ public sealed class ScoutEngineOptions
     public IScoutCommandFiles? CommandFiles { get; init; }
     public Func<DateTime> Now { get; init; } = () => DateTime.UtcNow;
     public string InstallDirectory { get; init; } = AppContext.BaseDirectory;
-    /// <summary>"the BruceEDR service (SYSTEM)" or "this app (administrator)".</summary>
-    public string EngineHost { get; init; } = "the BruceEDR service (SYSTEM)";
+    /// <summary>Where this engine runs: one of <see cref="ScoutEngineHosts"/>. It also decides the account RunCommand names.</summary>
+    public string EngineHost { get; init; } = ScoutEngineHosts.Service;
     public bool EngineInDesktopApp { get; init; }
     /// <summary>Why no rule can fire right now (no monitor alive), or null while the host watches.</summary>
     public Func<string?> NotWatchingReason { get; init; } = () => null;
@@ -387,7 +387,7 @@ public sealed class ScoutEngine : IDisposable
         Scout = set.Scout, Rule = rule, PasswordSet = _unlock.IsConfigured, FolderProblem = _o.Paths.FolderProblem(),
         CustomCommandsAcknowledged = _ack.IsAcknowledged, PowerOffAcknowledged = _powerAck.IsAcknowledged,
         InCooldown = inCooldown, CapReached = capReached, FromStartupScan = fromScan, PowerOffHeld = _bootLoop.IsHeld(rule.Id.Trim()),
-        Account = _o.EngineInDesktopApp ? "the signed-in administrator" : "SYSTEM"
+        Account = ScoutText.Account(_o.EngineHost)
     };
 
     private ScoutRun BuildRun(Compiled set, ScoutRuleConfig rule, ScoutMatch m, string mode)
@@ -613,7 +613,7 @@ public sealed class ScoutEngine : IDisposable
     private ScoutStepResult RunCommand(ScoutStepResult r, ScoutStepConfig step, ScoutMatch m, CancellationToken cancel)
     {
         string workDir = Path.Combine(_o.Paths.Runs, m.RunId + "-" + Safe(step.Id));
-        string account = _o.EngineInDesktopApp ? "the signed-in administrator" : "SYSTEM";
+        string account = ScoutText.Account(_o.EngineHost);
         BruceEvent Refused(string check) => ActionEvent(null, m, step.Id, "Scout command refused", $"Scout command refused for rule '{m.RuleId}' step '{step.Id}': {check}");
         var plan = ScoutCommands.BuildPlan(step, m, _o.InstallDirectory, workDir, _lockdown.Store.TryRead(out _) is not null, out string error);
         if (plan is null) { _o.Emit(Refused(error)); return r with { Outcome = ScoutStepOutcome.Failed, Message = "refused: " + error }; }
@@ -723,7 +723,7 @@ public sealed class ScoutEngine : IDisposable
         {
             Scout = scout, Rule = rule, PasswordSet = _unlock.IsConfigured, FolderProblem = _o.Paths.ExistingFolderProblem(),
             CustomCommandsAcknowledged = _ack.IsAcknowledged, PowerOffAcknowledged = _powerAck.IsAcknowledged,
-            PowerOffHeld = _bootLoop.IsHeld(rule.Id?.Trim() ?? ""), Account = _o.EngineInDesktopApp ? "the signed-in administrator" : "SYSTEM"
+            PowerOffHeld = _bootLoop.IsHeld(rule.Id?.Trim() ?? ""), Account = ScoutText.Account(_o.EngineHost)
         };
         var issues = ScoutValidation.Validate(new ScoutConfig { Mode = scout.Mode, AllowHostActions = scout.AllowHostActions, AllowCustomCommands = scout.AllowCustomCommands, Rules = new[] { rule } },
             new ScoutValidationContext { IsolationAllowlistEmpty = (set.Response.IsolationAllowlist ?? Array.Empty<string>()).Length == 0, InstallDirectory = _o.InstallDirectory });

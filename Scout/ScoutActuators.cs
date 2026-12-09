@@ -109,7 +109,7 @@ public interface IScoutProcessLauncher
 /// </summary>
 public interface IScoutActuators
 {
-    /// <summary>"the BruceEDR service (SYSTEM)" or "this app (administrator)": who every command runs as.</summary>
+    /// <summary>Where the engine runs (one of <see cref="ScoutEngineHosts"/>), which decides who every command runs as.</summary>
     string Account { get; }
 
     // ---- process-level, through the host's identity- and guard-checked path

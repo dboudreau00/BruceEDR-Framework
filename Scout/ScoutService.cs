@@ -111,6 +111,13 @@ public sealed class ScoutService : IScoutService
         };
     }
 
+    /// <summary>Where the engine that last wrote the status file runs, while that file is fresh; "" when no engine reports.</summary>
+    private string FreshEngineHost()
+    {
+        var f = ReadStatusFile();
+        return f is { Status: not null } && (_now() - f.WrittenUtc).Duration() < TimeSpan.FromMinutes(2) ? f.Status.EngineHost : "";
+    }
+
     private ScoutStatusFile? ReadStatusFile()
     {
         try
@@ -132,7 +139,7 @@ public sealed class ScoutService : IScoutService
         {
             Scout = scout, Rule = rule, PasswordSet = _unlock.IsConfigured, FolderProblem = _paths.ExistingFolderProblem(),
             CustomCommandsAcknowledged = new ScoutAckStore(_paths).IsAcknowledged, PowerOffAcknowledged = new ScoutPowerOffAckStore(_paths).IsAcknowledged,
-            PowerOffHeld = new ScoutBootLoop(_paths).IsHeld(rule.Id?.Trim() ?? ""), Account = "SYSTEM (under the service) or the signed-in administrator (under the app)"
+            PowerOffHeld = new ScoutBootLoop(_paths).IsHeld(rule.Id?.Trim() ?? ""), Account = ScoutText.Account(FreshEngineHost())
         };
         var issues = ScoutValidation.Validate(new ScoutConfig { Mode = scout.Mode, AllowHostActions = scout.AllowHostActions, AllowCustomCommands = scout.AllowCustomCommands, Rules = new[] { rule } },
             new ScoutValidationContext { IsolationAllowlistEmpty = (cfg.Response.IsolationAllowlist ?? Array.Empty<string>()).Length == 0, InstallDirectory = _installDirectory });

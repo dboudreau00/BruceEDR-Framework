@@ -17,7 +17,7 @@ public sealed record ScoutGateContext
     public bool FromStartupScan { get; init; }
     /// <summary>The boot loop breaker holds this rule's PowerOff back.</summary>
     public bool PowerOffHeld { get; init; }
-    /// <summary>Who commands run as ("SYSTEM", "the signed-in administrator").</summary>
+    /// <summary>Who commands run as (<see cref="ScoutText.Account"/>: "SYSTEM", "the signed-in administrator", ...).</summary>
     public string Account { get; init; } = "SYSTEM";
 }
 

@@ -160,6 +160,8 @@ internal sealed class ScoutRig : IDisposable
     public ScoutPaths Paths;
     public ScoutEngine Engine;
     public Func<string, string?> FolderCheck = _ => null;
+    /// <summary>Where the engine says it runs (ScoutEngineHosts); takes effect at the next Build or Restart.</summary>
+    public string EngineHost = ScoutEngineHosts.Service;
     public string? CommandProblem;
     public PasswordUnlockFactor Password;
     private ScoutConfig _scout;
@@ -179,7 +181,7 @@ internal sealed class ScoutRig : IDisposable
     public ScoutEngine Build() => new(new ScoutEngineOptions
     {
         Actuators = Act, Paths = Paths, Emit = Events.Enqueue, Processes = Reader, CommandFiles = Files, Background = false,
-        InstallDirectory = Dir, CommandFileProblem = _ => CommandProblem, Unlock = Password
+        InstallDirectory = Dir, CommandFileProblem = _ => CommandProblem, Unlock = Password, EngineHost = EngineHost
     }, _scout, _response);
 
     public void Restart() { Engine.Dispose(); Engine = Build(); }

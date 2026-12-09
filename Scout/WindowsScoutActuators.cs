@@ -28,6 +28,8 @@ public sealed class ScoutHostBridge
     public NetworkIsolation? Isolation { get; init; }
     public ScoutPaths Paths { get; init; } = ScoutPaths.Machine;
     public bool InDesktopApp { get; init; }
+    /// <summary>Where the engine runs (<see cref="ScoutEngineHosts"/>); it names the account commands run as.</summary>
+    public string EngineHost { get; init; } = ScoutEngineHosts.Service;
 }
 
 /// <summary>
@@ -49,7 +51,7 @@ public sealed class WindowsScoutActuators : IScoutActuators
     /// <summary>For an unlock with no engine: the reversible primitives work, the process-level ones refuse.</summary>
     public static WindowsScoutActuators ForOfflineUse() => new(new ScoutHostBridge { Isolation = new NetworkIsolation(new Logger()) });
 
-    public string Account => _bridge.InDesktopApp ? "this app (administrator)" : "the BruceEDR service (SYSTEM)";
+    public string Account => _bridge.EngineHost;
     public IScoutProcessLauncher Launcher { get; }
 
     // ------------------------------------------------------------------ process-level
