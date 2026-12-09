@@ -154,11 +154,11 @@ public static class ScoutCommands
     /// </summary>
     public static string CleanOutput(string head, string tail, long droppedBytes)
     {
-        string text = head;
-        if (droppedBytes > 0 || tail.Length > 0)
-            text += (droppedBytes > 0 ? $"\n[... {droppedBytes} bytes of output not kept ...]\n" : "") + tail;
-        if (text.Length > HeadChars + TailChars + 80)
-            text = text[..HeadChars] + "\n[... output shortened ...]\n" + text[^TailChars..];
+        string first = head.Length > HeadChars ? head[..HeadChars] : head;
+        string rest = (head.Length > HeadChars ? head[HeadChars..] : "") + tail;
+        string last = rest.Length > TailChars ? rest[^TailChars..] : rest;
+        long notKept = droppedBytes + (rest.Length - last.Length);
+        string text = notKept > 0 ? first + $"\n[... about {notKept} characters of output not kept ...]\n" + last : first + last;
         text = new string(text.Where(c => c is '\n' or '\t' || !char.IsControl(c)).ToArray());
         text = IncidentDigest.Redact(text, redact: true);
         return text.Length > ScoutLimits.CommandOutputChars ? text[..ScoutLimits.CommandOutputChars] : text;

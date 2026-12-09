@@ -117,7 +117,11 @@ public class ScoutEngineTests
         var until = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < until && !rig.Events.Any(e => e.Level == "ERROR" && e.Message.Contains("dropped"))) Thread.Sleep(50);
         Assert.Single(rig.Events, e => e.Level == "ERROR" && e.Message.Contains("dropped"));
-        Assert.Contains(rig.Events, e => e.Message.Contains("dropped 9 match(es)") || e.Message.Contains("dropped 10 match(es)"));
+        // Four run, one waits for a slot, sixteen wait in the queue: of the 30 starts, 9 or 10 were dropped. The first report
+        // may come while the starts are still arriving, so it counts at least one; the rest are reported a minute later.
+        var report = rig.Events.Single(e => e.Level == "ERROR" && e.Message.Contains("dropped"));
+        int reported = int.Parse(System.Text.RegularExpressions.Regex.Match(report.Message, @"dropped (\d+) match").Groups[1].Value);
+        Assert.InRange(reported + rig.Engine.Dropped, 9, 10);
         gate.Set();
         rig.WaitRuns(20, 20_000);
         Assert.Equal(4, max);
