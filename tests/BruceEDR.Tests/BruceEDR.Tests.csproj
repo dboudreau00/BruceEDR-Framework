@@ -17,6 +17,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The Scout tab's behaviour (ordering, arming, the custom commands modal, saving) is plain C# with no WPF types, so it is
+         compiled into the tests and run against a fake IScoutService. Only this folder: the rest of the GUI needs WPF. -->
+    <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\ScoutEditor\*.cs" LinkBase="ScoutEditor" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\BruceEDR.csproj" />
     <!-- Deliberately NOT referencing gui/BruceEDR.Gui: pulling a WPF project in here
          forces UseWPF on the test assembly, which swaps the implicit-using set and breaks

@@ -37,6 +37,10 @@ public partial class MainWindow : Window
                     if (e.PropertyName is nameof(MainViewModel.IsLive) or nameof(MainViewModel.IsMonitorOnly))
                         UpdateTrayStatus();
                 };
+                _vm.Scout.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName is nameof(ScoutViewModel.TrayLine)) UpdateTrayStatus();
+                };
                 _vm.AlertRaised += OnAlert;
                 // The balloon says "pid N name: ..."; a click on it opens that process on the Dashboard.
                 _tray.BalloonClicked += pid => { if (pid > 0) _vm.ShowProcessOnDashboard(pid); };
@@ -79,9 +83,29 @@ public partial class MainWindow : Window
     }
 
     private void UpdateTrayStatus()
-        => _tray?.SetStatus(!_vm.IsLive ? "BruceEDR: not monitoring"
-                          : _vm.IsMonitorOnly ? "BruceEDR: monitoring (monitor only)"
-                          : "BruceEDR: monitoring (enforcing)");
+    {
+        string line = !_vm.IsLive ? "BruceEDR: not monitoring"
+                    : _vm.IsMonitorOnly ? "BruceEDR: monitoring (monitor only)"
+                    : "BruceEDR: monitoring (enforcing)";
+        // Scout has its own switch: the tooltip says whether it is watching, so "monitor only" is never the whole story.
+        if (_vm.Scout.TrayLine.Length > 0) line += "\n" + _vm.Scout.TrayLine;
+        _tray?.SetStatus(line);
+    }
+
+    /// <summary>The unlock box in the lockdown banner: the password goes to the service and is never kept, logged or shown.</summary>
+    private void OnUnlockClick(object sender, RoutedEventArgs e)
+    {
+        string password = UnlockBox.Password;
+        UnlockBox.Clear();
+        _vm.Scout.Unlock(password);
+    }
+
+    private void OnUnlockBoxKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter) return;
+        OnUnlockClick(sender, e);
+        e.Handled = true;
+    }
 
     private void OnAlert(string title, string message)
     {
