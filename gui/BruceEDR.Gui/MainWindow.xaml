@@ -107,11 +107,15 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0">
-                        <StackPanel Orientation="Horizontal">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
                             <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Threat}" Margin="0,1,10,0" VerticalAlignment="Top"/>
-                            <TextBlock Text="{Binding Scout.LockdownTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
+                            <TextBlock Grid.Column="1" Text="{Binding Scout.LockdownTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
                                        AutomationProperties.Name="Lockdown"/>
-                        </StackPanel>
+                        </Grid>
 
                         <!-- Partly undone: what was changed back by hand, how often Scout put it back, and what it gave up on -->
                         <StackPanel Margin="26,5,0,0" Visibility="{Binding Scout.HasDrift, Converter={StaticResource BoolToVis}}">
@@ -191,11 +195,15 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock Text="&#xE7E8;" Style="{StaticResource Icon}" FontSize="15" Foreground="{StaticResource Brush.Threat}" Margin="0,1,10,0" VerticalAlignment="Top"/>
-                                    <TextBlock Text="{Binding Text}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="780"
+                                    <TextBlock Grid.Column="1" Text="{Binding Text}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
                                                AutomationProperties.Name="Power-off held back"/>
-                                </StackPanel>
+                                </Grid>
                                 <Button Grid.Column="1" Content="Re-arm" Style="{StaticResource Btn.Danger}" Padding="14,5" Margin="16,0,0,0" VerticalAlignment="Center"
                                         Command="{Binding DataContext.Scout.RearmCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"
                                         ToolTip="Let this rule's PowerOff act again. Do it when the cause of the repeated power-offs is gone."
