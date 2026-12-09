@@ -46,6 +46,9 @@ public sealed class ScoutPaths
         catch (Exception ex) { return $"{Root}: {ex.GetType().Name}: {ex.Message}"; }
     }
 
+    /// <summary>As <see cref="FolderProblem"/> for a folder that exists; null (nothing to check yet) while it does not, so a status read never creates it.</summary>
+    public string? ExistingFolderProblem() => Directory.Exists(Root) ? FolderProblem() : null;
+
     /// <summary>A private sub-folder (dumps, a run's work folder), checked the same way.</summary>
     public string? SubFolderProblem(string path)
     {

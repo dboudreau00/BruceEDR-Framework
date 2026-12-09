@@ -11,6 +11,7 @@ using BruceEDR.Driver;
 using BruceEDR.Intel;
 using BruceEDR.Memory;
 using BruceEDR.Response;
+using BruceEDR.Scout;
 using BruceEDR.Security;
 using BruceEDR.Telemetry;
 
@@ -70,6 +71,11 @@ public sealed class Composition : IDisposable
     public NetworkIsolation Isolation { get; }
     /// <summary>Safety policy governing every outbound API Studio request.</summary>
     public ApiSafetyPolicy ApiPolicy { get; private set; }
+
+    /// <summary>Scout, this engine's exact-name tripwires (docs/SCOUT.md). What the desktop app, the console and the control API ask.</summary>
+    public IScoutService Scout { get; private set; } = null!;
+    /// <summary>The engine behind <see cref="Scout"/>.</summary>
+    internal ScoutEngine ScoutEngine { get; private set; } = null!;
 
     private readonly string _configPath;
     private readonly AuthenticodeVerifier _verifier;
@@ -304,6 +310,31 @@ public sealed class Composition : IDisposable
             ProcessCreated = ContainmentGuard.CreatedUtc
         });
 
+        // Scout is built before the host because it is part of the observer chain; the host is handed to it after.
+        BruceHost? hostRef = null;
+        Composition? compRef = null;
+        var scoutPaths = ScoutPaths.Machine;
+        bool inApp = InDesktopApp();
+        var scoutBridge = new ScoutHostBridge
+        {
+            HostAct = (kind, pid, identity, runId) => hostRef?.ScoutAct(kind, pid, identity, runId) ?? ActionResult.Fail("the engine is not running"),
+            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
+            CollectTriage = m => compRef?.ScoutTriage(m) ?? ActionResult.Fail("the engine is not running"),
+            Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp
+        };
+        var scout = new ScoutEngine(new ScoutEngineOptions
+        {
+            Actuators = new WindowsScoutActuators(scoutBridge),
+            Paths = scoutPaths,
+            Emit = e => EmitScout(log, e),
+            Processes = new WindowsProcessReader(),
+            CommandFiles = new WindowsCommandFiles(),
+            EngineHost = ScoutEngineHost(inApp),
+            EngineInDesktopApp = inApp,
+            NotWatchingReason = () => hostRef is null ? "no engine is running" : !hostRef.EngineAlive ? "the engine stopped"
+                : hostRef.NotMonitoringReason() is { } why ? "the process monitors are not running: " + why : null
+        }, cfg.Scout, cfg.Response);
+
         var hostOptions = new BruceHostOptions
         {
             AutoKill = cfg.Detection.AutoKill,
@@ -314,9 +345,12 @@ public sealed class Composition : IDisposable
             Playbook = playbook,
             Metrics = new BruceMetrics(clock),
             RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
-            SignalObserver = activity.Observe
+            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe)
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
+        hostRef = host;
+        host.ScoutStatus = scout.Status;
+        host.MonitorsStarted = scout.StartWatching;
 
         var apiPolicy = BuildApiPolicy(cfg.Api.Studio);
 
@@ -329,6 +363,9 @@ public sealed class Composition : IDisposable
             Watchlist = watchlist
         };
 
+        compRef = comp;
+        comp.ScoutEngine = scout;
+        comp.Scout = ScoutService.ForEngine(scout, inApp ? "the desktop app" : "the console or service");
         host.ExtendedAction = comp.RunExtendedAction;
         host.ImageAnalyzer = deps.AnalyzeImage;
         host.SinkProblems = comp.SinkProblems;
@@ -343,6 +380,65 @@ public sealed class Composition : IDisposable
             log.Info(ruleLine);
         if (feed.Count > 0) log.Info($"indicator feeds: {feed.Count} indicator(s) loaded");
         return comp;
+    }
+
+    // ------------------------------------------------------------------- Scout
+
+    /// <summary>
+    /// The per-signal observers, each behind its own try/catch: the host logs only the first failure of its whole
+    /// observer, so one failing consumer would otherwise silence the next one for good.
+    /// </summary>
+    internal static Action<Signal> ObserverChain(Logger log, params Action<Signal>[] observers)
+    {
+        var failed = new bool[observers.Length];
+        return s =>
+        {
+            for (int i = 0; i < observers.Length; i++)
+            {
+                try { observers[i](s); }
+                catch (Exception ex)
+                {
+                    if (failed[i]) continue;
+                    failed[i] = true;
+                    log.Error($"signal observer {i + 1} failed; it keeps being called, and further failures are not logged", ex);
+                }
+            }
+        };
+    }
+
+    private static void EmitScout(Logger log, BruceEvent e)
+    {
+        switch (e.Level)
+        {
+            case "ERROR": log.Error(e.Message); break;
+            case "WARN": log.Warn(e.Message); break;
+            case "INFO": log.Info(e.Message); break;
+            default: log.Action(e); break;
+        }
+    }
+
+    /// <summary>True when the engine runs inside BruceEDR.Gui.exe.</summary>
+    private static bool InDesktopApp()
+        => string.Equals(System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name, "BruceEDR.Gui", StringComparison.OrdinalIgnoreCase);
+
+    private static string ScoutEngineHost(bool inApp)
+    {
+        bool system;
+        try { using var id = System.Security.Principal.WindowsIdentity.GetCurrent(); system = id.IsSystem; }
+        catch { system = false; }
+        return system ? "the BruceEDR service (SYSTEM)" : inApp ? "this app (administrator)" : "this console (administrator)";
+    }
+
+    /// <summary>Scout's CollectTriage step: the forensic package of the matched process, exactly as the playbook action writes it.</summary>
+    internal ActionResult ScoutTriage(ScoutMatch m)
+    {
+        var dir = ResolvePath(Config.Response.TriageOutputPath);
+        var snapshot = Host.ListProfiles(onlyContained: false).FirstOrDefault(p => p.Pid == m.Pid && p.StartSeen && m.ProcessStartUtc is { } s &&
+                                                                               (p.StartedUtc - s).Duration() <= TimeSpan.FromSeconds(2));
+        var result = new TriageCollector().Collect(m.Pid, dir, snapshot);
+        return result.Ok
+            ? ActionResult.Success($"triage package written: {result.ZipPath} ({result.Bytes} bytes, {result.Skipped.Count} item(s) skipped)")
+            : ActionResult.Fail("triage collection failed: " + result.Error);
     }
 
     // ------------------------------------------------------------------- loading
@@ -873,6 +969,9 @@ public sealed class Composition : IDisposable
             // throws, the agent must not be left enforcing, isolating or kernel-blocking on a
             // setting the file no longer has.
             Host.SetMonitorOnly(!next.Response.IsEnforcing);
+            // Scout's switches are safety switches too: a disarm must never wait behind a failed rules reload.
+            try { ScoutEngine.Apply(next.Scout, next.Response); }
+            catch (Exception ex) { Log.Error("scout reload", ex); }
             if (next.Response.AllowPlaybookIsolation != _allowPlaybookIsolation)
                 Log.Info(next.Response.AllowPlaybookIsolation
                     ? "response.allowPlaybookIsolation ENABLED live: playbook IsolateHost actions will now run"
@@ -1173,6 +1272,7 @@ public sealed class Composition : IDisposable
             if (held > 0) Log.Info($"kernel: {held} refusal(s) after the last one logged were not logged one by one");
         }
         catch { }
+        try { ScoutEngine?.Dispose(); } catch { }
         try { Host.Dispose(); } catch { }
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }

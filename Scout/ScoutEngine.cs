@@ -47,7 +47,10 @@ public sealed class ScoutEngineOptions
     public Func<string?> NotWatchingReason { get; init; } = () => null;
     /// <summary>Re-checks a RunCommand file at run time; null when it is fine.</summary>
     public Func<string, string?> CommandFileProblem { get; init; } = ScoutCommandPath.MachineProblem;
-    /// <summary>Starts the 30 s drift timer, the arrival and adapter watchers and the status file. Off in tests.</summary>
+    /// <summary>
+    /// Allows <see cref="ScoutEngine.StartWatching"/> to start the 30 s drift timer, the arrival and adapter watchers and the
+    /// status file. False in tests, so nothing is written to the machine's Scout folder.
+    /// </summary>
     public bool Background { get; init; } = true;
     /// <summary>The unlock factor; null uses the password in <see cref="Paths"/>.</summary>
     public IUnlockFactor? Unlock { get; init; }
@@ -120,7 +123,6 @@ public sealed class ScoutEngine : IDisposable
         RebuildCap();
         _dispatcher = new Thread(DispatchLoop) { IsBackground = true, Name = "scout-dispatcher" };
         _dispatcher.Start();
-        if (options.Background) StartBackground();
     }
 
     public ScoutLockdownManager Lockdown => _lockdown;
@@ -764,8 +766,8 @@ public sealed class ScoutEngine : IDisposable
         string? notWatching = _disposed ? "the engine stopped" : _o.NotWatchingReason();
         var problems = new List<string>();
         foreach (var r in set.Rules.Where(r => ScoutPlanner.EffectiveMode(set.Scout, r) == ScoutModes.Armed))
-            problems.AddRange(ScoutPlanner.RunGate(GateContext(set, r, false, false, false)).Problems);
-        if (_o.Paths.FolderProblem() is { } folder) problems.Add("the Scout folder cannot be trusted: " + folder);
+            problems.AddRange(ScoutPlanner.RunGate(GateContext(set, r, false, false, false) with { FolderProblem = _o.Paths.ExistingFolderProblem() }).Problems);
+        if (_o.Paths.ExistingFolderProblem() is { } folder) problems.Add("the Scout folder cannot be trusted: " + folder);
         foreach (var id in set.Invalid)
             problems.Add($"rule '{id}' did not load: " + (set.Issues.FirstOrDefault(i => i.Severity == ScoutIssueSeverity.Error && i.RuleId == id)?.Message ?? "it has an error"));
         bool ackd = _ack.IsAcknowledged;
@@ -811,10 +813,25 @@ public sealed class ScoutEngine : IDisposable
         var set = _set;
         var limits = set.Rules.Where(r => r.Steps.Any(s => ScoutValidation.CanonicalAction(s.Action) == ScoutActions.PowerOff))
             .ToDictionary(r => r.Id.Trim(), r => r.BootLoopLimit, StringComparer.OrdinalIgnoreCase);
+        // Every boot is recorded once a rule can power off, so a quiet boot ends a run of boot power-offs.
+        if (limits.Count > 0 || _bootLoop.Held().Count > 0)
         foreach (var hold in _bootLoop.OnAgentStart(_o.Now(), _o.Actuators.Uptime(), limits))
             _o.Emit(Error(ScoutBootLoop.Banner(hold)));
         var overrides = ScoutValidation.OverrideRules(set.Scout);
         if (overrides.Count > 0) _o.Emit(Warn("scout: " + ScoutWarnings.PowerOffOverride + " " + string.Join(", ", overrides)));
+    }
+
+    private int _watching;
+
+    /// <summary>
+    /// Called once the host's real monitors run: the boot loop breaker records this boot, and the drift timer, the watchers
+    /// and the status file start. Never called for a host without monitors (tests, replay, --selftest).
+    /// </summary>
+    public void StartWatching()
+    {
+        if (!_o.Background || Interlocked.Exchange(ref _watching, 1) == 1) return;
+        OnAgentStart();
+        StartBackground();
     }
 
     private void StartBackground()
@@ -849,7 +866,7 @@ public sealed class ScoutEngine : IDisposable
 
     private void RefreshUsbWatcher()
     {
-        if (!_o.Background) return;
+        if (Volatile.Read(ref _watching) == 0) return;
         bool want = _lockdown.HoldsUsbLock();
         lock (_gate)
         {
@@ -878,7 +895,7 @@ public sealed class ScoutEngine : IDisposable
     /// <summary>The engine's status for the desktop app while the service owns the engine. Best effort.</summary>
     internal void WriteStatusFile()
     {
-        if (!_o.Background) return;
+        if (Volatile.Read(ref _watching) == 0) return;
         try
         {
             var status = Status();
