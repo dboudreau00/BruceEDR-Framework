@@ -383,7 +383,13 @@ public sealed class WindowsScoutActuators : IScoutActuators
 
     // ------------------------------------------------------------------ adapters
 
-    public IReadOnlyList<ScoutAdapter> Adapters()
+    public IReadOnlyList<ScoutAdapter> Adapters() => ListAdapters(pnpIds: true);
+
+    /// <summary>
+    /// The network adapters Windows lists (GetIfTable2). Reads only. <paramref name="pnpIds"/> also asks WMI for each one's
+    /// PnP instance id, which the lockdown records; the desktop app's adapter picker does not need it and skips the queries.
+    /// </summary>
+    public static IReadOnlyList<ScoutAdapter> ListAdapters(bool pnpIds)
     {
         var list = new List<ScoutAdapter>();
         if (GetIfTable2(out IntPtr table) != 0) return list;
@@ -399,7 +405,7 @@ public sealed class WindowsScoutActuators : IScoutActuators
                     InterfaceGuid = row.InterfaceGuid, Alias = row.Alias ?? "", Description = row.Description ?? "", IfIndex = row.InterfaceIndex,
                     IfType = row.Type, Hardware = (row.InterfaceAndOperStatusFlags & FlagHardwareInterface) != 0,
                     Filter = (row.InterfaceAndOperStatusFlags & FlagFilterInterface) != 0, AdminUp = row.AdminStatus == NET_IF_ADMIN_STATUS_UP,
-                    PnpInstanceId = PnpOf(row.InterfaceGuid)
+                    PnpInstanceId = pnpIds ? PnpOf(row.InterfaceGuid) : ""
                 });
             }
         }

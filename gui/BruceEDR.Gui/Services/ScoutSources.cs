@@ -1,23 +1,26 @@
 using System.IO;
-using System.Net.NetworkInformation;
 using BruceEDR.Gui.ViewModels;
+using BruceEDR.Scout;
 
 namespace BruceEDR.Gui.Services;
 
 // The real answers to the two picker questions the Scout tab asks (see ViewModels/ScoutEditor/ScoutSources.cs). They only read:
-// they change no adapter and write no file. Which programs run now is asked of Scout's own service, not here.
+// they change no adapter and write no file. Which programs run now is asked of Scout's own service, not here. Both use the
+// engine's own code, so the picker and the engine cannot disagree about which adapters a cut takes or whether a command file
+// would be refused.
 
-/// <summary>The Ethernet, Wi-Fi and mobile broadband adapters present now, by interface GUID (what a NetworkCut step stores).</summary>
+/// <summary>
+/// The adapters a NetworkCut step with no adapter list would disable now (the engine's own choice: hardware Ethernet, Wi-Fi and
+/// mobile broadband adapters that are switched on, no filter or virtual adapter), by interface GUID, which is what a step stores.
+/// </summary>
 public sealed class SystemAdapterSource : IScoutAdapterSource
 {
     public IReadOnlyList<ScoutAdapterInfo> Present()
     {
         try
         {
-            return NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211
-                                                   or NetworkInterfaceType.Wwanpp or NetworkInterfaceType.Wwanpp2)
-                .Select(n => new ScoutAdapterInfo(n.Id, n.Name, n.Description))
+            return ScoutChoices.AdaptersToCut(WindowsScoutActuators.ListAdapters(pnpIds: false), null, out _)
+                .Select(a => new ScoutAdapterInfo(a.InterfaceGuid.ToString("B").ToUpperInvariant(), a.Alias, a.Description))
                 .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
@@ -29,25 +32,28 @@ public sealed class SystemAdapterSource : IScoutAdapterSource
     }
 }
 
-/// <summary>The files in scout\commands beside the app, each with the verdict of the write-access check RunCommand makes before it runs one.</summary>
+/// <summary>
+/// The files in scout\commands beside the app, each with the verdict of the engine's own checks: the shape of the name
+/// (<see cref="ScoutCommandPath.ShapeProblem"/>) and the machine check RunCommand makes before it runs one
+/// (<see cref="ScoutCommandPath.MachineProblem"/>: a local fixed drive, no link, only administrators can change it).
+/// </summary>
 public sealed class CommandFolderSource : IScoutCommandFileSource
 {
-    private static readonly string[] Extensions = { ".exe", ".cmd", ".bat", ".ps1" };
-
     public IReadOnlyList<ScoutCommandFile> List()
     {
         try
         {
-            string folder = Path.Combine(AppContext.BaseDirectory, "scout", "commands");
+            string folder = ScoutCommandPath.CommandsFolder(AppContext.BaseDirectory);
             if (!Directory.Exists(folder)) return Array.Empty<ScoutCommandFile>();
             var files = new List<ScoutCommandFile>();
             foreach (var path in Directory.EnumerateFiles(folder).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
-                if (!Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)) continue;
-                string? risk = Driver.KernelPolicy.WriteRisk(path);
-                files.Add(risk is null
-                    ? new ScoutCommandFile(Path.GetFileName(path), path, true, "Only administrators can change this file or its folder.")
-                    : new ScoutCommandFile(Path.GetFileName(path), path, false, "Not safe to run: " + risk));
+                string name = Path.GetFileName(path);
+                if (!ScoutCommandPath.Extensions.Contains(Path.GetExtension(name).ToLowerInvariant())) continue;
+                string? problem = ScoutCommandPath.ShapeProblem(name) ?? ScoutCommandPath.MachineProblem(ScoutCommandPath.Resolve(name, AppContext.BaseDirectory));
+                files.Add(problem is null
+                    ? new ScoutCommandFile(name, path, true, "Only administrators can change this file or its folder.")
+                    : new ScoutCommandFile(name, path, false, "Not safe to run: " + problem));
             }
             return files;
         }

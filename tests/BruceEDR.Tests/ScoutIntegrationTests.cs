@@ -294,6 +294,20 @@ public class ScoutIntegrationTests
         Assert.True(vm.DriftStopped);
     }
 
+    // -------------------------------------------------------------- the pickers use the engine's own choices
+    [Fact]
+    public void The_Adapter_And_Command_Pickers_Ask_The_Engines_Own_Selection_And_Checks()
+    {
+        string sources = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Services", "ScoutSources.cs"));
+        Assert.Contains("ScoutChoices.AdaptersToCut(WindowsScoutActuators.ListAdapters(pnpIds: false), null, out _)", sources);
+        Assert.Contains("ScoutCommandPath.CommandsFolder(AppContext.BaseDirectory)", sources);
+        Assert.Contains("ScoutCommandPath.ShapeProblem(name) ?? ScoutCommandPath.MachineProblem(", sources);
+        // No second opinion of its own: the app's old ways of choosing adapters and checking files are gone.
+        Assert.DoesNotContain("NetworkInterface.", sources);
+        Assert.DoesNotContain("KernelPolicy.WriteRisk", sources);
+        Assert.DoesNotContain("\".ps1\"", sources);
+    }
+
     // -------------------------------------------------------------- item 5: the power-off acknowledgement, held back, re-arm
     private static ScoutConfig PowerOffRule(string id = "lab-tripwire")
         => new() { Mode = ScoutModes.DryRun, Rules = new[] { Rule(id, ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.PowerOff)) } };
