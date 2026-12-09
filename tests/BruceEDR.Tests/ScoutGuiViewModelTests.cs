@@ -1459,6 +1459,7 @@ public class ScoutGuiViewModelTests
         public ScoutResult AcknowledgeCustomCommands(string typedPhrase) => ScoutResult.Fail("no");
         public ScoutResult AcknowledgePowerOff(IReadOnlyList<bool> stagesTicked) => ScoutResult.Fail("no");
         public ScoutResult RearmPowerOff(string ruleId) => ScoutResult.Fail("no");
+        public IReadOnlyList<BruceEDR.Scout.ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule) => throw new InvalidOperationException("the process list is not available");
     }
 
     [Fact]

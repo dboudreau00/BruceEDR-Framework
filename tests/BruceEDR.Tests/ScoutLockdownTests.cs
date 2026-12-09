@@ -156,6 +156,23 @@ public class ScoutLockdownTests
         Assert.Empty(rig.Act.Calls);
     }
 
+    [Fact]
+    public void Running_matches_say_so_when_the_process_list_cannot_be_read_instead_of_saying_none()
+    {
+        using var rig = new ScoutRig(Armed());
+        var svc = ScoutService.Offline("x", rig.Paths, rig.Act, rig.Password, "test");
+        var ex = Assert.Throws<InvalidOperationException>(() => svc.RunningMatches(Rule("r1", new[] { "mimikatz.exe" }), new ThrowingReader()));
+        Assert.Contains("access denied", ex.Message);
+        Assert.Empty(rig.Act.Calls);
+    }
+
+    private sealed class ThrowingReader : IScoutProcessReader
+    {
+        public IReadOnlyList<ScoutRunningProcess> Running() => throw new InvalidOperationException("access denied");
+        public string? FullImageName(int pid, DateTime? expectedStart) => null;
+        public int SessionOf(int pid) => -1;
+    }
+
     /// <summary>
     /// A standard user who creates the state lock first must not be able to switch Scout's response off silently. These
     /// use a test-only Local name, never the machine-wide object, and an owner rule that accepts only SYSTEM and

@@ -60,6 +60,24 @@ public interface IScoutService
     /// consecutive boot power-offs. Local only; the control API never offers it.
     /// </summary>
     ScoutResult RearmPowerOff(string ruleId);
+
+    /// <summary>
+    /// The processes running now whose image file name is one of <paramref name="rule"/>'s names: what arming it would act
+    /// on at once (owner decision 1). The rule may be unsaved; only its names are read. Opens no process for writing and
+    /// acts on nothing. Throws when the process list cannot be read, so a caller never shows "none running" for "unknown".
+    /// </summary>
+    IReadOnlyList<ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule);
+}
+
+/// <summary>The three values of <see cref="ScoutStatus.EngineHost"/> while an engine runs, so no surface guesses from a substring.</summary>
+public static class ScoutEngineHosts
+{
+    /// <summary>The BruceEDR service: RunCommand runs as SYSTEM.</summary>
+    public const string Service = "the BruceEDR service (SYSTEM)";
+    /// <summary>The desktop app's own engine: RunCommand runs as the signed-in administrator.</summary>
+    public const string App = "this app (administrator)";
+    /// <summary><c>BruceEDR.exe --console</c> in an elevated console: RunCommand runs as the administrator who started it.</summary>
+    public const string Console = "this console (administrator)";
 }
 
 public sealed record ScoutStatus
@@ -71,7 +89,7 @@ public sealed record ScoutStatus
     public bool Watching { get; init; }
     /// <summary>"no engine is running", "the process monitors failed: ...", or null while watching.</summary>
     public string? NotWatchingReason { get; init; }
-    /// <summary>Where the engine runs: "the BruceEDR service (SYSTEM)", "this app (administrator)", or "" when none does.</summary>
+    /// <summary>Where the engine runs: one of <see cref="ScoutEngineHosts"/>, or "" when none does.</summary>
     public string EngineHost { get; init; } = "";
 
     public string Mode { get; init; } = ScoutModes.Off;
@@ -120,8 +138,11 @@ public sealed record ScoutLockdown
     /// <summary>One line per change in force ("network adapter 'Ethernet0' disabled"), in the order they were made.</summary>
     public IReadOnlyList<string> Changes { get; init; } = Array.Empty<string>();
     /// <summary>
-    /// Changes the lockdown lists that are no longer in force on the machine (an adapter someone re-enabled by hand), found when
-    /// the agent last checked. Reported, not re-applied.
+    /// Changes of the lockdown that were undone on the machine (an adapter someone re-enabled by hand), one plain line each,
+    /// as the agent last checked: what was undone and how many times Scout re-applied it this hour ("network adapter
+    /// 'Ethernet0' was re-enabled by hand; Scout re-applied it 2 times"). Scout re-applies a change at most 5 times per
+    /// hour (owner decision 2); after that its line is <see cref="ScoutWarnings.LockdownStoppedReapplying"/> and the change
+    /// stays undone until an unlock.
     /// </summary>
     public IReadOnlyList<string> Drift { get; init; } = Array.Empty<string>();
 }

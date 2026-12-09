@@ -154,18 +154,17 @@ public sealed class ScoutService : IScoutService
 
     /// <summary>
     /// The processes running now whose names <paramref name="rule"/> watches: what arming it would act on at once (owner
-    /// decision 1). Never acts. Not on the contract interface: the desktop app reaches it through this class until the
-    /// contract carries it.
+    /// decision 1). Never acts. Read through the engine's own process reader when there is an engine, so the list is the
+    /// one the engine's reload scan matches. A failure to read the list is thrown, never turned into an empty list.
     /// </summary>
-    public IReadOnlyList<ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule, IScoutProcessReader? reader = null)
+    public IReadOnlyList<ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule) => RunningMatches(rule, null);
+
+    /// <summary><see cref="RunningMatches(ScoutRuleConfig)"/> through <paramref name="reader"/> (tests).</summary>
+    public IReadOnlyList<ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule, IScoutProcessReader? reader)
     {
         var names = new HashSet<string>(rule.Names ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            return (reader ?? new WindowsProcessReader()).Running()
-                .Where(p => names.Contains(p.ImagePath is { Length: > 0 } path ? Path.GetFileName(path) : p.Name)).ToArray();
-        }
-        catch { return Array.Empty<ScoutRunningProcess>(); }
+        return (reader ?? _engine?.Options.Processes ?? new WindowsProcessReader()).Running()
+            .Where(p => names.Contains(p.ImagePath is { Length: > 0 } path ? Path.GetFileName(path) : p.Name)).ToArray();
     }
 
     public bool HasUnlockPassword => _unlock.IsConfigured;

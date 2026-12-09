@@ -328,4 +328,10 @@ public static class ScoutWarnings
     public const string UnlockIsNotABoundary =
         "The unlock password stops a person from undoing a lockdown by accident or without being told why. It is not a " +
         "barrier against an administrator or malware running as one, who can re-enable an adapter or USB storage by hand.";
+
+    /// <summary>
+    /// The drift line and ERROR event once Scout has re-applied a lockdown change 5 times in an hour and stops (owner
+    /// decision 2); {0} is the change as the lockdown lists it. The lockdown banner shows this line in its strongest colour.
+    /// </summary>
+    public const string LockdownStoppedReapplying = "lockdown keeps being undone: Scout stopped re-applying {0}";
 }

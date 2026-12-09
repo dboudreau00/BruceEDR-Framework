@@ -98,6 +98,21 @@ public sealed class FakeScoutService : IScoutService, IScoutPowerOffGate
     ScoutResult IScoutService.AcknowledgePowerOff(IReadOnlyList<bool> stagesTicked) => AcknowledgePowerOff();
     ScoutResult IScoutService.RearmPowerOff(string ruleId) => Rearm(ruleId);
 
+    // ----- what runs now
+    /// <summary>The processes "running now" that <see cref="RunningMatches"/> picks from.</summary>
+    public List<BruceEDR.Scout.ScoutRunningProcess> RunningNow { get; } = new();
+    /// <summary>When set, <see cref="RunningMatches"/> throws with this message, like a process list that cannot be read.</summary>
+    public string? RunningProblem { get; set; }
+    public List<IReadOnlyList<string>> RunningAsked { get; } = new();
+
+    public IReadOnlyList<BruceEDR.Scout.ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule)
+    {
+        var names = rule.Names ?? Array.Empty<string>();
+        RunningAsked.Add(names.ToList());
+        if (RunningProblem is not null) throw new InvalidOperationException(RunningProblem);
+        return RunningNow.Where(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+    }
+
     // ----- the checks the screen relies on
     public IReadOnlyList<ScoutIssue> Validate(ScoutConfig scout)
     {
