@@ -109,6 +109,7 @@ public class InstallerUpgradeTests
         Assert.Equal(Shipped("rules/detection", "*.json"), Removed(doc, "ShippedRulesDetectionDir"));
         Assert.Equal(Shipped("rules", "*.yar"), Removed(doc, "ShippedRulesDir"));
         Assert.Equal(Shipped("safe-processes", "*.json"), Removed(doc, "ShippedSafeProcessesDir"));
+        Assert.Equal(Shipped("scout", "*.json"), Removed(doc, "ShippedScoutDir"));
         Assert.Equal(Shipped("Replay/scenarios", "*.jsonl"), Removed(doc, "ShippedScenariosDir"));
         Assert.NotEmpty(Removed(doc, "ShippedRulesDetectionDir"));
     }
@@ -157,6 +158,11 @@ public class InstallerUpgradeTests
         string script = File.ReadAllText(TeachingFixtures.RepoFile("publish-release.ps1"));
         Assert.Contains("(Join-Path $stage \"rules\")", script);
         Assert.Contains("(Join-Path $stage \"safe-processes\")", script);
+        Assert.Contains("(Join-Path $stage \"scout\")", script);
+        Assert.Equal("scout", Attr(Dir("ShippedScoutDir"), "Name"));
+        Assert.Equal("commands", Attr(Dir("ScoutCommandsDir"), "Name"));
+        Assert.Equal("blocked", Attr(Dir("ScoutBlockedDir"), "Name"));
+        Assert.Equal("ShippedScoutDir", Attr(Dir("ScoutCommandsDir").Parent!, "Id"));
         Assert.Contains("(Join-Path $stage \"Replay/scenarios\")", script);
     }
 

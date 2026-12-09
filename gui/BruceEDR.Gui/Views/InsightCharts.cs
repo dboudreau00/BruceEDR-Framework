@@ -16,7 +16,7 @@ internal static class LevelColors
         "safe" => Color.FromRgb(0x34, 0xD3, 0x99),
         "ember" => Color.FromRgb(0xFF, 0x8A, 0x3D),
         "drop" => Color.FromRgb(0xA7, 0x8B, 0xFA),
-        "deleted" => Color.FromRgb(0x8A, 0x93, 0xA8),
+        "deleted" or "plain" => Color.FromRgb(0x8A, 0x93, 0xA8),
         "renamed" => Color.FromRgb(0x38, 0xBD, 0xF8),
         "created" => Color.FromRgb(0x34, 0xD3, 0x99),
         "accent" => Color.FromRgb(0x7C, 0x6C, 0xFF),

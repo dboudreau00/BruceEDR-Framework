@@ -88,6 +88,12 @@ public interface IControlBackend
 
     /// <summary>Re-verify the tamper-evident audit chain.</summary>
     (bool ok, string message) VerifyAudit();
+
+    /// <summary>
+    /// A Scout dry run of every rule that watches <paramref name="processName"/>: what would run, in order. Executes
+    /// nothing. The control API can read Scout and dry-run it; it can never arm, edit, acknowledge or unlock.
+    /// </summary>
+    string ScoutTest(string processName) => "{\"error\":\"Scout is not available\"}";
 }
 
 /// <summary>
@@ -336,6 +342,13 @@ public sealed class ControlServer : IDisposable
             case "rules": return isGet ? Guarded(backend.Rules) : MethodNotAllowed();
             case "attack": return isGet ? Guarded(backend.AttackCoverage) : MethodNotAllowed();
             case "audit/verify": return isGet ? AuditVerify(backend) : MethodNotAllowed();
+            case "scout/test":
+            {
+                if (!isGet) return MethodNotAllowed();
+                string? name = QueryValue(query, "name");
+                if (string.IsNullOrWhiteSpace(name) || name.Length > 255) return BadRequest("name must be a process file name such as mimikatz.exe");
+                return Guarded(() => backend.ScoutTest(name));
+            }
 
             case "profiles":
             {

@@ -82,11 +82,11 @@ public sealed class TrayIcon : IDisposable
         catch (Exception ex) { AppLog.Error("tray notify", ex); }
     }
 
-    /// <summary>Tooltip text; NotifyIcon caps it, so keep it short.</summary>
+    /// <summary>Tooltip text; NotifyIcon caps it at 127 characters, so keep it short. Two lines: the engine, then Scout.</summary>
     public void SetStatus(string text)
     {
         if (_disposed) return;
-        try { _icon.Text = text.Length > 60 ? text[..60] : text; }
+        try { _icon.Text = text.Length > 120 ? text[..120] : text; }
         catch (Exception ex) { AppLog.Error("tray status", ex); }
     }
 

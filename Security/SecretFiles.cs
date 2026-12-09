@@ -99,13 +99,20 @@ public static class SecretFiles
     /// Creates a file with the restrictive DACL applied atomically at creation, so there is
     /// no window in which it exists with inherited permissions. Overwrites are refused.
     /// </summary>
-    public static void CreateProtected(string path, byte[] content)
+    public static void CreateProtected(string path, byte[] content) => CreateProtected(path, content, flushToDisk: false);
+
+    /// <summary>
+    /// As <see cref="CreateProtected(string, byte[])"/>; with <paramref name="flushToDisk"/> the bytes are on the disk
+    /// (FlushFileBuffers) before this returns, which a write-then-rename replace needs.
+    /// </summary>
+    public static void CreateProtected(string path, byte[] content, bool flushToDisk)
     {
         if (!OperatingSystem.IsWindows())
         {
             if (SafePaths.FindLink(path) is { } link) throw new IOException($"refusing to create {path}: {link} is a link");
             using var created = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
             created.Write(content, 0, content.Length);
+            if (flushToDisk) created.Flush(flushToDisk: true);
             return;
         }
 
@@ -126,6 +133,7 @@ public static class SecretFiles
             throw new IOException($"refusing to write {path}: it resolves to {actual}");
         }
         fs.Write(content, 0, content.Length);
+        if (flushToDisk) fs.Flush(flushToDisk: true);
     }
 
     /// <summary>True when the file's DACL is protected (inheritance disabled). Used by tests.</summary>

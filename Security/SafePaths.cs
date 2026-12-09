@@ -353,6 +353,47 @@ public static class SafePaths
         SecretFiles.CreateProtected(full, content);
     }
 
+    /// <summary>
+    /// Replaces the private file <paramref name="path"/> with <paramref name="content"/> so that a crash at any moment
+    /// leaves either the old content or the new, never an empty or half-written file. <see cref="WritePrivateFile"/>
+    /// truncates in place, which is fine for a heartbeat and wrong for a record that must survive a power cut (the
+    /// Scout lockdown state, the unlock key). The new bytes go to a temp file created with a private DACL in the same
+    /// folder, are flushed to the disk, the temp file's final path is checked, and only then is it renamed over the
+    /// target with MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH). The folder must be one
+    /// <see cref="EnsurePrivateDirectory"/> accepted.
+    /// </summary>
+    public static void ReplacePrivateFile(string path, byte[] content) => ReplacePrivateFile(path, content, null);
+
+    /// <summary>Test seam: <paramref name="beforeRename"/> runs after the temp file is flushed and before the rename.</summary>
+    internal static void ReplacePrivateFile(string path, byte[] content, Action? beforeRename)
+    {
+        string full = Path.GetFullPath(path);
+        string dir = Path.GetDirectoryName(full) ?? throw new IOException($"refusing to write {full}: it has no folder");
+        if (FindLink(dir) is { } link) throw new IOException($"refusing to write {full}: {link} is a link");
+        string temp = Path.Combine(dir, "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        SecretFiles.CreateProtected(temp, content, flushToDisk: true);
+        try
+        {
+            beforeRename?.Invoke();
+            if (!OperatingSystem.IsWindows())
+            {
+                File.Move(temp, full, overwrite: true);
+                return;
+            }
+            using (var check = OpenVerified(temp, FILE_READ_ATTRIBUTES, directory: false, out string? error))
+            {
+                if (check is null) throw new IOException($"refusing to write {full}: {error}");
+            }
+            if (!MoveFileExW(temp, full, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                throw new IOException($"cannot replace {full} (Win32 error {Marshal.GetLastWin32Error()})");
+        }
+        catch
+        {
+            try { DeleteFile(temp); } catch { /* the temp file is private; a leftover holds nothing the target does not */ }
+            throw;
+        }
+    }
+
     // ------------------------------------------------------------------ internals
 
     /// <summary>True when <paramref name="sid"/> is the account this process runs as (an elevated token keeps the user's own SID).</summary>
@@ -490,4 +531,10 @@ public static class SafePaths
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr memory);
+
+    private const uint MOVEFILE_REPLACE_EXISTING = 0x1;
+    private const uint MOVEFILE_WRITE_THROUGH = 0x8;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool MoveFileExW(string existing, string replacement, uint flags);
 }

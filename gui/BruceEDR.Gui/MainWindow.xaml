@@ -23,12 +23,14 @@
         <KeyBinding Key="D7" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="6"/>
         <KeyBinding Key="D8" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="7"/>
         <KeyBinding Key="D9" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="8"/>
-        <KeyBinding Key="D0" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="9"/>
-        <KeyBinding Key="OemComma" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="10"/>
+        <KeyBinding Key="D0" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="10"/>
+        <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="9"/>
+        <KeyBinding Key="OemComma" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="11"/>
     </Window.InputBindings>
 
     <Window.Resources>
         <Style x:Key="ModePill" TargetType="Border" BasedOn="{StaticResource Pill}">
+            <Setter Property="ToolTip" Value="{Binding MonitorOnlyTooltip}"/>
             <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
             <Setter Property="BorderBrush" Value="#4D34D399"/>
             <Setter Property="Margin" Value="10,0,0,0"/>
@@ -88,11 +90,132 @@
 
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TabControl Grid.Row="0" Style="{StaticResource Nav.Rail}"
+        <!-- Banners that stay on every screen until the cause is gone: a lockdown, and a power-off Scout held back. -->
+        <StackPanel Grid.Row="0">
+            <Border x:Name="LockdownBanner" Background="#3A1015" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8"
+                    Visibility="{Binding Scout.ShowLockdown, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Threat}" Margin="0,1,10,0" VerticalAlignment="Top"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Scout.LockdownTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                       AutomationProperties.Name="Lockdown"/>
+                        </Grid>
+
+                        <!-- Partly undone: what was changed back by hand, how often Scout put it back, and what it gave up on -->
+                        <StackPanel Margin="26,5,0,0" Visibility="{Binding Scout.HasDrift, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding Scout.DriftTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap"/>
+                            <ItemsControl ItemsSource="{Binding Scout.DriftLines}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                                    <Setter Property="FontSize" Value="11.5"/>
+                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Stopped}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                                            <Setter Property="FontWeight" Value="Bold"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <Expander Margin="22,3,0,0" Header="What is locked down" Foreground="{StaticResource Brush.Mist}" FontSize="11.5">
+                            <ItemsControl ItemsSource="{Binding Scout.LockdownChanges}" Margin="0,4,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" Style="{StaticResource Text.Body}" FontSize="11.5" Foreground="{StaticResource Brush.Mist}" Margin="0,1,0,0"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Expander>
+                    </StackPanel>
+
+                    <!-- The unlock box, with its result and the plain statement of what the password is not -->
+                    <StackPanel Grid.Column="1" Margin="18,0,0,0" Width="300">
+                        <TextBlock Text="UNLOCK PASSWORD" Style="{StaticResource Text.Label}" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <PasswordBox x:Name="UnlockBox" Style="{StaticResource Input.Password}" Padding="8,4" KeyDown="OnUnlockBoxKeyDown"
+                                         AutomationProperties.Name="Unlock password"/>
+                            <Button Grid.Column="1" Content="Unlock" Style="{StaticResource Btn.Danger}" Padding="14,5" Margin="8,0,0,0" Click="OnUnlockClick"
+                                    AutomationProperties.Name="Unlock this PC"/>
+                        </Grid>
+                        <TextBlock Text="{Binding Scout.UnlockMessage}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="11.5"
+                                   Visibility="{Binding Scout.UnlockMessage, Converter={StaticResource NonEmptyToVis}}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Scout.UnlockMessageIsError}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding Scout.UnlockRetryText}" Style="{StaticResource Text.Body}" FontSize="11.5" Foreground="{StaticResource Brush.Watch}"
+                                   Visibility="{Binding Scout.UnlockRetryText, Converter={StaticResource NonEmptyToVis}}"/>
+                        <TextBlock Text="{Binding Scout.UnlockNote}" Style="{StaticResource Text.Body}" FontSize="10.5" Margin="0,5,0,0" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <ItemsControl ItemsSource="{Binding Scout.HeldBack}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="#3A1015" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE7E8;" Style="{StaticResource Icon}" FontSize="15" Foreground="{StaticResource Brush.Threat}" Margin="0,1,10,0" VerticalAlignment="Top"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Text}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                               AutomationProperties.Name="Power-off held back"/>
+                                </Grid>
+                                <Button Grid.Column="1" Content="Re-arm" Style="{StaticResource Btn.Danger}" Padding="14,5" Margin="16,0,0,0" VerticalAlignment="Center"
+                                        Command="{Binding DataContext.Scout.RearmCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"
+                                        ToolTip="Let this rule's PowerOff act again. Do it when the cause of the repeated power-offs is gone."
+                                        AutomationProperties.Name="{Binding AutomationName}"/>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <TabControl Grid.Row="1" Style="{StaticResource Nav.Rail}"
                     IsEnabled="{Binding TabsEnabled}"
                     SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
             <!-- INVESTIGATE: what happened, step by step -->
@@ -138,6 +261,10 @@
                      v:Nav.Section="CONFIGURE" v:Nav.Icon="&#xE7B3;" v:Nav.Badge="{Binding WatchlistEditor.ArmedCount}">
                 <v:WatchlistView DataContext="{Binding WatchlistEditor}"/>
             </TabItem>
+            <TabItem Header="Scout" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+S"
+                     v:Nav.Icon="&#xE721;" v:Nav.Badge="{Binding ScoutBadge}" v:Nav.BadgeLevel="watch">
+                <v:ScoutView DataContext="{Binding Scout}"/>
+            </TabItem>
             <TabItem Header="Coverage" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+0"
                      v:Nav.Icon="&#xE8A9;">
                 <v:CoverageView/>
@@ -150,10 +277,10 @@
 
         <!-- Set-up and start stage. It covers the app whenever nothing is live, so opening
              BruceEDR never starts monitoring: going live is the Start button on this panel. -->
-        <v:SetupView Grid.Row="0"
+        <v:SetupView Grid.Row="1"
                      Visibility="{Binding ShowSetup, Converter={StaticResource BoolToVis}}"/>
 
-        <Border Grid.Row="0" Style="{StaticResource Toast}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+        <Border Grid.Row="1" Style="{StaticResource Toast}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                 Margin="0,0,24,18" MaxWidth="420" CornerRadius="8" BorderThickness="1" Padding="14,10">
             <Border.RenderTransform>
                 <TranslateTransform Y="12"/>
@@ -180,8 +307,42 @@
             </StackPanel>
         </Border>
 
+        <!-- Chips that must not be missed, on every screen. The strip takes no room while none of them is showing. -->
+        <Border Grid.Row="2" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0" Padding="14,4"
+                Visibility="{Binding Scout.ShowAlertStrip, Converter={StaticResource BoolToVis}}">
+            <WrapPanel VerticalAlignment="Center">
+                <Border Style="{StaticResource Pill}" Margin="0,2,10,2" Padding="8,2" Background="{StaticResource Brush.ThreatDim}" BorderBrush="{StaticResource Brush.Threat}"
+                        Visibility="{Binding Scout.ShowCustomChip, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Scout.CustomChipText}" Style="{StaticResource Pill.Text}" FontSize="10.5" Foreground="{StaticResource Brush.Threat}"
+                               ToolTip="Custom commands are on: a RunCommand step runs a program or script with this agent's full rights. If you did not turn this on, treat it as an intrusion."
+                               AutomationProperties.Name="Custom commands are on"/>
+                </Border>
+                <Border Style="{StaticResource Pill}" Margin="0,2,10,2" Padding="8,2" Background="{StaticResource Brush.ThreatDim}" BorderBrush="{StaticResource Brush.Threat}"
+                        Visibility="{Binding Scout.ShowPowerOffChip, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Scout.PowerOffChipText}" Style="{StaticResource Pill.Text}" FontSize="10.5" Foreground="{StaticResource Brush.Threat}"
+                               ToolTip="{Binding Scout.PowerOffChipTooltip}"
+                               AutomationProperties.Name="Power off on a running match is on"/>
+                </Border>
+                <TextBlock Text="{Binding Scout.HostActionsText}" Margin="0,2,10,2" VerticalAlignment="Center"
+                           Visibility="{Binding Scout.ShowHostActions, Converter={StaticResource BoolToVis}}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Metric.Label}">
+                            <Setter Property="FontSize" Value="11"/>
+                            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Scout.HostActionsAtCap}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                    <Setter Property="FontWeight" Value="Bold"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </WrapPanel>
+        </Border>
+
         <!-- Status bar: is the agent alive and keeping up? -->
-        <Border Grid.Row="1" Height="34" Background="{StaticResource Brush.InkRaised}"
+        <Border Grid.Row="3" Height="34" Background="{StaticResource Brush.InkRaised}"
                 BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0">
             <Grid Margin="14,0">
                 <Grid.ColumnDefinitions>
@@ -201,6 +362,15 @@
                     <Border Style="{StaticResource ModePill}"
                             Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding ModeText}" Style="{StaticResource ModePillText}"/>
+                    </Border>
+                    <!-- Scout has its own switch, so it is said beside the response mode whether or not an engine is live -->
+                    <Border Style="{StaticResource Pill}" Margin="6,0,0,0" Padding="7,1"
+                            Background="{Binding Scout.StatusLevel, Converter={StaticResource LevelDim}}"
+                            BorderBrush="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
+                            ToolTip="{Binding Scout.StatusTooltip}">
+                        <TextBlock Text="{Binding Scout.StatusBarText}" Style="{StaticResource Pill.Text}"
+                                   Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
+                                   AutomationProperties.Name="Scout status"/>
                     </Border>
                     <Border Style="{StaticResource Pill}" Margin="6,0,0,0" Padding="7,1"
                             Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}"

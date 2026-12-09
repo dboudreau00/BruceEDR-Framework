@@ -14,6 +14,16 @@ public sealed class NotToVisibilityConverter : IValueConverter
         => throw new NotSupportedException();
 }
 
+/// <summary>An empty or missing text becomes Collapsed and any text Visible: shows an error line only when there is an error.</summary>
+public sealed class NonEmptyToVisibilityConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => value is string { Length: > 0 } ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
 /// <summary>A level name (threat, watch, safe, ember, drop, deleted, renamed, created, accent) as a brush; <see cref="Dim"/> gives the translucent fill that sits behind text of that colour.</summary>
 public sealed class LevelBrushConverter : IValueConverter
 {

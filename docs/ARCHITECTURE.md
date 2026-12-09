@@ -181,4 +181,5 @@ is ended.
 | process lineage and pid reuse | `Core/ProcessTree.cs` |
 | the order of the response, and why | `Core/BruceHost.cs` (`OnVerdict`), `Response/ResponseManager.cs` |
 | what is never contained | `Response/ContainmentGuard.cs`, `safe-processes/README.md` |
+| Scout, the exact-name tripwires that act on their own switch | [SCOUT.md](SCOUT.md), `Scout/ScoutEngine.cs` (`Observe`, the dispatcher and the runners), `Core/BruceHost.cs` (`ScoutAct`) |
 | how incidents are explained | `Assistant/Triage.cs`, [TRIAGE_PERSONA_INSTRUCTIONS.md](TRIAGE_PERSONA_INSTRUCTIONS.md) |

@@ -10,6 +10,7 @@
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVis"/>
             <local:NotToVisibilityConverter x:Key="NotToVis"/>
+            <local:NonEmptyToVisibilityConverter x:Key="NonEmptyToVis"/>
             <local:EqualsConverter x:Key="Equals"/>
             <local:LevelBrushConverter x:Key="LevelBrush"/>
             <local:LevelBrushConverter x:Key="LevelDim" Dim="True"/>

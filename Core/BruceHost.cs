@@ -56,6 +56,9 @@ public sealed class BruceHostOptions
 
     /// <summary>Test seam for the automatic, identity-checked suspend. Null uses <see cref="ResponseManager.SuspendProcess(int, ProcessIdentity)"/>.</summary>
     internal Func<int, ProcessIdentity, ActionResult>? SuspendProcess { get; init; }
+
+    /// <summary>Test seam for Scout's identity-checked kill. Null uses <see cref="ResponseManager.KillProcess(int, ProcessIdentity)"/>.</summary>
+    internal Func<int, ProcessIdentity, ActionResult>? KillProcess { get; init; }
 }
 
 /// <summary>
@@ -89,6 +92,26 @@ public sealed class BruceHost : IDisposable
         public required int Pid { get; init; }
         /// <summary>The profile the caller saw (its row, listing or API answer); 0 when the caller named a bare pid.</summary>
         public long Generation { get; init; }
+        public required TaskCompletionSource<ActionResult> Result { get; init; }
+    }
+
+    /// <summary>A Scout step asks to suspend or end the process it matched, by the identity it captured at the match.</summary>
+    private sealed class ScoutActionCommand : Command
+    {
+        public required BruceEDR.Scout.ScoutProcessAction Kind { get; init; }
+        public required int Pid { get; init; }
+        public required ProcessIdentity Expected { get; init; }
+        public required string RunId { get; init; }
+        public required TaskCompletionSource<ActionResult> Result { get; init; }
+    }
+
+    private sealed class ScoutKillDoneCommand : Command
+    {
+        public required int Pid { get; init; }
+        public long Generation { get; init; }
+        public required ProcessIdentity Expected { get; init; }
+        public required string RunId { get; init; }
+        public required ActionResult Outcome { get; init; }
         public required TaskCompletionSource<ActionResult> Result { get; init; }
     }
 
@@ -319,7 +342,13 @@ public sealed class BruceHost : IDisposable
         ExtendedAction = options.ExtendedAction;
         _refuseContainment = options.RefuseContainment ?? ContainmentGuard.Refusal;
         _suspend = options.SuspendProcess ?? ResponseManager.SuspendProcess;
+        _kill = options.KillProcess ?? ResponseManager.KillProcess;
     }
+
+    private readonly Func<int, ProcessIdentity, ActionResult> _kill;
+
+    /// <summary>Scout's status for <see cref="HostStats.Scout"/>; set by the composition when Scout is wired.</summary>
+    public Func<BruceEDR.Scout.ScoutStatus>? ScoutStatus { get; set; }
 
     private readonly Func<int, ProcessIdentity, ActionResult> _suspend;
 
@@ -471,8 +500,13 @@ public sealed class BruceHost : IDisposable
             return false;
         }
         foreach (var gap in gaps) _log.Warn("limited monitoring: " + gap);
+        try { MonitorsStarted?.Invoke(); }
+        catch (Exception ex) { _log.Error("after the monitors started", ex); }
         return true;
     }
+
+    /// <summary>Called once real monitors are running (never for a host without monitors): Scout starts its background checks.</summary>
+    public Action? MonitorsStarted { get; set; }
 
     private void TryStartMonitor(List<string> active, List<string> gaps, string name, string watches,
         Action start, Action cleanup)
@@ -638,7 +672,95 @@ public sealed class BruceHost : IDisposable
             EngineAlive = _ownerAlive,
             NotMonitoringReason = NotMonitoringReason(),
             SinkProblems = CurrentSinkProblems(),
+            Scout = TryScoutStatus(),
         };
+    }
+
+    private BruceEDR.Scout.ScoutStatus? TryScoutStatus()
+    {
+        try { return ScoutStatus?.Invoke(); }
+        catch { return null; }
+    }
+
+    // ------------------------------------------------------------------ Scout
+
+    /// <summary>Trigger of the ACTION event for a Scout process action that did what was asked.</summary>
+    public const string ScoutActionTrigger = "Scout action";
+    /// <summary>Trigger of the ACTION event for a Scout process action that was refused or failed.</summary>
+    public const string ScoutActionFailedTrigger = "Scout action failed";
+
+    /// <summary>
+    /// Scout's way to suspend or end the process a rule matched. On the owner thread it finds the engine's profile of that
+    /// pid only when its start matches the identity Scout captured (the start was ingested by then: the observer ran
+    /// inside that signal's dispatch), applies the containment guard, runs the identity-pinned response call (a kill on
+    /// the response worker), keeps SuspendedByAnalyst and Terminated right for that generation, and reports an ACTION
+    /// event. Like an analyst action it ignores monitor mode: Scout has its own switch. It never uses the generation-0
+    /// path, which acts on whatever holds the pid now.
+    /// </summary>
+    public ActionResult ScoutAct(BruceEDR.Scout.ScoutProcessAction kind, int pid, ProcessIdentity expected, string runId)
+    {
+        if (expected.StartedUtc is null)
+            return ActionResult.Fail($"refused: the start time of pid {pid} was not captured, so BruceEDR cannot tell it is the same process");
+        var tcs = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!TryPost(new ScoutActionCommand { Kind = kind, Pid = pid, Expected = expected, RunId = runId, Result = tcs }))
+            return ActionResult.Fail("agent is busy or shutting down; command not queued");
+        return Wait(tcs.Task, ActionResult.Fail("The engine did not answer within 10 s; the action may still finish."));
+    }
+
+    /// <summary>The engine's profile of <paramref name="pid"/> when it is the process <paramref name="expected"/> names, else null.</summary>
+    private ProfileSnapshot? ScoutSubject(int pid, ProcessIdentity expected)
+    {
+        var snap = _engine.SnapshotOne(pid);
+        if (snap is null || !snap.StartSeen || expected.StartedUtc is not { } started) return null;
+        return (snap.StartedUtc - started.ToUniversalTime()).Duration() <= ResponseManager.StartTolerance ? snap : null;
+    }
+
+    private void DispatchScout(ScoutActionCommand sc)
+    {
+        int pid = sc.Pid;
+        var subject = ScoutSubject(pid, sc.Expected);
+        ActionResult Done(ActionResult r) { ReportScoutAction(sc.Kind, pid, sc.Expected, sc.RunId, r); sc.Result.TrySetResult(r); return r; }
+        if (pid == Environment.ProcessId) { Done(ActionResult.Fail("refused: that is this agent")); return; }
+        if (subject is { Exited: true }) { Done(ActionResult.Fail($"pid {pid} has already exited; nothing was done")); return; }
+        if (_refuseContainment(pid) is { } refusal) { Done(ActionResult.Fail($"refused: {refusal}")); return; }
+        if (sc.Kind == BruceEDR.Scout.ScoutProcessAction.Suspend)
+        {
+            if (subject is { SuspendedByAnalyst: true }) { Done(ActionResult.Success($"pid {pid} already suspended")); return; }
+            var r = _suspend(pid, sc.Expected);
+            if (r.Ok && subject is not null) _engine.SetSuspendedByAnalyst(pid, true);
+            Done(r);
+            return;
+        }
+        long generation = subject?.Generation ?? 0;
+        var expected = sc.Expected;
+        var tcs = sc.Result;
+        bool scheduled = EnqueueResponse(() =>
+        {
+            var r = _kill(pid, expected);
+            if (!TryPost(new ScoutKillDoneCommand { Pid = pid, Generation = generation, Expected = expected, RunId = sc.RunId, Outcome = r, Result = tcs }))
+            {
+                ReportScoutAction(BruceEDR.Scout.ScoutProcessAction.Kill, pid, expected, sc.RunId, r);
+                tcs.TrySetResult(r);
+            }
+        });
+        if (!scheduled) Done(ActionResult.Fail("response queue full; kill not scheduled"));
+    }
+
+    private void ReportScoutAction(BruceEDR.Scout.ScoutProcessAction kind, int pid, ProcessIdentity expected, string runId, ActionResult r)
+    {
+        try
+        {
+            string verb = kind == BruceEDR.Scout.ScoutProcessAction.Suspend ? "suspend" : "end";
+            string who = $"pid {pid} ({expected.Name})";
+            _log.Action(new BruceEvent
+            {
+                Pid = pid, Process = expected.Name ?? "", ProcessStartUtc = expected.StartedUtc,
+                Trigger = r.Ok && !r.Incomplete ? ScoutActionTrigger : ScoutActionFailedTrigger,
+                Reasons = new[] { "run: " + runId },
+                Message = r.Ok ? $"Scout {verb} of {who}: {r.Message}" : $"Scout {verb} of {who} FAILED: {r.Message}"
+            });
+        }
+        catch (Exception ex) { _log.Error("report Scout action", ex); }
     }
 
     public string Stats()
@@ -828,6 +950,18 @@ public sealed class BruceHost : IDisposable
 
             case ActionCommand ac:
                 DispatchAction(ac);
+                break;
+
+            case ScoutActionCommand sa:
+                DispatchScout(sa);
+                break;
+
+            case ScoutKillDoneCommand sk:
+                // Only the generation Scout matched: the pid may have passed on while the kill ran.
+                if (sk.Outcome.Ok && sk.Generation != 0 && _engine.SnapshotOne(sk.Pid)?.Generation == sk.Generation)
+                    _engine.SetTerminated(sk.Pid);
+                ReportScoutAction(BruceEDR.Scout.ScoutProcessAction.Kill, sk.Pid, sk.Expected, sk.RunId, sk.Outcome);
+                sk.Result.TrySetResult(sk.Outcome);
                 break;
 
             case KillDoneCommand kd:
@@ -1024,6 +1158,8 @@ public sealed class BruceHost : IDisposable
         {
             case ListCommand lc: lc.Result.TrySetResult(null); break;
             case ActionCommand ac: ac.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
+            case ScoutActionCommand sa: sa.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
+            case ScoutKillDoneCommand sk: sk.Result.TrySetResult(sk.Outcome); break;
             case KillDoneCommand kd: kd.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
             case QueryCommand qc: qc.Result.TrySetResult(null); break;
         }
@@ -1436,4 +1572,6 @@ public sealed record HostStats
     public string? NotMonitoringReason { get; init; }
     /// <summary>One line per telemetry sink that is failing; events are being lost there.</summary>
     public IReadOnlyList<string> SinkProblems { get; init; } = Array.Empty<string>();
+    /// <summary>Scout's state, or null when this host has no Scout.</summary>
+    public BruceEDR.Scout.ScoutStatus? Scout { get; init; }
 }

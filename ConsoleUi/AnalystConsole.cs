@@ -116,6 +116,7 @@ public sealed class AnalystConsole
                 else _api.Handle(arg);
                 return false;
 
+            case "scout": Scout(arg); return false;
             case "clear" or "cls": try { Console.Clear(); } catch { } return false;
             case "quit" or "exit" or "q": return true;
             default: _log.Raw($"  unknown command '{cmd}'. type 'help'."); return false;
@@ -409,6 +410,54 @@ public sealed class AnalystConsole
     private static string Clip(string s, int max)
         => string.IsNullOrEmpty(s) ? "" : s.Length <= max ? s : s[..(max - 1)] + "…";
 
+    /// <summary>scout status | test &lt;name&gt; | history | unlock</summary>
+    private void Scout(string arg)
+    {
+        var scout = _composition?.Scout;
+        if (scout is null) { _log.Raw("  Scout is not part of this console's engine."); return; }
+        var parts = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string sub = parts.Length > 0 ? parts[0].ToLowerInvariant() : "status";
+        switch (sub)
+        {
+            case "status":
+                _log.Raw(BruceEDR.Scout.ScoutText.Status(scout.Status()));
+                return;
+            case "test" when parts.Length > 1:
+            {
+                var cfg = _composition!.Config.Scout;
+                string name = parts[1];
+                var rules = cfg.Rules.Where(r => r.Names.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase))).ToArray();
+                if (rules.Length == 0) { _log.Raw($"  No Scout rule watches '{name}'. Names are exact file names such as mimikatz.exe."); return; }
+                _log.Raw("  Scout dry run: nothing below is executed.");
+                foreach (var r in rules)
+                {
+                    var plan = scout.Test(r, cfg, name);
+                    _log.Raw($"  Rule '{r.Id}':" + (plan.Blocked.Length > 0 ? " would not run at all: " + plan.Blocked : ""));
+                    foreach (var s in plan.Steps) _log.Raw($"    T+{s.AfterSeconds,4} s  {s.StepId,-8} {s.Action,-16} {s.Outcome}: {s.Message}");
+                }
+                return;
+            }
+            case "history":
+                foreach (var run in scout.History(20))
+                    _log.Raw($"  {run.TriggeredUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}  {run.RuleId}  {run.ProcessName} (pid {run.Pid})" +
+                             (run.DryRun ? "  dry run" : "") + (run.DowngradedBecause.Length > 0 ? "  DOWNGRADED: " + run.DowngradedBecause : "") + "\n" +
+                             string.Join("\n", run.Steps.Select(s => $"      {s.StepId,-8} {s.Action,-16} {s.Outcome}: {s.Message}")));
+                return;
+            case "unlock":
+            {
+                var status = scout.Status();
+                if (status.Lockdown is null) { _log.Raw("  This machine is not in a Scout lockdown."); return; }
+                _log.Raw("  " + BruceEDR.Configuration.ScoutWarnings.UnlockIsNotABoundary);
+                var r = scout.Unlock(BruceEDR.Hosting.ScoutCommandLine.ReadSecret("  Unlock password: "));
+                _log.Raw("  " + r.Message);
+                return;
+            }
+            default:
+                _log.Raw("  scout status | scout test <name> | scout history | scout unlock");
+                return;
+        }
+    }
+
     private void PrintHelp()
     {
         _log.Raw(
@@ -436,6 +485,7 @@ public sealed class AnalystConsole
             "  isolate on|off   cut this host off the network except the config allowlist\n" +
             "  triage N     collect a forensic package for entry N\n" +
             "  replay <f>   replay a detection scenario offline against a throwaway engine\n" +
+            "  scout ...    Scout: status | test <name> (dry run) | history | unlock\n" +
             "\n" +
             "  clear        clear the screen\n" +
             "  quit         stop the agent and exit\n" +

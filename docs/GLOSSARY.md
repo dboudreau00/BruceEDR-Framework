@@ -44,6 +44,22 @@ The next four are easy to confuse with **trusted**:
 | **enforce mode** | Run the playbook by itself. Use it in a virtual machine. | Set-up screen. |
 | **pid** | A process id: a number Windows gives a running process and takes back when it exits, then gives to a later process. It names a process only while it runs, so a pid in a log needs a time beside it. | Everywhere. |
 
+## Scout terms
+
+Scout is explained in [SCOUT.md](SCOUT.md).
+
+| Term | Means | Where you meet it |
+| --- | --- | --- |
+| **Scout** | The part of the agent that watches process starts for exact program names you list and runs a schedule of steps when one starts. It has its own switch, separate from monitor and enforce mode. | Scout tab, `scout` in the config. |
+| **tripwire** | A rule that fires on a name alone. Anyone can rename a program to set it off, so every step must be safe to run at any moment. | `docs/SCOUT.md`. |
+| **armed, dry run** | An armed rule's steps run for real. A dry run logs the steps that would run and runs none. A rule runs at the lower of its own mode and `scout.mode`. | Scout tab, status bar. |
+| **host-level step** | A Scout step that acts on the whole machine or on people (log off, block a name, isolate, cut the network, lock USB, run a command, power off). It needs `scout.allowHostActions` and counts against the hourly cap. | Scout tab, warning-coloured blocks. |
+| **cooldown, hourly cap** | The two limits on a name anyone can trigger: within the cooldown a repeat match only acts on its own process; beyond the hourly cap a run's host-level steps only show what they would do. | `scout.cooldownSeconds`, `scout.maxHostActionRunsPerHour`. |
+| **lockdown, unlock password** | A lockdown is the machine state after Scout made reversible changes (an adapter disabled, USB storage blocked): recorded first, shown on every screen, undone by the unlock password. The password is consent, not a wall against an administrator. | Red banner, `--scout-unlock`. |
+| **drift** | A lockdown change someone undid by hand. Scout puts it back, at most five times an hour per change. | Lockdown banner. |
+| **custom commands, RunCommand** | A Scout step that runs your own program or script with the agent's full rights (SYSTEM under the service). Off by default, and only after a typed acknowledgement. | Red CUSTOM COMMANDS chip, `--scout-ack-commands`. |
+| **boot loop breaker** | Scout's hold on a rule that powered the machine off at too many boots in a row: its PowerOff becomes a dry run until you re-arm it. | Red banner, `--scout-rearm`. |
+
 ## Security terms
 
 | Term | Means | Where you meet it |

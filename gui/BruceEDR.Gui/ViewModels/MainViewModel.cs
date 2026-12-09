@@ -18,6 +18,7 @@ using BruceEDR.Core;
 using BruceEDR.Detection;
 using BruceEDR.Hosting;
 using BruceEDR.Replay;
+using BruceEDR.Scout;
 using BruceEDR.Gui.Services;
 using BruceEDR.Telemetry;
 
@@ -67,6 +68,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public SetupViewModel Setup { get; }
     /// <summary>Editor for the operator watchlist; writes the same config the engine reloads.</summary>
     public WatchlistViewModel WatchlistEditor { get; }
+    /// <summary>The Scout tab: exact-name tripwires with their own switch, the lockdown banner and the Scout chips on every screen.</summary>
+    public ScoutViewModel Scout { get; }
+    private readonly DispatcherTimer _scoutTimer;
     /// <summary>Recorded detections, replayed as a scene and explained by the configured model.</summary>
     public TriageViewModel Triage { get; }
     public AssistantSettings Assistant { get; }
@@ -95,6 +99,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _configPath = configPath;
         Settings = new SettingsViewModel(configPath);
         WatchlistEditor = new WatchlistViewModel(configPath);
+        Scout = new ScoutViewModel(configPath)
+        {
+            LogError = AppLog.Error,
+            AdapterSource = new SystemAdapterSource(),
+            CommandSource = new CommandFolderSource(),
+        };
         Setup = new SetupViewModel(configPath);
         Setup.Load();
         if (ui is not null) Setup.AttachUiState(ui);
@@ -132,6 +142,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         StopCommand = new RelayCommand(StopEngine, () => IsLive);
         OpenSetupCommand = new RelayCommand(() => { Setup.Load(); IsSetupOpen = true; }, () => !IsLive);
         ReviewSettingsCommand = new RelayCommand(ReviewSettings);
+        OpenScoutCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ScoutTabIndex; });
         ExploreHistoryCommand = new RelayCommand(ExploreHistory, () => !IsLive);
 
         // Every action names the row's process by pid AND generation: the engine refuses it once the pid belongs to
@@ -181,6 +192,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ToastVisible = false; };
+
+        // Scout answers to its own state, not the engine's refresh: the banner and chips must be right with nothing live, too.
+        AttachScout(ScoutWiring.Offline(configPath));
+        Scout.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ScoutViewModel.ArmedBadge)) OnPropertyChanged(nameof(ScoutBadge));
+            if (e.PropertyName is nameof(ScoutViewModel.StatusBarText) or nameof(ScoutViewModel.StatusLevel)) OnPropertyChanged(nameof(MonitorOnlyTooltip));
+        };
+        _scoutTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        _scoutTimer.Tick += (_, _) => _ = Scout.RefreshStatusAsync();
+        _scoutTimer.Start();
 
         // The offline geo table is a small file read. It used to be read only when a run started, so the Network map said
         // "the geo table is missing, run tools/build-geo.py" on a perfectly good install until the first Start.
@@ -309,6 +331,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             _composition = built!;
             _host = _composition.Host;
             Activity.AttachLive(_composition.Activity);
+            AttachScout(ScoutWiring.ForEngine(_composition) ?? ScoutWiring.Offline(_configPath));
             var comp = _composition;
             _detection = () => comp.Config.Detection;
             IsLive = true;
@@ -353,6 +376,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             AppLog.Error("engine start", ex);
             AbandonStart(_composition, "BruceEDR could not start its engine: " + ex.Message);
         }
+    }
+
+    /// <summary>Hands the Scout tab the service of whichever host runs Scout now (this app's engine, or the offline one).</summary>
+    private void AttachScout(IScoutService? service)
+    {
+        Scout.AttachService(service);
     }
 
     private void StartRefreshTimer()
@@ -685,6 +714,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         IsLive = false;
         Monitors = "not started";
         Settings.KernelConnected = null;
+        AttachScout(ScoutWiring.Offline(_configPath));
         _coverageGaps = Array.Empty<string>();
         ClearProblem();
         StatusLevel = "off";
@@ -745,6 +775,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        try { _scoutTimer.Stop(); } catch (Exception ex) { AppLog.Error("scout timer stop", ex); }
         try { _timer?.Stop(); } catch (Exception ex) { AppLog.Error("timer stop", ex); }
         // A Stop still in flight must finish, or its ETW sessions could outlive the app.
         try { _stopTask?.Wait(TimeSpan.FromSeconds(20)); } catch (Exception ex) { AppLog.Error("stop wait", ex); }
@@ -776,6 +807,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ICommand CopyEventCommand { get; }
     public ICommand SetEventFilterCommand { get; }
     public ICommand SelectTabCommand { get; }
+    /// <summary>Opens the Scout tab from the set-up screen without starting anything.</summary>
+    public ICommand OpenScoutCommand { get; }
     public ICommand StartCommand { get; }
     public ICommand StopCommand { get; }
     public ICommand OpenSetupCommand { get; }
@@ -1740,8 +1773,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public const int DashboardTabIndex = 3;
     public const int EventsTabIndex = 4;
     public const int InsightsTabIndex = 5;
-    public const int SettingsTabIndex = 10;
-    public const int TabLayoutVersion = 2;
+    public const int ScoutTabIndex = 9;
+    public const int SettingsTabIndex = 11;
+    public const int TabLayoutVersion = 3;
 
     private static bool IsActivityTab(int i) => i is ProcessMapTabIndex or FileMapTabIndex or InsightsTabIndex;
 
@@ -1839,11 +1873,23 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             if (!Set(ref _isMonitorOnly, value)) return;
             OnPropertyChanged(nameof(ModeText));
+            OnPropertyChanged(nameof(MonitorOnlyTooltip));
             OnPropertyChanged(nameof(ContainedLabel));
             RaiseRail();
         }
     }
     public string ModeText => _isMonitorOnly ? "MONITOR ONLY" : "ENFORCING";
+
+    /// <summary>
+    /// What the mode pill means. Monitor only is about the detection engine; Scout has its own switch and rules the operator armed
+    /// there still act, so the pill must not read as "nothing can happen to this PC".
+    /// </summary>
+    public string MonitorOnlyTooltip => _isMonitorOnly
+        ? "Monitor only: detections are logged. Scout rules you armed still act."
+        : "Enforcing: the response playbook acts on detections by itself.";
+
+    /// <summary>Rules armed now, on the Scout sidebar entry.</summary>
+    public int ScoutBadge => Scout.ArmedBadge;
 
     private static readonly string s_appVersion = FormatVersion(typeof(MainViewModel).Assembly.GetName().Version);
     /// <summary>Product version for the sidebar, from the assembly (set once in Directory.Build.props).</summary>
@@ -2085,7 +2131,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool HasHoveredMarker => _hoveredMarker is not null;
 
     /// <summary>Number of nav items, so shortcut clamping and saved state agree with the XAML.</summary>
-    public const int TabCount = 11;
+    public const int TabCount = 12;
 
     private int _selectedTabIndex;
     public int SelectedTabIndex

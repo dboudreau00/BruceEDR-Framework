@@ -89,6 +89,15 @@ if (mode == LaunchMode.Cleanup)
     return cleaned.Ok ? 0 : 1;
 }
 
+// Scout commands. None starts the engine; the dry run needs no administrator, the others say so when they do.
+if (mode == LaunchMode.ScoutTest)
+    return ScoutCommandLine.Test(configPath, LaunchModes.Value(args, "--scout-test") ?? "", Console.Out);
+if (mode == LaunchMode.ScoutSetPassword) { int rc = ScoutCommandLine.SetPassword(configPath); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.ScoutUnlock) { int rc = ScoutCommandLine.Unlock(configPath); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.ScoutAckCommands) { int rc = ScoutCommandLine.AcknowledgeCommands(configPath); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.ScoutAckPowerOff) { int rc = ScoutCommandLine.AcknowledgePowerOff(configPath); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.ScoutRearm) { int rc = ScoutCommandLine.Rearm(configPath, LaunchModes.Value(args, "--scout-rearm") ?? ""); WaitForKeyIfOwnConsole(); return rc; }
+
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
 {
@@ -382,6 +391,12 @@ static void PrintUsage()
         "      --rules <dir>                    override the detection rule directory\n" +
         "      --scenarios <dir>                override the replay scenario directory\n" +
         "      --verbose                        print each scenario's summary and the rule behind every reason\n" +
+        "  BruceEDR.exe --scout-test <rule-id|name>   Scout dry run: the steps and times that would run; executes nothing (no admin)\n" +
+        "  BruceEDR.exe --scout-set-password          set or replace the Scout unlock password at a prompt (admin)\n" +
+        "  BruceEDR.exe --scout-unlock                lift a Scout lockdown with the unlock password, engine running or not (admin)\n" +
+        "  BruceEDR.exe --scout-ack-commands          read the custom commands warning and type the phrase (admin)\n" +
+        "  BruceEDR.exe --scout-ack-poweroff          accept the four PowerOff override consequences, one at a time (admin)\n" +
+        "  BruceEDR.exe --scout-rearm <rule-id>       lift the boot loop breaker's hold on a rule's PowerOff (admin)\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");

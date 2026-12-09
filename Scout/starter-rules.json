@@ -1,0 +1,147 @@
+{
+  "rules": [
+    {
+      "id": "starter-credential-dumpers",
+      "note": "Programs whose only purpose is reading passwords, hashes or tickets out of Windows memory or stores: mimikatz.exe (the reference credential dumper), lazagne.exe (recovers saved passwords from browsers and apps), wce.exe (Windows Credential Editor, pass-the-hash), gsecdump.exe, pwdump7.exe and fgdump.exe (SAM and LSA secret dumpers), pypykatz.exe (mimikatz rewritten in Python), nanodump.exe and safetykatz.exe (LSASS memory dumpers built to evade detection). No administration task needs any of them.",
+      "mode": "dryrun",
+      "names": [
+        "mimikatz.exe",
+        "lazagne.exe",
+        "wce.exe",
+        "gsecdump.exe",
+        "pwdump7.exe",
+        "fgdump.exe",
+        "pypykatz.exe",
+        "nanodump.exe",
+        "safetykatz.exe"
+      ],
+      "steps": [
+        {
+          "id": "s1",
+          "action": "Notify",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s2",
+          "action": "Suspend",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s3",
+          "action": "CollectTriage",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s4",
+          "action": "MemoryDump",
+          "afterSeconds": 0,
+          "maxMegabytes": 256
+        },
+        {
+          "id": "s5",
+          "action": "FirewallBlock",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s6",
+          "action": "Kill",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s7",
+          "action": "QuarantineImage",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s8",
+          "action": "BlockImage",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s9",
+          "action": "IsolateHost",
+          "afterSeconds": 5
+        },
+        {
+          "id": "s10",
+          "action": "MessageUser",
+          "afterSeconds": 5,
+          "message": "BruceEDR Scout found a credential theft tool on this PC and stopped it. Do not use the PC; call IT."
+        },
+        {
+          "id": "s11",
+          "action": "RequireUnlock",
+          "afterSeconds": 5
+        }
+      ]
+    },
+    {
+      "id": "starter-kerberos-attack-tools",
+      "note": "Tools built only to steal and forge Kerberos tickets: rubeus.exe (ticket theft, roasting, pass-the-ticket) and kekeo.exe (ticket forging, by the author of mimikatz). They have no everyday administrative use. Dual-use tools that defenders also run (BloodHound's collector, Sysinternals ProcDump, PsExec) are deliberately not here: add them yourself only if nobody on your network uses them.",
+      "mode": "dryrun",
+      "names": [
+        "rubeus.exe",
+        "kekeo.exe"
+      ],
+      "steps": [
+        {
+          "id": "s1",
+          "action": "Notify",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s2",
+          "action": "Suspend",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s3",
+          "action": "CollectTriage",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s4",
+          "action": "MemoryDump",
+          "afterSeconds": 0,
+          "maxMegabytes": 256
+        },
+        {
+          "id": "s5",
+          "action": "FirewallBlock",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s6",
+          "action": "Kill",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s7",
+          "action": "QuarantineImage",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s8",
+          "action": "BlockImage",
+          "afterSeconds": 0
+        },
+        {
+          "id": "s9",
+          "action": "IsolateHost",
+          "afterSeconds": 5
+        },
+        {
+          "id": "s10",
+          "action": "MessageUser",
+          "afterSeconds": 5,
+          "message": "BruceEDR Scout found a credential theft tool on this PC and stopped it. Do not use the PC; call IT."
+        },
+        {
+          "id": "s11",
+          "action": "RequireUnlock",
+          "afterSeconds": 5
+        }
+      ]
+    }
+  ]
+}
