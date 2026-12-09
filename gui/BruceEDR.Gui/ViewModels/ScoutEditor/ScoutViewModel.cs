@@ -26,7 +26,6 @@ public sealed partial class ScoutViewModel : ScoutObservable
     private readonly string _configPath;
     private readonly List<ScoutCommand> _commands = new();
     private IScoutService? _service;
-    private IScoutPowerOffGate? _gate;
     private ScoutConfig _disk = new();
     private string _globalMode = ScoutModes.Off;
     private bool _allowHost, _allowCustom;
@@ -76,7 +75,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
         PowerOffBackCommand = Cmd(() => { PowerOffModal?.Back(); RaiseCommands(); }, () => PowerOffModal?.CanBack == true);
         ConfirmPowerOffCommand = Cmd(() => ConfirmPowerOff(), () => PowerOffModal?.CanConfirm == true);
         CancelPowerOffCommand = Cmd(CancelPowerOff, () => PowerOffModal is not null);
-        RearmCommand = Cmd(p => { if (p is ScoutHoldRow h) Rearm(h); }, _ => IsReady);
+        RearmCommand = Cmd(p => { if (p is ScoutHoldRow h) Rearm(h); }, p => IsReady && p is ScoutHoldRow { CanRearm: true });
     }
 
     private ScoutCommand Cmd(Action execute, Func<bool>? can = null)
@@ -135,9 +134,6 @@ public sealed partial class ScoutViewModel : ScoutObservable
     }
     public IScoutAdapterSource AdapterSource { get => _adapterSource; set { _adapterSource = value ?? NoScoutSources.Instance; PopulateAllPickers(); } }
     public IScoutCommandFileSource CommandSource { get => _commandSource; set { _commandSource = value ?? NoScoutSources.Instance; PopulateAllPickers(); } }
-
-    /// <summary>The PowerOff acknowledgement, held-back list and re-arm. Defaults to the service itself when it offers them.</summary>
-    public IScoutPowerOffGate? PowerOffGate { get => _gate ?? _service as IScoutPowerOffGate; set => _gate = value; }
 
     /// <summary>Hands the screen the engine's service (or null), reads its state and checks the rules in the file against it.</summary>
     public void AttachService(IScoutService? service)

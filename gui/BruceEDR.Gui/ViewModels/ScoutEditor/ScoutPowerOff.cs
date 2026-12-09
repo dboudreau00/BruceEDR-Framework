@@ -8,52 +8,23 @@ namespace BruceEDR.Gui.ViewModels;
 // already running (ScoutRuleConfig.PowerOffOnRunningMatch), an "Immediate" option on a PowerOff step (ScoutStepConfig.Immediate),
 // and a boot loop breaker (ScoutRuleConfig.BootLoopLimit, ScoutLimits.BootLoopLimit) that holds PowerOff back for a rule that
 // keeps powering the machine off at boot until the operator re-arms it. The rows read and write those fields directly; this file
-// holds the acknowledgement modal and what the screen says about them.
-//   * IScoutPowerOffGate    records the acknowledgement, lists the rules held back and re-arms one;
-//   * ScoutPowerOffText     the four consequences, word for word from the decision (the second one names the limit).
+// holds the acknowledgement modal and the screen's own labels. The consequences, the held-back banner and the acknowledgement,
+// re-arm and held-back state are the contract's (ScoutWarnings.PowerOffStages, ScoutWarnings.PowerOffHeldBack,
+// IScoutService.AcknowledgePowerOff and RearmPowerOff, ScoutStatus.PowerOffHeldBack), so the screen cannot reword them.
 
-/// <summary>A rule whose PowerOff Scout is holding back because it powered the machine off at the last <see cref="Boots"/> boots.</summary>
-public sealed record ScoutPowerOffHold(string RuleId, int Boots);
-
-/// <summary>
-/// What the screen needs of Scout for the PowerOff override: record the acknowledgement, say which rules are held back, re-arm one.
-/// A service that can do it implements this next to <see cref="IScoutService"/>.
-/// </summary>
-public interface IScoutPowerOffGate
-{
-    /// <summary>Writes the acknowledgement (who, when, the version of the text) after all four boxes were ticked in the app.</summary>
-    ScoutResult AcknowledgePowerOff();
-
-    /// <summary>The rules whose PowerOff is held back now. Empty when none is.</summary>
-    IReadOnlyList<ScoutPowerOffHold> HeldBack();
-
-    /// <summary>Lets the rule's PowerOff act again (the same as <c>--scout-rearm &lt;rule&gt;</c>).</summary>
-    ScoutResult Rearm(string ruleId);
-}
-
-/// <summary>The words of the acknowledgement. They are the owner's, said the same everywhere, so no screen rewords them.</summary>
+/// <summary>The screen's own words around the power-off options. The consequences themselves are <see cref="ScoutWarnings.PowerOffStages"/>.</summary>
 public static class ScoutPowerOffText
 {
-    public const int Count = 4;
+    /// <summary>How many consequences the acknowledgement has: one tick box per stage of the contract's text.</summary>
+    public static int Count => ScoutWarnings.PowerOffStages.Count;
 
-    /// <summary>The four consequences. The second names how many boots in a row Scout waits before it holds PowerOff back (decision 1b).</summary>
-    public static IReadOnlyList<string> Consequences(int bootLoopLimit) => new[]
-    {
-        "PowerOff cuts power immediately. Unsaved work in every program is lost, and with Immediate no program is told first, so open files and disks can be left inconsistent.",
-        "If a watched name is running when Windows starts, this rule powers the machine off at every boot, until Scout holds it back after "
-            + bootLoopLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            + " boots in a row. To recover: start Windows in Safe Mode (the BruceEDR service does not run there) and turn the rule off, or edit bruce.config.json from another system.",
-        "Anyone who can start a program can rename it to a watched name and power this machine off.",
-        "On a physical machine this also needs the step's Allow on a physical machine setting. I have tested this rule as a dry run first.",
-    };
+    /// <summary>The consequences, word for word from the contract; the second names the rule's boot limit (decision 1b).</summary>
+    public static IReadOnlyList<string> Consequences(int bootLoopLimit)
+        => Enumerable.Range(0, Count).Select(i => ScoutWarnings.PowerOffStageText(i, bootLoopLimit)).ToArray();
 
     public const string BootLoopLabel = "Hold back power-off after this many boots in a row";
     public const string BootLoopSentence =
         "Scout stops running this rule's PowerOff after it powered the machine off within 10 minutes of start-up at this many boots in a row, and keeps it held back until you re-arm it.";
-
-    /// <summary>The words of the red banner on every screen (decision 1b).</summary>
-    public static string HeldBackBanner(string ruleId, int boots)
-        => $"Scout held back power-off for {ruleId}: it powered this machine off at the last {boots.ToString(System.Globalization.CultureInfo.InvariantCulture)} boots. Re-arm it on the Scout tab when the cause is gone.";
 
     public const string RuleSwitchLabel = "Power off for a matching process that is already running";
     public const string RuleSwitchSentence =

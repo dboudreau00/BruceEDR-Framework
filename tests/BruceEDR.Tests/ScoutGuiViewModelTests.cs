@@ -1136,7 +1136,7 @@ public class ScoutGuiViewModelTests
         vm.PowerOffModal.Consequences[3].IsTicked = true;
         Assert.True(vm.ConfirmPowerOff());
         Assert.True(rule.PowerOffOnRunningMatch);
-        Assert.Equal(1, env.Service.PowerOffAcks);
+        Assert.Equal(new[] { true, true, true, true }, env.Service.PowerOffAckTicks.Single());   // the four ticks reach the engine
         Assert.False(vm.IsPowerOffModalOpen);
         Assert.True(rule.HasPowerOffChip);
         Assert.Equal("powers off on running match", rule.PowerOffChipText);
@@ -1306,12 +1306,13 @@ public class ScoutGuiViewModelTests
     {
         using var env = PowerOffEnv();
         var vm = env.Vm;
-        env.Service.Held.Add(new ScoutPowerOffHold("dumpers", 2));
+        env.Service.Hold("dumpers", 2);
         vm.RefreshStatus();
 
         Assert.True(vm.HasHeldBack);
         var row = Assert.Single(vm.HeldBack);
-        Assert.Equal("Scout held back power-off for dumpers: it powered this machine off at the last 2 boots. Re-arm it on the Scout tab when the cause is gone.", row.Text);
+        Assert.Equal("Scout held back power-off for dumpers: it powered this machine off at the last 2 boots. Re-arm it on the Scout tab (or with BruceEDR.exe --scout-rearm dumpers) when the cause is gone.", row.Text);
+        Assert.Equal("dumpers", row.RuleId);
 
         Assert.True(vm.RearmCommand.CanExecute(row));
         vm.RearmCommand.Execute(row);
@@ -1326,7 +1327,7 @@ public class ScoutGuiViewModelTests
     public void If_The_Rearm_Fails_The_Banner_Stays_And_Says_Why()
     {
         using var env = PowerOffEnv();
-        env.Service.Held.Add(new ScoutPowerOffHold("dumpers", 3));
+        env.Service.Hold("dumpers", 3);
         env.Service.RearmResult = ScoutResult.Fail("needs an elevated app");
         env.Vm.RefreshStatus();
 

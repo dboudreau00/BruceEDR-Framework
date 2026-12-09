@@ -378,10 +378,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>Hands the Scout tab the service of whichever host runs Scout now (this app's engine, or the offline one), and what goes with it.</summary>
+    /// <summary>Hands the Scout tab the service of whichever host runs Scout now (this app's engine, or the offline one).</summary>
     private void AttachScout(IScoutService? service)
     {
-        Scout.PowerOffGate = ScoutWiring.PowerOffGate(service);
         Scout.AttachService(service);
     }
 

@@ -5,19 +5,43 @@ using BruceEDR.Scout;
 
 namespace BruceEDR.Gui.ViewModels;
 
-/// <summary>A rule whose PowerOff Scout is holding back, as a line of the red banner with its Re-arm button.</summary>
+/// <summary>
+/// A rule whose PowerOff Scout is holding back, as a line of the red banner with its Re-arm button. The text is the engine's
+/// line from <see cref="ScoutStatus.PowerOffHeldBack"/>, shown as it is; the rule id for the Re-arm button is read back out of it
+/// with the contract's own format (<see cref="ScoutWarnings.PowerOffHeldBack"/>), and a line that does not fit the format gets no
+/// rule id, so its Re-arm button stays off rather than re-arming a guess.
+/// </summary>
 public sealed class ScoutHoldRow
 {
-    public ScoutHoldRow(ScoutPowerOffHold hold)
+    public ScoutHoldRow(string line)
     {
-        Hold = hold;
-        Text = ScoutPowerOffText.HeldBackBanner(hold.RuleId, hold.Boots);
+        Text = line ?? "";
+        (RuleId, Boots) = Parse(Text);
     }
 
-    public ScoutPowerOffHold Hold { get; }
-    public string RuleId => Hold.RuleId;
+    public string RuleId { get; }
+    public int Boots { get; }
     public string Text { get; }
-    public string AutomationName => $"Re-arm power-off for rule {Hold.RuleId}";
+    public bool CanRearm => RuleId.Length > 0;
+    public string AutomationName => CanRearm ? $"Re-arm power-off for rule {RuleId}" : "Re-arm power-off";
+
+    /// <summary>The rule id and boot count in a line written with <see cref="ScoutWarnings.PowerOffHeldBack"/>, or ("", 0).</summary>
+    public static (string RuleId, int Boots) Parse(string line)
+    {
+        string format = ScoutWarnings.PowerOffHeldBack;
+        int a = format.IndexOf("{0}", StringComparison.Ordinal), b = format.IndexOf("{1}", StringComparison.Ordinal);
+        if (a < 0 || b < a) return ("", 0);
+        string prefix = format[..a], middle = format[(a + 3)..b];
+        if (!line.StartsWith(prefix, StringComparison.Ordinal)) return ("", 0);
+        int end = line.IndexOf(middle, prefix.Length, StringComparison.Ordinal);
+        if (end <= prefix.Length) return ("", 0);
+        string id = line[prefix.Length..end];
+        int start = end + middle.Length, stop = start;
+        while (stop < line.Length && char.IsAsciiDigit(line[stop])) stop++;
+        if (!int.TryParse(line[start..stop], NumberStyles.None, CultureInfo.InvariantCulture, out int boots)) return ("", 0);
+        // Only a line the format produces exactly counts, so a reworded or truncated line never re-arms a guessed rule.
+        return string.Equals(string.Format(CultureInfo.InvariantCulture, format, id, boots), line, StringComparison.Ordinal) ? (id, boots) : ("", 0);
+    }
 }
 
 /// <summary>One line of the lockdown banner's drift list.</summary>
@@ -43,7 +67,7 @@ public sealed partial class ScoutViewModel
     public ObservableCollection<ScoutHoldRow> HeldBack => _held;
     public bool HasHeldBack => _held.Count > 0;
 
-    private sealed record Snapshot(ScoutStatus Status, IReadOnlyList<ScoutRun>? History, IReadOnlyList<ScoutPowerOffHold>? Held);
+    private sealed record Snapshot(ScoutStatus Status, IReadOnlyList<ScoutRun>? History, IReadOnlyList<string> Held);
 
     private Snapshot Read(IScoutService svc, string lastRunId, bool historyLoaded)
     {
@@ -63,10 +87,7 @@ public sealed partial class ScoutViewModel
             catch (Exception ex) { Fail("scout history", ex); }
         }
 
-        IReadOnlyList<ScoutPowerOffHold>? held = null;
-        try { held = (svc as IScoutPowerOffGate ?? _gate)?.HeldBack(); }
-        catch (Exception ex) { Fail("scout held back", ex); }
-        return new Snapshot(st, runs, held);
+        return new Snapshot(st, runs, st.PowerOffHeldBack ?? Array.Empty<string>());
     }
 
     /// <summary>Asks the engine what it is doing now and shows it. Cheap enough to call every couple of seconds.</summary>
@@ -101,12 +122,9 @@ public sealed partial class ScoutViewModel
             _historyLoaded = true;
             OnPropertyChanged(nameof(HasHistory));
         }
-        if (snap.Held is not null)
-        {
-            _held.Clear();
-            foreach (var h in snap.Held) _held.Add(new ScoutHoldRow(h));
-            OnPropertyChanged(nameof(HasHeldBack));
-        }
+        _held.Clear();
+        foreach (var line in snap.Held) _held.Add(new ScoutHoldRow(line));
+        OnPropertyChanged(nameof(HasHeldBack));
         RaiseStatus();
         RefreshRuleStates();
         RebuildChoices();
@@ -613,7 +631,7 @@ public sealed partial class ScoutViewModel
     public bool IsPowerOffModalOpen => _powerOff is not null;
 
     /// <summary>True when this screen can record the acknowledgement. Without it the switches stay off.</summary>
-    public bool CanAcknowledgePowerOff => PowerOffGate is not null;
+    public bool CanAcknowledgePowerOff => _service is not null;
 
     /// <summary>
     /// The rule's "power off for a matching process that is already running" switch. Off needs no question. On opens the four-step
@@ -659,15 +677,16 @@ public sealed partial class ScoutViewModel
             Say("Tick all four boxes to continue. Nothing was turned on.", error: true);
             return false;
         }
-        var gate = PowerOffGate;
-        if (gate is null)
+        var svc = _service;
+        if (svc is null)
         {
             PowerOffModal = null;
             Say("This build cannot record the acknowledgement, so the option stays off.", error: true);
             return false;
         }
         ScoutResult r;
-        try { r = gate.AcknowledgePowerOff(); }
+        // One tick per stage, in order, exactly as the operator left them: the engine refuses anything but all of them.
+        try { r = svc.AcknowledgePowerOff(m.Consequences.Select(c => c.IsTicked).ToArray()); }
         catch (Exception ex)
         {
             Fail("scout power-off ack", ex);
@@ -696,10 +715,11 @@ public sealed partial class ScoutViewModel
     /// <summary>The red banner's Re-arm button: lets the rule's PowerOff act again.</summary>
     public bool Rearm(ScoutHoldRow row)
     {
-        var gate = PowerOffGate;
-        if (gate is null) { Say("This build cannot re-arm power-off.", error: true); return false; }
+        var svc = _service;
+        if (svc is null) { Say("This build cannot re-arm power-off.", error: true); return false; }
+        if (!row.CanRearm) { Say("This line does not name a rule Scout can re-arm. Use BruceEDR.exe --scout-rearm <rule> in an elevated console.", error: true); return false; }
         ScoutResult r;
-        try { r = gate.Rearm(row.RuleId); }
+        try { r = svc.RearmPowerOff(row.RuleId); }
         catch (Exception ex)
         {
             Fail("scout rearm", ex);

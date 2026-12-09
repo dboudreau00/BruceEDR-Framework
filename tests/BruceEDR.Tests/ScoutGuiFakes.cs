@@ -9,7 +9,7 @@ namespace BruceEDR.Tests;
 // merged, and so the offscreen harness can draw the tab in every state. They execute nothing and touch nothing outside memory.
 // This file uses no test framework: the harness project compiles it too.
 
-public sealed class FakeScoutService : IScoutService, IScoutPowerOffGate
+public sealed class FakeScoutService : IScoutService
 {
     /// <summary>The unlock password this fake accepts (a test value).</summary>
     public const string GoodPassword = "test-unlock-password-12";
@@ -38,15 +38,26 @@ public sealed class FakeScoutService : IScoutService, IScoutPowerOffGate
     public List<string> CustomAckTyped { get; } = new();
     public ScoutResult? CustomAckResult { get; set; }
 
-    // ----- PowerOff gate
-    public int PowerOffAcks { get; private set; }
+    // ----- PowerOff override: the acknowledgement, the boot loop breaker's holds, re-arm
+    /// <summary>The ticks each acknowledgement was given, in order.</summary>
+    public List<IReadOnlyList<bool>> PowerOffAckTicks { get; } = new();
+    public int PowerOffAcks => PowerOffAckTicks.Count;
+    public bool PowerOffAcknowledged { get; private set; }
     public ScoutResult PowerOffAckResult { get; set; } = ScoutResult.Success("Acknowledgement recorded.");
-    public List<ScoutPowerOffHold> Held { get; } = new();
+    public List<(string RuleId, int Boots)> Held { get; } = new();
     public List<string> RearmCalls { get; } = new();
     public ScoutResult RearmResult { get; set; } = ScoutResult.Success("Re-armed.");
 
+    /// <summary>The status, with the held-back lines written the way the engine writes them (ScoutWarnings.PowerOffHeldBack).</summary>
     public ScoutStatus Status()
-        => StatusValue with { CustomCommandsAcknowledged = CustomAcknowledged || StatusValue.CustomCommandsAcknowledged, LastRun = Runs.FirstOrDefault() ?? StatusValue.LastRun };
+        => StatusValue with
+        {
+            CustomCommandsAcknowledged = CustomAcknowledged || StatusValue.CustomCommandsAcknowledged,
+            LastRun = Runs.FirstOrDefault() ?? StatusValue.LastRun,
+            PowerOffAcknowledged = PowerOffAcknowledged || StatusValue.PowerOffAcknowledged,
+            PowerOffHeldBack = StatusValue.PowerOffHeldBack.Concat(Held.Select(h =>
+                string.Format(System.Globalization.CultureInfo.InvariantCulture, ScoutWarnings.PowerOffHeldBack, h.RuleId, h.Boots))).ToArray(),
+        };
 
     public IReadOnlyList<ScoutRun> History(int max = 50) => Runs.Take(max).ToList();
 
@@ -79,23 +90,25 @@ public sealed class FakeScoutService : IScoutService, IScoutPowerOffGate
         return ScoutResult.Success("Acknowledged.");
     }
 
-    public ScoutResult AcknowledgePowerOff()
+    /// <summary>Like the engine: one true per stage of <see cref="ScoutWarnings.PowerOffStages"/>, or it is refused.</summary>
+    public ScoutResult AcknowledgePowerOff(IReadOnlyList<bool> stagesTicked)
     {
-        PowerOffAcks++;
+        PowerOffAckTicks.Add(stagesTicked.ToList());
+        if (stagesTicked.Count != ScoutWarnings.PowerOffStages.Count || stagesTicked.Any(t => !t))
+            return ScoutResult.Fail("Every consequence must be ticked.");
+        if (PowerOffAckResult.Ok) PowerOffAcknowledged = true;
         return PowerOffAckResult;
     }
 
-    public IReadOnlyList<ScoutPowerOffHold> HeldBack() => Held.ToList();
+    /// <summary>Makes the boot loop breaker hold <paramref name="ruleId"/>'s PowerOff back, as the engine reports it in the status.</summary>
+    public void Hold(string ruleId, int boots) => Held.Add((ruleId, boots));
 
-    public ScoutResult Rearm(string ruleId)
+    public ScoutResult RearmPowerOff(string ruleId)
     {
         RearmCalls.Add(ruleId);
         if (RearmResult.Ok) Held.RemoveAll(h => h.RuleId == ruleId);
         return RearmResult;
     }
-
-    ScoutResult IScoutService.AcknowledgePowerOff(IReadOnlyList<bool> stagesTicked) => AcknowledgePowerOff();
-    ScoutResult IScoutService.RearmPowerOff(string ruleId) => Rearm(ruleId);
 
     // ----- what runs now
     /// <summary>The processes "running now" that <see cref="RunningMatches"/> picks from.</summary>

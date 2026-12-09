@@ -284,7 +284,7 @@ public class ScoutGuiViewTextTests
         string main = Gui("ViewModels", "MainViewModel.cs");
         Assert.Contains("AttachScout(ScoutWiring.Offline(configPath))", main);
         Assert.Contains("AttachScout(ScoutWiring.ForEngine(_composition) ?? ScoutWiring.Offline(_configPath))", main);
-        Assert.Contains("Scout.PowerOffGate = ScoutWiring.PowerOffGate(service);", main);
+        Assert.DoesNotContain("PowerOffGate", main);
 
         // The three real sources only read: no new HTTP client, no process started, nothing written.
         string sources = Gui("Services", "ScoutSources.cs");

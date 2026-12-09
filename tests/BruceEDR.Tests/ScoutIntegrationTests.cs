@@ -136,4 +136,99 @@ public class ScoutIntegrationTests
         Assert.Contains("ForEngine(Composition engine) => engine.Scout;", wiring);
         Assert.Contains("ScoutService.Offline(configPath, OfflineCaller)", wiring);
     }
+
+    // -------------------------------------------------------------- item 5: the power-off acknowledgement, held back, re-arm
+    private static ScoutConfig PowerOffRule(string id = "lab-tripwire")
+        => new() { Mode = ScoutModes.DryRun, Rules = new[] { Rule(id, ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.PowerOff)) } };
+
+    [Fact]
+    public void Every_Consequence_The_Modal_Shows_Is_The_Contracts_Text_For_Every_Boot_Limit()
+    {
+        using var seam = new Seam(PowerOffRule());
+        var vm = seam.View(seam.Offline);
+        var rule = vm.SelectedRule!;
+        for (int limit = ScoutLimits.BootLoopLimit.Min; limit <= ScoutLimits.BootLoopLimit.Max; limit++)
+        {
+            rule.BootLoopLimitText = limit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            vm.RequestPowerOffOnRunningMatch(rule, true);
+            var shown = vm.PowerOffModal!.Consequences.Select(c => c.Text).ToArray();
+            var contract = Enumerable.Range(0, ScoutWarnings.PowerOffStages.Count).Select(i => ScoutWarnings.PowerOffStageText(i, limit)).ToArray();
+            Assert.Equal(contract, shown);
+            Assert.Equal(contract.Length, vm.PowerOffModal.Count);
+            vm.CancelPowerOff();
+        }
+
+        // No screen file keeps its own copy of the words.
+        foreach (var file in Directory.GetFiles(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui"), "*.*", SearchOption.AllDirectories)
+                     .Where(f => (f.EndsWith(".cs") || f.EndsWith(".xaml")) && !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
+                                 && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)))
+        {
+            string text = File.ReadAllText(file);
+            Assert.DoesNotContain("Unsaved work in every program is lost", text);
+            Assert.DoesNotContain("rename it to a watched name and power this machine off", text);
+            Assert.DoesNotContain("Scout held back power-off for", text);
+        }
+    }
+
+    [Fact]
+    public void The_Modals_Four_Ticks_Record_The_Engines_Acknowledgement()
+    {
+        using var seam = new Seam(PowerOffRule());
+        var vm = seam.View(seam.Offline);
+        var rule = vm.SelectedRule!;
+        Assert.False(new ScoutPowerOffAckStore(seam.Rig.Paths).IsAcknowledged);
+
+        vm.RequestPowerOffOnRunningMatch(rule, true);
+        foreach (var c in vm.PowerOffModal!.Consequences) c.IsTicked = true;
+        Assert.True(vm.ConfirmPowerOff(), vm.Message);
+
+        Assert.True(rule.PowerOffOnRunningMatch);
+        Assert.True(new ScoutPowerOffAckStore(seam.Rig.Paths).IsAcknowledged);
+        Assert.True(seam.Offline.Status().PowerOffAcknowledged);
+    }
+
+    [Fact]
+    public void A_Rule_The_Engine_Holds_Back_Shows_The_Engines_Banner_And_Rearm_Clears_It_In_The_Engine()
+    {
+        using var seam = new Seam(PowerOffRule("lab-tripwire"));
+        Directory.CreateDirectory(seam.Rig.Paths.Root);
+        var hold = new ScoutBootLoop.Hold { RuleId = "lab-tripwire", Count = 3, SinceUtc = DateTime.UtcNow };
+        File.WriteAllBytes(Path.Combine(seam.Rig.Paths.Root, "poweroffs.json"), ScoutJson.Bytes(new ScoutBootLoop.Log { Held = new[] { hold } }));
+        var vm = seam.View(seam.Offline);
+
+        var row = Assert.Single(vm.HeldBack);
+        Assert.Equal(ScoutBootLoop.Banner(hold), row.Text);                      // the engine's words, as they are
+        Assert.Equal("lab-tripwire", row.RuleId);
+        Assert.Equal(3, row.Boots);
+        Assert.True(vm.RearmCommand.CanExecute(row));
+
+        vm.RearmCommand.Execute(row);
+
+        Assert.False(new ScoutBootLoop(seam.Rig.Paths).IsHeld("lab-tripwire"));
+        Assert.Empty(vm.HeldBack);
+        Assert.False(vm.MessageIsError, vm.Message);
+    }
+
+    [Theory]
+    [InlineData("r1")]
+    [InlineData("dumpers: the old ones")]
+    [InlineData("x-1.2_3")]
+    public void The_Held_Back_Line_Gives_Back_Exactly_The_Rule_It_Was_Written_For(string ruleId)
+    {
+        string line = ScoutBootLoop.Banner(new ScoutBootLoop.Hold { RuleId = ruleId, Count = 4 });
+        var row = new ScoutHoldRow(line);
+        Assert.Equal(ruleId, row.RuleId);
+        Assert.Equal(4, row.Boots);
+    }
+
+    [Fact]
+    public void A_Held_Back_Line_That_Does_Not_Fit_The_Contracts_Words_Gets_No_Rearm_Button()
+    {
+        using var env = new Seam(PowerOffRule());
+        var vm = env.View(env.Offline);
+        var row = new ScoutHoldRow("Scout held back power-off for r1 because of something else");
+        Assert.Equal("", row.RuleId);
+        Assert.False(vm.RearmCommand.CanExecute(row));
+        Assert.False(vm.Rearm(row));
+    }
 }
