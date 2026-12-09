@@ -137,6 +137,42 @@ public class ScoutIntegrationTests
         Assert.Contains("ScoutService.Offline(configPath, OfflineCaller)", wiring);
     }
 
+    // -------------------------------------------------------------- item 7: lockdown drift, engine lines to banner
+    [Fact]
+    public void The_Lockdown_Banner_Shows_The_Engines_Drift_Lines_And_Marks_The_One_Scout_Stopped_Reapplying()
+    {
+        var scout = new ScoutConfig
+        {
+            Mode = ScoutModes.Armed, AllowHostActions = true,
+            Rules = new[] { Rule("cut", ScoutModes.Armed, new[] { "a.exe" }, Step("s1", ScoutActions.NetworkCut)) }
+        };
+        using var seam = new Seam(scout);
+        seam.Rig.Start(1, "a.exe", DateTime.UtcNow.AddSeconds(-1));
+        seam.Rig.WaitRuns(1);
+        var guid = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        void UndoByHand() { lock (seam.Rig.Act.DisabledAdapters) seam.Rig.Act.DisabledAdapters.Remove(guid); seam.Rig.Engine.Lockdown.CheckDrift(reapply: true); }
+        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));
+
+        UndoByHand();
+        UndoByHand();
+        vm.RefreshStatus();
+
+        Assert.True(vm.ShowLockdown);
+        Assert.True(vm.HasDrift);
+        var line = Assert.Single(vm.DriftLines);
+        Assert.Equal("network adapter 'Ethernet0' was re-enabled by hand; Scout re-applied it 2 times", line.Text);
+        Assert.False(line.Stopped);
+        Assert.False(vm.DriftStopped);
+
+        for (int i = 0; i < 4; i++) UndoByHand();
+        vm.RefreshStatus();
+
+        line = Assert.Single(vm.DriftLines);
+        Assert.Equal("lockdown keeps being undone: Scout stopped re-applying network adapter 'Ethernet0' disabled", line.Text);
+        Assert.True(line.Stopped);
+        Assert.True(vm.DriftStopped);
+    }
+
     // -------------------------------------------------------------- item 5: the power-off acknowledgement, held back, re-arm
     private static ScoutConfig PowerOffRule(string id = "lab-tripwire")
         => new() { Mode = ScoutModes.DryRun, Rules = new[] { Rule(id, ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.PowerOff)) } };

@@ -1045,18 +1045,18 @@ public class ScoutGuiViewModelTests
     public void Drift_Is_Shown_As_Partly_Undone_And_A_Stopped_Reapplication_Is_Marked()
     {
         using var env = new Env();
-        env.Service.StatusValue = Locked("network adapter 'Ethernet0' was re-enabled by hand; re-applied 2 times",
+        env.Service.StatusValue = Locked("network adapter 'Ethernet0' was re-enabled by hand; Scout re-applied it 2 times",
                                          "lockdown keeps being undone: Scout stopped re-applying USB storage block");
         env.Vm.RefreshStatus();
         var vm = env.Vm;
 
         Assert.True(vm.HasDrift);
-        Assert.StartsWith("Partly undone: 2 changes are no longer in force.", vm.DriftTitle);
+        Assert.StartsWith("Partly undone: 2 changes were undone on this PC.", vm.DriftTitle);
         Assert.Equal(2, vm.DriftLines.Count);
         Assert.False(vm.DriftLines[0].Stopped);
         Assert.True(vm.DriftLines[1].Stopped);
         Assert.True(vm.DriftStopped);
-        Assert.Contains("re-applied 2 times", vm.DriftLines[0].Text);
+        Assert.Contains("re-applied it 2 times", vm.DriftLines[0].Text);
     }
 
     [Fact]

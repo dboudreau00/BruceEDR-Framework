@@ -286,14 +286,20 @@ public sealed class ScoutLockdownManager
                 {
                     bool? inForce;
                     try { inForce = InForce(e); } catch { inForce = null; }
-                    if (inForce != false) { lock (_gate) _reportedDrift.Remove(Key(e)); continue; }
                     string item = LockdownStore_Describe(e);
                     string key = Key(e);
+                    if (inForce != false)
+                    {
+                        lock (_gate) _reportedDrift.Remove(key);
+                        // In force again, but the banner keeps saying it was undone and put back this hour, or that Scout gave up on it.
+                        if (Earlier(key, item, e) is { } earlier) lines.Add(earlier);
+                        continue;
+                    }
                     bool first;
                     lock (_gate) first = _reportedDrift.Add(key);
                     if (first)
                         _event(new BruceEvent { Level = "WARN", Trigger = "Scout lockdown drift", Message = $"Scout lockdown: {item} is no longer in force (undone by hand?)" });
-                    if (!reapply) { lines.Add($"{item}: no longer in force"); continue; }
+                    if (!reapply) { lines.Add(Undone(e)); continue; }
                     lines.Add(ReapplyWithLimit(e, item, key));
                 }
                 SetDrift(lines);
@@ -311,10 +317,11 @@ public sealed class ScoutLockdownManager
     private string ReapplyWithLimit(LockdownEntry e, string item, string key)
     {
         DateTime now = _now();
+        int count;
         lock (_gate)
         {
             if (_stopped.Contains(key))
-                return $"lockdown keeps being undone: Scout stopped re-applying {item}";
+                return Stopped(item);
             var times = _reapplied.TryGetValue(key, out var t) ? t : _reapplied[key] = new List<DateTime>();
             times.RemoveAll(x => now - x >= TimeSpan.FromHours(1));
             if (times.Count >= MaxReappliesPerHour)
@@ -323,12 +330,13 @@ public sealed class ScoutLockdownManager
                 _event(new BruceEvent
                 {
                     Level = "ERROR", Trigger = "Scout lockdown drift",
-                    Message = $"lockdown keeps being undone: Scout stopped re-applying {item} after {MaxReappliesPerHour} times in an hour; " +
+                    Message = $"{Stopped(item)} after {MaxReappliesPerHour} times in an hour; " +
                               "it stays reported as drifted until the lockdown is unlocked"
                 });
-                return $"lockdown keeps being undone: Scout stopped re-applying {item}";
+                return Stopped(item);
             }
             times.Add(now);
+            count = times.Count;
         }
         ScoutActResult r;
         try { r = Reapply(e); } catch (Exception ex) { r = ScoutActResult.Failed($"{ex.GetType().Name}: {ex.Message}"); }
@@ -338,7 +346,55 @@ public sealed class ScoutLockdownManager
             Reasons = new[] { "rule: " + e.Kind, "target: " + e.Target },
             Message = $"Scout lockdown: {item} had been undone; re-applied: {r.Message}"
         });
-        return r.Ok ? $"{item}: had been undone, re-applied at {now:HH:mm:ss} UTC" : $"{item}: had been undone, re-applying failed: {r.Message}";
+        return r.Ok ? Reapplied(e, count) : $"{Undone(e)}; Scout could not re-apply it: {r.Message}";
+    }
+
+    /// <summary>The line for a change that is in force again: re-applied this hour, or one Scout stopped re-applying. Null otherwise.</summary>
+    private string? Earlier(string key, string item, LockdownEntry e)
+    {
+        DateTime now = _now();
+        lock (_gate)
+        {
+            if (_stopped.Contains(key)) return Stopped(item);
+            if (!_reapplied.TryGetValue(key, out var times)) return null;
+            int count = times.Count(x => now - x < TimeSpan.FromHours(1));
+            return count > 0 ? Reapplied(e, count) : null;
+        }
+    }
+
+    private static string Stopped(string item)
+        => string.Format(System.Globalization.CultureInfo.InvariantCulture, ScoutWarnings.LockdownStoppedReapplying, item);
+
+    private static string Reapplied(LockdownEntry e, int count)
+        => $"{Undone(e)}; Scout re-applied it {count} time{(count == 1 ? "" : "s")}";
+
+    /// <summary>What undoing the change looks like, in plain words ("network adapter 'Ethernet0' was re-enabled by hand").</summary>
+    internal static string Undone(LockdownEntry e)
+    {
+        switch (e.Kind)
+        {
+            case LockdownKinds.Adapter:
+                string alias = Field(e.Detail, "alias");
+                return $"network adapter '{(alias.Length > 0 ? alias : e.Target)}' was re-enabled by hand";
+            case LockdownKinds.UsbService:
+                return $"USB storage driver {e.Target} was allowed to load again by hand";
+            case LockdownKinds.UsbDevice:
+                return $"USB storage device {e.Target} was re-enabled by hand";
+            case LockdownKinds.StoragePolicy:
+            {
+                var (cls, value) = PolicyTarget(e.Target);
+                return $"removable storage policy {value} for {cls} was removed by hand or by a Group Policy refresh";
+            }
+            case LockdownKinds.ImageBlock:
+            {
+                var (name, wow64) = ImageTarget(e.Target);
+                return $"the block on {name} ({(wow64 ? "32" : "64")}-bit registry view) was removed by hand";
+            }
+            case LockdownKinds.Isolation:
+                return "firewall isolation was lifted by hand";
+            default:
+                return $"{LockdownStore_Describe(e)} is no longer in force";
+        }
     }
 
     private void SetDrift(IReadOnlyList<string> lines) { lock (_gate) _drift = lines.ToArray(); }

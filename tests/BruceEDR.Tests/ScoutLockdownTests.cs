@@ -279,6 +279,46 @@ public class ScoutLockdownTests
     }
 
     [Fact]
+    public void The_drift_lines_say_what_was_undone_and_how_often_Scout_put_it_back_and_stay_while_it_is_in_force_again()
+    {
+        using var rig = new ScoutRig(Armed(Rule("r1", new[] { "a.exe" }, Step("s1", "NetworkCut"))));
+        rig.Start(1, "a.exe", Created);
+        rig.WaitRuns(1);
+        var guid = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        IReadOnlyList<string> Drift() => rig.Engine.Status().Lockdown!.Drift;
+
+        rig.Engine.Lockdown.CheckDrift(reapply: true);
+        Assert.Empty(Drift());                                                         // nothing undone, nothing to say
+
+        lock (rig.Act.DisabledAdapters) rig.Act.DisabledAdapters.Remove(guid);
+        rig.Engine.Lockdown.CheckDrift(reapply: true);
+        Assert.Equal(new[] { "network adapter 'Ethernet0' was re-enabled by hand; Scout re-applied it 1 time" }, Drift());
+
+        lock (rig.Act.DisabledAdapters) rig.Act.DisabledAdapters.Remove(guid);
+        rig.Engine.Lockdown.CheckDrift(reapply: true);
+        Assert.Equal(new[] { "network adapter 'Ethernet0' was re-enabled by hand; Scout re-applied it 2 times" }, Drift());
+
+        rig.Engine.Lockdown.CheckDrift(reapply: true);                                 // in force again: the line stays for the hour
+        Assert.Equal(new[] { "network adapter 'Ethernet0' was re-enabled by hand; Scout re-applied it 2 times" }, Drift());
+
+        for (int i = 0; i < 4; i++)
+        {
+            lock (rig.Act.DisabledAdapters) rig.Act.DisabledAdapters.Remove(guid);
+            rig.Engine.Lockdown.CheckDrift(reapply: true);
+        }
+        Assert.Equal(new[] { string.Format(ScoutWarnings.LockdownStoppedReapplying, "network adapter 'Ethernet0' disabled") }, Drift());
+        Assert.Equal("lockdown keeps being undone: Scout stopped re-applying network adapter 'Ethernet0' disabled", Drift()[0]);
+    }
+
+    [Theory]
+    [InlineData(LockdownKinds.UsbService, "USBSTOR", "USB storage driver USBSTOR set not to load (Start was 3) | present=", "USB storage driver USBSTOR was allowed to load again by hand")]
+    [InlineData(LockdownKinds.UsbDevice, @"USBSTOR\DISK\1", @"USB storage device USBSTOR\DISK\1 disabled", @"USB storage device USBSTOR\DISK\1 was re-enabled by hand")]
+    [InlineData(LockdownKinds.ImageBlock, @"32\mimikatz.exe", "mimikatz.exe blocked from starting (32-bit registry view) | value=x", "the block on mimikatz.exe (32-bit registry view) was removed by hand")]
+    [InlineData(LockdownKinds.Isolation, "firewall", "host isolated by the firewall (1 allowed address(es)) | allow=10.0.0.5", "firewall isolation was lifted by hand")]
+    public void Every_kind_of_change_says_in_plain_words_how_it_was_undone(string kind, string target, string detail, string expected)
+        => Assert.Equal(expected, ScoutLockdownManager.Undone(new LockdownEntry { Kind = kind, Target = target, Detail = detail }));
+
+    [Fact]
     public void Drift_is_not_reapplied_after_an_unlock()
     {
         using var rig = new ScoutRig(Armed(Rule("r1", new[] { "a.exe" }, Step("s1", "NetworkCut"))));

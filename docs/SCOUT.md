@@ -243,7 +243,9 @@ themselves persist in Windows).
 
 **A change undone by hand is put back (owner decision 2).** Scout checks every 30 seconds, and when
 Windows reports an adapter or a disk change, that each change is still in force. One that is not is
-re-applied, as an ACTION event. At most 5 times per item per hour: after that Scout stops
+re-applied, as an ACTION event, and the lockdown banner says what was undone and how often Scout put
+it back this hour ("network adapter 'Ethernet0' was re-enabled by hand; Scout re-applied it 2
+times"). At most 5 times per item per hour: after that Scout stops
 re-applying that item, raises an error and a banner ("lockdown keeps being undone: Scout stopped
 re-applying <item>"), and keeps reporting it as drifted. It never re-applies during or after an
 unlock.

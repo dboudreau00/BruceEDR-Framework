@@ -352,8 +352,12 @@ public sealed partial class ScoutViewModel
 
     public string DriftTitle
         => HasDrift
-            ? $"Partly undone: {Plural(_status.Lockdown!.Drift.Count, "change is", "changes are")} no longer in force. Scout re-applies each one, at most 5 times an hour, and then stops and says so."
+            ? $"Partly undone: {Plural(_status.Lockdown!.Drift.Count, "change was", "changes were")} undone on this PC. Scout re-applies each one, at most 5 times an hour, and then stops and says so."
             : "";
+
+    /// <summary>The start of the engine's line for a change it stopped re-applying (<see cref="ScoutWarnings.LockdownStoppedReapplying"/>).</summary>
+    private static readonly string StoppedPrefix
+        = ScoutWarnings.LockdownStoppedReapplying[..ScoutWarnings.LockdownStoppedReapplying.IndexOf("{0}", StringComparison.Ordinal)];
 
     /// <summary>
     /// The engine's own lines about what was undone, how many times Scout re-applied it, and which item it stopped re-applying.
@@ -361,7 +365,7 @@ public sealed partial class ScoutViewModel
     /// </summary>
     public IReadOnlyList<ScoutDriftLine> DriftLines
         => (_status.Lockdown?.Drift ?? Array.Empty<string>())
-            .Select(d => new ScoutDriftLine(d, d.Contains("stopped re-applying", StringComparison.OrdinalIgnoreCase))).ToList();
+            .Select(d => new ScoutDriftLine(d, d.StartsWith(StoppedPrefix, StringComparison.Ordinal))).ToList();
 
     public bool DriftStopped => DriftLines.Any(d => d.Stopped);
 
