@@ -151,6 +151,22 @@ public sealed class ScoutService : IScoutService
         });
     }
 
+    /// <summary>
+    /// The processes running now whose names <paramref name="rule"/> watches: what arming it would act on at once (owner
+    /// decision 1). Never acts. Not on the contract interface: the desktop app reaches it through this class until the
+    /// contract carries it.
+    /// </summary>
+    public IReadOnlyList<ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule, IScoutProcessReader? reader = null)
+    {
+        var names = new HashSet<string>(rule.Names ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            return (reader ?? new WindowsProcessReader()).Running()
+                .Where(p => names.Contains(p.ImagePath is { Length: > 0 } path ? Path.GetFileName(path) : p.Name)).ToArray();
+        }
+        catch { return Array.Empty<ScoutRunningProcess>(); }
+    }
+
     public bool HasUnlockPassword => _unlock.IsConfigured;
 
     public ScoutResult SetUnlockPassword(string? currentPassword, string newPassword)

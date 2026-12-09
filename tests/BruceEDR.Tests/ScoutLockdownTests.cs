@@ -145,6 +145,18 @@ public class ScoutLockdownTests
     }
 
     [Fact]
+    public void Running_matches_list_what_arming_would_act_on()
+    {
+        using var rig = new ScoutRig(Armed());
+        rig.Reader.List.Add(new ScoutRunningProcess(5, "mimikatz.exe", @"C:\x\mimikatz.exe", DateTime.UtcNow));
+        rig.Reader.List.Add(new ScoutRunningProcess(6, "notepad.exe", @"C:\Windows\notepad.exe", DateTime.UtcNow));
+        var svc = ScoutService.Offline("x", rig.Paths, rig.Act, rig.Password, "test");
+        var hits = svc.RunningMatches(Rule("r1", new[] { "MIMIKATZ.EXE" }), rig.Reader);
+        Assert.Equal(5, Assert.Single(hits).Pid);
+        Assert.Empty(rig.Act.Calls);
+    }
+
+    [Fact]
     public void Two_unlockers_never_interleave()
     {
         using var rig = new ScoutRig(Armed());
