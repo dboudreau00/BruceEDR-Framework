@@ -200,7 +200,7 @@ public sealed partial class ScoutViewModel
         HostKind.App => $"{CurrentAccountName}, the signed-in administrator, because this app runs Scout",
         HostKind.Console => "the administrator who started BruceEDR.exe --console, because that console runs Scout",
         _ => $@"NT AUTHORITY\SYSTEM if the BruceEDR service runs Scout, or {CurrentAccountName}, the signed-in administrator, if this app runs it. "
-             + (string.IsNullOrEmpty(_status.EngineHost) ? "No engine is running yet." : $"The engine reports itself as '{_status.EngineHost}', which this app does not know."),
+             + (string.IsNullOrEmpty(_status.EngineHost) ? "No engine is running yet" : $"The engine reports itself as '{_status.EngineHost}', which this app does not know"),
     };
 
     // -------------------------------------------------------------- the header of the tab
