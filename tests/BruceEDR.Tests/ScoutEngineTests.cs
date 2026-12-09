@@ -411,6 +411,22 @@ public class ScoutEngineTests
     }
 
     [Fact]
+    public void A_PowerOff_that_Windows_refuses_does_not_count_towards_the_boot_loop_breaker()
+    {
+        var cfg = Armed(Rule("r1", new[] { "a.exe" }, Step("s1", "PowerOff")));
+        using var rig = new ScoutRig(cfg);
+        rig.Act.Answer = c => c.StartsWith("PowerOff") ? ScoutActResult.Failed("the shutdown privilege could not be enabled") : ScoutActResult.Done(c + " done");
+        rig.Start(1, "a.exe", Created);
+        rig.WaitRuns(1);
+        Assert.True(rig.Act.Called("PowerOff"));
+        Assert.Empty(new ScoutBootLoop(rig.Paths).Read().PowerOffs);
+    }
+
+    [Fact]
+    public void The_privilege_struct_has_the_layout_Windows_expects()
+        => Assert.Equal(16, System.Runtime.InteropServices.Marshal.SizeOf<BruceEDR.Native.ScoutNative.TOKEN_PRIVILEGES>());
+
+    [Fact]
     public void PowerOff_records_itself_before_the_actuator_and_the_loop_breaker_holds_only_PowerOff()
     {
         var rule = Rule("r1", new[] { "a.exe" }, Step("s1", "PowerOff"), Step("s2", "Suspend"));

@@ -91,6 +91,22 @@ public sealed class ScoutBootLoop
         Write(log with { PowerOffs = log.PowerOffs.Append(rec).ToArray() });
     });
 
+    /// <summary>Takes back the record of a PowerOff that Windows refused, so a failed attempt does not count as a boot that
+    /// ended in a power-off. Best effort: a record that stays only makes the breaker hold back sooner.</summary>
+    public void WithdrawPowerOff(string ruleId, DateTime timeUtc)
+    {
+        try
+        {
+            _lock.WithLock(() =>
+            {
+                var log = Read();
+                var kept = log.PowerOffs.Where(p => !(string.Equals(p.RuleId, ruleId, StringComparison.OrdinalIgnoreCase) && p.TimeUtc == timeUtc)).ToArray();
+                if (kept.Length != log.PowerOffs.Length) Write(log with { PowerOffs = kept });
+            });
+        }
+        catch { }
+    }
+
     /// <summary>
     /// Called once at every agent start: records this boot and decides, per rule, whether its PowerOff is held back.
     /// Returns the rules newly held at this start (an ERROR event each). Never throws.

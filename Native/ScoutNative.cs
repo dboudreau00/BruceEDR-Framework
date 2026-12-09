@@ -168,7 +168,9 @@ internal static class ScoutNative
     public const uint SHTDN_REASON_MAJOR_OTHER = 0x0;
     public const uint SHTDN_REASON_MINOR_SECURITY = 0x13;
 
-    [StructLayout(LayoutKind.Sequential)]
+    /// <summary>One privilege. Windows lays it out packed to 4 bytes (16 bytes in all); the default layout pads the LUID
+    /// to 8 and makes it 24, and AdjustTokenPrivileges then returns TRUE with ERROR_NOT_ALL_ASSIGNED.</summary>
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
     public struct TOKEN_PRIVILEGES
     {
         public int PrivilegeCount;

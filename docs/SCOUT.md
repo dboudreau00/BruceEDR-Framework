@@ -298,17 +298,18 @@ can power off soon after every boot until the boot loop breaker holds it back. T
 
 1. Start Windows in **Safe Mode** (hold Shift while choosing Restart, then Troubleshoot, Advanced
    options, Startup Settings). The BruceEDR service does not run there.
-2. From an elevated prompt, disable the watchdog task **and** the service, so neither starts the
-   agent at the next normal boot:
+2. From an elevated prompt, disable the service, so it does not start at the next normal boot:
 
    ```powershell
-   schtasks /Change /TN BruceEDRWatchdog /Disable
    sc.exe config BruceEDR start= disabled
    ```
 
+   That is enough: the watchdog task cannot start a disabled service. (The Task Scheduler does not
+   run in Safe Mode, so `schtasks` fails there with "The network address is invalid".)
+
 3. Edit `bruce.config.json` (in the install folder) and set that rule's `mode` to `dryrun`, or
    `scout.mode` to `off`. Restart normally, then set the service back with
-   `sc.exe config BruceEDR start= auto` and re-enable the task.
+   `sc.exe config BruceEDR start= auto`.
 
 Uninstalling BruceEDR in Safe Mode fails: the Windows Installer service does not run there. Disable
 the service instead, as above.

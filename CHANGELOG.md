@@ -34,6 +34,9 @@ Scout: exact-name tripwires that run an ordered schedule of responses, with thei
 
 ### Fixed (found in the live VM test before release)
 
+- PowerOff now powers off. The privilege structure passed to Windows had the wrong layout, so the shutdown privilege was never enabled and every PowerOff failed with "does not hold the shutdown privilege".
+- A PowerOff that Windows refuses no longer counts towards the boot loop breaker.
+- The Safe Mode recovery steps in `docs/SCOUT.md` disable only the service: the Task Scheduler does not run in Safe Mode, and the watchdog cannot start a disabled service.
 - QuarantineImage and `BRUCE_SCOUT_IMAGE_PATH` now get the program's full path for a live start; the process-start event carries only the file name, so the path is read from the process at match time, checked against its start time.
 - The release no longer ships Scout's C# source files in `scout\`; only `starter-rules.json` is copied, and the build fails if anything else lands there.
 - When the engine stops, it writes a last Scout status that says so, so an open desktop app stops showing Scout as watching straight away instead of two minutes later.

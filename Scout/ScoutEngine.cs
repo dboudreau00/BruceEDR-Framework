@@ -606,13 +606,15 @@ public sealed class ScoutEngine : IDisposable
             return r with { Outcome = ScoutStepOutcome.Skipped, Message = $"the machine has been up for only {uptime.TotalMinutes:0} minute(s); PowerOff waits until {ScoutLimits.PowerOffMinUptimeMinutes}, so a tripwire that fires at boot cannot become a shutdown loop" };
         if (!step.AllowOnPhysicalHost && !ScoutChoices.IsVirtualMachine(act.Hypervisor(), out string why))
             return r with { Outcome = ScoutStepOutcome.Failed, Message = $"refused: this machine is not known to be a virtual machine ({why}); set allowOnPhysicalHost on the step to allow it" };
-        try { _bootLoop.RecordPowerOff(m.RuleId, _o.Now(), uptime); }
+        DateTime recorded = _o.Now();
+        try { _bootLoop.RecordPowerOff(m.RuleId, recorded, uptime); }
         catch (Exception ex) { return r with { Outcome = ScoutStepOutcome.Failed, Message = $"not done: the power-off could not be recorded first ({ex.GetType().Name}), and the boot loop breaker needs that record" }; }
         bool immediate = step.Immediate && acknowledged;
         RecordRun(run with { Steps = run.Steps.Select(s => s.StepId == r.StepId ? r with { Message = "power-off requested" } : s).ToArray() });
         _o.Emit(ActionEvent(run, m, step.Id, "Scout power-off", $"Scout rule '{m.RuleId}' is powering this machine off" + (immediate ? " at once (no program is told)" : "") +
                                                                  (step.Immediate && !acknowledged ? "; 'immediate' is not acknowledged, so the forced shutdown request is used" : "")));
         var a = act.PowerOff($"BruceEDR Scout rule '{m.RuleId}' matched {m.ConfiguredName}.", immediate);
+        if (!a.Ok) _bootLoop.WithdrawPowerOff(m.RuleId, recorded);
         return Outcome(r, a.Ok ? ScoutActResult.Done("Windows accepted the power-off request: " + a.Message) : a);
     }
 
