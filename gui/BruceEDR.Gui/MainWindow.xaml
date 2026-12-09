@@ -320,7 +320,7 @@
                 <Border Style="{StaticResource Pill}" Margin="0,2,10,2" Padding="8,2" Background="{StaticResource Brush.ThreatDim}" BorderBrush="{StaticResource Brush.Threat}"
                         Visibility="{Binding Scout.ShowPowerOffChip, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding Scout.PowerOffChipText}" Style="{StaticResource Pill.Text}" FontSize="10.5" Foreground="{StaticResource Brush.Threat}"
-                               ToolTip="A rule can power this PC off for a watched program that is already running, so a watched name running at start-up powers it off at every boot until Scout holds it back."
+                               ToolTip="{Binding Scout.PowerOffChipTooltip}"
                                AutomationProperties.Name="Power off on a running match is on"/>
                 </Border>
                 <TextBlock Text="{Binding Scout.HostActionsText}" Margin="0,2,10,2" VerticalAlignment="Center"

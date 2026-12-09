@@ -136,8 +136,16 @@ public sealed partial class ScoutViewModel
         var rules = (_disk.Rules ?? Array.Empty<ScoutRuleConfig>()).Where(r => r is not null).ToList();
         _diskArmedHost = rules.Any(r => r.Mode == ScoutModes.Armed
                                         && (r.Steps ?? Array.Empty<ScoutStepConfig>()).Any(s => s is not null && ScoutActions.IsHostLevel(s.Action)));
-        _diskPowerOffRules = rules.Where(r => r.PowerOffOnRunningMatch).Select(r => r.Id ?? "").ToList();
+        // The saved rules the engine's own check counts as a power-off override: powerOffOnRunningMatch or an immediate PowerOff step.
+        _diskPowerOffRules = ScoutValidation.OverrideRules(_disk);
     }
+
+    /// <summary>
+    /// The rules that can power this PC off for a program already running: those saved so in the file, and those the running
+    /// engine reports (it may still run a rule the file no longer has, until its next reload).
+    /// </summary>
+    private IReadOnlyList<string> PowerOffOverrideRules
+        => _diskPowerOffRules.Concat(_status.PowerOffOverrideRules ?? Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     private void RaiseStatus()
     {
@@ -145,7 +153,7 @@ public sealed partial class ScoutViewModel
         {
             nameof(Status), nameof(HeaderText), nameof(HeaderIsAlert), nameof(HonestyText), nameof(HonestyMore), nameof(StatusBarText), nameof(StatusLevel), nameof(StatusTooltip),
             nameof(HostActionsText), nameof(HostActionsAtCap), nameof(ShowHostActions), nameof(ShowCustomChip), nameof(CustomChipText),
-            nameof(ShowPowerOffChip), nameof(PowerOffChipText), nameof(TrayLine), nameof(SetupLine), nameof(ArmedBadge), nameof(ShowAlertStrip),
+            nameof(ShowPowerOffChip), nameof(PowerOffChipText), nameof(PowerOffChipTooltip), nameof(TrayLine), nameof(SetupLine), nameof(ArmedBadge), nameof(ShowAlertStrip),
             nameof(ShowLockdown), nameof(LockdownTitle), nameof(LockdownChanges), nameof(HasDrift), nameof(DriftTitle),
             nameof(DriftLines), nameof(DriftStopped), nameof(UnlockRetryText), nameof(NoPassword), nameof(PasswordBannerText),
             nameof(NeedsAcknowledgement), nameof(AccountShort), nameof(AccountPhrase), nameof(AccountLong),
@@ -288,11 +296,15 @@ public sealed partial class ScoutViewModel
     /// <summary>The strip above the status bar holds the chips that must not be missed. It takes no room while none of them is showing.</summary>
     public bool ShowAlertStrip => ShowCustomChip || ShowPowerOffChip || ShowHostActions;
 
-    /// <summary>The chip on every screen while any saved rule can power the PC off for a program that is already running.</summary>
-    public bool ShowPowerOffChip => _diskPowerOffRules.Count > 0;
+    /// <summary>The chip on every screen while any saved rule, or any rule the engine runs, can power the PC off for a program that is already running.</summary>
+    public bool ShowPowerOffChip => PowerOffOverrideRules.Count > 0;
 
     public string PowerOffChipText
-        => "POWER-OFF ON RUNNING MATCH" + (_diskPowerOffRules.Count > 1 ? $" ({_diskPowerOffRules.Count} rules)" : "");
+        => "POWER-OFF ON RUNNING MATCH" + (PowerOffOverrideRules.Count > 1 ? $" ({PowerOffOverrideRules.Count} rules)" : "");
+
+    /// <summary>The engine's one-line warning (<see cref="ScoutWarnings.PowerOffOverride"/>) and the rules it is about, for the chip's tooltip.</summary>
+    public string PowerOffChipTooltip
+        => ShowPowerOffChip ? ScoutWarnings.PowerOffOverride + " " + string.Join(", ", PowerOffOverrideRules) : "";
 
     /// <summary>The count on the sidebar entry: rules that are armed now. Zero hides it.</summary>
     public int ArmedBadge => _service is not null && _status.Watching ? _status.ArmedRules : 0;

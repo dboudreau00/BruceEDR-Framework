@@ -1426,8 +1426,43 @@ public class ScoutGuiViewModelTests
     public void The_Power_Off_Chip_Shows_On_Every_Screen_While_Any_Saved_Rule_Has_The_Switch_On()
     {
         using var env = PowerOffEnv();
-        Assert.False(env.Vm.ShowPowerOffChip);
-        Assert.Contains("POWER-OFF ON RUNNING MATCH", env.Vm.PowerOffChipText);
+        var vm = env.Vm;
+        Assert.False(vm.ShowPowerOffChip);
+        Assert.Equal("", vm.PowerOffChipTooltip);
+
+        vm.RequestPowerOffOnRunningMatch(vm.SelectedRule!, true);
+        foreach (var c in vm.PowerOffModal!.Consequences) c.IsTicked = true;
+        vm.ConfirmPowerOff();
+        Assert.False(vm.ShowPowerOffChip);                                // not saved yet: the file cannot power anything off
+
+        Assert.True(vm.Save(), vm.Message);
+        Assert.True(vm.ShowPowerOffChip);                                 // read from what was saved
+        Assert.Equal("POWER-OFF ON RUNNING MATCH", vm.PowerOffChipText);
+        Assert.Equal(ScoutWarnings.PowerOffOverride + " r", vm.PowerOffChipTooltip);
+
+        vm.RequestPowerOffOnRunningMatch(vm.SelectedRule!, false);
+        Assert.True(vm.Save(), vm.Message);
+        Assert.False(vm.ShowPowerOffChip);
+    }
+
+    [Fact]
+    public void The_Power_Off_Chip_Also_Shows_For_A_Saved_Immediate_Step_And_For_A_Rule_The_Engine_Still_Runs()
+    {
+        var rule = Rule("fast", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.PowerOff));
+        rule.Steps[0].Immediate = true;
+        using (var env = new Env(Scout(rule)))
+        {
+            Assert.True(env.Vm.ShowPowerOffChip);
+            Assert.EndsWith(" fast", env.Vm.PowerOffChipTooltip);
+        }
+
+        using (var env = PowerOffEnv())
+        {
+            env.Service.StatusValue = env.Service.StatusValue with { PowerOffOverrideRules = new[] { "old-rule", "other" } };
+            env.Vm.RefreshStatus();
+            Assert.True(env.Vm.ShowPowerOffChip);                         // the engine runs it until its next reload
+            Assert.Equal("POWER-OFF ON RUNNING MATCH (2 rules)", env.Vm.PowerOffChipText);
+        }
     }
 
     // -------------------------------------------------------------- no engine, and what the screen never does
