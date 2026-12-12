@@ -154,9 +154,10 @@ response off while the agent still looked healthy.
 The first rule is the suppression idiom: it matches a known-good program, orders nothing, and
 `stop` shadows every rule below it. `processNameGlobs` take `*` and `?`. A required technique
 `T1003` also matches `T1003.001`, but a required sub-technique matches only itself. The actions
-are `Log`, `Suspend`, `FirewallBlock`, `QuarantineFiles`, `Kill`, `IsolateHost`, `CollectTriage`
-and `NotifyWebhook`; the list is ordered, and everything before `Kill` runs before the process
-is ended.
+are `Log`, `Suspend`, `FirewallBlock`, `QuarantineFiles`, `Kill`, `IsolateHost`, `CollectTriage`,
+`NotifyWebhook` and `ScanWithAntivirus` (ask the installed antivirus about the program file, see
+[AV_SCANNING.md](AV_SCANNING.md)); the list is ordered, and everything before `Kill` runs before
+the process is ended.
 
 ## Where it is thin
 
