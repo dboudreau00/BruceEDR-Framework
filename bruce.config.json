@@ -73,7 +73,10 @@
     "auditPath": "audit.log",
     "format": "native",
     "enableMetrics": true,
-    "syslog": { "enabled": false, "host": "127.0.0.1", "port": 514, "protocol": "udp", "appName": "BruceEDR" },
+    "syslog": {
+      "enabled": false, "host": "127.0.0.1", "port": 514, "protocol": "udp", "appName": "BruceEDR",
+      "tlsValidateCertificate": true, "tlsServerName": "", "tlsCertificateSha256": ""
+    },
     "webhook": { "enabled": false, "url": "" }
   },
   "watchlist": {

@@ -108,7 +108,8 @@ public sealed class BruceConfig
             new[] { ResponseModes.Monitor, ResponseModes.Enforce }, ResponseModes.Monitor,
             ", so nothing is suspended, blocked, quarantined or killed automatically", issues);
         Telemetry.Syslog.Protocol = Choice(Telemetry.Syslog.Protocol, "telemetry.syslog.protocol",
-            new[] { "udp", "tcp" }, "udp", "", issues);
+            new[] { "udp", "tcp", "tls" }, "udp", "", issues);
+        OutputSettings.Settle(Telemetry, issues);
         if (!EventFormatters.TryResolve(Telemetry.Format, out _) && !string.IsNullOrWhiteSpace(Telemetry.Format))
         {
             string? near = ConfigKeyCheck.Nearest(Telemetry.Format.Trim(), EventFormatters.Names);
@@ -593,8 +594,30 @@ public sealed class SyslogConfig
     public bool Enabled { get; set; } = false;
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 514;
-    public string Protocol { get; set; } = "udp";   // "udp" | "tcp"
+    /// <summary>
+    /// <c>udp</c>, <c>tcp</c> (one message per line) or <c>tls</c> (RFC 5425: TLS, each message prefixed with its
+    /// length). Only <c>tls</c> is encrypted; its registered port is 6514.
+    /// </summary>
+    public string Protocol { get; set; } = "udp";   // "udp" | "tcp" | "tls"
     public string AppName { get; set; } = "BruceEDR";
+
+    /// <summary>
+    /// <c>tls</c> only. On (the default), the server's certificate must chain to a root this PC trusts and carry the
+    /// name in <see cref="Host"/> (or <see cref="TlsServerName"/>). Off, any certificate is accepted: the events are
+    /// encrypted, but anyone on the network path can pose as the server. Prefer <see cref="TlsCertificateSha256"/>
+    /// for a lab server with a self-signed certificate.
+    /// </summary>
+    public bool TlsValidateCertificate { get; set; } = true;
+
+    /// <summary><c>tls</c> only. The name the server's certificate must carry, when it is not <see cref="Host"/> (a host given as an address).</summary>
+    public string TlsServerName { get; set; } = "";
+
+    /// <summary>
+    /// <c>tls</c> only. The SHA-256 fingerprint of the one certificate the server must present (64 hex characters;
+    /// colons and spaces are ignored). When set, that exact certificate is accepted and no other, whatever the
+    /// trust store says: the way to use a self-signed certificate without turning validation off.
+    /// </summary>
+    public string TlsCertificateSha256 { get; set; } = "";
 }
 
 public sealed class WebhookConfig
