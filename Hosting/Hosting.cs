@@ -903,9 +903,7 @@ public sealed class Composition : IDisposable
         if (t.Syslog.Enabled)
             sinks.Add(OutputSinks.Syslog(t.Syslog, formatter));
         if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url))
-            sinks.Add(new WebhookSink(t.Webhook.Url, native ? null : formatter.Format,
-                string.Equals(formatter.Name, "cef", StringComparison.OrdinalIgnoreCase)
-                    ? "text/plain" : "application/json"));
+            sinks.Add(OutputSinks.Webhook(t.Webhook, formatter));
 
         sinks.Add(events);
         if (extra is not null)

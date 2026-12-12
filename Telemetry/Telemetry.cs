@@ -601,6 +601,10 @@ public sealed class SyslogSink : AsyncSinkBase
 /// outbound client, <see cref="BruceEDR.Api.ApiClient"/>, with a policy that admits only the
 /// configured host: no redirects, no other host, the same DNS and address checks as every other
 /// outbound request. This sink used to own a second HttpClient that bypassed all of that.
+///
+/// Extra headers and one secret header can be added (<see cref="WebhookOptions"/>). The secret never comes from
+/// the config file, is never part of the sink's name or of an error it reports, is only sent to the configured
+/// host (redirects are not followed), and is not sent over plain http to another machine unless that was asked for.
 /// </summary>
 public sealed class WebhookSink : AsyncSinkBase
 {
@@ -612,6 +616,8 @@ public sealed class WebhookSink : AsyncSinkBase
     private readonly Func<BruceEvent, string> _render;
     private readonly string _contentType;
     private readonly Func<string, IPAddress[]> _resolve;
+    private readonly WebhookOptions _options;
+    private readonly BruceEDR.Api.ApiKeyValue[] _headers;
     private BruceEDR.Api.ApiClient? _client;   // worker thread only
     private DateTime _pinnedUntilUtc;
 
@@ -619,8 +625,13 @@ public sealed class WebhookSink : AsyncSinkBase
         string contentType = "application/json")
         : this(url, render, contentType, host => Dns.GetHostAddresses(host)) { }
 
+    /// <summary>A webhook with extra headers, a secret header or a body envelope.</summary>
+    public WebhookSink(string url, Func<BruceEvent, string>? render, string contentType, WebhookOptions options)
+        : this(url, render, contentType, host => Dns.GetHostAddresses(host), options) { }
+
     /// <summary>Test seam: <paramref name="resolve"/> stands in for DNS.</summary>
-    internal WebhookSink(string url, Func<BruceEvent, string>? render, string contentType, Func<string, IPAddress[]> resolve)
+    internal WebhookSink(string url, Func<BruceEvent, string>? render, string contentType, Func<string, IPAddress[]> resolve,
+        WebhookOptions? options = null)
         : base("Webhook", "webhook " + Origin(url))
     {
         _url = url;
@@ -628,6 +639,46 @@ public sealed class WebhookSink : AsyncSinkBase
         _render = render ?? Json.Event;
         _contentType = contentType;
         _resolve = resolve;
+        _options = options ?? new WebhookOptions();
+
+        var headers = _options.Headers.Select(h => BruceEDR.Api.ApiKeyValue.Of(h.Key, h.Value)).ToList();
+        if (_options.SecretHeader.Length > 0 && _options.SecretValue.Length > 0)
+            headers.Add(BruceEDR.Api.ApiKeyValue.Of(_options.SecretHeader, _options.SecretValue));
+        _headers = headers.ToArray();
+    }
+
+    /// <summary>What this sink sends beside the event, for a status line: never a header value.</summary>
+    public string Describe()
+    {
+        var parts = new List<string>();
+        if (_options.Envelope is not null) parts.Add(_options.EnvelopeName + " envelope");
+        if (_options.Headers.Count > 0) parts.Add("headers " + string.Join(", ", _options.Headers.Select(h => h.Key)));
+        if (_options.SecretHeader.Length > 0) parts.Add($"secret header {_options.SecretHeader} (value not shown)");
+        return parts.Count == 0 ? "no extra headers" : string.Join("; ", parts);
+    }
+
+    /// <summary>
+    /// Why this sink must not send at all, or null. A secret header that was asked for and could not be read stops
+    /// every send: posting without it would only earn a 401, and posting something else in its place is worse.
+    /// </summary>
+    internal string? Refusal()
+    {
+        if (_options.SecretProblem is { } problem)
+            return "the webhook is not sending: " + problem;
+        if (_options.SecretHeader.Length > 0 && _uri is not null && _uri.Scheme == Uri.UriSchemeHttp && !_uri.IsLoopback &&
+            !_options.AllowSecretOverHttp)
+            return $"the webhook is not sending: the {_options.SecretHeader} header would cross the network unencrypted " +
+                   $"(the URL is http://{_uri.Host}). Use an https:// URL, or set telemetry.webhook.allowSecretOverHttp to true " +
+                   "if this is a lab network where that is acceptable";
+        return null;
+    }
+
+    /// <summary>Removes the secret from text that is about to be logged, should a server ever echo it back.</summary>
+    private string Scrub(string text)
+    {
+        if (_options.SecretValue.Length > 0) text = text.Replace(_options.SecretValue, "[secret]", StringComparison.Ordinal);
+        if (_options.Secret.Length >= 6) text = text.Replace(_options.Secret, "[secret]", StringComparison.Ordinal);
+        return text;
     }
 
     /// <summary>The URL's origin only: a webhook URL often carries a token in its path or query.</summary>
@@ -655,18 +706,29 @@ public sealed class WebhookSink : AsyncSinkBase
         };
     }
 
+    /// <summary>The HTTP status of the last send that got an answer; 0 before one. For <c>--test-outputs</c>.</summary>
+    public int LastStatusCode { get; private set; }
+
     protected override void Send(BruceEvent e)
     {
+        if (Refusal() is { } refusal) throw new InvalidOperationException(refusal);
         if (_client is null || DateTime.UtcNow >= _pinnedUntilUtc)
         {
             _client = new BruceEDR.Api.ApiClient(Policy());
             _pinnedUntilUtc = DateTime.UtcNow + PinFor;
         }
+        string body = _render(e);
+        if (_options.Envelope is { } envelope) body = envelope(e, body);
         var request = new BruceEDR.Api.ApiRequest
         {
             Method = "POST",
             Url = _url,
-            Body = new BruceEDR.Api.ApiBody { Kind = BruceEDR.Api.ApiBodyKind.Raw, Text = _render(e), ContentType = _contentType },
+            Headers = _headers,
+            Body = new BruceEDR.Api.ApiBody
+            {
+                Kind = BruceEDR.Api.ApiBodyKind.Raw, Text = body,
+                ContentType = _options.Envelope is null ? _contentType : "application/json"
+            },
             TimeoutSeconds = 10,
             FollowRedirects = false,
         };
@@ -674,11 +736,57 @@ public sealed class WebhookSink : AsyncSinkBase
         if (r.Error.Length > 0)
         {
             _pinnedUntilUtc = DateTime.MinValue;   // look the host up again before the next send
-            throw new InvalidOperationException(r.Error);
+            throw new InvalidOperationException(Scrub(r.Error));
         }
+        LastStatusCode = r.StatusCode;
         if (r.StatusCode is < 200 or > 299)
-            throw new InvalidOperationException($"HTTP {r.StatusCode} {r.ReasonPhrase}".TrimEnd());
+        {
+            // The first line of what the server said is usually the whole diagnosis ("Invalid token", "Incorrect index").
+            string said = Scrub(OneLine(r.BodyText, 160));
+            throw new InvalidOperationException(($"HTTP {r.StatusCode} {r.ReasonPhrase}".TrimEnd() +
+                                                 (said.Length > 0 ? $" (the server said: {said})" : "")));
+        }
     }
+
+    private static string OneLine(string? text, int max)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var sb = new StringBuilder(max);
+        foreach (char c in text.Trim())
+        {
+            if (sb.Length >= max) { sb.Append("..."); break; }
+            sb.Append(char.IsControl(c) ? ' ' : c);
+        }
+        return sb.ToString();
+    }
+}
+
+/// <summary>
+/// What a <see cref="WebhookSink"/> adds to the plain POST. Built by <see cref="OutputSinks.Webhook"/> from the
+/// config; the secret is already resolved here (from a protected file or an environment variable, never from the
+/// config file) or <see cref="SecretProblem"/> says why it could not be.
+/// </summary>
+public sealed record WebhookOptions
+{
+    /// <summary>Extra headers that are not secrets.</summary>
+    public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = Array.Empty<KeyValuePair<string, string>>();
+    /// <summary>Name of the header that carries the secret; empty for none.</summary>
+    public string SecretHeader { get; init; } = "";
+    /// <summary>Text before the secret in the header value.</summary>
+    public string SecretPrefix { get; init; } = "";
+    /// <summary>The secret itself. Never logged, never shown.</summary>
+    public string Secret { get; init; } = "";
+    /// <summary>Why the secret could not be read; when set the sink sends nothing.</summary>
+    public string? SecretProblem { get; init; }
+    public bool AllowSecretOverHttp { get; init; }
+    /// <summary>Wraps the rendered event in another body (Splunk HEC); null sends the rendered event as it is.</summary>
+    public Func<BruceEvent, string, string>? Envelope { get; init; }
+    public string EnvelopeName { get; init; } = "";
+
+    internal string SecretValue => Secret.Length == 0 ? "" : SecretPrefix + Secret;
+
+    /// <summary>Never print the secret, not even from a debugger's ToString or a stray log line.</summary>
+    public override string ToString() => $"WebhookOptions(headers {Headers.Count}, secret header {(SecretHeader.Length > 0 ? SecretHeader : "none")})";
 }
 
 /// <summary>
