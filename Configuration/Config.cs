@@ -48,6 +48,8 @@ public sealed class BruceConfig
     public WatchlistConfig Watchlist { get; set; } = new();
     /// <summary>Scout: exact-name tripwires with their own switch, separate from <c>response.mode</c>. Off by default.</summary>
     public ScoutConfig Scout { get; set; } = new();
+    /// <summary>Working with the security products already on the machine. Each part is its own file (IntegrationsConfig.*.cs).</summary>
+    public IntegrationsConfig Integrations { get; set; } = new();
 
     /// <summary>
     /// Everything the loader found wrong with the file this config was read from and worked around: an
@@ -90,6 +92,8 @@ public sealed class BruceConfig
         Api.Studio = Section(Api.Studio, "api.studio");
         Scout = Section(Scout, "scout");
         SettleScout(issues);
+        Integrations = Section(Integrations, "integrations");
+        Integrations.SettleScan(issues);
         if (Watchlist.Entries is null)
         {
             Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
