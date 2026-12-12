@@ -1,0 +1,15 @@
+// Analytics rule sample: BruceEDR tried to contain a program and could not.
+// Same settings as analytic-rule-contained.kql, with the name "BruceEDR: containment failed".
+// This is the one to wake somebody for: the verdict stands and the program is still running.
+// Written from the product documentation, not run against a live workspace.
+CommonSecurityLog
+| where DeviceVendor == "BruceEDR" and DeviceProduct == "BruceEDR"
+| where DeviceEventCategory == "response" and DeviceAction == "Process not contained"
+| project TimeGenerated,
+          HostName = DeviceName,
+          Process = SourceProcessName,
+          Pid = toint(SourceProcessId),
+          Image = FilePath,
+          Score = toint(DeviceCustomNumber1),
+          IncidentId = DeviceCustomString4,
+          Message

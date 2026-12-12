@@ -1,0 +1,46 @@
+// BruceEDR parser for Microsoft Sentinel: CEF events in the CommonSecurityLog table.
+//
+// How events get there: BruceEDR sends syslog with telemetry.format "cef" to a Linux log forwarder that
+// runs the "Common Event Format (CEF) via AMA" connector (docs/SIEM.md has the steps).
+//
+// Save this query as a function with the alias BruceEDR (Logs > Save > Save as function), then query
+// it like a table:   BruceEDR | where Level == "QUARANTINE"
+//
+// Column mapping follows Microsoft's "CEF and CommonSecurityLog field mapping" and the keys BruceEDR's
+// CEF formatter writes (integrations/siem/samples/cef.log). Written from the product documentation,
+// not run against a live workspace.
+CommonSecurityLog
+| where DeviceVendor == "BruceEDR" and DeviceProduct == "BruceEDR"
+| extend
+    // rt is milliseconds since 1970: when BruceEDR raised the event. TimeGenerated is when it was ingested.
+    EventTime = coalesce(unixtime_milliseconds_todatetime(tolong(ReceiptTime)), TimeGenerated),
+    // The CEF severity BruceEDR writes per level: QUARANTINE 9, WARN 6, ACTION 3, INFO 1, anything else (ERROR) 0.
+    Level = case(LogSeverity == "9", "QUARANTINE",
+                 LogSeverity == "6", "WARN",
+                 LogSeverity == "3", "ACTION",
+                 LogSeverity == "1", "INFO",
+                 "ERROR"),
+    Category = DeviceEventCategory,                       // cat: detection, response or system
+    Trigger = DeviceAction,                               // act
+    SignatureId = DeviceEventClassID,                     // first rule id, else the trigger as a slug
+    HostName = DeviceName,                                // dvchost
+    Process = SourceProcessName,                          // sproc
+    Pid = toint(SourceProcessId),                         // spid
+    User = SourceUserName,                                // suser
+    Image = FilePath,                                     // filePath
+    ImageName = FileName,                                 // fname
+    Sha256 = FileHash,                                    // fileHash
+    Score = toint(DeviceCustomNumber1),                   // cn1, label Score
+    ParentPid = toint(DeviceCustomNumber2),               // cn2, label ParentPid
+    Techniques = split(DeviceCustomString1, ","),         // cs1, label MitreTechniques
+    RuleIds = split(DeviceCustomString2, ","),            // cs2, label RuleIds
+    Reasons = DeviceCustomString3,                        // cs3, label Reasons, joined with "; "
+    IncidentId = DeviceCustomString4,                     // cs4, label IncidentId
+    Domains = split(DeviceCustomString5, ","),            // cs5, label Domains
+    Ancestry = DeviceCustomString6,                       // cs6, label Ancestry, nearest parent first
+    // One destination arrives as dst and dpt; several arrive together in flexString1.
+    RemoteEndpoints = iff(isnotempty(FlexString1), split(FlexString1, ","),   // label RemoteEndpoints
+                          iff(isnotempty(DestinationIP), pack_array(strcat(DestinationIP, ":", tostring(DestinationPort))), dynamic([])))
+| project TimeGenerated, EventTime, Computer, HostName, Level, Category, Trigger, SignatureId, Activity, Message,
+          Score, IncidentId, Process, Pid, ParentPid, User, Image, ImageName, Sha256,
+          Techniques, RuleIds, Reasons, Domains, Ancestry, RemoteEndpoints, DestinationIP, DestinationPort

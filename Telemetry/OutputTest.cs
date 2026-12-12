@@ -33,18 +33,22 @@ public static class OutputTest
     /// <summary>The trigger every test event carries, so a SIEM rule can drop or route them.</summary>
     public const string Trigger = "BruceEDR output test";
 
-    /// <summary>A test event. <paramref name="marker"/> is in the incident id and the message, to search the SIEM for.</summary>
-    public static BruceEvent NewEvent(string marker, DateTime utcNow) => new()
+    /// <summary>
+    /// A test event. <paramref name="marker"/> is in the incident id and the message, to search the SIEM for.
+    /// <paramref name="host"/> and <paramref name="pid"/> default to this machine and this process; the shipped
+    /// SIEM samples pass fixed ones.
+    /// </summary>
+    public static BruceEvent NewEvent(string marker, DateTime utcNow, string? host = null, int? pid = null) => new()
     {
         Level = "INFO",
         Category = "system",
         TimeUtc = utcNow,
-        Pid = Environment.ProcessId,
+        Pid = pid ?? Environment.ProcessId,
         Process = "BruceEDR.exe",
         Trigger = Trigger,
         IncidentId = marker,
         Reasons = new[] { "test event sent by BruceEDR.exe --test-outputs; not a detection" },
-        Message = $"TEST EVENT {marker}: BruceEDR output test from {Environment.MachineName}. This is not a detection. " +
+        Message = $"TEST EVENT {marker}: BruceEDR output test from {host ?? Environment.MachineName}. This is not a detection. " +
                   "If you can read this in your SIEM, the output works.",
     };
 
