@@ -741,7 +741,7 @@
                                         </Button>
                                     </Grid>
                                     <TextBlock Style="{StaticResource Cap}" Margin="0,2,0,8"
-                                               Text="Reorder with the Up and Down buttons, by dragging the grip, or with Alt+Up and Alt+Down while a block has the focus. Moving a block up takes the earlier time of the block it passes."/>
+                                               Text="Reorder with the Up and Down buttons, by dragging the grip, or with Alt+Up and Alt+Down on the block you clicked or reached with Tab. Moving a block up takes the earlier time of the block it passes."/>
                                     <TextBlock Text="No steps yet. Add the first one." Style="{StaticResource Cap}" Margin="0,8,0,8"
                                                Visibility="{Binding SelectedRule.NoSteps, Converter={StaticResource BoolToVis}}"/>
 

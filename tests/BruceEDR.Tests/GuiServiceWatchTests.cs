@@ -226,4 +226,65 @@ public class GuiServiceWatchTests
         foreach (var forbidden in new[] { ".Start(", ".Stop(", "Process.Start", "System.Diagnostics", "EnsurePrivateDirectory", "File.Write", "Directory.Create" })
             Assert.DoesNotContain(forbidden, watcher);
     }
+
+    // -------------------------------------------------------------- a first-time user's pass over the screens
+    [Fact]
+    public void An_Empty_List_Says_Why_It_Is_Empty_While_No_Engine_Runs_Here()
+    {
+        using var t = new Temp();
+        Assert.Equal("Nothing is being monitored, so nothing will appear here. Set up and start, or replay a recorded attack.",
+            ServiceWatchState.NotRunning.EmptyListNote);
+        var monitoring = ServiceWatch.Describe(true, TimeSpan.FromSeconds(2), Settings(t));
+        Assert.Equal("The BruceEDR service is monitoring this PC. What it sees is not shown in this window; it is written to " + t.File("incidents.jsonl") + ".",
+            monitoring.EmptyListNote);
+
+        // "No events yet", "Nothing observed yet" and "Nothing plotted yet" promised something that cannot come without an engine.
+        foreach (var view in new[] { "EventsView.xaml", "SurfaceView.xaml", "MapView.xaml" })
+        {
+            string xaml = Gui("Views", view);
+            Assert.Contains("Text=\"{Binding EmptyListNote}\"", xaml);
+            Assert.Contains("Visibility=\"{Binding EmptyListNote, Converter={StaticResource NonEmptyToVis}}\"", xaml);
+        }
+        string vm = Gui("ViewModels", "MainViewModel.cs");
+        Assert.Contains("public string EmptyListNote => _isLive ? \"\" : _serviceWatch.EmptyListNote;", vm);
+    }
+
+    [Fact]
+    public void Go_To_Set_Up_Is_Not_Offered_Where_It_Cannot_Be_Pressed()
+    {
+        // The command is off while an engine or a replay runs, and the button stayed on the empty maps, grey, with no reason given.
+        foreach (var view in new[] { "ProcessMapView.xaml", "FileMapView.xaml", "InsightsView.xaml", "TriageView.xaml" })
+        {
+            string xaml = Gui("Views", view);
+            int at = xaml.IndexOf("Content=\"Go to set-up\"", StringComparison.Ordinal);
+            Assert.True(at > 0, view + " has no Go to set-up button");
+            string button = xaml[at..xaml.IndexOf("/>", at, StringComparison.Ordinal)];
+            Assert.Contains("OpenSetupCommand", button);
+            Assert.Contains("Visibility=\"{Binding DataContext.ShowStartPrompt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}\"", button);
+        }
+    }
+
+    [Fact]
+    public void A_Greyed_Out_Action_Button_Says_Why_And_Release_Describes_What_It_Really_Releases()
+    {
+        string dash = Gui("Views", "DashboardView.xaml");
+        foreach (var command in new[] { "SuspendCommand", "ReleaseCommand", "EndCommand" })
+        {
+            int at = dash.IndexOf("Command=\"{Binding DataContext." + command + ",", StringComparison.Ordinal);
+            Assert.True(at > 0, command);
+            string before = dash[(at - 420)..at];
+            Assert.Contains("ToolTipService.ShowOnDisabled=\"True\"", before);
+            Assert.Contains("Off ", before);
+        }
+        // Release is also offered for Contained, Not contained and ended rows (a firewall block may be left), not only suspended ones.
+        Assert.DoesNotContain("Only a suspended process can be released", dash);
+    }
+
+    [Fact]
+    public void The_Set_Up_Screen_Follows_The_Service_When_It_Starts_Or_Stops()
+    {
+        string vm = Gui("ViewModels", "MainViewModel.cs");
+        Assert.Contains("if (wasRunning != value.ServiceRunning && !_isLive) Setup.RefreshServiceState();", vm);
+        Assert.Contains("public void RefreshServiceState() => ReadServiceState(_serviceNameRead, _serviceEnforceRead);", Gui("ViewModels", "SetupViewModel.cs"));
+    }
 }

@@ -67,6 +67,14 @@ public sealed record ServiceWatchState(ServiceWatchKind Kind, string ServiceName
     /// <summary>True when there is an events file to point at (the service runs and the config names one).</summary>
     public bool CanShowEvents => ServiceRunning && EventsPath.Length > 0;
 
+    /// <summary>
+    /// The line under an empty list on a screen that only shows this app's own engine (Live events, API surface, Network map)
+    /// while no engine runs here. "No events yet" on its own read as "nothing has happened", which the app cannot know.
+    /// </summary>
+    public string EmptyListNote => !ServiceRunning
+        ? "Nothing is being monitored, so nothing will appear here. Set up and start, or replay a recorded attack."
+        : Headline + " What it sees is not shown in this window" + (EventsPath.Length > 0 ? "; it is written to " + EventsPath + "." : ".");
+
     /// <summary>Nothing runs: the words the window used before it looked at the service.</summary>
     public static readonly ServiceWatchState NotRunning = new(ServiceWatchKind.NotRunning, "BruceEDR",
         "Not monitoring. Nothing is being checked.", "", "Not monitoring", "Nothing is being monitored.", "BruceEDR: not monitoring", "");

@@ -398,13 +398,21 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         get => _serviceWatch;
         private set
         {
+            bool wasRunning = _serviceWatch.ServiceRunning;
             if (!Set(ref _serviceWatch, value)) return;
             OnPropertyChanged(nameof(ShowIdleDetail));
+            OnPropertyChanged(nameof(EmptyListNote));
             RaiseRail();
             if (!_isLive) StatusText = value.Short;
+            // The set-up screen read the service once when it opened. Someone who follows its advice and stops the service must
+            // see the notice go (and someone who starts it must see it come) without reopening the app.
+            if (wasRunning != value.ServiceRunning && !_isLive) Setup.RefreshServiceState();
             CommandManager.InvalidateRequerySuggested();
         }
     }
+
+    /// <summary>Under an empty list on Live events, API surface and the Network map while no engine runs here: why it is empty. "" while live.</summary>
+    public string EmptyListNote => _isLive ? "" : _serviceWatch.EmptyListNote;
 
     /// <summary>The paragraph under the dashboard's idle headline is shown only when there is something to add: the service runs.</summary>
     public bool ShowIdleDetail => !_isLive && _serviceWatch.HasDetail;
@@ -1910,6 +1918,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(ShowStartPrompt));
             OnPropertyChanged(nameof(TabsEnabled));
             OnPropertyChanged(nameof(ShowIdleDetail));
+            OnPropertyChanged(nameof(EmptyListNote));
             RaiseRail();
             CommandManager.InvalidateRequerySuggested();
         }

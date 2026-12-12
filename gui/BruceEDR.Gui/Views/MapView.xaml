@@ -141,6 +141,10 @@
                             </Border>
                             <TextBlock Text="Nothing plotted yet" Style="{StaticResource Text.Body}" FontWeight="Medium"
                                        HorizontalAlignment="Center" Margin="0,10,0,0"/>
+                            <TextBlock Text="{Binding EmptyListNote}" Style="{StaticResource Text.Body}" FontSize="11.5"
+                                       Foreground="{StaticResource Brush.Mist}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
+                                       HorizontalAlignment="Center" Margin="0,6,0,0"
+                                       Visibility="{Binding EmptyListNote, Converter={StaticResource NonEmptyToVis}}"/>
                             <TextBlock FontSize="11.5" Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap"
                                        TextAlignment="Center" Margin="0,8,0,0"
                                        Visibility="{Binding GeoMissing, Converter={StaticResource BoolToVis}}"
