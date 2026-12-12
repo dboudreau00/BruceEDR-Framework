@@ -62,9 +62,11 @@ public class HonestStatusGuiTests
     [Fact]
     public void A_Skipped_Containment_In_Enforce_Mode_Is_Not_Labelled_Would_Contain()
     {
+        // The row takes the one word every screen uses, and that word is "Not contained" in enforce mode (ContainmentWordTests).
         string rows = Source("ViewModels", "Rows.cs");
-        Assert.Contains("monitorOnly ? \"Would contain\" : \"Not contained\"", rows);
-        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer)", MainViewModel);
+        Assert.Contains("State = VerdictDisplay.State(s, monitorOnly);", rows);
+        Assert.Contains(": s.Contained ? ContainmentWord.Of(s, monitorOnly)", Source("ViewModels", "Status", "VerdictDisplay.cs"));
+        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount)", MainViewModel);
     }
 
     [Fact]

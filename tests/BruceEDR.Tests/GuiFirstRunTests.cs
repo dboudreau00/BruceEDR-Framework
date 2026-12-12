@@ -168,8 +168,10 @@ public class GuiFirstRunTests
         empty = empty[..empty.IndexOf("Set up and start", StringComparison.Ordinal)];
 
         Assert.Contains("Nothing flagged", empty);
-        Assert.Contains("Not monitoring. Nothing is being checked.", empty);
         Assert.Contains("Binding IsLive}\" Value=\"False\"", empty);
+        // The words come from the service's state, so they are "nothing is being checked" only when that is true of the PC.
+        Assert.Contains("<Setter Property=\"Text\" Value=\"{Binding ServiceWatch.Headline}\"/>", empty);
+        Assert.Equal("Not monitoring. Nothing is being checked.", BruceEDR.Gui.ViewModels.ServiceWatchState.NotRunning.Headline);
     }
 
     [Fact]

@@ -200,9 +200,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (e.PropertyName is nameof(ScoutViewModel.ArmedBadge)) OnPropertyChanged(nameof(ScoutBadge));
             if (e.PropertyName is nameof(ScoutViewModel.StatusBarText) or nameof(ScoutViewModel.StatusLevel)) OnPropertyChanged(nameof(MonitorOnlyTooltip));
         };
+        // Like Scout, the service is looked at whether or not this app runs an engine: "Not monitoring" is only true of the PC
+        // when the service is not doing the monitoring.
+        _serviceWatcher = new ServiceWatcher(configPath);
+        OpenServiceEventsCommand = new RelayCommand(OpenServiceEvents, () => !IsLive && ServiceWatch.CanShowEvents);
         _scoutTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
-        _scoutTimer.Tick += (_, _) => _ = Scout.RefreshStatusAsync();
+        _scoutTimer.Tick += (_, _) => { _ = Scout.RefreshStatusAsync(); _ = RefreshServiceWatchAsync(); };
         _scoutTimer.Start();
+        _ = RefreshServiceWatchAsync();
 
         // The offline geo table is a small file read. It used to be read only when a run started, so the Network map said
         // "the geo table is missing, run tools/build-geo.py" on a perfectly good install until the first Start.
@@ -376,6 +381,70 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             AppLog.Error("engine start", ex);
             AbandonStart(_composition, "BruceEDR could not start its engine: " + ex.Message);
         }
+    }
+
+    // -------------------------------------------------------------- the service, while this app runs no engine
+    private readonly ServiceWatcher _serviceWatcher;
+    private int _readingService;
+    private ServiceWatchState _serviceWatch = ServiceWatchState.NotRunning;
+
+    /// <summary>
+    /// What the BruceEDR Windows service is doing. While this app runs no engine of its own, the dashboard's empty state, the
+    /// status word, the tray and the line after Stop all read it, so none of them says "nothing is being checked" while the
+    /// service is monitoring this PC.
+    /// </summary>
+    public ServiceWatchState ServiceWatch
+    {
+        get => _serviceWatch;
+        private set
+        {
+            bool wasRunning = _serviceWatch.ServiceRunning;
+            if (!Set(ref _serviceWatch, value)) return;
+            OnPropertyChanged(nameof(ShowIdleDetail));
+            OnPropertyChanged(nameof(EmptyListNote));
+            RaiseRail();
+            if (!_isLive) StatusText = value.Short;
+            // The set-up screen read the service once when it opened. Someone who follows its advice and stops the service must
+            // see the notice go (and someone who starts it must see it come) without reopening the app.
+            if (wasRunning != value.ServiceRunning && !_isLive) Setup.RefreshServiceState();
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    /// <summary>Under an empty list on Live events, API surface and the Network map while no engine runs here: why it is empty. "" while live.</summary>
+    public string EmptyListNote => _isLive ? "" : _serviceWatch.EmptyListNote;
+
+    /// <summary>The paragraph under the dashboard's idle headline is shown only when there is something to add: the service runs.</summary>
+    public bool ShowIdleDetail => !_isLive && _serviceWatch.HasDetail;
+
+    /// <summary>Shows the service's events file in Explorer. It only opens a folder window; the file is the service's.</summary>
+    public ICommand OpenServiceEventsCommand { get; }
+
+    private async Task RefreshServiceWatchAsync()
+    {
+        if (Interlocked.Exchange(ref _readingService, 1) == 1) return;
+        try { ServiceWatch = await Task.Run(_serviceWatcher.Read); }
+        catch (Exception ex) { AppLog.Error("service state", ex); }
+        finally { Interlocked.Exchange(ref _readingService, 0); }
+    }
+
+    private void OpenServiceEvents()
+    {
+        string path = _serviceWatch.EventsPath;
+        if (path.Length == 0) return;
+        try
+        {
+            string? folder = Path.GetDirectoryName(path);
+            if (File.Exists(path))
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            else if (folder is not null && Directory.Exists(folder))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+                LastMessage = "The service has not written " + Path.GetFileName(path) + " yet. Its folder is open.";
+            }
+            else LastMessage = "Could not find " + path + ".";
+        }
+        catch (Exception ex) { AppLog.Error("open service events", ex); LastMessage = "Could not open Explorer: " + ex.Message; }
     }
 
     /// <summary>Hands the Scout tab the service of whichever host runs Scout now (this app's engine, or the offline one).</summary>
@@ -718,7 +787,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _coverageGaps = Array.Empty<string>();
         ClearProblem();
         StatusLevel = "off";
-        StatusText = "Not monitoring";
+        StatusText = _serviceWatch.Short;
         ResetLiveViews();
         Setup.Load();
         ApplyRuleCoverage(Setup.Rules, 0);
@@ -735,7 +804,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             {
                 _stopping = false;
                 Activity.RefreshSessions();
-                Setup.Message = wasReplay ? "Replay ended. Nothing is being monitored." : "Stopped. Nothing is being monitored.";
+                // True of this app. Whether the PC is being monitored is the service's answer, read fresh below.
+                Setup.Message = (wasReplay ? "Replay ended. " : "Stopped. ") + _serviceWatch.IdleSentence;
+                _ = RefreshServiceWatchAsync();
                 // The set-up screen used to look the same whether the run was kept or lost.
                 if (comp is Composition stopped && stopped.LastSessionSaveError is { } notSaved)
                     Setup.Message += " This run was not saved, so Explore history will not show it: " + notSaved;
@@ -1270,6 +1341,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             {
                 WarnAt = detection.WarnThreshold;
                 ContainAt = detection.QuarantineThreshold;
+                // The engine takes this off a trusted program's score each time it decides; the rows show the score it decided on.
+                _trustDiscount = Math.Max(0, detection.TrustDiscount);
             }
             MergeThreats(snaps);
             CaptureIncidents(snaps);
@@ -1286,7 +1359,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // switch to enforce, a skipped one must never be shown as contained.
             int contained = snaps.Count(s => s.Contained && !s.Terminated && !s.ContainmentSkipped);
             int wouldContain = snaps.Count(s => s.Contained && !s.Terminated && s.ContainmentSkipped);
-            ContainedCount = IsMonitorOnly ? wouldContain : contained;
+            // The "WOULD CONTAIN" tile counts only what enforce mode would really contain; a verdict it would refuse or only log
+            // is still a detection (the status below counts it) but is not promised as a containment.
+            ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(snaps) : contained;
             FlaggedCount = snaps.Count;
             // Counts what is actually on screen, so the header, the map and the tray agree.
             // TotalEndpointCount keeps the true figure.
@@ -1446,8 +1521,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 // By generation, not pid: a pid that passed to another process is another row, and a process that
                 // ended keeps its own row (marked Ended) instead of turning into the next one.
                 var row = Threats.FirstOrDefault(r => r.Generation == s.Generation);
-                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer));
-                else row.Update(s, ContainAt, IsMonitorOnly, _explainer);
+                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount));
+                else row.Update(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
                 if (!snaps.Any(s => s.Generation == Threats[i].Generation))
@@ -1740,7 +1815,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private bool _replayFinished;
     public bool ReplayFinished { get => _replayFinished; private set => Set(ref _replayFinished, value); }
 
-    public string RailStatus => _isReplay ? "Replay" : _isLive ? (_isRunning ? "Monitoring" : "Starting") : "Not monitoring";
+    public string RailStatus => _isReplay ? "Replay" : _isLive ? (_isRunning ? "Monitoring" : "Starting") : _serviceWatch.Short;
     public string RailDetail => _isReplay ? _replayDetail
                               : _isLive ? $"{(_isMonitorOnly ? "monitor only" : "enforcing")} · up {_uptime}"
                               : "set-up open";
@@ -1759,6 +1834,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>Every event since start; the feed itself keeps only the newest few hundred.</summary>
     public long TotalEvents { get => _totalEvents; private set => Set(ref _totalEvents, value); }
 
+    private int _trustDiscount;
     private int _warnAt = 40;
     public int WarnAt { get => _warnAt; private set => Set(ref _warnAt, value); }
 
@@ -1841,6 +1917,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(ShowSetup));
             OnPropertyChanged(nameof(ShowStartPrompt));
             OnPropertyChanged(nameof(TabsEnabled));
+            OnPropertyChanged(nameof(ShowIdleDetail));
+            OnPropertyChanged(nameof(EmptyListNote));
             RaiseRail();
             CommandManager.InvalidateRequerySuggested();
         }
@@ -2156,7 +2234,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         ProblemText = message;
         HasProblem = true;
-        StatusText = "Not monitoring";
+        // "Not monitoring" is about this app's engine. With no engine here, the service may still be monitoring the PC.
+        StatusText = _isLive ? "Not monitoring" : _serviceWatch.Short;
         StatusLevel = "threat";
     }
 

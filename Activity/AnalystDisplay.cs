@@ -65,10 +65,17 @@ public static class ContainmentWord
     /// "Contained" only when the process was frozen or ended. A verdict whose containment was skipped is "Would contain"
     /// in monitor mode, where nothing is ever done; in enforce mode it is "Not contained" (the playbook only logged it or
     /// blocked its network, or the guard refused), which must never read as "would", as if enforce had not been on.
-    /// "" when the process has no contain verdict.
+    /// In monitor mode it is "Would not contain" when enforce mode would not have frozen the process either (the guard would
+    /// refuse it, or the playbook would only log it or block its network): "would contain" promised something that enforce
+    /// mode does not do. "" when the process has no contain verdict.
     /// </summary>
     public static string Of(BruceEDR.Core.ProfileSnapshot s, bool monitorOnly)
-        => !s.Contained ? "" : !s.ContainmentSkipped ? "Contained" : monitorOnly ? "Would contain" : "Not contained";
+        => !s.Contained ? "" : !s.ContainmentSkipped ? "Contained"
+         : !monitorOnly ? "Not contained"
+         : s.WouldNotContain.Length > 0 ? WouldNotContain : "Would contain";
+
+    /// <summary>The monitor-mode word for a contain verdict that enforce mode would refuse or only log.</summary>
+    public const string WouldNotContain = "Would not contain";
 }
 
 /// <summary>The words that tell a reader why an event row is there.</summary>

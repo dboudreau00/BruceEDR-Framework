@@ -63,6 +63,16 @@ public partial class ScoutView : UserControl
         e.Handled = true;
     }
 
+    /// <summary>
+    /// A click on a block gives it the keyboard focus, so Alt+Up and Alt+Down work on the block that was just clicked. A Border
+    /// that is Focusable still takes no focus from the mouse by itself: only a Tab reached it. The event is the bubbling one, so a
+    /// click on a box or a button inside the block (which handle their own mouse down and keep their own focus) never comes here.
+    /// </summary>
+    private void OnBlockMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Border { Focusable: true } block && !block.IsKeyboardFocused) block.Focus();
+    }
+
     /// <summary>Enter in the offset box applies the time now and keeps the focus on the block, wherever it moves to.</summary>
     private void OnOffsetKeyDown(object sender, KeyEventArgs e)
     {

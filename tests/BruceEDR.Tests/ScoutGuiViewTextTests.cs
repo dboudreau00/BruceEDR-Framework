@@ -44,6 +44,24 @@ public class ScoutGuiViewTextTests
     }
 
     [Fact]
+    public void A_Click_On_A_Block_Gives_It_The_Keyboard_Focus()
+    {
+        // Issue 66: a Focusable Border takes no focus from the mouse, so after a click Alt+Up and Alt+Down did nothing until a Tab.
+        var doc = XDocument.Parse(ScoutXaml);
+        var block = doc.Descendants(Wpf + "Border").Single(b => (string?)b.Attribute(X + "Name") == "Block");
+        Assert.Equal("True", (string?)block.Attribute("Focusable"));
+        // The bubbling event, not the preview one: a click in the offset box or on a button of the block keeps its own focus.
+        Assert.Equal("OnBlockMouseDown", (string?)block.Attribute("MouseLeftButtonDown"));
+        Assert.Null(block.Attribute("PreviewMouseLeftButtonDown"));
+
+        string code = ScoutCode;
+        string handler = code[code.IndexOf("private void OnBlockMouseDown", StringComparison.Ordinal)..];
+        handler = handler[..handler.IndexOf("/// <summary>Enter in the offset box", StringComparison.Ordinal)];
+        Assert.Contains("block.Focus()", handler);
+        Assert.DoesNotContain("e.Handled = true", handler);            // the drag handle and the scrim still see the click
+    }
+
+    [Fact]
     public void Dragging_A_Block_Goes_Through_The_View_Models_DropStep_And_Needs_A_Handle()
     {
         string xaml = ScoutXaml;

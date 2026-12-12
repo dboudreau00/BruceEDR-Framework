@@ -1228,7 +1228,13 @@ public sealed class BruceHost : IDisposable
             // Monitor mode: the verdict and incident are recorded exactly as in enforce mode,
             // but nothing touches the process. Naming what enforce mode would have run lets an
             // operator judge the playbook against their own machine before arming it.
-            _engine.MarkContainmentSkipped(snap.Pid);
+            // Enforce mode contains only by suspending (Kill and auto-kill act on a frozen process, see Contain). A verdict it
+            // would refuse, or answer with no action or none that suspends, is marked so no screen says "would contain" for it.
+            string wouldNotContain = actions.Count == 0 ? "the playbook selects no action for it"
+                : refusal is not null ? "the containment guard would refuse: " + refusal
+                : !actions.Contains(PlaybookAction.Suspend) ? "the playbook would only run " + string.Join(", ", actions) + ", which does not suspend it"
+                : "";
+            _engine.MarkContainmentSkipped(snap.Pid, wouldNotContain);
             var would = new List<PlaybookAction>(actions);
             // Auto-kill only acts inside a containment, so it is only named when one would run.
             if (_autoKill && would.Count > 0 && !would.Contains(PlaybookAction.Kill)) would.Add(PlaybookAction.Kill);

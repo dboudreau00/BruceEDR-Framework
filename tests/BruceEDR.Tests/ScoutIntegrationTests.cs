@@ -299,7 +299,11 @@ public class ScoutIntegrationTests
     public void The_Adapter_And_Command_Pickers_Ask_The_Engines_Own_Selection_And_Checks()
     {
         string sources = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Services", "ScoutSources.cs"));
-        Assert.Contains("ScoutChoices.AdaptersToCut(WindowsScoutActuators.ListAdapters(pnpIds: false), null, out _)", sources);
+        // The kind of adapter is still the engine's choice; only "switched on now" is left out of it, so a disabled one is offered.
+        Assert.Contains("ScoutAdapterPicker.Choices(WindowsScoutActuators.ListAdapters(pnpIds: false), PnpAdapters())", sources);
+        string picker = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "ScoutEditor", "ScoutSources.cs"));
+        Assert.Contains("ScoutChoices.AdaptersToCut(all.Select(a => a with { AdminUp = true }), null, out _)", picker);
+        Assert.Contains("ScoutChoices.CutTypes.Contains(r.InterfaceType)", picker);
         Assert.Contains("ScoutCommandPath.CommandsFolder(AppContext.BaseDirectory)", sources);
         Assert.Contains("ScoutCommandPath.ShapeProblem(name) ?? ScoutCommandPath.MachineProblem(", sources);
         // No second opinion of its own: the app's old ways of choosing adapters and checking files are gone.

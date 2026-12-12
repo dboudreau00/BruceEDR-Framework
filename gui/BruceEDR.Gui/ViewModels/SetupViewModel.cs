@@ -282,6 +282,8 @@ public sealed class SetupViewModel : ViewModelBase
     /// </summary>
     private void ReadServiceState(string serviceName, bool enforce)
     {
+        _serviceNameRead = serviceName;
+        _serviceEnforceRead = enforce;
         bool running = false;
         try
         {
@@ -293,6 +295,15 @@ public sealed class SetupViewModel : ViewModelBase
         ServiceNotice = BruceEDR.Activity.ServiceNotice.Describe(running, enforce, name);
         SetupHeadline = BruceEDR.Activity.ServiceNotice.Headline(running, name);
     }
+
+    private string _serviceNameRead = "";
+    private bool _serviceEnforceRead;
+
+    /// <summary>
+    /// Asks again whether the service runs, with the name and mode the last load read. Called when the service starts or stops
+    /// while the set-up screen is open, so its notice and headline follow the service instead of the moment the app opened.
+    /// </summary>
+    public void RefreshServiceState() => ReadServiceState(_serviceNameRead, _serviceEnforceRead);
 
     private string _serviceNotice = "";
     /// <summary>"" when the service is not running; else why Start is refused and what to do.</summary>

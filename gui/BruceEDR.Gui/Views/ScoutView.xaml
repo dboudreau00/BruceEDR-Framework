@@ -741,7 +741,7 @@
                                         </Button>
                                     </Grid>
                                     <TextBlock Style="{StaticResource Cap}" Margin="0,2,0,8"
-                                               Text="Reorder with the Up and Down buttons, by dragging the grip, or with Alt+Up and Alt+Down while a block has the focus. Moving a block up takes the earlier time of the block it passes."/>
+                                               Text="Reorder with the Up and Down buttons, by dragging the grip, or with Alt+Up and Alt+Down on the block you clicked or reached with Tab. Moving a block up takes the earlier time of the block it passes."/>
                                     <TextBlock Text="No steps yet. Add the first one." Style="{StaticResource Cap}" Margin="0,8,0,8"
                                                Visibility="{Binding SelectedRule.NoSteps, Converter={StaticResource BoolToVis}}"/>
 
@@ -774,6 +774,7 @@
                                                             AutomationProperties.Name="{Binding AutomationName}"
                                                             AutomationProperties.HelpText="{Binding Sentence}"
                                                             DragEnter="OnBlockDragOver" DragOver="OnBlockDragOver" DragLeave="OnBlockDragLeave" Drop="OnBlockDrop"
+                                                            MouseLeftButtonDown="OnBlockMouseDown"
                                                             PreviewKeyDown="OnBlockKeyDown">
                                                         <StackPanel>
                                                             <Grid>
@@ -912,15 +913,18 @@
                                                                                 <ToggleButton Style="{StaticResource Chip.Toggle}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,6,6"
                                                                                               ToolTip="{Binding Detail}">
                                                                                     <AutomationProperties.Name>
-                                                                                        <Binding Path="Label" StringFormat="Turn off the adapter {0}"/>
+                                                                                        <Binding Path="Display" StringFormat="Turn off the adapter {0}"/>
                                                                                     </AutomationProperties.Name>
-                                                                                    <TextBlock Text="{Binding Label}"/>
+                                                                                    <TextBlock Text="{Binding Display}"/>
                                                                                 </ToggleButton>
                                                                             </DataTemplate>
                                                                         </ItemsControl.ItemTemplate>
                                                                     </ItemsControl>
                                                                     <TextBlock Style="{StaticResource Cap}" FontSize="10.5"
-                                                                               Text="Nothing chosen: every enabled hardware adapter is turned off (not virtual switches or VPNs). Chosen adapters are stored by their GUID, so a renamed adapter still matches."/>
+                                                                               Text="Nothing chosen: every enabled hardware adapter is turned off (not virtual switches or VPNs). An adapter that is disabled now is listed too and marked, so you can choose it while the network is cut. Chosen adapters are stored by their GUID, so a renamed adapter still matches."/>
+                                                                    <TextBlock Style="{StaticResource Cap}" FontSize="10.5" Margin="0,4,0,0"
+                                                                               Text="No hardware network adapter was found on this PC, so there is nothing to choose from. The step still turns off every enabled hardware adapter it finds when it runs."
+                                                                               Visibility="{Binding NoAdapterChoices, Converter={StaticResource BoolToVis}}"/>
                                                                     <TextBlock Text="{Binding AdaptersError}" Style="{StaticResource Err}" Visibility="{Binding AdaptersError, Converter={StaticResource NonEmptyToVis}}"/>
                                                                 </StackPanel>
 
