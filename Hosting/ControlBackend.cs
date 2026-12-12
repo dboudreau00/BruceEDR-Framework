@@ -103,8 +103,9 @@ internal sealed class ControlBackend : IControlBackend
             quarantines = m.Quarantines,
             // Read only: the control API can see Scout and dry-run a rule; it can never arm, edit, acknowledge or unlock.
             scout = ScoutStatusJson(),
-            // The antivirus products on this PC as last looked up.
-            securityProducts = SecurityProductsJson()
+            // The antivirus products on this PC as last looked up, and whether Defender's detections are being read.
+            securityProducts = SecurityProductsJson(),
+            defenderEvents = host.DefenderEvents
         }, Json);
     }
 

@@ -353,7 +353,12 @@ public sealed class Composition : IDisposable
             Playbook = playbook,
             Metrics = new BruceMetrics(clock),
             RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
-            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe)
+            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe),
+            // Read through the composition so a config reload changes the score; whether the log is read at all is
+            // decided at start, like every other monitor.
+            DefenderEventScore = cfg.Integrations.DefenderEvents.Enabled
+                ? () => (compRef?.Config ?? cfg).Integrations.DefenderEvents.Score
+                : null
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
         hostRef = host;

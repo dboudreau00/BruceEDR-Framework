@@ -179,6 +179,31 @@ public sealed class DetectionResult
 }
 
 /// <summary>
+/// A detection another security product made (Microsoft Defender, through its event log), handed to the engine so
+/// the processes it is about carry it in their score. See <see cref="DetectionEngine.ApplyExternalDetection"/>.
+/// </summary>
+public sealed record ExternalDetection
+{
+    /// <summary>The product, as the reason line names it: "Microsoft Defender".</summary>
+    public required string Source { get; init; }
+    /// <summary>The product's name for what it found.</summary>
+    public string Threat { get; init; } = "";
+    /// <summary>The product's own id for this detection, so two reports of one detection score once.</summary>
+    public string Id { get; init; } = "";
+    /// <summary>Points for each process the detection is about. 0 scores nothing.</summary>
+    public int Points { get; init; }
+    /// <summary>The rule id the reason carries.</summary>
+    public string RuleId { get; init; } = "integration-external-detection";
+    /// <summary>Full paths of the files the product detected.</summary>
+    public IReadOnlyList<string> Files { get; init; } = Array.Empty<string>();
+    /// <summary>Processes the product named by pid, each with its start time when the product gave one.</summary>
+    public IReadOnlyList<(int Pid, DateTime? StartedUtc)> Processes { get; init; } = Array.Empty<(int, DateTime?)>();
+    /// <summary>Full path of the program that was handling the file, when the product says.</summary>
+    public string ActingImage { get; init; } = "";
+    public DateTime TimeUtc { get; init; } = DateTime.UtcNow;
+}
+
+/// <summary>
 /// Pure detection state machine. Every public method is invoked ONLY from the
 /// single BruceHost owner thread, so the profile store needs no locking. Ingest
 /// returns zero or more verdicts (a single archive signal can implicate several
@@ -1367,6 +1392,61 @@ public sealed class DetectionEngine
 
         var r = Decide(best, "ArchiveCorrelation", now);
         if (r is not null) results.Add(r);
+    }
+
+    /// <summary>
+    /// Owner-thread only. Another security product reported a detection (<see cref="ExternalDetection"/>). Points go to
+    /// the processes it is about, once per detection and process:
+    /// a process it names by pid, when that pid still belongs to the process that had it then;
+    /// every running process whose program is a file it detected;
+    /// and the program it says was handling the file, but only when exactly one running process runs that program.
+    /// Twenty browser processes share one program, and the report does not say which of them it was, so none is charged.
+    /// A detection that matches no process scores nothing here; the host has already sent it to every sink.
+    /// </summary>
+    public IReadOnlyList<DetectionResult> ApplyExternalDetection(ExternalDetection d)
+    {
+        var results = new List<DetectionResult>();
+        if (d.Points <= 0) return results;
+
+        var hits = new List<(ThreatProfile Profile, string Why)>();
+        var acting = new List<ThreatProfile>();
+        bool actingKnown = IsFullPath(d.ActingImage);
+        foreach (var p in _profiles.Values)
+        {
+            if (p.Exited || p.Terminated || p.Allowed || p.Pid == _deps.SelfPid) continue;
+            if (d.Processes.Any(x => x.Pid == p.Pid && IsThatProcess(p, x.StartedUtc, d.TimeUtc)))
+                hits.Add((p, "names this process"));
+            else if (IsFullPath(p.ImagePath) && d.Files.Any(f => string.Equals(f, p.ImagePath, StringComparison.OrdinalIgnoreCase)))
+                hits.Add((p, "is about the program this process runs"));
+            else if (actingKnown && string.Equals(d.ActingImage, p.ImagePath, StringComparison.OrdinalIgnoreCase))
+                acting.Add(p);
+        }
+        if (acting.Count == 1) hits.Add((acting[0], "was raised while this process handled the file"));
+
+        string once = "external:" + d.Source + ":" + (d.Id.Length > 0 ? d.Id : d.Threat + "|" + string.Join("|", d.Files));
+        foreach (var (p, why) in hits)
+        {
+            if (!p.FiredOnce.Add(once)) continue;
+            Score(p, d.Points, $"{d.Source} detected {Trim(d.Threat.Length > 0 ? d.Threat : "a threat", 120)}: the detection {why}",
+                  d.RuleId, Tech(), d.TimeUtc);
+            var r = Decide(p, "SecurityProductDetection", d.TimeUtc);
+            if (r is not null) results.Add(r);
+        }
+        return results;
+    }
+
+    private static bool IsFullPath(string? path)
+        => !string.IsNullOrEmpty(path) && path.IndexOfAny(new[] { '\\', '/' }) >= 0 && Path.IsPathFullyQualified(path);
+
+    /// <summary>
+    /// True when the process a report named by pid is this profile's: it started when the report says (when it says),
+    /// and in any case no later than the report itself. A pid passes to the next process soon after one exits.
+    /// </summary>
+    private static bool IsThatProcess(ThreatProfile p, DateTime? reportedStartUtc, DateTime reportUtc)
+    {
+        if (reportedStartUtc is { } started)
+            return p.StartSeen ? (p.StartedUtc - started).Duration() <= CreationSlack : p.StartedUtc >= started - CreationSlack;
+        return !p.StartSeen || p.StartedUtc <= reportUtc + CreationSlack;
     }
 
     /// <summary>
