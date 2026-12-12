@@ -359,7 +359,7 @@ public class DocsExampleTests
             ladder[0].Actions);
         Assert.Equal(new[] { PlaybookAction.Log, PlaybookAction.Suspend, PlaybookAction.CollectTriage, PlaybookAction.FirewallBlock, PlaybookAction.QuarantineFiles, PlaybookAction.NotifyWebhook }, ladder[1].Actions);
         Assert.Equal(new[] { PlaybookAction.Log, PlaybookAction.Suspend, PlaybookAction.CollectTriage, PlaybookAction.NotifyWebhook }, ladder[2].Actions);
-        Assert.Equal(new[] { PlaybookAction.Log, PlaybookAction.FirewallBlock }, ladder[3].Actions);
+        Assert.Equal(new[] { PlaybookAction.Log }, ladder[3].Actions);
         Assert.Equal(new[] { PlaybookAction.Log }, ladder[4].Actions);
         Assert.DoesNotContain(PlaybookAction.IsolateHost, ladder.SelectMany(r => r.Actions));
 

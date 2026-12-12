@@ -129,4 +129,81 @@ public sealed class ScriptHostContainmentTests : IDisposable
         while (sw.ElapsedMilliseconds < 5000 && !sink.Any("ACTION", Expected)) Thread.Sleep(10);
         Assert.True(sink.Any("ACTION", Expected), "the host did not name the suspend for the trusted script host");
     }
+
+    // ===================================================== no machine-wide firewall block (3.7.0)
+
+    private static readonly string[] SharedScriptHosts =
+    {
+        "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe"
+    };
+
+    private static ProfileSnapshot SignedHost(string name, int score, params string[] techniques) => new()
+    {
+        Pid = 777_800, ProcessName = name, ImagePath = @"C:\Windows\System32\" + name, Score = score, Trusted = true,
+        Contained = false, SuspendedByAnalyst = false, Terminated = false,
+        Reasons = Array.Empty<string>(), StagedArchives = Array.Empty<string>(),
+        FirstSeenUtc = DateTime.UtcNow, LastUpdatedUtc = DateTime.UtcNow, Techniques = techniques
+    };
+
+    /// <summary>
+    /// A firewall block is a rule on the program path, and every script host on the PC shares one path. The default
+    /// ladder ordered it for any script host at score 40, which cut all of them off the network in enforce mode.
+    /// </summary>
+    [Theory]
+    [InlineData(40)]
+    [InlineData(69)]
+    [InlineData(70)]
+    [InlineData(100)]
+    [InlineData(400)]
+    public void The_default_playbook_never_firewall_blocks_a_signed_script_host(int score)
+    {
+        foreach (string name in SharedScriptHosts)
+        {
+            Assert.DoesNotContain(PlaybookAction.FirewallBlock, Playbook.Default().Decide(SignedHost(name, score)).Actions);
+            Assert.DoesNotContain(PlaybookAction.FirewallBlock, Playbook.Default().Decide(SignedHost(name, score, "T1555", "T1003")).Actions);
+        }
+    }
+
+    [Fact]
+    public void No_default_rule_that_names_a_script_host_orders_a_firewall_block()
+    {
+        foreach (var rule in Playbook.Default().Rules.Where(r => r.ProcessNameGlobs.Length > 0))
+            Assert.DoesNotContain(PlaybookAction.FirewallBlock, rule.Actions);
+    }
+
+    [Fact]
+    public void In_monitor_mode_the_agent_says_enforce_would_only_log_a_script_host_that_took_no_credentials()
+    {
+        var sink = new RecordingSink();
+        var log = new Logger(sink);
+        var engine = new DetectionEngine(
+            new EngineOptions { WarnThreshold = 50, QuarantineThreshold = 80, TrustDiscount = 30 },
+            _ => true,
+            new EngineDependencies { Rules = ShippedRules(), ResolveProcessName = null });
+        var host = new BruceHost(engine, new ResponseManager(log, new AuthenticodeVerifier(new AllowlistConfig())), new NullScanner(), log,
+            new BruceHostOptions { StartMonitors = false, EnableExtendedMonitors = false, MonitorOnly = true });
+        _hosts.Add(host);
+        host.Start();
+
+        // Encoded PowerShell that persists itself and calls a dynamic DNS name: a contain verdict with no credential store in it.
+        const int pid = 777_753;
+        var t0 = new DateTime(2026, 12, 12, 9, 0, 0, DateTimeKind.Utc);
+        host.Submit(new Signal
+        {
+            Kind = SignalKind.ProcessStart, Pid = pid, ParentPid = 900, ProcessName = "powershell.exe", ImagePath = PowerShell,
+            CommandLine = "powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA", TimestampUtc = t0
+        });
+        host.Submit(new Signal
+        {
+            Kind = SignalKind.RegistryWrite, Pid = pid, ProcessName = "powershell.exe",
+            RegistryKey = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", RegistryValue = "Updater", TimestampUtc = t0.AddSeconds(1)
+        });
+        host.Submit(new Signal { Kind = SignalKind.DnsQuery, Pid = pid, ProcessName = "powershell.exe", Domain = "cdn-update-7f2.ddns.net", TimestampUtc = t0.AddSeconds(2) });
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        const string Expected = "enforce would run 'scripting-host-suspicious' -> Log";
+        while (sw.ElapsedMilliseconds < 5000 && !sink.Any("ACTION", Expected)) Thread.Sleep(10);
+        Assert.True(sink.Any("ACTION", Expected), "the host did not name the log-only response for the script host");
+        Assert.False(sink.Any("ACTION", "FirewallBlock"), "enforce would still firewall-block the shared PowerShell path");
+    }
 }
