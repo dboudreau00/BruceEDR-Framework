@@ -203,9 +203,55 @@ public class TelemetryFormatterRegistryTests
         Assert.Equal("native", f.Name);
     }
 
+    /// <summary>
+    /// The version in every event and in the control API is the release that was built, not a number typed into the
+    /// source once. Directory.Build.props is where a build gets its version, so the two must agree.
+    /// </summary>
     [Fact]
-    public void AgentVersion_Is_Populated()
-        => Assert.False(string.IsNullOrWhiteSpace(EventFormatters.AgentVersion));
+    public void AgentVersion_Is_The_Product_Version_This_Build_Was_Given()
+    {
+        string props = File.ReadAllText(TeachingFixtures.RepoFile("Directory.Build.props"));
+        var declared = System.Text.RegularExpressions.Regex.Match(props, @"<Version>\s*([^<\s]+)\s*</Version>");
+        Assert.True(declared.Success, "Directory.Build.props no longer declares <Version>");
+
+        Assert.Equal(declared.Groups[1].Value, EventFormatters.AgentVersion);
+        Assert.Equal(EventFormatters.AgentVersion, EventFormatters.ReadProductVersion(typeof(EventFormatters).Assembly));
+        Assert.DoesNotContain("+", EventFormatters.AgentVersion);
+    }
+
+    [Theory]
+    [InlineData("3.7.0", "3.7.0")]
+    [InlineData("3.7.0+4f2a9c1d", "3.7.0")]            // the commit a source build appends is not part of the version
+    [InlineData("3.7.0-rc1+4f2a9c1d", "3.7.0-rc1")]
+    [InlineData("  3.7.0  ", "3.7.0")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    [InlineData("+4f2a9c1d", "")]
+    [InlineData("3.7|0", "")]                           // nothing that could break a CEF header
+    [InlineData("3.7.0 beta", "")]
+    [InlineData("1234567890.1234567890.1234567890.1", "")]
+    public void A_Version_String_Loses_Its_Build_Metadata_And_An_Odd_One_Is_Not_Used(string? informational, string expected)
+        => Assert.Equal(expected, EventFormatters.TrimProductVersion(informational));
+
+    [Fact]
+    public void An_Assembly_Without_A_Product_Version_Reports_Its_Assembly_Version_Not_Nothing()
+    {
+        // The runtime's own library carries an informational version with a commit; whatever it is, the answer is a
+        // plain version and never empty.
+        string v = EventFormatters.ReadProductVersion(typeof(object).Assembly);
+        Assert.Matches(@"^[0-9A-Za-z.\-]{1,32}$", v);
+    }
+
+    [Fact]
+    public void A_Formatter_Writes_The_Version_It_Was_Given()
+    {
+        var e = TelemetrySchemaFixtures.Rich();
+        Assert.StartsWith("CEF:0|BruceEDR|BruceEDR|7.8.9|", new CefFormatter("HOST-A", "7.8.9").Format(e));
+        Assert.StartsWith("CEF:0|BruceEDR|BruceEDR|" + EventFormatters.AgentVersion + "|", new CefFormatter("HOST-A").Format(e));
+
+        using var given = System.Text.Json.JsonDocument.Parse(new OcsfFormatter("HOST-A", "7.8.9").Format(e));
+        Assert.Equal("7.8.9", TelemetrySchemaFixtures.At(given.RootElement, "metadata", "product", "version").GetString());
+    }
 }
 
 /// <summary>Properties every formatter must hold, whatever the event looks like.</summary>

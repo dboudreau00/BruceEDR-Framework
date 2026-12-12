@@ -178,7 +178,7 @@ public class SiemContentTests
                 Assert.Equal("0", h.Groups[1].Value);
                 Assert.Equal(EventFormatters.VendorName, h.Groups[2].Value);
                 Assert.Equal(EventFormatters.ProductName, h.Groups[3].Value);
-                Assert.Equal(EventFormatters.AgentVersion, h.Groups[4].Value);
+                Assert.Equal(SiemSamplesTests.SampleVersion, h.Groups[4].Value);
 
                 var expected = CefExtensions(lines[i]);
                 var got = extensions.Matches(h.Groups[8].Value).ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value, StringComparer.Ordinal);

@@ -640,11 +640,22 @@ public sealed class OcsfFormatter : IEventFormatter
     private static readonly BruceEvent Fallback = new() { TimeUtc = default };
 
     private readonly string _hostName;
+    private readonly string _agentVersion;
 
     public OcsfFormatter() : this(Environment.MachineName) { }
 
     /// <summary>Host name injection keeps the formatter pure and testable.</summary>
-    public OcsfFormatter(string hostName) => _hostName = SchemaUtil.S(hostName);
+    public OcsfFormatter(string hostName) : this(hostName, EventFormatters.AgentVersion) { }
+
+    /// <summary>
+    /// The version written to <c>metadata.product.version</c> is handed in too, so the committed sample events carry
+    /// a fixed placeholder and do not change with every release.
+    /// </summary>
+    public OcsfFormatter(string hostName, string agentVersion)
+    {
+        _hostName = SchemaUtil.S(hostName);
+        _agentVersion = SchemaUtil.S(agentVersion);
+    }
 
     public string Name => "ocsf";
 
@@ -693,7 +704,7 @@ public sealed class OcsfFormatter : IEventFormatter
         w.WriteStartObject("product");
         w.WriteString("name", EventFormatters.ProductName);
         w.WriteString("vendor_name", EventFormatters.VendorName);
-        w.WriteString("version", EventFormatters.AgentVersion);
+        w.WriteString("version", _agentVersion);
         w.WriteEndObject();
         w.WriteEndObject();
 
@@ -917,11 +928,22 @@ public sealed class CefFormatter : IEventFormatter
     private static readonly BruceEvent Fallback = new() { TimeUtc = default };
 
     private readonly string _hostName;
+    private readonly string _agentVersion;
 
     public CefFormatter() : this(Environment.MachineName) { }
 
     /// <summary>Host name injection keeps the formatter pure and testable.</summary>
-    public CefFormatter(string hostName) => _hostName = SchemaUtil.S(hostName);
+    public CefFormatter(string hostName) : this(hostName, EventFormatters.AgentVersion) { }
+
+    /// <summary>
+    /// The version written to the CEF header (Device Version) is handed in too, so the committed sample events carry
+    /// a fixed placeholder and do not change with every release.
+    /// </summary>
+    public CefFormatter(string hostName, string agentVersion)
+    {
+        _hostName = SchemaUtil.S(hostName);
+        _agentVersion = SchemaUtil.S(agentVersion);
+    }
 
     public string Name => "cef";
 
@@ -940,7 +962,7 @@ public sealed class CefFormatter : IEventFormatter
         sb.Append("CEF:0|")
           .Append(SchemaUtil.CefHeader(EventFormatters.VendorName)).Append('|')
           .Append(SchemaUtil.CefHeader(EventFormatters.ProductName)).Append('|')
-          .Append(SchemaUtil.CefHeader(EventFormatters.AgentVersion)).Append('|')
+          .Append(SchemaUtil.CefHeader(_agentVersion)).Append('|')
           .Append(SchemaUtil.CefHeader(SignatureId(ev, ruleIds))).Append('|')
           .Append(SchemaUtil.CefHeader(HeaderName(ev))).Append('|')
           .Append(Severity(level).ToString(CultureInfo.InvariantCulture)).Append('|');
@@ -1073,12 +1095,59 @@ public sealed class CefFormatter : IEventFormatter
 public static class EventFormatters
 {
     /// <summary>
-    /// Version reported to every downstream schema (ECS <c>agent.version</c> semantics,
-    /// OCSF <c>metadata.product.version</c>, the CEF header). Kept as a constant rather
-    /// than read from the assembly so a formatter stays pure and its output stays
-    /// byte-stable in tests and in golden-file comparisons.
+    /// The BruceEDR release that made the event: the product version this assembly was built with
+    /// (Directory.Build.props, or the number publish-release.ps1 passes). It is what OCSF
+    /// <c>metadata.product.version</c>, the CEF header (Device Version) and the control API's
+    /// <c>version</c> report. It is not a schema version: the layouts say their own
+    /// (<see cref="EcsFormatter.EcsVersion"/>, <see cref="OcsfFormatter.OcsfVersion"/>, "CEF:0").
+    /// Read once, so every event of one run carries the same value. A test that needs
+    /// byte-stable output hands its own version to the formatter's constructor.
     /// </summary>
-    public const string AgentVersion = "2.0.0";
+    public static string AgentVersion { get; } = ReadProductVersion(typeof(EventFormatters).Assembly);
+
+    /// <summary>Returned when an assembly carries no version at all. No release has this number.</summary>
+    internal const string UnknownVersion = "0.0.0";
+
+    /// <summary>
+    /// The informational version of <paramref name="assembly"/> without build metadata ("3.7.0+4f2a9c1" is
+    /// "3.7.0"; a pre-release label such as "3.7.0-rc1" is kept), else its assembly version, else
+    /// <see cref="UnknownVersion"/>.
+    /// </summary>
+    internal static string ReadProductVersion(System.Reflection.Assembly assembly)
+    {
+        string? informational = null;
+        try
+        {
+            informational = System.Reflection.CustomAttributeExtensions
+                .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(assembly)?.InformationalVersion;
+        }
+        catch (Exception) { /* fall through to the assembly version */ }
+        string version = TrimProductVersion(informational);
+        if (version.Length > 0) return version;
+        try
+        {
+            var v = assembly.GetName().Version;
+            if (v is not null && (v.Major | v.Minor | Math.Max(v.Build, 0)) != 0)
+                return $"{v.Major}.{v.Minor}.{Math.Max(v.Build, 0)}";
+        }
+        catch (Exception) { /* no version to read */ }
+        return UnknownVersion;
+    }
+
+    /// <summary>
+    /// Cuts the build metadata ("+commit") off a version string and keeps only what can stand in a CEF header and
+    /// a JSON value without surprises: letters, digits, dot and hyphen, at most 32 characters.
+    /// </summary>
+    internal static string TrimProductVersion(string? informational)
+    {
+        string text = (informational ?? "").Trim();
+        int plus = text.IndexOf('+');
+        if (plus >= 0) text = text[..plus];
+        if (text.Length == 0 || text.Length > 32) return "";
+        foreach (char c in text)
+            if (!(char.IsAsciiLetterOrDigit(c) || c == '.' || c == '-')) return "";
+        return text;
+    }
 
     /// <summary>Product name as it should appear in a SIEM's source list.</summary>
     public const string ProductName = "BruceEDR";

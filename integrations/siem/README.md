@@ -44,7 +44,8 @@ event. The host is always `WORKSTATION-01`; nothing in them comes from a real ma
 
 Two things in the samples that are easy to trip over:
 
-- The version in the CEF header and in OCSF `metadata.product.version` is the version of the event
-  schema (`2.0.0`), not the BruceEDR release.
+- The version in the CEF header and in OCSF `metadata.product.version` is `0.0.0` in the samples.
+  That is a placeholder, so the samples do not change with every release: a running agent writes
+  the BruceEDR release there (for example `3.7.0`). Do not match on it in a parser.
 - In CEF, a backslash inside a value is written `\\` and an equals sign `\=`. A Windows path
   therefore shows doubled backslashes until the receiver removes the escaping.
