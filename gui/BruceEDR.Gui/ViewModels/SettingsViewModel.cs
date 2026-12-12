@@ -27,6 +27,19 @@ public sealed class SettingsViewModel : ViewModelBase
         RemoveAssistantKeyCommand = new RelayCommand(RemoveAssistantKey, () => Assistant?.HasKey == true);
         TestAssistantCommand = new RelayCommand(TestAssistant, () => !_testing && Assistant?.HasKey == true);
         ToggleAssistantCommand = new RelayCommand(() => AssistantOpen = !AssistantOpen);
+        SetWebhookSecretCommand = new RelayCommandP(SetWebhookSecret);
+    }
+
+    /// <summary>
+    /// The PasswordBox is passed in so the webhook's secret never sits in a bindable string property. It goes straight to the
+    /// protected file (<see cref="BruceEDR.Telemetry.WebhookSecret.Write"/>); the config only ever names that file.
+    /// </summary>
+    private void SetWebhookSecret(object? p)
+    {
+        if (p is not System.Windows.Controls.PasswordBox box) return;
+        string secret = box.Password;
+        box.Clear();
+        if (Outputs.SetSecret(secret)) AppLog.Info("webhook secret: written to the protected file");
     }
 
     private bool _cleaning;
@@ -258,6 +271,7 @@ public sealed class SettingsViewModel : ViewModelBase
     public ICommand RemoveAssistantKeyCommand { get; }
     public ICommand TestAssistantCommand { get; }
     public ICommand ToggleAssistantCommand { get; }
+    public ICommand SetWebhookSecretCommand { get; }
 
     public void LoadFrom(BruceConfig c)
     {

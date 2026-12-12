@@ -265,6 +265,40 @@
                         </Grid>
                         <TextBlock Text="{Binding Outputs.SyslogProtocolNote}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
 
+                        <StackPanel Margin="0,14,0,0">
+                            <TextBlock Text="APP NAME" Style="{StaticResource FieldLabel}"/>
+                            <TextBox Style="{StaticResource Input}" Width="240" HorizontalAlignment="Left" FontFamily="{StaticResource Font.Data}"
+                                     Text="{Binding Outputs.SyslogAppName}" AutomationProperties.Name="Syslog app name"/>
+                            <TextBlock Text="The name each syslog message carries: 1 to 48 printable characters without a space."
+                                       Style="{StaticResource Caption}"/>
+                        </StackPanel>
+
+                        <!-- The TLS fields stay on screen for every protocol: a value left in one of them is still checked on save. -->
+                        <TextBlock Text="TLS ONLY" Style="{StaticResource FieldLabel}" Margin="0,16,0,8"/>
+                        <Grid>
+                            <StackPanel Margin="0,0,60,0">
+                                <TextBlock Text="Check the server's certificate" Style="{StaticResource Text.Body}"/>
+                                <TextBlock Text="On (recommended): the certificate must come from an authority this PC trusts and carry the server's name."
+                                           Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding Outputs.TlsValidateWarning}" Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Watch}"
+                                           Visibility="{Binding Outputs.TlsValidateWarning, Converter={StaticResource NonEmptyToVis}}"/>
+                            </StackPanel>
+                            <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                          IsChecked="{Binding Outputs.TlsValidateCertificate}" AutomationProperties.Name="Check the syslog server's certificate"/>
+                        </Grid>
+                        <StackPanel Margin="0,12,0,0">
+                            <TextBlock Text="SERVER NAME ON THE CERTIFICATE (WHEN IT IS NOT THE HOST ABOVE)" Style="{StaticResource FieldLabel}"/>
+                            <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.TlsServerName}" FontFamily="{StaticResource Font.Data}"
+                                     AutomationProperties.Name="Syslog TLS server name"/>
+                        </StackPanel>
+                        <StackPanel Margin="0,12,0,0">
+                            <TextBlock Text="PINNED CERTIFICATE (SHA-256 FINGERPRINT, 64 HEX CHARACTERS)" Style="{StaticResource FieldLabel}"/>
+                            <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.TlsCertificateSha256}" FontFamily="{StaticResource Font.Data}"
+                                     AutomationProperties.Name="Pinned syslog certificate fingerprint"/>
+                            <TextBlock Text="Optional. When set, exactly this certificate is accepted and no other: the way to use a self-signed certificate without turning the check off."
+                                       Style="{StaticResource Caption}"/>
+                        </StackPanel>
+
                         <Border Style="{StaticResource Divider}"/>
 
                         <Grid>
@@ -276,6 +310,204 @@
                             <TextBlock Text="WEBHOOK URL" Style="{StaticResource FieldLabel}"/>
                             <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.WebhookUrl}" FontFamily="{StaticResource Font.Data}"
                                      AutomationProperties.Name="Webhook URL"/>
+                        </StackPanel>
+
+                        <!-- Extra headers: never a secret. The config check refuses one that looks like a credential. -->
+                        <TextBlock Text="EXTRA HEADERS (NOT SECRETS)" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
+                        <ItemsControl ItemsSource="{Binding Outputs.Headers}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="220"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Style="{StaticResource Input}" Text="{Binding Name}" FontFamily="{StaticResource Font.Data}"
+                                                 AutomationProperties.Name="Header name" ToolTip="Header name, for example X-Tenant"/>
+                                        <TextBox Grid.Column="1" Style="{StaticResource Input}" Margin="10,0,0,0" Text="{Binding Value}"
+                                                 FontFamily="{StaticResource Font.Data}" AutomationProperties.Name="Header value" ToolTip="Header value"/>
+                                        <Button Grid.Column="2" Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" ToolTip="Remove this header"
+                                                AutomationProperties.Name="Remove this header"
+                                                Command="{Binding DataContext.Outputs.RemoveHeaderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}">
+                                            <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="11"/>
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Left" Command="{Binding Outputs.AddHeaderCommand}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                                <TextBlock Text="Add header"/>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock Text="For routing or tenant headers. Every user of this PC can read the config file, so a token or key does not belong here: use the secret header below."
+                                   Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+
+                        <!-- The secret header: the page holds where the secret is kept, never the secret. -->
+                        <Grid Margin="0,16,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                <TextBlock Text="SECRET HEADER" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.SecretHeader}" FontFamily="{StaticResource Font.Data}"
+                                         AutomationProperties.Name="Secret header name" ToolTip="For example Authorization. Empty sends no secret header."/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                <TextBlock Text="TEXT BEFORE THE SECRET" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.SecretPrefix}" FontFamily="{StaticResource Font.Data}"
+                                         AutomationProperties.Name="Text before the secret" ToolTip="For example 'Splunk ' with its trailing space"/>
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <TextBlock Text="Fill in for:" Style="{StaticResource Caption}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <ItemsControl ItemsSource="{Binding Outputs.PrefixPresets}" Focusable="False">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource Btn.Subtle}" Margin="0,0,8,0" ToolTip="{Binding Hint}"
+                                                Command="{Binding DataContext.Outputs.UsePrefixCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}">
+                                            <TextBlock Text="{Binding Label}"/>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                <TextBlock Text="THE SECRET IS KEPT IN" Style="{StaticResource FieldLabel}"/>
+                                <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}"
+                                          ItemsSource="{Binding Outputs.SecretSources}" SelectedItem="{Binding Outputs.SecretSource, Mode=TwoWay}"
+                                          AutomationProperties.Name="Where the webhook secret is kept"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="10,0,0,0"
+                                        Visibility="{Binding Outputs.IsSecretFile, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="SECRET FILE" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.SecretFile}" FontFamily="{StaticResource Font.Data}"
+                                         AutomationProperties.Name="Secret file path"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="10,0,0,0"
+                                        Visibility="{Binding Outputs.IsSecretEnv, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="ENVIRONMENT VARIABLE NAME" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.SecretEnv}" FontFamily="{StaticResource Font.Data}"
+                                         AutomationProperties.Name="Name of the environment variable that holds the secret"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding Outputs.SecretSourceNote}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+
+                        <TextBlock Text="SET SECRET" Style="{StaticResource FieldLabel}" Margin="0,14,0,6"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <PasswordBox x:Name="WebhookSecretBox" Grid.Column="0" Style="{StaticResource Input.Password}"
+                                         AutomationProperties.Name="Webhook secret"/>
+                            <Button Grid.Column="1" Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0"
+                                    Command="{Binding SetWebhookSecretCommand}" CommandParameter="{Binding ElementName=WebhookSecretBox}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                                    <TextBlock Text="Set secret"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <TextBlock Text="The token or key your SIEM gave you, without a prefix. It is written to a file only SYSTEM and Administrators can read and is never stored in the config or shown again."
+                                   Style="{StaticResource Caption}"/>
+                        <TextBlock Text="{Binding Outputs.SecretMessage}" Margin="0,6,0,0"
+                                   Visibility="{Binding Outputs.SecretMessage, Converter={StaticResource NonEmptyToVis}}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Outputs.SecretMessageIsError}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <Grid Margin="0,14,0,0">
+                            <StackPanel Margin="0,0,60,0">
+                                <TextBlock Text="Allow the secret over plain http" Style="{StaticResource Text.Body}"/>
+                                <TextBlock Text="Off (recommended): the secret header is only sent over https, or over http to this PC itself."
+                                           Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding Outputs.HttpWarning}" Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Threat}"
+                                           Visibility="{Binding Outputs.HttpWarning, Converter={StaticResource NonEmptyToVis}}"/>
+                            </StackPanel>
+                            <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                          IsChecked="{Binding Outputs.AllowSecretOverHttp}" AutomationProperties.Name="Allow the secret over plain http"/>
+                        </Grid>
+
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                <TextBlock Text="ENVELOPE" Style="{StaticResource FieldLabel}"/>
+                                <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}"
+                                          ItemsSource="{Binding Outputs.Envelopes}" SelectedItem="{Binding Outputs.Envelope, Mode=TwoWay}"
+                                          AutomationProperties.Name="Webhook envelope"/>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Bottom" Style="{StaticResource Caption}"
+                                       Text="none sends the event as it is. splunk-hec wraps it for Splunk's HTTP Event Collector."/>
+                        </Grid>
+                        <Grid Margin="0,12,0,0" Visibility="{Binding Outputs.IsHec, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                <TextBlock Text="HEC SOURCETYPE" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.HecSourcetype}" FontFamily="{StaticResource Font.Data}"
+                                         AutomationProperties.Name="Splunk HEC sourcetype" ToolTip="Empty uses bruceedr:&lt;format&gt;, which the shipped Splunk content matches"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="10,0,10,0">
+                                <TextBlock Text="HEC SOURCE" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.HecSource}" FontFamily="{StaticResource Font.Data}"
+                                         AutomationProperties.Name="Splunk HEC source"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="10,0,0,0">
+                                <TextBlock Text="HEC INDEX" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Style="{StaticResource Input}" Text="{Binding Outputs.HecIndex}" FontFamily="{StaticResource Font.Data}"
+                                         AutomationProperties.Name="Splunk HEC index" ToolTip="Empty leaves it to the token's default index"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- What the agent's own config check says about the fields above, before anything is saved. -->
+                        <StackPanel Margin="0,16,0,0" Visibility="{Binding Outputs.HasIssues, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="WHAT THE CONFIG CHECK SAYS ABOUT THESE SETTINGS" Style="{StaticResource FieldLabel}"/>
+                            <ItemsControl ItemsSource="{Binding Outputs.Issues}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="44"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding Word}" Style="{StaticResource Text.Label}"
+                                                       Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Text}" Style="{StaticResource Text.Body}" TextWrapping="Wrap"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="A line marked Fix stops the save until it is put right. A line marked Note is saved as it is."
+                                       Style="{StaticResource Caption}"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>

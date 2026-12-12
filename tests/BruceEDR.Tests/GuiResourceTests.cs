@@ -160,7 +160,8 @@ public class GuiResourceTests
         string tail = xaml[fold..end];
         Assert.Single(Regex.Matches(tail, @"Style=""\{StaticResource SectionCard\}"""));
         Assert.Contains("Visibility=\"{Binding AssistantOpen", tail, StringComparison.Ordinal);
-        int key = xaml.IndexOf("<PasswordBox", StringComparison.Ordinal);
+        // The page has a second password box, for the webhook's secret under Alert forwarding; this is about the assistant's.
+        int key = xaml.IndexOf("<PasswordBox x:Name=\"AssistantKey\"", StringComparison.Ordinal);
         Assert.True(key > fold && key < end, "the API key field must sit inside the folded Assistant section");
     }
 
