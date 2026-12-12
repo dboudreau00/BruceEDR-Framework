@@ -92,8 +92,11 @@ OCSF `metadata.product.version` carry).
 The fields: `product`, `version`, `startedUtc`, `uptimeSeconds`, `machine`, `monitors`,
 `engineAlive`, `notMonitoring`, `monitorProblems`, `coverageGaps`, `sinkProblems`,
 `trackedProcesses`, `detectionRules`, `ruleErrors`, `indicators`, `surfaceEndpoints`, `vaultEnabled`,
-`isolationActive`, `signals`, `dropped`, `warns`, `quarantines`, and `scout` (Scout's state, read
-only).
+`isolationActive`, `signals`, `dropped`, `warns`, `quarantines`, `scout` (Scout's state, read
+only), `securityProducts` (the antivirus products Windows reports and their state, as
+`BruceEDR.exe --security-products` prints them) and `defenderEvents` (`reading`, `off`, or
+`not available: ...` with the reason: whether Microsoft Defender's detections are being read, see
+[AV_COEXISTENCE.md](AV_COEXISTENCE.md)).
 
 A dashboard should not show "healthy" from a 200 alone. Look at `engineAlive`, at `notMonitoring`
 (empty when all is well), at `monitorProblems` and `coverageGaps` (what the agent is blind to), and

@@ -22,7 +22,11 @@ is and what to look at. **End replay** takes you back.
 
 Replay needs nothing from the PC. When you later move on to monitoring this machine for real, run
 `BruceEDR.exe --doctor` first: it checks the PC without starting or changing anything and prints a
-fix beside everything it finds.
+fix beside everything it finds. Three more commands look at one thing each, and none of them starts
+monitoring either: `BruceEDR.exe --security-products` lists the antivirus BruceEDR sees beside it,
+`BruceEDR.exe --scan <file>` asks that antivirus about one file, and `BruceEDR.exe --test-outputs`
+sends one marked test event to your SIEM, if you have set one up. [INTEGRATIONS.md](INTEGRATIONS.md)
+is the map of everything BruceEDR plugs into.
 
 ## Stop 1: the infostealer chain (15 minutes)
 

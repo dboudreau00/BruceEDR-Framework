@@ -302,13 +302,43 @@ BruceEDR.exe --doctor
 Where `--selftest` checks the detection content, `--doctor` checks the PC: administrator rights,
 the Windows version, the config and who can change it, the folders BruceEDR uses, the service and
 its watchdog task, who is monitoring right now, room for the event tracing sessions, the optional
-kernel driver, where events go, whether the control API is exposed, Scout, and disk space. It is
+kernel driver, the antivirus Windows reports, the security vendor list, Microsoft Defender's event
+log, the file scanners behind the antivirus second opinion, where events go and whether the
+webhook's secret can be read, whether the control API is exposed, Scout, and disk space. It is
 read-only: it starts no monitor, no event tracing session and no service, and changes nothing, so
 it is safe on any PC and while BruceEDR is running. Each line is `[ OK ]`, `[INFO]`, `[WARN]` or
 `[FAIL]`, and every warning and failure has a `Fix:` line under it. It exits 0 when the PC is
 ready, 1 with warnings, 2 with problems. Run it from an administrator prompt to check everything;
 without one it says which checks it could not make. Where being sure would mean starting something
 (an event tracing session, for example) it reports what can be known without that and says so.
+
+### 4d. Three more checks that start nothing
+
+Each of these looks at one thing the preflight only summarises. None starts monitoring, and each
+can run while the service is running.
+
+```
+BruceEDR.exe --security-products
+BruceEDR.exe --scan C:\Windows\System32\notepad.exe
+BruceEDR.exe --test-outputs
+```
+
+- `--security-products` lists the antivirus products Windows knows about with their state, and how
+  many publishers are on the security vendor list that containment leaves alone. It needs no
+  administrator and changes nothing about any product. It exits 0 when a product is protecting the
+  PC and 1 when none is. See [`docs/AV_COEXISTENCE.md`](docs/AV_COEXISTENCE.md).
+- `--scan <file>` asks every file scanner that is switched on (AMSI, Microsoft Defender's command
+  line tool, any scanner you configured) about one file and prints each answer. The file is left
+  where it is. It exits 0 when a scanner looked and none detected anything, 3 on a detection, and 2
+  when no scanner could answer. Notepad is only an example of a file that is certainly there. See
+  [`docs/AV_SCANNING.md`](docs/AV_SCANNING.md).
+- `--test-outputs` checks that the incident file can be written and sends one event, marked as a
+  test, through every output the config switches on (syslog, the webhook), then prints per output
+  what came back and what to fix. On a fresh install both are off, and it says so. See
+  [`docs/SIEM.md`](docs/SIEM.md).
+
+Every place BruceEDR meets another product, these included, is on one page:
+[`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
 
 ---
 
@@ -588,6 +618,9 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
     chain). For proof against an equal-privilege adversary, forward every event off-box to
     an append-only SIEM (enable the `syslog`/`webhook` sinks) and reconcile against that
     remote head — the local chain is evidence, not a guarantee, once the host is owned.
+- Sending events to Splunk, Elastic, Microsoft Sentinel, Wazuh or a plain syslog server is
+  walked through in [`docs/SIEM.md`](docs/SIEM.md); check the result with
+  `BruceEDR.exe --test-outputs` (section 4d).
 
 ---
 
@@ -596,6 +629,9 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
 | Symptom | Fix |
 |---------|-----|
 | Not sure what is wrong, or whether the PC is ready | `BruceEDR.exe --doctor` from an administrator prompt (section 4c). It changes nothing and prints a fix beside each finding. |
+| Events do not arrive in the SIEM | `BruceEDR.exe --test-outputs` (section 4d) sends one marked test event to every output that is on and says what each answered. `--doctor` says whether the webhook's secret can be read. |
+| The antivirus and BruceEDR seem to get in each other's way | `BruceEDR.exe --security-products` shows what BruceEDR sees and which vendors containment leaves alone; `docs/AV_COEXISTENCE.md` lists the exclusions you may add yourself. BruceEDR never adds one. |
+| An incident says the antivirus scan was not done | `BruceEDR.exe --scan <file>` prints why each scanner did or did not answer (section 4d); `docs/AV_SCANNING.md` says what each one needs. |
 | App prints `Run as Administrator` and exits | Launch from an elevated terminal (section 5, Option A). |
 | `BruceEDR did not start: config ... is not admin-only` | The config file, or a folder above it, can be changed by a standard user. Run BruceEDR from a folder only administrators can change (section 5), or use the MSI. |
 | `BruceEDR did not start: its config file could not be read` | `bruce.config.json` has a mistake in it. The message names the line and the reason; fix it, then run `BruceEDR.exe --selftest`. |
