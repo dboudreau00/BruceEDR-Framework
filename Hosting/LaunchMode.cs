@@ -31,6 +31,10 @@ public enum LaunchMode
     SecurityProducts,
     /// <summary>--scan &lt;file&gt;: ask the installed antivirus about one file and print each scanner's answer. Starts no engine.</summary>
     Scan,
+    /// <summary>--test-outputs: send one marked test event through every output the config switches on, and report per output.</summary>
+    TestOutputs,
+    /// <summary>--set-webhook-secret: store the webhook's secret where only SYSTEM and Administrators can read it.</summary>
+    SetWebhookSecret,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -66,6 +70,8 @@ public static class LaunchModes
         if (Has(args, "--scout-rearm")) return LaunchMode.ScoutRearm;
         if (Has(args, "--security-products")) return LaunchMode.SecurityProducts;
         if (Has(args, "--scan")) return LaunchMode.Scan;
+        if (Has(args, "--test-outputs")) return LaunchMode.TestOutputs;
+        if (Has(args, "--set-webhook-secret")) return LaunchMode.SetWebhookSecret;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
@@ -74,7 +80,8 @@ public static class LaunchModes
     {
         "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup",
         "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff",
-        "--security-products"
+        "--security-products",
+        "--test-outputs", "--set-webhook-secret"
     };
     /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
     private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan" };

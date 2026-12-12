@@ -73,8 +73,16 @@
     "auditPath": "audit.log",
     "format": "native",
     "enableMetrics": true,
-    "syslog": { "enabled": false, "host": "127.0.0.1", "port": 514, "protocol": "udp", "appName": "BruceEDR" },
-    "webhook": { "enabled": false, "url": "" }
+    "syslog": {
+      "enabled": false, "host": "127.0.0.1", "port": 514, "protocol": "udp", "appName": "BruceEDR",
+      "tlsValidateCertificate": true, "tlsServerName": "", "tlsCertificateSha256": ""
+    },
+    "webhook": {
+      "enabled": false, "url": "",
+      "headers": [],
+      "secretHeader": "", "secretPrefix": "", "secretFile": "", "secretEnv": "", "allowSecretOverHttp": false,
+      "envelope": "none", "hecSourcetype": "", "hecSource": "bruceedr", "hecIndex": ""
+    }
   },
   "watchlist": {
     "enabled": true,

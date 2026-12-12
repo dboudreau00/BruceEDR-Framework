@@ -962,13 +962,11 @@ public sealed class Composition : IDisposable
         }
         catch (Exception ex) { log.Error("audit log unavailable; audit sink disabled", ex); }
 
+        // Built by the same code as BruceEDR.exe --test-outputs, so the test sends what the agent sends.
         if (t.Syslog.Enabled)
-            sinks.Add(new SyslogSink(t.Syslog.Host, t.Syslog.Port, t.Syslog.Protocol, t.Syslog.AppName,
-                native ? null : formatter.Format));
+            sinks.Add(OutputSinks.Syslog(t.Syslog, formatter));
         if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url))
-            sinks.Add(new WebhookSink(t.Webhook.Url, native ? null : formatter.Format,
-                string.Equals(formatter.Name, "cef", StringComparison.OrdinalIgnoreCase)
-                    ? "text/plain" : "application/json"));
+            sinks.Add(OutputSinks.Webhook(t.Webhook, formatter));
 
         sinks.Add(events);
         if (extra is not null)
@@ -1191,6 +1189,7 @@ public sealed class Composition : IDisposable
         Text("telemetry.syslog.appName", ot.Syslog.AppName, nt.Syslog.AppName);
         Flag("telemetry.webhook.enabled", ot.Webhook.Enabled, nt.Webhook.Enabled);
         Text("telemetry.webhook.url", ot.Webhook.Url, nt.Webhook.Url);
+        foreach (var name in OutputSinks.RestartRequiredChanges(ot, nt)) changed.Add(name);
 
         var oi = old.Intel; var ni = next.Intel;
         // Turning intel OFF does take effect (the reload installs an empty feed); turning it

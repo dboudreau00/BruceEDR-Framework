@@ -1,0 +1,30 @@
+# Filebeat on the Windows PC that runs BruceEDR: ship the incident file to Elasticsearch.
+# Use this OR the BruceEDR webhook (docs/SIEM.md), not both, or every event arrives twice.
+#
+# BruceEDR must write ECS: set "format": "ecs" under "telemetry" in bruce.config.json. From then on
+# every line of the file is one ECS document. Lines written earlier in another format are not.
+#
+# Load integrations/siem/elastic/index-template.json and ingest-pipeline.json first (docs/SIEM.md).
+# Written from the Elastic documentation, not run against a live cluster.
+
+filebeat.inputs:
+  - type: filestream
+    id: bruceedr-incidents
+    paths:
+      # telemetry.jsonlPath, which is beside BruceEDR.exe unless you changed it.
+      - 'C:\Program Files\BruceEDR\incidents.jsonl'
+    parsers:
+      - ndjson:
+          target: ""
+          overwrite_keys: true
+          add_error_key: true
+
+output.elasticsearch:
+  hosts: ["https://elasticsearch.example.net:9200"]
+  # The id and the key of an API key that may write to logs-bruceedr.detection-*, joined by a colon.
+  api_key: "ID:KEY"
+  index: "logs-bruceedr.detection-default"
+
+# The index template in this folder is the one to use; Filebeat must not load its own over it.
+setup.template.enabled: false
+setup.ilm.enabled: false

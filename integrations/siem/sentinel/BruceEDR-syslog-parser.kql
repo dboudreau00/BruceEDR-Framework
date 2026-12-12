@@ -1,0 +1,39 @@
+// BruceEDR parser for Microsoft Sentinel: native JSON events in the Syslog table.
+//
+// Use this when BruceEDR sends syslog with telemetry.format "native" to a forwarder that runs the
+// "Syslog via AMA" connector. For CEF, use BruceEDR-parser.kql instead; do not collect the same
+// facility through both connectors, or every event is ingested twice.
+//
+// Save as a function with the alias BruceEDRSyslog. Property names are those of
+// integrations/siem/samples/native.jsonl.
+// Written from the product documentation, not run against a live workspace.
+Syslog
+| where ProcessName == "BruceEDR"                          // telemetry.syslog.appName
+| extend Json = extract(@"(\{.*\})\s*$", 1, SyslogMessage)
+| where isnotempty(Json)
+| extend e = parse_json(Json)
+| extend
+    EventTime = todatetime(e.TimeUtc),
+    Level = tostring(e.Level),
+    Category = tostring(e.Category),
+    Trigger = tostring(e.Trigger),
+    Message = tostring(e.Message),
+    Score = toint(e.Score),
+    IncidentId = tostring(e.IncidentId),
+    Process = tostring(e.Process),
+    Pid = toint(e.Pid),
+    ParentPid = toint(e.ParentPid),
+    User = tostring(e.User),
+    Image = tostring(e.Image),
+    CommandLine = tostring(e.CommandLine),
+    Sha256 = tostring(e.Sha256),
+    Techniques = e.Techniques,
+    RuleIds = e.RuleIds,
+    Reasons = e.Reasons,
+    Domains = e.Domains,
+    Ancestry = e.Ancestry,
+    RemoteEndpoints = e.RemoteEndpoints,
+    StagedArchives = e.StagedArchives
+| project TimeGenerated, EventTime, Computer, HostName, Level, Category, Trigger, Message, Score, IncidentId,
+          Process, Pid, ParentPid, User, Image, CommandLine, Sha256,
+          Techniques, RuleIds, Reasons, Domains, Ancestry, RemoteEndpoints, StagedArchives

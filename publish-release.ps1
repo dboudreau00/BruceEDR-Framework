@@ -115,6 +115,10 @@ foreach ($doc in "README.md","LICENSE","GETTING_STARTED.md") {
     Copy-Item (Join-Path $root $doc) $stage -Force
 }
 Copy-Item (Join-Path $root "docs") (Join-Path $stage "docs") -Recurse -Force
+# integrations/siem holds the SIEM content docs/SIEM.md points at (Splunk, Elastic, Sentinel, Wazuh) and the
+# generated sample events. Only that subfolder is copied here; other integrations files are staged by their owners.
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "integrations") | Out-Null
+Copy-Item (Join-Path $root "integrations/siem") (Join-Path $stage "integrations/siem") -Recurse -Force
 
 # 4b) Gate the release on the packaged content actually working. This runs the shipped
 #     exe against the shipped rules and scenarios, so a rule pack that got left out of the

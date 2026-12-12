@@ -1,0 +1,34 @@
+// Analytics rule sample: BruceEDR decided to contain a program.
+//
+// Create it under Microsoft Sentinel > Analytics > Create > Scheduled query rule with:
+//   Name                BruceEDR: program contained
+//   Severity            High
+//   Run query every     5 minutes
+//   Lookup data from    the last 5 minutes
+//   Alert threshold     greater than 0 results
+//   Event grouping      trigger an alert for each event
+//   Entity mapping      Host: HostName = HostName | Process: ProcessId = Pid, CommandLine = Process
+//                       FileHash: Algorithm = "SHA256", Value = Sha256 | Account: Name = User
+//   Alert details       name format: BruceEDR contained {{Process}} on {{HostName}}
+//
+// The query stands alone (it does not need the BruceEDR function saved). One row per incident: the
+// agent sends an update when an incident gains a technique, and the latest one is kept.
+// Written from the product documentation, not run against a live workspace.
+CommonSecurityLog
+| where DeviceVendor == "BruceEDR" and DeviceProduct == "BruceEDR"
+| where LogSeverity == "9"                                 // QUARANTINE: the contain threshold was reached
+| extend IncidentId = DeviceCustomString4
+| summarize arg_max(TimeGenerated, *) by IncidentId, DeviceName
+| project TimeGenerated,
+          HostName = DeviceName,
+          Process = SourceProcessName,
+          Pid = toint(SourceProcessId),
+          User = SourceUserName,
+          Image = FilePath,
+          Sha256 = FileHash,
+          Score = toint(DeviceCustomNumber1),
+          Trigger = DeviceAction,
+          Techniques = DeviceCustomString1,
+          RuleIds = DeviceCustomString2,
+          Reasons = DeviceCustomString3,
+          IncidentId

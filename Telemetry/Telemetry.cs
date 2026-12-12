@@ -334,14 +334,28 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
                 catch (Exception ex)
                 {
                     Interlocked.Increment(ref _errors);
-                    Health.Fail(ex is InvalidOperationException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}");
+                    Health.Fail(Describe(ex));
                 }
             }
         }
         catch { /* ignore */ }
     }
 
+    private static string Describe(Exception ex)
+        => ex is InvalidOperationException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
+
     protected abstract void Send(BruceEvent e);
+
+    /// <summary>
+    /// Sends one event on the calling thread and returns null, or why it could not be sent. For
+    /// <c>--test-outputs</c>, which builds a sink, sends one event and reports: nothing else may be emitting
+    /// to the sink at the same time, because a send uses the connection the worker thread owns.
+    /// </summary>
+    public string? SendNow(BruceEvent e)
+    {
+        try { Send(e); return null; }
+        catch (Exception ex) { return Describe(ex); }
+    }
 
     public virtual void Dispose()
     {
@@ -350,32 +364,69 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
     }
 }
 
-/// <summary>RFC 5424 syslog over UDP or TCP (newline framing).</summary>
+/// <summary>How <see cref="SyslogSink"/> checks the server when the protocol is <c>tls</c>. The defaults are the strict ones.</summary>
+public sealed record SyslogTlsOptions
+{
+    /// <summary>The certificate must chain to a trusted root and carry the server's name. Off accepts any certificate.</summary>
+    public bool ValidateCertificate { get; init; } = true;
+    /// <summary>The name the certificate must carry; empty uses the host connected to.</summary>
+    public string ServerName { get; init; } = "";
+    /// <summary>
+    /// SHA-256 of the one certificate to accept, as 64 hex characters. When set it decides alone: that certificate is
+    /// accepted whatever the trust store says, and every other one is refused even when validation is off.
+    /// </summary>
+    public string CertificateSha256 { get; init; } = "";
+}
+
+/// <summary>
+/// RFC 5424 syslog over UDP, TCP (one message per line) or TLS (RFC 5425: each message is prefixed with its length
+/// in bytes and a space). Only TLS is encrypted, and it checks the server's certificate unless told not to.
+/// </summary>
 public sealed class SyslogSink : AsyncSinkBase
 {
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
+
     private readonly string _host;
     private readonly int _port;
-    private readonly bool _tcp;
+    private readonly string _protocol;   // "udp" | "tcp" | "tls"
     private readonly string _appName;
     private readonly Func<BruceEvent, string> _render;
+    private readonly SyslogTlsOptions _tls;
     private TcpClient? _tcpClient;
+    private System.Net.Security.SslStream? _tlsStream;
+    private string? _certificateProblem;   // why the last handshake's certificate was refused
 
     /// <param name="render">
     /// Optional payload renderer, so the same sink can ship ECS/OCSF/CEF instead of the
     /// native shape. Null keeps the historical compact-JSON payload.
     /// </param>
+    /// <param name="tls">How the server is checked when <paramref name="protocol"/> is <c>tls</c>. Null is the strict default.</param>
     public SyslogSink(string host, int port, string protocol, string appName,
-        Func<BruceEvent, string>? render = null)
-        : base("Syslog", $"syslog {(string.Equals(protocol, "tcp", StringComparison.OrdinalIgnoreCase) ? "tcp" : "udp")} {host}:{port}")
+        Func<BruceEvent, string>? render = null, SyslogTlsOptions? tls = null)
+        : base("Syslog", $"syslog {Canonical(protocol)} {host}:{port}")
     {
         _host = host;
         _port = port;
-        _tcp = string.Equals(protocol, "tcp", StringComparison.OrdinalIgnoreCase);
+        _protocol = Canonical(protocol);
         _appName = string.IsNullOrWhiteSpace(appName) ? "BruceEDR" : appName;
         _render = render ?? Json.Event;
+        _tls = tls ?? new SyslogTlsOptions();
     }
 
-    protected override void Send(BruceEvent e)
+    /// <summary>udp, tcp or tls; anything else is udp, as it always was.</summary>
+    private static string Canonical(string? protocol) => (protocol ?? "").Trim().ToLowerInvariant() switch
+    {
+        "tcp" => "tcp",
+        "tls" => "tls",
+        _ => "udp"
+    };
+
+    /// <summary>
+    /// The syslog message for one event: <c>&lt;PRI&gt;1 TIMESTAMP HOST APP PID CATEGORY - PAYLOAD</c>. Facility 1
+    /// (user); severity from the level: QUARANTINE 1 (alert), ERROR 3, WARN 4, ACTION 5 (notice), anything else 6
+    /// (info). Pure, so the shipped SIEM samples are made by this same code.
+    /// </summary>
+    internal static string Frame(BruceEvent e, string host, string appName, Func<BruceEvent, string> render)
     {
         int severity = e.Level switch
         {
@@ -386,12 +437,26 @@ public sealed class SyslogSink : AsyncSinkBase
             _ => 6               // info
         };
         int pri = (1 * 8) + severity;  // facility 1 (user)
-        string ts = e.TimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-        string host = Environment.MachineName;
-        string msg = $"<{pri}>1 {ts} {host} {_appName} {e.Pid} {e.Category} - {_render(e)}";
-        byte[] bytes = Encoding.UTF8.GetBytes(msg);
+        string ts = e.TimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        return $"<{pri}>1 {ts} {host} {appName} {e.Pid} {e.Category} - {render(e)}";
+    }
 
-        if (_tcp) SendTcp(bytes);
+    /// <summary>RFC 5425 section 4.3: the message length in bytes as decimal digits, one space, then the message.</summary>
+    internal static byte[] OctetCounted(byte[] message)
+    {
+        byte[] prefix = Encoding.ASCII.GetBytes(message.Length.ToString(CultureInfo.InvariantCulture) + " ");
+        var framed = new byte[prefix.Length + message.Length];
+        Buffer.BlockCopy(prefix, 0, framed, 0, prefix.Length);
+        Buffer.BlockCopy(message, 0, framed, prefix.Length, message.Length);
+        return framed;
+    }
+
+    protected override void Send(BruceEvent e)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(Frame(e, Environment.MachineName, _appName, _render));
+
+        if (_protocol == "tls") SendTls(bytes);
+        else if (_protocol == "tcp") SendTcp(bytes);
         else SendUdp(bytes);
     }
 
@@ -407,7 +472,7 @@ public sealed class SyslogSink : AsyncSinkBase
         {
             _tcpClient?.Dispose();
             _tcpClient = new TcpClient();
-            _tcpClient.Connect(_host, _port);
+            Connect(_tcpClient);
         }
         var stream = _tcpClient.GetStream();
         stream.Write(bytes, 0, bytes.Length);
@@ -415,10 +480,119 @@ public sealed class SyslogSink : AsyncSinkBase
         stream.Flush();
     }
 
+    private void SendTls(byte[] bytes)
+    {
+        try
+        {
+            if (_tlsStream is null || _tcpClient is null || !_tcpClient.Connected) ConnectTls();
+            byte[] framed = OctetCounted(bytes);
+            _tlsStream!.Write(framed, 0, framed.Length);
+            _tlsStream.Flush();
+        }
+        catch
+        {
+            // Whatever went wrong, the next event starts on a new connection and a new handshake.
+            CloseConnection();
+            throw;
+        }
+    }
+
+    /// <summary>Connects, or gives up after <see cref="ConnectTimeout"/> with a reason a person can act on.</summary>
+    private void Connect(TcpClient client)
+    {
+        try
+        {
+            if (!client.ConnectAsync(_host, _port).Wait(ConnectTimeout))
+                throw new InvalidOperationException($"no answer from {_host}:{_port} within {ConnectTimeout.TotalSeconds:0} seconds");
+        }
+        catch (AggregateException ex) when (ex.InnerException is SocketException socket)
+        {
+            throw new InvalidOperationException($"could not connect to {_host}:{_port}: {socket.Message}");
+        }
+    }
+
+    private void ConnectTls()
+    {
+        CloseConnection();
+        var client = new TcpClient { SendTimeout = (int)ConnectTimeout.TotalMilliseconds, ReceiveTimeout = (int)ConnectTimeout.TotalMilliseconds };
+        try
+        {
+            Connect(client);
+            string expected = _tls.ServerName.Length > 0 ? _tls.ServerName : _host;
+            _certificateProblem = null;
+            var ssl = new System.Net.Security.SslStream(client.GetStream(), leaveInnerStreamOpen: false,
+                (_, certificate, _, errors) => AcceptCertificate(certificate, errors, expected));
+            try
+            {
+                ssl.AuthenticateAsClient(new System.Net.Security.SslClientAuthenticationOptions
+                {
+                    TargetHost = expected,
+                    // RFC 5425 asks for TLS 1.2 at the least; nothing older is offered.
+                    EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13,
+                });
+            }
+            catch (Exception ex) when (ex is System.Security.Authentication.AuthenticationException or IOException)
+            {
+                ssl.Dispose();
+                throw new InvalidOperationException(_certificateProblem is { } why
+                    ? $"the TLS connection to {_host}:{_port} was refused by BruceEDR: {why}"
+                    : $"the TLS handshake with {_host}:{_port} failed: {ex.Message}");
+            }
+            _tcpClient = client;
+            _tlsStream = ssl;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The certificate decision. A pinned fingerprint decides alone; otherwise the platform's own verdict stands
+    /// unless validation was switched off. The reason for a refusal is kept for the error the operator reads.
+    /// </summary>
+    private bool AcceptCertificate(System.Security.Cryptography.X509Certificates.X509Certificate? certificate,
+        System.Net.Security.SslPolicyErrors errors, string expectedName)
+    {
+        _certificateProblem = CertificateProblem(_tls, certificate?.GetRawCertData(), errors, expectedName);
+        return _certificateProblem is null;
+    }
+
+    /// <summary>Null when the server's certificate is acceptable under <paramref name="tls"/>, else why not, in plain words.</summary>
+    internal static string? CertificateProblem(SyslogTlsOptions tls, byte[]? certificate,
+        System.Net.Security.SslPolicyErrors errors, string expectedName)
+    {
+        if (tls.CertificateSha256.Length > 0)
+        {
+            if (certificate is null) return "the server sent no certificate";
+            string actual = Convert.ToHexString(SHA256.HashData(certificate));
+            return string.Equals(actual, tls.CertificateSha256, StringComparison.OrdinalIgnoreCase) ? null
+                : $"the server's certificate has the SHA-256 fingerprint {actual}, not the one in telemetry.syslog.tlsCertificateSha256";
+        }
+        if (!tls.ValidateCertificate || errors == System.Net.Security.SslPolicyErrors.None) return null;
+        var why = new List<string>();
+        if (errors.HasFlag(System.Net.Security.SslPolicyErrors.RemoteCertificateNotAvailable)) why.Add("the server sent no certificate");
+        if (errors.HasFlag(System.Net.Security.SslPolicyErrors.RemoteCertificateNameMismatch))
+            why.Add($"the certificate is not for '{expectedName}' (set telemetry.syslog.tlsServerName to the name it carries)");
+        if (errors.HasFlag(System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors))
+            why.Add("the certificate does not chain to a root this PC trusts (import the server's CA into the Local Machine " +
+                    "'Trusted Root Certification Authorities' store, or pin the certificate with telemetry.syslog.tlsCertificateSha256)");
+        return string.Join("; ", why);
+    }
+
+    private void CloseConnection()
+    {
+        try { _tlsStream?.Dispose(); } catch { }
+        try { _tcpClient?.Dispose(); } catch { }
+        _tlsStream = null;
+        _tcpClient = null;
+    }
+
     public override void Dispose()
     {
         base.Dispose();
-        try { _tcpClient?.Dispose(); } catch { }
+        CloseConnection();
     }
 }
 
@@ -427,6 +601,10 @@ public sealed class SyslogSink : AsyncSinkBase
 /// outbound client, <see cref="BruceEDR.Api.ApiClient"/>, with a policy that admits only the
 /// configured host: no redirects, no other host, the same DNS and address checks as every other
 /// outbound request. This sink used to own a second HttpClient that bypassed all of that.
+///
+/// Extra headers and one secret header can be added (<see cref="WebhookOptions"/>). The secret never comes from
+/// the config file, is never part of the sink's name or of an error it reports, is only sent to the configured
+/// host (redirects are not followed), and is not sent over plain http to another machine unless that was asked for.
 /// </summary>
 public sealed class WebhookSink : AsyncSinkBase
 {
@@ -438,6 +616,8 @@ public sealed class WebhookSink : AsyncSinkBase
     private readonly Func<BruceEvent, string> _render;
     private readonly string _contentType;
     private readonly Func<string, IPAddress[]> _resolve;
+    private readonly WebhookOptions _options;
+    private readonly BruceEDR.Api.ApiKeyValue[] _headers;
     private BruceEDR.Api.ApiClient? _client;   // worker thread only
     private DateTime _pinnedUntilUtc;
 
@@ -445,8 +625,13 @@ public sealed class WebhookSink : AsyncSinkBase
         string contentType = "application/json")
         : this(url, render, contentType, host => Dns.GetHostAddresses(host)) { }
 
+    /// <summary>A webhook with extra headers, a secret header or a body envelope.</summary>
+    public WebhookSink(string url, Func<BruceEvent, string>? render, string contentType, WebhookOptions options)
+        : this(url, render, contentType, host => Dns.GetHostAddresses(host), options) { }
+
     /// <summary>Test seam: <paramref name="resolve"/> stands in for DNS.</summary>
-    internal WebhookSink(string url, Func<BruceEvent, string>? render, string contentType, Func<string, IPAddress[]> resolve)
+    internal WebhookSink(string url, Func<BruceEvent, string>? render, string contentType, Func<string, IPAddress[]> resolve,
+        WebhookOptions? options = null)
         : base("Webhook", "webhook " + Origin(url))
     {
         _url = url;
@@ -454,6 +639,46 @@ public sealed class WebhookSink : AsyncSinkBase
         _render = render ?? Json.Event;
         _contentType = contentType;
         _resolve = resolve;
+        _options = options ?? new WebhookOptions();
+
+        var headers = _options.Headers.Select(h => BruceEDR.Api.ApiKeyValue.Of(h.Key, h.Value)).ToList();
+        if (_options.SecretHeader.Length > 0 && _options.SecretValue.Length > 0)
+            headers.Add(BruceEDR.Api.ApiKeyValue.Of(_options.SecretHeader, _options.SecretValue));
+        _headers = headers.ToArray();
+    }
+
+    /// <summary>What this sink sends beside the event, for a status line: never a header value.</summary>
+    public string Describe()
+    {
+        var parts = new List<string>();
+        if (_options.Envelope is not null) parts.Add(_options.EnvelopeName + " envelope");
+        if (_options.Headers.Count > 0) parts.Add("headers " + string.Join(", ", _options.Headers.Select(h => h.Key)));
+        if (_options.SecretHeader.Length > 0) parts.Add($"secret header {_options.SecretHeader} (value not shown)");
+        return parts.Count == 0 ? "no extra headers" : string.Join("; ", parts);
+    }
+
+    /// <summary>
+    /// Why this sink must not send at all, or null. A secret header that was asked for and could not be read stops
+    /// every send: posting without it would only earn a 401, and posting something else in its place is worse.
+    /// </summary>
+    internal string? Refusal()
+    {
+        if (_options.SecretProblem is { } problem)
+            return "the webhook is not sending: " + problem;
+        if (_options.SecretHeader.Length > 0 && _uri is not null && _uri.Scheme == Uri.UriSchemeHttp && !_uri.IsLoopback &&
+            !_options.AllowSecretOverHttp)
+            return $"the webhook is not sending: the {_options.SecretHeader} header would cross the network unencrypted " +
+                   $"(the URL is http://{_uri.Host}). Use an https:// URL, or set telemetry.webhook.allowSecretOverHttp to true " +
+                   "if this is a lab network where that is acceptable";
+        return null;
+    }
+
+    /// <summary>Removes the secret from text that is about to be logged, should a server ever echo it back.</summary>
+    private string Scrub(string text)
+    {
+        if (_options.SecretValue.Length > 0) text = text.Replace(_options.SecretValue, "[secret]", StringComparison.Ordinal);
+        if (_options.Secret.Length >= 6) text = text.Replace(_options.Secret, "[secret]", StringComparison.Ordinal);
+        return text;
     }
 
     /// <summary>The URL's origin only: a webhook URL often carries a token in its path or query.</summary>
@@ -481,18 +706,29 @@ public sealed class WebhookSink : AsyncSinkBase
         };
     }
 
+    /// <summary>The HTTP status of the last send that got an answer; 0 before one. For <c>--test-outputs</c>.</summary>
+    public int LastStatusCode { get; private set; }
+
     protected override void Send(BruceEvent e)
     {
+        if (Refusal() is { } refusal) throw new InvalidOperationException(refusal);
         if (_client is null || DateTime.UtcNow >= _pinnedUntilUtc)
         {
             _client = new BruceEDR.Api.ApiClient(Policy());
             _pinnedUntilUtc = DateTime.UtcNow + PinFor;
         }
+        string body = _render(e);
+        if (_options.Envelope is { } envelope) body = envelope(e, body);
         var request = new BruceEDR.Api.ApiRequest
         {
             Method = "POST",
             Url = _url,
-            Body = new BruceEDR.Api.ApiBody { Kind = BruceEDR.Api.ApiBodyKind.Raw, Text = _render(e), ContentType = _contentType },
+            Headers = _headers,
+            Body = new BruceEDR.Api.ApiBody
+            {
+                Kind = BruceEDR.Api.ApiBodyKind.Raw, Text = body,
+                ContentType = _options.Envelope is null ? _contentType : "application/json"
+            },
             TimeoutSeconds = 10,
             FollowRedirects = false,
         };
@@ -500,11 +736,57 @@ public sealed class WebhookSink : AsyncSinkBase
         if (r.Error.Length > 0)
         {
             _pinnedUntilUtc = DateTime.MinValue;   // look the host up again before the next send
-            throw new InvalidOperationException(r.Error);
+            throw new InvalidOperationException(Scrub(r.Error));
         }
+        LastStatusCode = r.StatusCode;
         if (r.StatusCode is < 200 or > 299)
-            throw new InvalidOperationException($"HTTP {r.StatusCode} {r.ReasonPhrase}".TrimEnd());
+        {
+            // The first line of what the server said is usually the whole diagnosis ("Invalid token", "Incorrect index").
+            string said = Scrub(OneLine(r.BodyText, 160));
+            throw new InvalidOperationException(($"HTTP {r.StatusCode} {r.ReasonPhrase}".TrimEnd() +
+                                                 (said.Length > 0 ? $" (the server said: {said})" : "")));
+        }
     }
+
+    private static string OneLine(string? text, int max)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var sb = new StringBuilder(max);
+        foreach (char c in text.Trim())
+        {
+            if (sb.Length >= max) { sb.Append("..."); break; }
+            sb.Append(char.IsControl(c) ? ' ' : c);
+        }
+        return sb.ToString();
+    }
+}
+
+/// <summary>
+/// What a <see cref="WebhookSink"/> adds to the plain POST. Built by <see cref="OutputSinks.Webhook"/> from the
+/// config; the secret is already resolved here (from a protected file or an environment variable, never from the
+/// config file) or <see cref="SecretProblem"/> says why it could not be.
+/// </summary>
+public sealed record WebhookOptions
+{
+    /// <summary>Extra headers that are not secrets.</summary>
+    public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = Array.Empty<KeyValuePair<string, string>>();
+    /// <summary>Name of the header that carries the secret; empty for none.</summary>
+    public string SecretHeader { get; init; } = "";
+    /// <summary>Text before the secret in the header value.</summary>
+    public string SecretPrefix { get; init; } = "";
+    /// <summary>The secret itself. Never logged, never shown.</summary>
+    public string Secret { get; init; } = "";
+    /// <summary>Why the secret could not be read; when set the sink sends nothing.</summary>
+    public string? SecretProblem { get; init; }
+    public bool AllowSecretOverHttp { get; init; }
+    /// <summary>Wraps the rendered event in another body (Splunk HEC); null sends the rendered event as it is.</summary>
+    public Func<BruceEvent, string, string>? Envelope { get; init; }
+    public string EnvelopeName { get; init; } = "";
+
+    internal string SecretValue => Secret.Length == 0 ? "" : SecretPrefix + Secret;
+
+    /// <summary>Never print the secret, not even from a debugger's ToString or a stray log line.</summary>
+    public override string ToString() => $"WebhookOptions(headers {Headers.Count}, secret header {(SecretHeader.Length > 0 ? SecretHeader : "none")})";
 }
 
 /// <summary>

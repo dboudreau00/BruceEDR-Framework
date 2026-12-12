@@ -1,0 +1,215 @@
+# The control API
+
+A small HTTP API on the PC itself, for scripts, dashboards and automation: read what the agent sees,
+and (only if you switch it on) suspend, release or end a process. It is **off by default**.
+
+It is deliberately small. Read "What the API can never do" before you build on it.
+
+## Switch it on
+
+Under `api.control` in `bruce.config.json`:
+
+```json
+"api": {
+  "control": {
+    "enabled": true,
+    "address": "127.0.0.1",
+    "port": 8787,
+    "token": "",
+    "allowActions": false
+  }
+}
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | listen at all |
+| `address` | `127.0.0.1` | must be this PC (`127.0.0.1`, `::1` or `localhost`); anything else is refused at start and the agent runs without the API |
+| `port` | `8787` | 1024 to 65535 |
+| `token` | empty | the bearer token; leave it empty (see below) |
+| `allowActions` | `false` | allow the three state-changing routes; read-only without it |
+
+These settings apply as soon as the config file is saved: turning `allowActions` off does not wait
+for a restart. The agent must be running (the service, or the console agent); the API is part of it.
+
+## Authentication
+
+Every route except the health check needs the header `Authorization: Bearer <token>`.
+
+**Leave `token` empty.** The agent then makes a new random token (64 hex characters) every time it
+starts and writes it to `C:\ProgramData\BruceEDR\control.token`, which only SYSTEM and
+Administrators can read. A token typed into `bruce.config.json` works too, but that file can be read
+by every user of the PC, and whoever holds the token can use every route that is switched on.
+
+Read the token from an administrator prompt:
+
+```powershell
+$token = (Get-Content "C:\ProgramData\BruceEDR\control.token").Trim()
+$headers = @{ Authorization = "Bearer $token" }
+$api = "http://127.0.0.1:8787"
+```
+
+A missing or wrong token gets `401` with `{"error":"unauthorized"}`. The token is never part of any
+response, event or log line.
+
+## Routes
+
+All answers are JSON (`application/json; charset=utf-8`) and carry `Cache-Control: no-store`. Paths
+are matched without regard to case; a trailing slash is ignored. No route reads a request body.
+
+| Method and path | Token | What it returns |
+|---|---|---|
+| `GET /health` (also `/api/v1/health`) | no | `{"status":"ok","version":"..."}`: the agent is up |
+| `GET /api/v1/status` | yes | what the agent is doing and what it cannot see |
+| `GET /api/v1/events?limit=N` | yes | the most recent events, newest first |
+| `GET /api/v1/profiles` | yes | every process the agent is following |
+| `GET /api/v1/profiles?contained=true` | yes | only the processes it has contained |
+| `GET /api/v1/profiles/{pid}` | yes | one process and its lineage |
+| `GET /api/v1/rules` | yes | the loaded detection rules and any rule errors |
+| `GET /api/v1/attack` | yes | ATT&CK techniques: how many rules cover each, how many processes showed each |
+| `GET /api/v1/surface` | yes | the network endpoints programs on this PC were seen talking to |
+| `GET /api/v1/metrics` | yes | counters in Prometheus text format |
+| `GET /api/v1/audit/verify` | yes | re-checks the tamper-evident audit log |
+| `GET /api/v1/scout/test?name=NAME.exe` | yes | a Scout dry run for that program name; runs nothing |
+| `POST /api/v1/actions/suspend/{pid}` | yes, and `allowActions` | freeze a process |
+| `POST /api/v1/actions/resume/{pid}` (or `release`) | yes, and `allowActions` | let a frozen process run again |
+| `POST /api/v1/actions/kill/{pid}` (or `terminate`) | yes, and `allowActions` | end a process |
+
+### Status
+
+```powershell
+Invoke-RestMethod "$api/api/v1/status" -Headers $headers
+```
+
+```text
+curl -s -H "Authorization: Bearer %TOKEN%" http://127.0.0.1:8787/api/v1/status
+```
+
+The fields: `product`, `version`, `startedUtc`, `uptimeSeconds`, `machine`, `monitors`,
+`engineAlive`, `notMonitoring`, `monitorProblems`, `coverageGaps`, `sinkProblems`,
+`trackedProcesses`, `detectionRules`, `ruleErrors`, `indicators`, `surfaceEndpoints`, `vaultEnabled`,
+`isolationActive`, `signals`, `dropped`, `warns`, `quarantines`, and `scout` (Scout's state, read
+only).
+
+A dashboard should not show "healthy" from a 200 alone. Look at `engineAlive`, at `notMonitoring`
+(empty when all is well), at `monitorProblems` and `coverageGaps` (what the agent is blind to), and
+at `sinkProblems` (an output, such as syslog or the webhook, that is failing: see [SIEM.md](SIEM.md)).
+
+### Events
+
+```powershell
+Invoke-RestMethod "$api/api/v1/events?limit=20" -Headers $headers |
+    Select-Object TimeUtc, Level, Process, Pid, Score, Trigger
+```
+
+An array of events in BruceEDR's native shape, the same properties as a line of `incidents.jsonl`
+(see [the samples](../integrations/siem/samples/native.jsonl)), whatever `telemetry.format` is.
+`limit` defaults to 100 and is capped at 1000; the agent keeps the most recent events in memory for
+this, so it is a live feed, not the history. For history, read the incident file or your SIEM.
+
+### Profiles
+
+```powershell
+$contained = Invoke-RestMethod "$api/api/v1/profiles?contained=true" -Headers $headers
+$contained | Select-Object Pid, Generation, ProcessName, Score, IncidentId
+```
+
+Each profile has, among others, `Pid`, `Generation`, `ProcessName`, `ImagePath`, `Score`, `Trusted`
+and `Contained`. `GET /api/v1/profiles/{pid}` returns `{"profile": ..., "lineage": ...}`, or
+`{"error":"no tracked process","pid":N}` (still with status 200) when the agent is not following
+that pid.
+
+### Metrics
+
+```text
+curl -s -H "Authorization: Bearer %TOKEN%" http://127.0.0.1:8787/api/v1/metrics
+```
+
+Prometheus text. When `telemetry.enableMetrics` is `false` the route answers with a single comment
+line and no series. Two things a scraper has to cope with: the route needs the bearer token like
+every other, and the reply is labelled `application/json` like every other, although its body is
+Prometheus text. Configure the scrape job with the token and, on a Prometheus version that insists
+on the content type, with a fallback scrape protocol of `PrometheusText0.0.4`.
+
+### Audit verification
+
+```powershell
+Invoke-RestMethod "$api/api/v1/audit/verify" -Headers $headers
+```
+
+`{"ok":true|false,"message":"..."}`. A log that fails verification is still a `200`: the question
+was answered, and the answer is no. Alert on `ok` being `false`, not on the status code.
+
+### Actions
+
+Off unless `allowActions` is `true`; until then every action route answers `403`.
+
+```powershell
+$p = $contained[0]
+Invoke-RestMethod "$api/api/v1/actions/resume/$($p.Pid)?generation=$($p.Generation)" -Method Post -Headers $headers
+```
+
+```text
+curl -s -X POST -H "Authorization: Bearer %TOKEN%" "http://127.0.0.1:8787/api/v1/actions/suspend/6184?generation=3"
+```
+
+The answer is `{"ok":true|false,"verb":"...","pid":N,"message":"..."}`: `200` when the action was
+carried out, `409` when it was well formed but not carried out, with the reason in `message` (the
+process is gone, it is a protected system process, the pid now belongs to another process).
+
+**Send `generation`.** Windows hands a pid to a new process soon after the old one exits. The
+`Generation` of a profile names the one process you looked at; with it, an action aimed at a pid
+that has since been reused is refused instead of hitting a bystander. Without it the action applies
+to whatever holds the pid now.
+
+Every action, done or refused, is recorded as an `ACTION` event (`Analyst action`,
+`Analyst action incomplete` or `Analyst action failed`) in the incident file, the audit log and
+every output, so the SIEM shows what was done to which process and when. The API does not know which
+person sent the request: it has one token.
+
+## Status codes
+
+| Code | Meaning |
+|---|---|
+| `200` | answered. For queries that can say "no" (`audit/verify`, an unknown pid) read the body |
+| `400` | the request is malformed: a pid, `limit` or `generation` that is not a positive whole number, a missing `name` |
+| `401` | no token, or the wrong one |
+| `403` | an action route while `allowActions` is off |
+| `404` | no such route |
+| `405` | the route exists but not for this method (`GET` on an action, `POST` on a query) |
+| `409` | an action that was understood and not carried out |
+| `500` | the agent failed to produce the answer; the body says only `internal error`, never the detail |
+| `503` | more than 8 requests in flight; retry after the `Retry-After` seconds |
+
+Errors are `{"error":"..."}`.
+
+## What the API can never do
+
+These are not settings. There is no route for them.
+
+- **Be reached from another machine.** It binds to this PC only and refuses any other address,
+  including the wildcard forms. To use it remotely, tunnel to it (SSH, or a reverse proxy that you
+  authenticate yourself); the API has no TLS and one shared token, so do not simply forward the port.
+- **Change the configuration**: not the response mode (monitor or enforce), not a threshold, not the
+  watchlist, the allowlist or the safe-process lists, not the outputs. Configuration is the file,
+  which only an administrator can change.
+- **Add, change, disable or reload a detection rule.**
+- **Arm, edit, acknowledge or unlock Scout.** It can read Scout's state and dry-run a rule; a dry
+  run executes nothing.
+- **Start or stop the agent, the service or the driver, or uninstall anything.**
+- **Isolate the host, add or remove firewall rules, quarantine a file or release one from the
+  vault, collect a triage package.** The three process actions are the whole of what it can do.
+- **Act on a process the agent refuses to touch.** The same guards apply as in the desktop app:
+  system-critical and safe-listed processes are refused, and the answer says why.
+- **Read a file, run a command, or return the token, the vault key or any other secret.**
+- **Tell callers apart.** One token, no users, no roles. Give the token only to something you would
+  let press Suspend and End in the desktop app once `allowActions` is on.
+
+## Hardening checklist
+
+- Leave it off on machines where nothing uses it.
+- Leave `token` empty so it is random per start and lives in the protected file.
+- Keep `allowActions` off for dashboards; a read-only consumer never needs it.
+- Other local users can reach `127.0.0.1:8787`. The token is what stops them, so do not copy it into
+  a script or scheduled task that standard users can read.
+- Watch `ACTION` events in your SIEM for actions nobody on the team took.

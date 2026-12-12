@@ -114,7 +114,7 @@ public sealed partial class StrictInputTests
     [InlineData("{\"detection\":{\"profile\":\"nuetral\"}}", "detection.profile", "nuetral", "neutral")]
     [InlineData("{\"detection\":{\"memoryScanEngine\":\"yar\"}}", "detection.memoryScanEngine", "yar", "yara")]
     [InlineData("{\"telemetry\":{\"format\":\"splunk\"}}", "telemetry.format", "splunk", null)]
-    [InlineData("{\"telemetry\":{\"syslog\":{\"protocol\":\"tls\"}}}", "telemetry.syslog.protocol", "tls", null)]
+    [InlineData("{\"telemetry\":{\"syslog\":{\"protocol\":\"quic\"}}}", "telemetry.syslog.protocol", "quic", null)]
     public void A_word_outside_the_allowed_set_is_an_error_that_names_the_setting_the_word_and_the_fallback(
         string json, string setting, string typed, string? suggestion)
     {

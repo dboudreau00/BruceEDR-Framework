@@ -109,6 +109,10 @@ if (mode == LaunchMode.SecurityProducts)
 // Exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed.
 if (mode == LaunchMode.Scan)
     return BruceEDR.Security.Scan.ScanCommandLine.Run(configPath, LaunchModes.Value(args, "--scan") ?? "", Console.Out);
+// Output commands. Neither starts the engine. --test-outputs is the one command that sends anything: one marked
+// test event to each output the config switches on.
+if (mode == LaunchMode.TestOutputs) { int rc = OutputsCommandLine.Test(configPath, Console.Out); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.SetWebhookSecret) { int rc = OutputsCommandLine.SetWebhookSecret(); WaitForKeyIfOwnConsole(); return rc; }
 
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
@@ -412,6 +416,8 @@ static void PrintUsage()
         "  BruceEDR.exe --security-products           list the antivirus products on this PC and their state; changes nothing (no admin)\n" +
         "  BruceEDR.exe --scan <file>      ask the installed antivirus about one file (AMSI, Microsoft Defender, configured scanners);\n" +
         "                                  changes nothing; exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed\n" +
+        "  BruceEDR.exe --test-outputs     send one marked test event to every output that is on (event log, syslog, webhook) and say what happened\n" +
+        "  BruceEDR.exe --set-webhook-secret   store the webhook's token where only SYSTEM and Administrators can read it (admin)\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");
