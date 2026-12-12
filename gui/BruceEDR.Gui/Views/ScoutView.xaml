@@ -774,6 +774,7 @@
                                                             AutomationProperties.Name="{Binding AutomationName}"
                                                             AutomationProperties.HelpText="{Binding Sentence}"
                                                             DragEnter="OnBlockDragOver" DragOver="OnBlockDragOver" DragLeave="OnBlockDragLeave" Drop="OnBlockDrop"
+                                                            MouseLeftButtonDown="OnBlockMouseDown"
                                                             PreviewKeyDown="OnBlockKeyDown">
                                                         <StackPanel>
                                                             <Grid>
