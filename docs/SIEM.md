@@ -378,6 +378,11 @@ syslog-ng and Graylog.
 - Events are sent one at a time, in order, each with a 10 second limit. A slow receiver slows the
   queue, never detection.
 - Syslog over TLS does not present a client certificate.
-- The version inside CEF and OCSF events is the event schema's (`2.0.0`), not the BruceEDR release.
+- The version inside CEF events (the header's Device Version) and OCSF events
+  (`metadata.product.version`) is the BruceEDR release that sent the event, for example `3.7.0`.
+  Up to 3.6.0 it was a fixed `2.0.0` whatever the release: a search or rule that matched on
+  `2.0.0` needs changing. The sample files carry the placeholder `0.0.0` so they do not change
+  with every release. The layout versions are separate and say their own: `ecs.version` 8.11.0,
+  OCSF `metadata.version` 1.1.0, `CEF:0`.
 - The command line in an event is already redacted (secrets, user names, long encoded runs) and cut
   at 4096 characters.

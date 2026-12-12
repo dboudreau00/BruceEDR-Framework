@@ -1,5 +1,8 @@
+using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Hosting;
+using BruceEDR.Security;
+using BruceEDR.Security.Scan;
 using Xunit;
 
 namespace BruceEDR.Tests;
@@ -37,6 +40,23 @@ public sealed class DoctorTests : IDisposable
         public List<string>? Sessions { get; set; } = new() { "EventLog-Application", "EventLog-System", "DiagLog" };
         public int EtwSessionLimit { get; set; } = 64;
         public (bool Active, DateTime? SinceUtc, string? Problem) Lockdown { get; set; } = (false, null, null);
+        /// <summary>Microsoft Defender on, current, real-time protection on: what a fresh Windows 11 reports.</summary>
+        public List<SecurityProductInfo> Products { get; set; } = new() { DefenderOn() };
+        public string ProductsNote { get; set; } = "";
+        public DoctorVendorList Vendors { get; set; } = new(12, Array.Empty<string>());
+        public string? VendorsAskedFor { get; private set; }
+        public DoctorDefenderLog DefenderLog { get; set; } = new(DoctorLogState.Readable);
+        /// <summary>Null: the two built-in scanners, switched as the config says and both able to answer.</summary>
+        public List<ScannerInfo>? ScannerList { get; set; }
+        public string? ScannerRefusal { get; private set; }
+        public string? SecretProblem { get; set; }
+        public int SecretReads { get; private set; }
+
+        public static SecurityProductInfo DefenderOn() => new()
+        {
+            Name = "Microsoft Defender Antivirus", State = SecurityProductStates.On, Enabled = true, UpToDate = true,
+            RealTimeProtection = true, IsMicrosoftDefender = true, Source = "Windows Security Center"
+        };
 
         public bool FileExists(string path) => File.Exists(path);
         public bool DirectoryExists(string path) => !MissingFolders.Contains(path);
@@ -47,6 +67,19 @@ public sealed class DoctorTests : IDisposable
         public TimeSpan? HeartbeatAge(string path) => Heartbeat;
         public IReadOnlyList<string>? EtwSessions() => Sessions;
         public (bool Active, DateTime? SinceUtc, string? Problem) ScoutLockdown() => Lockdown;
+        public SecurityProductReport SecurityProducts() => new(Products, ProductsNote, DateTime.UtcNow);
+        public DoctorVendorList SecurityVendors(string file) { VendorsAskedFor = file; return Vendors; }
+        public DoctorDefenderLog DefenderEventLog() => DefenderLog;
+        public IReadOnlyList<ScannerInfo> Scanners(ScanConfig scan, string? externalRefusal)
+        {
+            ScannerRefusal = externalRefusal;
+            return ScannerList ?? new List<ScannerInfo>
+            {
+                new() { Name = "AMSI", Kind = ScannerKinds.Amsi, Enabled = scan.UseAmsi, Available = scan.UseAmsi, Detail = scan.UseAmsi ? "Answered by: Microsoft Defender Antivirus." : "Switched off (integrations.scan.useAmsi)." },
+                new() { Name = "Microsoft Defender", Kind = ScannerKinds.Defender, Enabled = scan.UseDefender, Available = scan.UseDefender, Detail = scan.UseDefender ? "Uses MpCmdRun.exe." : "Switched off (integrations.scan.useDefender)." },
+            };
+        }
+        public string? WebhookSecretProblem(WebhookConfig webhook) { SecretReads++; return SecretProblem; }
     }
 
     private string Config(string json = "{ \"response\": { \"mode\": \"monitor\" } }")
@@ -84,9 +117,13 @@ public sealed class DoctorTests : IDisposable
         foreach (string heading in new[]
                  {
                      "Administrator rights", "Windows version", "Configuration", "Folders and permissions", "Service, watchdog and engine",
-                     "Event tracing (ETW)", "Kernel driver (optional)", "Outputs (where events go)", "Control API", "Scout (exact-name tripwires)", "Disk space"
+                     "Event tracing (ETW)", "Kernel driver (optional)", "Outputs (where events go)", "Control API", "Scout (exact-name tripwires)", "Disk space",
+                     "Security products (antivirus)", "Security vendor list (programs containment leaves alone)",
+                     "Microsoft Defender detections (event log)", "Antivirus second opinion (file scanners)"
                  })
             Assert.Contains(heading, output);
+        // The webhook is off in a fresh install, so there is no secret to speak of.
+        Assert.DoesNotContain("Webhook secret", output);
     }
 
     [Fact]
@@ -108,7 +145,8 @@ public sealed class DoctorTests : IDisposable
             {
               "response": { "mode": "enforce" },
               "detection": { "kernelBlocking": true },
-              "telemetry": { "syslog": { "enabled": true, "host": "" }, "webhook": { "enabled": true, "url": "http://siem.example/hook" } },
+              "telemetry": { "syslog": { "enabled": true, "host": "" }, "webhook": { "enabled": true, "url": "http://siem.example/hook", "secretHeader": "Authorization", "secretFile": "webhook.secret" } },
+              "integrations": { "scan": { "scanners": [ { "name": "ClamAV", "path": "C:\\Program Files\\ClamAV\\clamdscan.exe", "arguments": [ "--no-summary", "{file}" ], "detectedExitCodes": [ 1 ], "cleanExitCodes": [ 0 ], "enabled": true } ] } },
               "api": { "control": { "enabled": true, "allowActions": true } },
               "scout": { "mode": "armed", "allowCustomCommands": true },
               "unknownSection": 1
@@ -129,6 +167,19 @@ public sealed class DoctorTests : IDisposable
         states[2].Risks[FoldersCheck.DataFolder] = "is owned by a standard user";
         states[1].MissingFolders.Add(Path.Combine(_dir, "rules", "detection"));
         states[1].MissingFolders.Add(Path.Combine(_dir, "safe-processes"));
+        // The other security products, in every state that is not "fine".
+        states[1].Products = new();
+        states[1].Vendors = new(0, new[] { "security-vendors.json not loaded: it can be changed by BUILTIN\\Users" });
+        states[1].DefenderLog = new(DoctorLogState.Denied);
+        states[1].SecretProblem = "the secret file cannot be read by this account";
+        states[2].Products = new() { FakePc.DefenderOn() with { UpToDate = false }, FakePc.DefenderOn() with { Name = "Other AV", RealTimeProtection = false, IsMicrosoftDefender = false } };
+        states[2].DefenderLog = new(DoctorLogState.Disabled);
+        states[2].ScannerList = new() { new() { Name = "ClamAV", Kind = ScannerKinds.External, Enabled = true, Available = false, Detail = "C:\\Tools\\clamdscan.exe is refused: it can be changed by BUILTIN\\Users." } };
+        states[2].SecretProblem = "the secret file does not exist";
+        states[3].Products = new() { FakePc.DefenderOn() with { State = SecurityProductStates.Off, Enabled = false } };
+        states[3].DefenderLog = new(DoctorLogState.Denied, "access is denied");
+        states[4].DefenderLog = new(DoctorLogState.Unknown, "EventLogException: the service is not running");
+        states[4].Vendors = new(3, Enumerable.Range(0, 14).Select(i => $"security-vendors.mine.json: entry {i} has no \"publisher\"; ignored").ToArray());
 
         int seen = 0;
         foreach (var pc in states)
@@ -146,7 +197,7 @@ public sealed class DoctorTests : IDisposable
                         }
                     }
             }
-        Assert.True(seen >= 25, $"the states above should provoke many findings, saw {seen}");
+        Assert.True(seen >= 45, $"the states above should provoke many findings, saw {seen}");
     }
 
     [Fact]
@@ -191,7 +242,7 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void The_shipped_list_has_each_check_once_and_is_one_line_per_check_in_the_source()
     {
-        Assert.Equal(11, Doctor.Checks.Count);
+        Assert.Equal(16, Doctor.Checks.Count);
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.GetType()).Distinct().Count());
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.Title).Distinct().Count());
 
@@ -212,7 +263,11 @@ public sealed class DoctorTests : IDisposable
                      "Process.Start", "ProcessStartInfo", "new TraceEventSession", "EnableProvider", ".Stop()", ".Start()", "TryAcquire(",
                      "EnsurePrivateDirectory", "RequirePrivateDirectory", "CreateDirectory", "File.Write", "File.Create", "File.Delete", "File.Move",
                      "Directory.Delete", "SetValue(", "CreateSubKey", "DeleteSubKey", "writable: true", "ServiceControl.", "Composition.", "BruceHost",
-                     "ResolveHeartbeatPath", "FolderProblem()", "RegisterTaskDefinition", ".Run(null)", "netsh", "ReplacePrivateFile", "WritePrivateFile"
+                     "ResolveHeartbeatPath", "FolderProblem()", "RegisterTaskDefinition", ".Run(null)", "netsh", "ReplacePrivateFile", "WritePrivateFile",
+                     // Nor anything that touches another security product or runs a scanner: the doctor asks what is
+                     // there, scans no file, stores no secret, and changes no setting, exclusion or log.
+                     ".Scan(", "MpPreference", "MpCmdRun.exe -", "Exclusion", "SaveChanges", "WebhookSecret.Write", "EventLogWatcher", "new EventLogReader",
+                     "InvokeMethod", "ManagementClass"
                  })
             Assert.False(code.Contains(forbidden, StringComparison.Ordinal), $"the doctor must only read, but its source contains '{forbidden}'");
     }
@@ -554,6 +609,329 @@ public sealed class DoctorTests : IDisposable
     public void Free_space_that_cannot_be_read_is_information()
     {
         Assert.All(Findings<DiskSpaceCheck>(new FakePc { Free = null }), f => Assert.Equal(DoctorLevel.Info, f.Level));
+    }
+
+    // ------------------------------------------------------------------ security products
+
+    [Fact]
+    public void An_antivirus_that_is_on_and_current_is_fine_and_the_doctor_says_what_it_never_does_to_it()
+    {
+        var findings = Findings<SecurityProductsCheck>(new FakePc());
+
+        Assert.DoesNotContain(findings, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text.StartsWith("Microsoft Defender Antivirus: on, definitions up to date, real-time protection on", StringComparison.Ordinal));
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Info && f.Text.Contains("never changes another security product", StringComparison.Ordinal) && f.Fix.Contains("docs/AV_COEXISTENCE.md", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void No_antivirus_protecting_the_PC_is_a_warning_and_never_a_problem()
+    {
+        // None installed.
+        var none = new FakePc { Products = new(), ProductsNote = "no antivirus product was found" };
+        var warning = Assert.Single(Findings<SecurityProductsCheck>(none), f => f.Level == DoctorLevel.Warning);
+        Assert.StartsWith("No antivirus product was found on this PC.", warning.Text);
+        Assert.Contains("is not an antivirus", warning.Text);
+        Assert.Contains("Windows Security", warning.Fix);
+        Assert.DoesNotContain(Findings<SecurityProductsCheck>(none), f => f.Text.StartsWith("About this answer", StringComparison.Ordinal));
+
+        // Installed and switched off, snoozed or expired.
+        foreach (string state in new[] { SecurityProductStates.Off, SecurityProductStates.Snoozed, SecurityProductStates.Expired })
+        {
+            var off = new FakePc { Products = new() { FakePc.DefenderOn() with { State = state, Enabled = false, RealTimeProtection = false } } };
+            var findings = Findings<SecurityProductsCheck>(off);
+            Assert.Contains(findings, f => f.Level == DoctorLevel.Warning && f.Text.StartsWith("None of the antivirus products above says it is protecting this PC.", StringComparison.Ordinal));
+            Assert.DoesNotContain(findings, f => f.Level == DoctorLevel.Problem);
+        }
+
+        // The whole doctor: exit code 1, not 2.
+        var (exit, output) = Run(none);
+        Assert.True(exit == Doctor.ExitWarnings, output);
+        Assert.Contains("Result: READY, with 1 warning.", output);
+    }
+
+    [Fact]
+    public void Stale_definitions_and_real_time_protection_off_are_warnings_that_tell_the_user_to_fix_it_themselves()
+    {
+        var stale = Findings<SecurityProductsCheck>(new FakePc { Products = new() { FakePc.DefenderOn() with { UpToDate = false } } });
+        var a = Assert.Single(stale, f => f.Level == DoctorLevel.Warning);
+        Assert.Contains("definitions are out of date", a.Text);
+        Assert.Contains("BruceEDR never updates or changes another product", a.Fix);
+
+        var noRealTime = Findings<SecurityProductsCheck>(new FakePc { Products = new() { FakePc.DefenderOn() with { RealTimeProtection = false } } });
+        var b = Assert.Single(noRealTime, f => f.Level == DoctorLevel.Warning);
+        Assert.Contains("real-time protection is off", b.Text);
+        Assert.Contains("BruceEDR never changes that setting", b.Fix);
+    }
+
+    [Fact]
+    public void Defender_in_passive_mode_beside_another_antivirus_is_information()
+    {
+        var pc = new FakePc
+        {
+            Products = new()
+            {
+                new SecurityProductInfo { Name = "Contoso Endpoint Protection", State = SecurityProductStates.On, Enabled = true, UpToDate = true, Source = "Windows Security Center" },
+                FakePc.DefenderOn() with { State = SecurityProductStates.Passive, Enabled = false, RealTimeProtection = false },
+            }
+        };
+        var findings = Findings<SecurityProductsCheck>(pc);
+
+        Assert.DoesNotContain(findings, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text.StartsWith("Contoso Endpoint Protection: on", StringComparison.Ordinal));
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Info && f.Text.Contains("Passive mode is what Microsoft Defender does beside another antivirus", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_partial_answer_from_Windows_is_passed_on_and_detection_switched_off_is_respected()
+    {
+        var server = new FakePc { ProductsNote = "Windows Security Center is not available here (it does not exist on Windows Server), so only Microsoft Defender can be seen; another antivirus would not be listed" };
+        Assert.Contains(Findings<SecurityProductsCheck>(server), f => f.Level == DoctorLevel.Info && f.Text.StartsWith("About this answer: Windows Security Center is not available here", StringComparison.Ordinal));
+
+        var off = Assert.Single(Findings<SecurityProductsCheck>(new FakePc { Products = new() }, Config("{ \"integrations\": { \"securityProducts\": { \"detect\": false } } }")));
+        Assert.Equal(DoctorLevel.Info, off.Level);
+        Assert.Contains("--security-products", off.Fix);
+    }
+
+    // ------------------------------------------------------------------ vendor list
+
+    [Fact]
+    public void The_vendor_list_is_loaded_from_the_configured_path_and_its_count_is_reported()
+    {
+        var pc = new FakePc { Vendors = new(27, Array.Empty<string>()) };
+        var finding = Assert.Single(Findings<SecurityVendorsCheck>(pc));
+
+        Assert.Equal(DoctorLevel.Ok, finding.Level);
+        Assert.StartsWith("27 security vendor publisher(s) loaded from ", finding.Text);
+        Assert.Contains("never suspended, killed, firewall-blocked or quarantined", finding.Text);
+        Assert.Equal(Path.Combine(_dir, "integrations", "security-vendors.json"), pc.VendorsAskedFor);
+    }
+
+    [Fact]
+    public void A_vendor_list_that_did_not_load_is_one_warning_that_carries_the_reason()
+    {
+        var pc = new FakePc { Vendors = new(0, new[] { "security-vendors.json not loaded: it can be changed by BUILTIN\\Users" }) };
+        var findings = Findings<SecurityVendorsCheck>(pc);
+
+        var finding = Assert.Single(findings);
+        Assert.Equal(DoctorLevel.Warning, finding.Level);
+        Assert.StartsWith("No security vendor was loaded from ", finding.Text);
+        Assert.Contains("(security-vendors.json not loaded: it can be changed by BUILTIN\\Users)", finding.Text);
+        Assert.Contains("could then be contained", finding.Text);
+        Assert.Contains("Program Files", finding.Fix);
+    }
+
+    [Fact]
+    public void An_entry_that_was_ignored_is_a_warning_beside_the_count_and_a_long_list_is_cut()
+    {
+        var one = Findings<SecurityVendorsCheck>(new FakePc { Vendors = new(12, new[] { "security-vendors.mine.json: publisher 'Microsoft Corporation' signs Windows itself; the entry is ignored" }) });
+        Assert.Contains(one, f => f.Level == DoctorLevel.Ok && f.Text.StartsWith("12 security vendor publisher(s)", StringComparison.Ordinal));
+        Assert.Contains(one, f => f.Level == DoctorLevel.Warning && f.Text.Contains("the entry is ignored", StringComparison.Ordinal));
+
+        var many = Findings<SecurityVendorsCheck>(new FakePc { Vendors = new(12, Enumerable.Range(0, 14).Select(i => "problem " + i).ToArray()) });
+        Assert.Equal(11, many.Count(f => f.Level == DoctorLevel.Warning));
+        Assert.Contains(many, f => f.Text == "Vendor list: 4 more problem(s).");
+    }
+
+    [Fact]
+    public void A_vendor_list_that_is_switched_off_or_not_configured_is_said_and_not_loaded()
+    {
+        var pc = new FakePc();
+        var off = Assert.Single(Findings<SecurityVendorsCheck>(pc, Config("{ \"integrations\": { \"securityProducts\": { \"protectFromContainment\": false } } }")));
+        Assert.Equal(DoctorLevel.Info, off.Level);
+        Assert.Contains("protectFromContainment is false", off.Text);
+
+        var empty = Assert.Single(Findings<SecurityVendorsCheck>(pc, Config("{ \"integrations\": { \"securityProducts\": { \"vendorsPath\": \"\" } } }")));
+        Assert.Equal(DoctorLevel.Info, empty.Level);
+        Assert.Null(pc.VendorsAskedFor);
+    }
+
+    // ------------------------------------------------------------------ Defender event log
+
+    [Fact]
+    public void A_readable_Defender_log_is_fine_and_names_the_score()
+    {
+        var finding = Assert.Single(Findings<DefenderEventLogCheck>(new FakePc()));
+        Assert.Equal(DoctorLevel.Ok, finding.Level);
+        Assert.Contains("'Microsoft-Windows-Windows Defender/Operational' is there and can be read", finding.Text);
+        Assert.Contains("+40 points", finding.Text);
+
+        var noScore = Assert.Single(Findings<DefenderEventLogCheck>(new FakePc(), Config("{ \"integrations\": { \"defenderEvents\": { \"score\": 0 } } }")));
+        Assert.Contains("adds no points", noScore.Text);
+    }
+
+    [Theory]
+    [InlineData(DoctorLogState.NotFound, true, DoctorLevel.Info, "BruceEDR runs without it")]
+    [InlineData(DoctorLogState.Disabled, true, DoctorLevel.Warning, "switched off")]
+    [InlineData(DoctorLogState.Denied, false, DoctorLevel.Info, "without administrator rights")]
+    [InlineData(DoctorLogState.Denied, true, DoctorLevel.Warning, "may not be read by this account")]
+    [InlineData(DoctorLogState.Unknown, true, DoctorLevel.Info, "could not be told")]
+    public void A_Defender_log_that_is_missing_is_quiet_and_one_that_is_off_or_closed_is_named(DoctorLogState state, bool elevated, DoctorLevel expected, string says)
+    {
+        var finding = Assert.Single(Findings<DefenderEventLogCheck>(new FakePc { IsElevated = elevated, DefenderLog = new(state) }));
+        Assert.Equal(expected, finding.Level);
+        Assert.Contains(says, finding.Text);
+    }
+
+    [Fact]
+    public void Defender_events_switched_off_in_the_config_are_not_checked()
+    {
+        var finding = Assert.Single(Findings<DefenderEventLogCheck>(new FakePc { DefenderLog = new(DoctorLogState.Disabled) },
+            Config("{ \"integrations\": { \"defenderEvents\": { \"enabled\": false } } }")));
+        Assert.Equal(DoctorLevel.Info, finding.Level);
+        Assert.StartsWith("Not read: integrations.defenderEvents.enabled is false", finding.Text);
+    }
+
+    // ------------------------------------------------------------------ scanners
+
+    [Fact]
+    public void Each_scanner_gets_a_line_and_scanners_that_can_answer_are_fine()
+    {
+        var findings = Findings<ScannersCheck>(new FakePc());
+
+        Assert.DoesNotContain(findings, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text.StartsWith("The second opinion is on", StringComparison.Ordinal) && f.Text.Contains("adds 50 points", StringComparison.Ordinal));
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text == "AMSI: Answered by: Microsoft Defender Antivirus.");
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text == "Microsoft Defender: Uses MpCmdRun.exe.");
+        Assert.Contains(findings, f => f.Text == "2 scanner(s) can answer. This check scanned nothing." && f.Fix.Contains("--scan <file>", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_configured_scanner_that_cannot_run_is_a_warning_and_a_missing_built_in_one_is_not()
+    {
+        var pc = new FakePc
+        {
+            ScannerList = new()
+            {
+                new() { Name = "AMSI", Kind = ScannerKinds.Amsi, Enabled = true, Available = false, Detail = "No antivirus on this machine is registered as an AMSI provider, so nothing answers." },
+                new() { Name = "Microsoft Defender", Kind = ScannerKinds.Defender, Enabled = true, Available = true, Detail = "Uses MpCmdRun.exe." },
+                new() { Name = "ClamAV", Kind = ScannerKinds.External, Enabled = true, Available = false, Detail = @"C:\Tools\clamdscan.exe is refused: it can be changed by BUILTIN\Users." },
+                new() { Name = "Other", Kind = ScannerKinds.External, Enabled = false, Available = false, Detail = "Switched off ('enabled' is false)." },
+            }
+        };
+        var findings = Findings<ScannersCheck>(pc);
+
+        var warning = Assert.Single(findings, f => f.Level == DoctorLevel.Warning);
+        Assert.StartsWith(@"The configured scanner ClamAV: C:\Tools\clamdscan.exe is refused", warning.Text);
+        Assert.Contains("integrations.scan.scanners", warning.Fix);
+        Assert.Contains("docs/AV_SCANNING.md", warning.Fix);
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Info && f.Text.StartsWith("AMSI: No antivirus on this machine is registered", StringComparison.Ordinal));
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Info && f.Text.StartsWith("Other: Switched off", StringComparison.Ordinal));
+        Assert.Contains(findings, f => f.Text.StartsWith("1 scanner(s) can answer", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void No_scanner_that_can_answer_is_a_warning_only_while_a_second_opinion_is_asked_for()
+    {
+        var pc = new FakePc
+        {
+            ScannerList = new()
+            {
+                new() { Name = "AMSI", Kind = ScannerKinds.Amsi, Enabled = true, Available = false, Detail = "No provider." },
+                new() { Name = "Microsoft Defender", Kind = ScannerKinds.Defender, Enabled = true, Available = false, Detail = "MpCmdRun.exe was not found." },
+            }
+        };
+        var asked = Assert.Single(Findings<ScannersCheck>(pc), f => f.Level == DoctorLevel.Warning);
+        Assert.StartsWith("No scanner can answer on this PC, so a verdict never gets a second opinion", asked.Text);
+        Assert.Contains("\"off\"", asked.Fix);
+
+        var notAsked = Findings<ScannersCheck>(pc, Config("{ \"integrations\": { \"scan\": { \"secondOpinion\": \"off\" } } }"));
+        Assert.DoesNotContain(notAsked, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
+        Assert.Contains(notAsked, f => f.Level == DoctorLevel.Info && f.Text.StartsWith("The second opinion is off", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Scanners_named_by_a_config_a_standard_user_can_change_are_asked_about_as_refused()
+    {
+        string config = Config();
+        var trusted = new FakePc();
+        Findings<ScannersCheck>(trusted, config);
+        Assert.Null(trusted.ScannerRefusal);
+
+        var open = new FakePc();
+        open.Risks[config] = "can be changed by BUILTIN\\Users";
+        Findings<ScannersCheck>(open, config);
+        Assert.Contains("is not protected (can be changed by BUILTIN\\Users), so no program it names is started", open.ScannerRefusal);
+    }
+
+    // ------------------------------------------------------------------ webhook secret
+
+    private const string WebhookWithSecretFile =
+        "{ \"telemetry\": { \"webhook\": { \"enabled\": true, \"url\": \"https://siem.example.net:8088/services/collector\", \"secretHeader\": \"Authorization\", \"secretFile\": \"C:\\\\ProgramData\\\\BruceEDR\\\\webhook.secret\" } } }";
+
+    [Fact]
+    public void With_the_webhook_off_the_secret_is_not_read_and_nothing_is_printed()
+    {
+        var pc = new FakePc { SecretProblem = "would be a problem" };
+        Assert.Empty(Findings<WebhookSecretCheck>(pc));
+        Assert.Equal(0, pc.SecretReads);
+    }
+
+    [Fact]
+    public void A_webhook_without_a_secret_header_is_information()
+    {
+        var finding = Assert.Single(Findings<WebhookSecretCheck>(new FakePc(), Config("{ \"telemetry\": { \"webhook\": { \"enabled\": true, \"url\": \"https://siem.example.net/hook\" } } }")));
+        Assert.Equal(DoctorLevel.Info, finding.Level);
+        Assert.Contains("--set-webhook-secret", finding.Fix);
+    }
+
+    [Fact]
+    public void A_secret_that_can_be_read_is_fine_and_its_value_is_not_in_the_answer()
+    {
+        var finding = Assert.Single(Findings<WebhookSecretCheck>(new FakePc(), Config(WebhookWithSecretFile)));
+        Assert.Equal(DoctorLevel.Ok, finding.Level);
+        Assert.Contains("can be read from the file C:\\ProgramData\\BruceEDR\\webhook.secret", finding.Text);
+        Assert.Contains("Its value is not shown", finding.Text);
+    }
+
+    [Fact]
+    public void A_secret_file_that_cannot_be_used_is_a_problem_because_the_webhook_sends_nothing()
+    {
+        var pc = new FakePc { SecretProblem = @"the secret file C:\ProgramData\BruceEDR\webhook.secret does not exist" };
+        var finding = Assert.Single(Findings<WebhookSecretCheck>(pc, Config(WebhookWithSecretFile)));
+
+        Assert.Equal(DoctorLevel.Problem, finding.Level);
+        Assert.Contains("does not exist", finding.Text);
+        Assert.Contains("BruceEDR sends nothing to the webhook until it can", finding.Text);
+        Assert.Contains("--set-webhook-secret", finding.Fix);
+        Assert.Contains("--test-outputs", finding.Fix);
+
+        var (exit, _) = Run(pc, Config(WebhookWithSecretFile));
+        Assert.Equal(Doctor.ExitProblems, exit);
+    }
+
+    [Fact]
+    public void Without_administrator_rights_a_private_secret_file_is_not_called_broken()
+    {
+        var pc = new FakePc { IsElevated = false, SecretProblem = "the secret file cannot be read by this account" };
+        var finding = Assert.Single(Findings<WebhookSecretCheck>(pc, Config(WebhookWithSecretFile)));
+
+        Assert.Equal(DoctorLevel.Info, finding.Level);
+        Assert.StartsWith("Not checked", finding.Text);
+        Assert.Contains("administrator prompt", finding.Fix);
+    }
+
+    [Fact]
+    public void A_secret_in_an_environment_variable_that_is_not_set_is_a_problem_naming_the_variable()
+    {
+        var pc = new FakePc { SecretProblem = "the environment variable BRUCE_HEC_TOKEN (telemetry.webhook.secretEnv) is not set for this process" };
+        var finding = Assert.Single(Findings<WebhookSecretCheck>(pc, Config(
+            "{ \"telemetry\": { \"webhook\": { \"enabled\": true, \"url\": \"https://siem.example.net/hook\", \"secretHeader\": \"Authorization\", \"secretEnv\": \"BRUCE_HEC_TOKEN\" } } }")));
+
+        Assert.Equal(DoctorLevel.Problem, finding.Level);
+        Assert.Contains("Set the variable BRUCE_HEC_TOKEN for the machine", finding.Fix);
+    }
+
+    [Fact]
+    public void A_secret_that_would_cross_the_network_over_plain_http_is_named()
+    {
+        const string http = "{ \"telemetry\": { \"webhook\": { \"enabled\": true, \"url\": \"http://siem.example.net/hook\", \"secretHeader\": \"Authorization\", \"secretFile\": \"webhook.secret\"ALLOW } } }";
+
+        var refused = Findings<WebhookSecretCheck>(new FakePc(), Config(http.Replace("ALLOW", "")));
+        Assert.Contains(refused, f => f.Level == DoctorLevel.Problem && f.Text.Contains("refuses to send the 'Authorization' secret to siem.example.net", StringComparison.Ordinal));
+
+        var allowed = Findings<WebhookSecretCheck>(new FakePc(), Config(http.Replace("ALLOW", ", \"allowSecretOverHttp\": true")));
+        Assert.DoesNotContain(allowed, f => f.Level == DoctorLevel.Problem);
+        Assert.Contains(allowed, f => f.Level == DoctorLevel.Warning && f.Text.Contains("over plain http", StringComparison.Ordinal));
     }
 
     // ------------------------------------------------------------------ the command line

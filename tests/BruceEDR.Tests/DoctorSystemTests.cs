@@ -60,6 +60,66 @@ public sealed class DoctorSystemTests : IDisposable
                      after.Count(n => n.StartsWith("BruceEDR-", StringComparison.OrdinalIgnoreCase)));
     }
 
+    /// <summary>
+    /// The reads about other security products, against this PC. Each only asks: nothing is scanned, no scanner
+    /// program is started, and nothing about any product is changed, so they are safe wherever the tests run.
+    /// </summary>
+    [Fact]
+    public void The_security_product_reads_answer_on_this_PC_and_never_throw()
+    {
+        var products = _pc.SecurityProducts();
+        Assert.NotNull(products.Products);
+        Assert.All(products.Products, p => Assert.False(string.IsNullOrWhiteSpace(p.Name)));
+
+        Assert.True(Enum.IsDefined(_pc.DefenderEventLog().State));
+
+        var scanners = _pc.Scanners(new BruceEDR.Configuration.ScanConfig(), externalRefusal: null);
+        Assert.Equal(new[] { "AMSI", "Microsoft Defender" }, scanners.Select(s => s.Name));
+        Assert.All(scanners, s => Assert.False(string.IsNullOrWhiteSpace(s.Detail)));
+    }
+
+    [Fact]
+    public void The_shipped_vendor_list_loads_through_the_doctors_reader_and_a_missing_one_is_a_problem_not_an_exception()
+    {
+        // A list in a temp folder is one a standard user can change, so it is refused: the reason comes back as text.
+        string copy = Path.Combine(_dir, "security-vendors.json");
+        File.Copy(TeachingFixtures.RepoFile("integrations", "security-vendors.json"), copy);
+        var refusedOrLoaded = _pc.SecurityVendors(copy);
+        Assert.True(refusedOrLoaded.Publishers > 0 || refusedOrLoaded.Problems.Count > 0);
+
+        var missing = _pc.SecurityVendors(Path.Combine(_dir, "nowhere", "security-vendors.json"));
+        Assert.Equal(0, missing.Publishers);
+        Assert.Contains(missing.Problems, p => p.Contains("not found", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_webhook_secret_read_returns_only_whether_it_worked()
+    {
+        // No secret asked for: nothing to read, no problem.
+        Assert.Null(_pc.WebhookSecretProblem(new BruceEDR.Configuration.WebhookConfig { Enabled = true, Url = "https://siem.example.net/hook" }));
+
+        // A secret file that is not there: the reason, in words.
+        string? problem = _pc.WebhookSecretProblem(new BruceEDR.Configuration.WebhookConfig
+        {
+            Enabled = true, Url = "https://siem.example.net/hook", SecretHeader = "Authorization", SecretFile = Path.Combine(_dir, "no-such.secret")
+        });
+        Assert.NotNull(problem);
+        Assert.Contains("does not exist", problem);
+
+        // A secret in an environment variable: read, and nothing of it comes back.
+        string name = "BRUCE_DOCTOR_TEST_" + Guid.NewGuid().ToString("N");
+        string value = "tok-" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(name, value);
+        try
+        {
+            Assert.Null(_pc.WebhookSecretProblem(new BruceEDR.Configuration.WebhookConfig
+            {
+                Enabled = true, Url = "https://siem.example.net/hook", SecretHeader = "Authorization", SecretEnv = name
+            }));
+        }
+        finally { Environment.SetEnvironmentVariable(name, null); }
+    }
+
     [Fact]
     public void The_whole_doctor_runs_against_this_PC_and_every_check_completes()
     {

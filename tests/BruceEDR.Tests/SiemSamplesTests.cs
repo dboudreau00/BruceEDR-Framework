@@ -15,11 +15,17 @@ namespace BruceEDR.Tests;
 /// A committed sample that no longer matches the code fails <see cref="The_Committed_Samples_Are_What_The_Code_Emits"/>.
 /// To write them again after a deliberate schema change, run the tests once with the environment variable
 /// <c>BRUCE_UPDATE_SIEM_SAMPLES=1</c> and commit the result.
+///
+/// A real event carries the BruceEDR release that made it (<see cref="EventFormatters.AgentVersion"/>). The samples
+/// carry <see cref="SampleVersion"/> instead, so they do not have to be written again for every release.
 /// </summary>
 public class SiemSamplesTests
 {
     /// <summary>The host name in every sample. Not a real machine.</summary>
     internal const string Host = "WORKSTATION-01";
+
+    /// <summary>The version in every sample. Not a real release: a live agent writes its own version there.</summary>
+    internal const string SampleVersion = "0.0.0";
 
     private static DateTime At(int minute, int second, int ms) => new(2026, 3, 9, 14, minute, second, ms, DateTimeKind.Utc);
 
@@ -108,8 +114,8 @@ public class SiemSamplesTests
         var events = Events();
         var native = new NativeFormatter();
         var ecs = new EcsFormatter(Host);
-        var ocsf = new OcsfFormatter(Host);
-        var cef = new CefFormatter(Host);
+        var ocsf = new OcsfFormatter(Host, SampleVersion);
+        var cef = new CefFormatter(Host, SampleVersion);
 
         string Hec(IEventFormatter f, bool json) => Lines(events.Select(e =>
             SplunkHec.Wrap(e, f.Format(e), json, Host, "bruceedr", OutputSettings.HecSourcetype(new WebhookConfig(), f.Name), "")));
@@ -158,6 +164,35 @@ public class SiemSamplesTests
             "If that is intended, run the tests once with BRUCE_UPDATE_SIEM_SAMPLES=1, review the SIEM content beside the " +
             "samples against the new fields, and commit both.");
         Assert.True(strays.Count == 0, "integrations/siem/samples holds files no test generates: " + string.Join(", ", strays));
+    }
+
+    /// <summary>
+    /// The samples must not go stale with a release: the version in them is the placeholder, in the two places an
+    /// event carries one (the CEF header and OCSF metadata.product.version), and the release number is nowhere.
+    /// </summary>
+    [Fact]
+    public void The_Samples_Carry_The_Placeholder_Version_And_Not_The_Release()
+    {
+        var samples = Generate();
+        foreach (var name in new[] { "cef.log", "syslog-cef.log" })
+            foreach (var line in samples[name].Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                Assert.Contains("CEF:0|BruceEDR|BruceEDR|" + SampleVersion + "|", line);
+        foreach (var line in samples["splunk-hec-cef.jsonl"].Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            using var doc = JsonDocument.Parse(line);
+            Assert.StartsWith("CEF:0|BruceEDR|BruceEDR|" + SampleVersion + "|", doc.RootElement.GetProperty("event").GetString());
+        }
+        foreach (var line in samples["ocsf.jsonl"].Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            using var doc = JsonDocument.Parse(line);
+            Assert.Equal(SampleVersion, doc.RootElement.GetProperty("metadata").GetProperty("product").GetProperty("version").GetString());
+        }
+
+        Assert.NotEqual(SampleVersion, EventFormatters.AgentVersion);
+        foreach (var (name, content) in samples)
+            Assert.False(content.Contains("|" + EventFormatters.AgentVersion + "|", StringComparison.Ordinal) ||
+                         content.Contains("\"version\":\"" + EventFormatters.AgentVersion + "\"", StringComparison.Ordinal),
+                $"{name} carries the release version {EventFormatters.AgentVersion}; it would be stale after the next release");
     }
 
     [Fact]
