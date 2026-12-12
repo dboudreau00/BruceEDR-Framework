@@ -287,4 +287,14 @@ public class GuiServiceWatchTests
         Assert.Contains("if (wasRunning != value.ServiceRunning && !_isLive) Setup.RefreshServiceState();", vm);
         Assert.Contains("public void RefreshServiceState() => ReadServiceState(_serviceNameRead, _serviceEnforceRead);", Gui("ViewModels", "SetupViewModel.cs"));
     }
+
+    [Fact]
+    public void The_Dashboard_Does_Not_Show_This_Apps_Mode_While_It_Runs_No_Engine()
+    {
+        // "Service is monitoring" beside "MONITOR ONLY" read as the service's mode; the service may be enforcing.
+        string dash = Gui("Views", "DashboardView.xaml");
+        var modes = System.Text.RegularExpressions.Regex.Matches(dash, @"<TextBlock Text=""\{Binding ModeText\}""[^>]*>");
+        Assert.Equal(2, modes.Count);
+        Assert.All(modes, m => Assert.Contains("Visibility=\"{Binding IsLive, Converter={StaticResource BoolToVis}}\"", m.Value));
+    }
 }

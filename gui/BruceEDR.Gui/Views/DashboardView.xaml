@@ -345,7 +345,9 @@
                 </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Title}" FontSize="15" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                    <!-- The mode is this app's engine's. With no engine here it would say MONITOR ONLY beside a service that may be enforcing. -->
+                    <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" Margin="12,0,0,0" VerticalAlignment="Center"
+                               Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
                 <TextBlock Grid.Column="2" Margin="14,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Monitors}"
                            HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -391,7 +393,8 @@
                                 </Ellipse>
                                 <Ellipse Style="{StaticResource StatDot}"/>
                             </Grid>
-                            <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" VerticalAlignment="Center"
+                                       Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                         <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Display}" Margin="0,5,0,0"
                                    TextTrimming="CharacterEllipsis"/>
