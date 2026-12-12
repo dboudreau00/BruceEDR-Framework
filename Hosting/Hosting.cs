@@ -158,6 +158,16 @@ public sealed class Composition : IDisposable
         // From here on every suspend is written to disk, so --cleanup can resume exactly what this engine froze
         // after it has stopped or crashed. Only the real engine does this; the test seam below records nothing.
         SuspendLedger.UseMachineFile();
+        // A crash leaves the processes it froze suspended, and Windows restarts the service within seconds: say so where
+        // the operator and the SIEM look, because nothing else on screen points at them.
+        if (SuspendLedger.Health is { } h && (h.Records > 0 || h.Problem is not null))
+            comp.Log.Warn(h.Problem is { } p
+                ? "suspended processes: the record of what BruceEDR suspended could not be read: " + p
+                : $"suspended processes: {h.Records} process(es) are on the record of what BruceEDR suspended, from an " +
+                  "earlier run (a crash or a stop that left them frozen)" +
+                  (h.PendingReview > 0 ? $", {h.PendingReview} of them after an interrupted release" : "") +
+                  ". They stay suspended until released: stop BruceEDR (schtasks /End /TN BruceEDRWatchdog, then " +
+                  "sc stop BruceEDR) and run BruceEDR.exe --cleanup as administrator, which checks each one's start time first.");
         return comp;
     }
 
@@ -507,8 +517,27 @@ public sealed class Composition : IDisposable
         DgaScore = cfg.Detection.DgaScore,
         EnableDomainAnalysis = cfg.Detection.EnableDomainAnalysis,
         IntelHitScore = cfg.Intel.HitScore,
-        MaxTrackedProcesses = cfg.Detection.MaxTrackedProcesses
+        MaxTrackedProcesses = cfg.Detection.MaxTrackedProcesses,
+        OwnFolders = OwnFolders(cfg)
     };
+
+    /// <summary>Where BruceEDR writes its own files: archives there are never scored as staging (see EngineOptions.OwnFolders).</summary>
+    internal static IReadOnlyList<string> OwnFolders(BruceConfig cfg)
+    {
+        var list = new List<string>
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BruceEDR")
+        };
+        void Add(string configured)
+        {
+            if (string.IsNullOrWhiteSpace(configured)) return;
+            try { list.Add(Path.GetFullPath(ResolvePath(configured))); } catch { }
+        }
+        Add(cfg.Response.QuarantineVaultPath);
+        Add(cfg.Response.TriageOutputPath);
+        Add(cfg.Telemetry.SessionsPath);
+        return list;
+    }
 
     internal static RuleSet LoadRules(DetectionConfig d, Logger log)
     {

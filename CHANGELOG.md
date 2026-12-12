@@ -13,9 +13,10 @@ Safer clean-up and release, recovery that survives a crash, and the Dashboard sa
 
 ### Added
 
-- **The Dashboard shows BruceEDR's own health while it monitors:** how many suspensions are on record, interrupted releases waiting for a manual check, and the antivirus scan queue (queued and dropped). The sidebar and the status say "Needs attention" when one of them, or an output that is losing events, needs a look.
+- **The Dashboard shows BruceEDR's own health while the desktop app is the engine:** how many suspensions are on record, interrupted releases waiting for a manual check, and the antivirus scan queue (queued and dropped). The sidebar and the status say "Needs attention" when one of them, or an output that is losing events, needs a look.
 - **Settings > Clean up shows what it will touch** before it asks: up to five recorded programs, and how many more. The result reports the firewall and the processes separately.
 - **A failed `--cleanup` is written to the Application event log** (source BruceEDR, event 1001), so a clean-up that the uninstaller ran without a window can still be seen afterwards.
+- **Suspensions left by an earlier run are reported.** When an engine starts and finds processes on the record from a run that crashed or stopped without releasing them (Windows restarts the service five seconds after a crash), it logs a warning that names the way out, and `--doctor` reports them.
 - **Stopping reports events not yet confirmed sent.** When a syslog or webhook destination is too slow to finish at shutdown, the desktop app and the service log say how many events were unconfirmed.
 
 ### Changed
@@ -30,6 +31,8 @@ Safer clean-up and release, recovery that survives a crash, and the Dashboard sa
 - **Release could resume a process more times than BruceEDR suspended it**, unfreezing something a debugger or another product held. A suspension is now recorded with the process start time read on the same handle that suspended it, and Release checks that identity.
 - **A repeated cleanup could resume a process twice, or drop the record of one it could not check.** Partly finished resumes keep only the count still owed, an unreadable record is left untouched, and a process whose identity cannot be read now is kept for the next cleanup.
 - **An antivirus answer could be filed under file contents it did not judge.** The second opinion compares the hash taken at the verdict, the scanner's hash and the file after the scan; an answer about changed contents is reported as not applied and neither scores nor seeds the cache. A detection still stands when the antivirus removed the file after judging it.
+- **BruceEDR's own saved session could help contain another program.** A session file BruceEDR wrote to its own data folder was counted as an archive staged near flagged activity, charged to whichever flagged program was active (in the test, a chat app opening its own child processes), and then moved into the vault. Archives in BruceEDR's own folders (its data folder, the vault, triage output and saved sessions) are no longer scored.
+- **A refused clean-up used the wording of a second engine** ("to monitor from here instead"); it now says what is monitoring and how to stop it before cleaning up.
 - **Hashing for a scan could read past `maxFileBytes`** when a file grew after the size check.
 - The console agent and API Studio console dispose their HTTP client.
 - Settings: the cleanup result wraps, is announced to screen readers, and is shown in red from the outcome rather than from its wording; when cleanup cannot start, the page says why before asking anything.

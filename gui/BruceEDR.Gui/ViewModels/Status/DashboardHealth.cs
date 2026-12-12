@@ -13,7 +13,7 @@ public sealed record DashboardHealth(RecoveryHealth Recovery, (int Pending, long
             ? $"{Recovery.PendingReview} interrupted release(s) need manual review. Cleanup will skip them."
             : Recovery.HighVolume ? "High recovery record count. Review suspended processes before stopping." : null;
     public string RecoveryText => Recovery.Problem is null
-        ? $"{Recovery.Records:N0} suspension records" : "Check recovery records";
+        ? Recovery.Records == 1 ? "1 suspension on record" : $"{Recovery.Records:N0} suspensions on record" : "Check recovery records";
     public string ScanText => Queue is { } q
         ? $"{(Automatic ? "Antivirus" : "Automatic scans off")}   {q.Pending:N0} queued   /   {q.Dropped:N0} dropped"
         : "Antivirus queue unavailable";

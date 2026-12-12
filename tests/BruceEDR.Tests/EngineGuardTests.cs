@@ -71,6 +71,10 @@ public sealed class EngineGuardTests : IDisposable
             Assert.False(refused.Firewall.Ok);
             Assert.False(refused.Resumed.Ok);
             Assert.Equal(0, steps);
+            // The words of a clean-up, not of a second engine ("To monitor from here instead").
+            Assert.Contains("console agent is monitoring", refused.Firewall.Message);
+            Assert.Contains("run the clean-up again", refused.Firewall.Message);
+            Assert.DoesNotContain("monitor from here", refused.Firewall.Message);
         }
         BruceEDR.Response.SuspendLedger.Cleanup(_name, Step, Step);
         Assert.Equal(2, steps);

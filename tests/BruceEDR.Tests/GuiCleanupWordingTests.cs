@@ -18,7 +18,7 @@ public class GuiCleanupWordingTests
         var health = new DashboardHealth(new BruceEDR.Response.RecoveryHealth(2, 0, null), (3, 0L), true);
         Assert.False(health.NeedsAttention);
         Assert.Contains("3 queued", health.ScanText);
-        Assert.Contains("2 suspension records", health.RecoveryText);
+        Assert.Contains("2 suspensions on record", health.RecoveryText);
         Assert.True((health with { Queue = (0, 7L) }).NeedsAttention);
         Assert.Contains("manual review", (health with { Recovery = new(2, 1, null) }).RecoveryWarning);
         Assert.Contains("disk full", (health with { Recovery = new(2, 0, "disk full") }).RecoveryWarning);

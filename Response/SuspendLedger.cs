@@ -183,6 +183,21 @@ public static class SuspendLedger
         }
     }
 
+    /// <summary>
+    /// Read only: how many records the machine's file holds and how many wait for a manual check, for <c>--doctor</c>.
+    /// Null when the file cannot be read from here (not elevated, or not a record), (0, 0) when there is none.
+    /// </summary>
+    public static (int Records, int PendingReview)? Peek()
+    {
+        try
+        {
+            if (!Exists(MachinePath)) return (0, 0);
+            if (SafePaths.FindLink(MachinePath) is not null || Read(MachinePath) is not { } records) return null;
+            return (records.Count, records.Count(r => r.ReleasePending));
+        }
+        catch { return null; }
+    }
+
     /// <summary><see cref="Read"/> while no write is in progress in this process (the tests share one process with other suspends).</summary>
     internal static List<SuspendRecord>? ReadSettled(string path)
     {
@@ -260,11 +275,24 @@ public static class SuspendLedger
 
     internal static (ActionResult Firewall, ActionResult Resumed) Cleanup(string name, Func<ActionResult> firewall, Func<ActionResult> resume)
     {
-        using var guard = EngineGuard.TryAcquire(EngineHolder.Cleanup, out string refusal, name);
+        using var guard = EngineGuard.TryAcquire(EngineHolder.Cleanup, out _, name);
         if (guard is null)
-            return (ActionResult.Fail("Cleanup did not start. " + refusal), ActionResult.Fail("No firewall rules or processes were changed."));
+            return (ActionResult.Fail("Cleanup did not start. " + Refusal(EngineGuard.CurrentHolder(name))),
+                    ActionResult.Fail("No firewall rules or processes were changed."));
         return (firewall(), resume());
     }
+
+    /// <summary>Why cleanup cannot start, and what to do, in the words of a clean-up (not of a second engine).</summary>
+    internal static string Refusal(EngineHolder? holder) => holder switch
+    {
+        EngineHolder.Cleanup => "Another clean-up is running. Wait for it to finish.",
+        EngineHolder.Service => "The BruceEDR service is monitoring this PC, and cleanup never undoes containment a running " +
+                                "engine depends on. Stop it first, from an administrator prompt: schtasks /End /TN BruceEDRWatchdog, " +
+                                "then sc stop BruceEDR. Then run the clean-up again.",
+        EngineHolder.Console => "A BruceEDR console agent is monitoring this PC. Type quit in that console, then run the clean-up again.",
+        EngineHolder.DesktopApp => "The BruceEDR desktop app is monitoring this PC. Press Stop monitoring there, then run the clean-up again.",
+        _ => "A BruceEDR engine is monitoring this PC. Stop it, then run the clean-up again."
+    };
 
     internal static ActionResult ResumeAll(string path, Func<string, string?> folderProblem, bool engineRunning,
         Func<int, long?> createdOf, Func<SuspendRecord, ResumeOutcome> resume)

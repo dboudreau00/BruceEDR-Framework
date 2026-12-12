@@ -268,6 +268,8 @@ public sealed class WindowsDoctorSystem : IDoctorSystem
     }
 
     /// <summary>Reads the secret the way the webhook does and keeps only whether that worked. The value is dropped here.</summary>
+    public (int Records, int PendingReview)? SuspensionRecords() => BruceEDR.Response.SuspendLedger.Peek();
+
     public string? WebhookSecretProblem(WebhookConfig webhook)
     {
         try

@@ -123,6 +123,9 @@ public interface IDoctorSystem
     /// be read or none is asked for. The secret itself never leaves this call.
     /// </summary>
     string? WebhookSecretProblem(WebhookConfig webhook);
+
+    /// <summary>The record of processes BruceEDR suspended: (records, waiting for a manual check), or null when it cannot be read from here.</summary>
+    (int Records, int PendingReview)? SuspensionRecords();
 }
 
 /// <summary>What loading the security vendor list gave.</summary>
@@ -424,6 +427,22 @@ internal sealed class FoldersCheck : IDoctorCheck
                 $"From an administrator prompt, with BruceEDR stopped: rmdir /s /q \"{data}\" (BruceEDR creates it again, private). Copy anything you want to keep out of it first.");
         else
             yield return DoctorFinding.Ok($"BruceEDR's data folder {data} is private to SYSTEM and administrators.");
+
+        switch (sys.SuspensionRecords())
+        {
+            case null:
+                yield return DoctorFinding.Info(sys.IsElevated
+                    ? "The record of processes BruceEDR suspended could not be read."
+                    : "Not checked: the record of processes BruceEDR suspended can only be read as administrator.");
+                break;
+            case { Records: > 0 } r:
+                yield return DoctorFinding.Warning(
+                    $"{r.Records} process(es) are on the record of what BruceEDR suspended" +
+                    (r.PendingReview > 0 ? $", {r.PendingReview} after an interrupted release (check those in Resource Monitor)" : "") +
+                    ". If no BruceEDR engine is holding them on purpose, they are frozen programs.",
+                    "Release them on the Dashboard of the engine that suspended them, or stop BruceEDR and run BruceEDR.exe --cleanup as administrator.");
+                break;
+        }
     }
 }
 

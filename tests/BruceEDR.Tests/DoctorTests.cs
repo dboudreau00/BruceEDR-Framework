@@ -80,6 +80,8 @@ public sealed class DoctorTests : IDisposable
             };
         }
         public string? WebhookSecretProblem(WebhookConfig webhook) { SecretReads++; return SecretProblem; }
+        public (int Records, int PendingReview)? Suspensions { get; set; } = (0, 0);
+        public (int Records, int PendingReview)? SuspensionRecords() => Suspensions;
     }
 
     private string Config(string json = "{ \"response\": { \"mode\": \"monitor\" } }")
@@ -367,6 +369,20 @@ public sealed class DoctorTests : IDisposable
     }
 
     // ------------------------------------------------------------------ folders
+
+    [Fact]
+    public void Suspensions_left_by_an_earlier_run_are_a_warning_with_the_way_out()
+    {
+        var pc = new FakePc { Suspensions = (2, 1) };
+        var w = Assert.Single(Findings<FoldersCheck>(pc), f => f.Text.Contains("on the record of what BruceEDR suspended"));
+        Assert.Equal(DoctorLevel.Warning, w.Level);
+        Assert.Contains("1 after an interrupted release", w.Text);
+        Assert.Contains("--cleanup", w.Fix);
+
+        Assert.DoesNotContain(Findings<FoldersCheck>(new FakePc()), f => f.Text.Contains("record of"));
+        Assert.Contains(Findings<FoldersCheck>(new FakePc { IsElevated = false, Suspensions = null }),
+            f => f.Text.StartsWith("Not checked: the record of processes BruceEDR suspended"));
+    }
 
     [Fact]
     public void Without_administrator_rights_a_private_data_folder_is_not_checked_instead_of_called_wrong()
