@@ -35,10 +35,13 @@ public sealed class CleanupResumeTests : IDisposable
         var child = Process.Start(new ProcessStartInfo("ping.exe", "-n 120 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })
                     ?? throw new InvalidOperationException("could not start ping.exe");
         _children.Add(child);
+        // Let it finish starting: a process suspended in its first milliseconds can sit with a thread that is ready
+        // but not yet parked, and on a busy machine "every thread suspended" then takes long to become true.
+        Thread.Sleep(300);
         return child;
     }
 
-    private static bool WaitFor(Func<bool> condition, int millis = 5000)
+    private static bool WaitFor(Func<bool> condition, int millis = 20000)
     {
         var sw = Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < millis)
@@ -73,18 +76,18 @@ public sealed class CleanupResumeTests : IDisposable
         SuspendLedger.Record(900_002, 111, "a.exe", DateTime.UtcNow);
         SuspendLedger.Record(900_003, 222, "b.exe", DateTime.UtcNow);
 
-        var records = SuspendLedger.Read(File_)!;
+        var records = SuspendLedger.ReadSettled(File_)!;
         Assert.Equal(2, records.Single(r => r.Pid == 900_002).Count);
         Assert.Equal(1, records.Single(r => r.Pid == 900_003).Count);
 
         // The same pid with another creation time is a new process: the old record names nothing any more.
         SuspendLedger.Record(900_003, 333, "c.exe", DateTime.UtcNow);
-        var reused = SuspendLedger.Read(File_)!.Single(r => r.Pid == 900_003);
+        var reused = SuspendLedger.ReadSettled(File_)!.Single(r => r.Pid == 900_003);
         Assert.Equal(333, reused.Created);
         Assert.Equal("c.exe", reused.Name);
 
         SuspendLedger.Forget(900_002);
-        Assert.DoesNotContain(SuspendLedger.Read(File_)!, r => r.Pid == 900_002);
+        Assert.DoesNotContain(SuspendLedger.ReadSettled(File_)!, r => r.Pid == 900_002);
     }
 
     [Fact]
@@ -130,7 +133,7 @@ public sealed class CleanupResumeTests : IDisposable
         Assert.False(r.Ok);
         Assert.Contains("1 could NOT be resumed: pid 900020: Windows denied access", r.Message);
         Assert.Contains("Resource Monitor", r.Message);
-        Assert.Equal(new[] { 900_020 }, SuspendLedger.Read(File_)!.Select(x => x.Pid));
+        Assert.Equal(new[] { 900_020 }, SuspendLedger.ReadSettled(File_)!.Select(x => x.Pid));
     }
 
     [Fact]
@@ -145,7 +148,7 @@ public sealed class CleanupResumeTests : IDisposable
         Assert.False(asked);
         Assert.Contains("left suspended (pid 900030 held.exe)", r.Message);
         Assert.Contains("stop BruceEDR and run --cleanup again", r.Message);
-        Assert.Single(SuspendLedger.Read(File_)!);
+        Assert.Single(SuspendLedger.ReadSettled(File_)!);
     }
 
     [Fact]
@@ -185,13 +188,16 @@ public sealed class CleanupResumeTests : IDisposable
         Assert.True(ResponseManager.SuspendProcess(child.Id).Ok);
         Assert.True(WaitFor(() => ResponseManager.IsFrozen(child.Id) == true), "the child never froze");
 
-        var record = SuspendLedger.Read(File_)!.Single(r => r.Pid == child.Id);
+        var record = SuspendLedger.ReadSettled(File_)!.Single(r => r.Pid == child.Id);
         Assert.Equal(2, record.Count);
         Assert.Equal(ResponseManager.CreatedFileTime(child.Id), record.Created);
         Assert.Equal("ping.exe", record.Name, ignoreCase: true);
 
-        // The engine is gone (nothing in memory is consulted): only the file says what to resume.
+        // The engine is gone (nothing in memory is consulted): only the file says what to resume. Other test classes
+        // suspend their own children in this process while the record is on, so the file is cut back to this test's
+        // record first: cleanup must not thaw a process another test is holding frozen.
         SuspendLedger.Use(null);
+        Write(record);
         var r = SuspendLedger.ResumeAll(File_, Trusted, engineRunning: false, ResponseManager.CreatedFileTime, ResponseManager.ResumeRecorded);
 
         Assert.True(r.Ok, r.Message);

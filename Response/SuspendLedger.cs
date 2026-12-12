@@ -110,6 +110,12 @@ public static class SuspendLedger
         }
     }
 
+    /// <summary><see cref="Read"/> while no write is in progress in this process (the tests share one process with other suspends).</summary>
+    internal static List<SuspendRecord>? ReadSettled(string path)
+    {
+        lock (Gate) return File.Exists(path) ? Read(path) : new List<SuspendRecord>();
+    }
+
     /// <summary>The records in <paramref name="path"/>; null when the file cannot be read as a record.</summary>
     internal static List<SuspendRecord>? Read(string path)
     {
