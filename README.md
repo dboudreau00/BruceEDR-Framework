@@ -171,6 +171,16 @@ engine with no monitors and every action off, which is the safe way to see the a
   want them gone.
 - Prefer a zip? `BruceEDR-v<version>-win-x64.zip` has the same files: run `BruceEDR.Gui.exe`.
   Double-clicking `BruceEDR.exe` opens the desktop app too; it never starts monitoring by itself.
+  Replay works from wherever you unzip it. **Start monitoring** does not work from Downloads or the
+  Desktop: BruceEDR refuses a `bruce.config.json` that a standard user can change, because whoever
+  can change it can switch the agent off. Copy the unzipped folder to `C:\Program Files\BruceEDR`
+  from an administrator prompt (copy, not move, so the files take that folder's permissions) and
+  run it from there. The MSI does this for you.
+- **Not sure the PC is ready?** `BruceEDR.exe --doctor` checks it without starting or changing
+  anything: administrator rights, Windows version, the config and who can change it, folders, the
+  service and its watchdog, room for the event tracing sessions, the optional driver, where events
+  go, the control API, Scout and disk space. Every finding comes with its fix. Exit code 0 is ready,
+  1 is ready with warnings, 2 is not ready.
 
 ### Build from source
 
@@ -187,7 +197,12 @@ dotnet run --project BruceEDR.csproj -c Release -- --selftest
 # WPF desktop app (opens on the set-up screen)
 dotnet run --project gui/BruceEDR.Gui -c Release
 
-# Console agent, live in this terminal (elevated)
+# Is this PC, and this folder, ready to monitor? Read-only, with a fix per finding
+dotnet run --project BruceEDR.csproj -c Release -- --doctor
+
+# Console agent, live in this terminal (elevated). From a build folder that a standard user can
+# change this is refused, with the reason: copy the build output to an admin-only folder first
+# (GETTING_STARTED.md, section 5)
 dotnet run --project BruceEDR.csproj -c Release -- --console
 
 # Release zip + MSI into artifacts/ (version from Directory.Build.props)
