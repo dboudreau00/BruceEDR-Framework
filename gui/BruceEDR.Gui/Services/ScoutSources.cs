@@ -1,4 +1,5 @@
 using System.IO;
+using System.Management;
 using BruceEDR.Gui.ViewModels;
 using BruceEDR.Scout;
 
@@ -10,25 +11,58 @@ namespace BruceEDR.Gui.Services;
 // would be refused.
 
 /// <summary>
-/// The adapters a NetworkCut step with no adapter list would disable now (the engine's own choice: hardware Ethernet, Wi-Fi and
-/// mobile broadband adapters that are switched on, no filter or virtual adapter), by interface GUID, which is what a step stores.
+/// The adapters of the kind a NetworkCut step takes (the engine's own choice: hardware Ethernet, Wi-Fi and mobile broadband
+/// adapters, no filter or virtual adapter), by interface GUID, which is what a step stores. An adapter that is disabled now is
+/// listed and marked (<see cref="ScoutAdapterPicker.Choices"/>): the list used to hold only adapters that were switched on, so it
+/// was empty during the very lockdown that had cut the network.
 /// </summary>
 public sealed class SystemAdapterSource : IScoutAdapterSource
 {
+    // The screen asks several times in a row when it opens (once per source it is given, once per load). One read answers them.
+    private static readonly TimeSpan Fresh = TimeSpan.FromSeconds(3);
+    private IReadOnlyList<ScoutAdapterInfo>? _last;
+    private DateTime _lastUtc;
+
     public IReadOnlyList<ScoutAdapterInfo> Present()
     {
+        if (_last is not null && DateTime.UtcNow - _lastUtc < Fresh) return _last;
         try
         {
-            return ScoutChoices.AdaptersToCut(WindowsScoutActuators.ListAdapters(pnpIds: false), null, out _)
-                .Select(a => new ScoutAdapterInfo(a.InterfaceGuid.ToString("B").ToUpperInvariant(), a.Alias, a.Description))
-                .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            _last = ScoutAdapterPicker.Choices(WindowsScoutActuators.ListAdapters(pnpIds: false), PnpAdapters());
+            _lastUtc = DateTime.UtcNow;
+            return _last;
         }
         catch (Exception ex)
         {
             AppLog.Error("scout adapters", ex);
             return Array.Empty<ScoutAdapterInfo>();
         }
+    }
+
+    /// <summary>
+    /// Every adapter Plug and Play lists, disabled ones included (MSFT_NetAdapter; State 3 is disabled). One read-only query with a
+    /// short timeout. When it fails the picker still has the interface table, so the failure is logged and the list is empty.
+    /// </summary>
+    private static IReadOnlyList<ScoutPnpAdapter> PnpAdapters()
+    {
+        var rows = new List<ScoutPnpAdapter>();
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(new ManagementScope(@"root\StandardCimv2"),
+                new ObjectQuery("SELECT InterfaceGuid, Name, InterfaceDescription, InterfaceType, HardwareInterface, IMFilter, State FROM MSFT_NetAdapter"),
+                new System.Management.EnumerationOptions { Timeout = TimeSpan.FromSeconds(3), ReturnImmediately = false });
+            using var found = searcher.Get();
+            foreach (ManagementBaseObject o in found)
+                using (o)
+                {
+                    if (!Guid.TryParse(o["InterfaceGuid"] as string, out var guid)) continue;
+                    rows.Add(new ScoutPnpAdapter(guid, o["Name"] as string ?? "", o["InterfaceDescription"] as string ?? "",
+                        Convert.ToUInt32(o["InterfaceType"] ?? 0u), o["HardwareInterface"] as bool? ?? false, o["IMFilter"] as bool? ?? false,
+                        Convert.ToUInt32(o["State"] ?? 0u) == 3));
+                }
+        }
+        catch (Exception ex) { AppLog.Error("scout adapters (plug and play list)", ex); }
+        return rows;
     }
 }
 

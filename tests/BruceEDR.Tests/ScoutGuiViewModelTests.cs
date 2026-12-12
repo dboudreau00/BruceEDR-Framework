@@ -1571,4 +1571,86 @@ public class ScoutGuiViewModelTests
             Assert.DoesNotContain("\u2014", text);                        // no em dashes
         }
     }
+
+    // -------------------------------------------------------------- the adapter picker (issue 68)
+    private static readonly Guid Eth = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid Wifi = Guid.Parse("44444444-4444-4444-4444-444444444444");
+    private static readonly Guid Usb = Guid.Parse("55555555-5555-5555-5555-555555555555");
+
+    private static ScoutAdapter[] Interfaces(bool ethernetUp, bool wifiUp) => new ScoutAdapter[]
+    {
+        new() { InterfaceGuid = Eth, Alias = "Ethernet0", Description = "Intel Gigabit", IfType = 6, Hardware = true, AdminUp = ethernetUp },
+        new() { InterfaceGuid = Wifi, Alias = "Wi-Fi", Description = "Wireless AX", IfType = 71, Hardware = true, AdminUp = wifiUp },
+        new() { InterfaceGuid = Guid.Parse("22222222-2222-2222-2222-222222222222"), Alias = "vEthernet (WSL)", IfType = 6, Hardware = false, AdminUp = true },
+        new() { InterfaceGuid = Guid.Parse("33333333-3333-3333-3333-333333333333"), Alias = "Loopback", IfType = 24, Hardware = false, AdminUp = true },
+        new() { InterfaceGuid = Guid.Parse("66666666-6666-6666-6666-666666666666"), Alias = "Ethernet0-WFP Filter", IfType = 6, Hardware = true, Filter = true, AdminUp = true },
+    };
+
+    [Fact]
+    public void The_Adapter_Picker_Lists_Disabled_Hardware_Adapters_And_Marks_Them()
+    {
+        // The engine's own choice for a cut is empty while everything is switched off; that is the state the picker was empty in.
+        var cut = Interfaces(ethernetUp: false, wifiUp: false);
+        Assert.Empty(ScoutChoices.AdaptersToCut(cut, null, out _));
+
+        var offered = ScoutAdapterPicker.Choices(cut, Array.Empty<ScoutPnpAdapter>());
+        Assert.Equal(new[] { "Ethernet0", "Wi-Fi" }, offered.Select(a => a.Name));          // no virtual switch, loopback or filter
+        Assert.All(offered, a => Assert.True(a.Disabled));
+        Assert.Equal("{11111111-1111-1111-1111-111111111111}", offered[0].Id);                // what a step stores
+
+        var mixed = ScoutAdapterPicker.Choices(Interfaces(ethernetUp: true, wifiUp: false), Array.Empty<ScoutPnpAdapter>());
+        Assert.False(mixed.Single(a => a.Name == "Ethernet0").Disabled);
+        Assert.True(mixed.Single(a => a.Name == "Wi-Fi").Disabled);
+    }
+
+    [Fact]
+    public void The_Adapter_Picker_Adds_What_Only_Plug_And_Play_Still_Lists_By_The_Same_Rule()
+    {
+        var pnp = new ScoutPnpAdapter[]
+        {
+            new(Usb, "Ethernet 2", "USB dock", 6, Hardware: true, Filter: false, Disabled: true),                      // gone from the interface table
+            new(Eth, "Ethernet0", "Intel Gigabit", 6, Hardware: true, Filter: false, Disabled: true),                  // says the listed one is disabled
+            new(Guid.Parse("77777777-7777-7777-7777-777777777777"), "vEthernet (Default Switch)", "Hyper-V", 6, Hardware: false, Filter: false, Disabled: true),
+            new(Guid.Parse("88888888-8888-8888-8888-888888888888"), "Tunnel", "Teredo", 131, Hardware: true, Filter: false, Disabled: false),
+            new(Guid.Parse("22222222-2222-2222-2222-222222222222"), "vEthernet (WSL)", "", 6, Hardware: true, Filter: false, Disabled: false),   // the interface table already said no
+        };
+        var offered = ScoutAdapterPicker.Choices(Interfaces(ethernetUp: true, wifiUp: true), pnp);
+
+        Assert.Equal(new[] { "Ethernet 2", "Ethernet0", "Wi-Fi" }, offered.Select(a => a.Name));
+        Assert.True(offered.Single(a => a.Name == "Ethernet 2").Disabled);
+        Assert.True(offered.Single(a => a.Name == "Ethernet0").Disabled);
+        Assert.False(offered.Single(a => a.Name == "Wi-Fi").Disabled);
+    }
+
+    [Fact]
+    public void A_Disabled_Adapter_Shows_In_The_Step_Says_So_And_Can_Be_Chosen()
+    {
+        using var env = new Env(Scout(Rule("r", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.NetworkCut))));
+        var source = new FakeAdapterSource();
+        source.Adapters.AddRange(ScoutAdapterPicker.Choices(Interfaces(ethernetUp: false, wifiUp: true), Array.Empty<ScoutPnpAdapter>()));
+        env.Vm.AdapterSource = source;
+
+        var step = env.Vm.SelectedRule!.Steps.Single();
+        Assert.True(step.HasAdapterChoices);
+        Assert.False(step.NoAdapterChoices);
+        var eth = step.AdapterChoices.Single(c => c.Label == "Ethernet0");
+        Assert.True(eth.Disabled);
+        Assert.True(eth.Present);
+        Assert.Equal("Ethernet0 (disabled now)", eth.Display);
+        Assert.StartsWith("Intel Gigabit. Disabled now", eth.Detail);
+        var wifi = step.AdapterChoices.Single(c => c.Label == "Wi-Fi");
+        Assert.Equal("Wi-Fi", wifi.Display);
+        Assert.Equal("Wireless AX", wifi.Detail);
+
+        eth.IsSelected = true;                                           // chosen while it is off
+        Assert.Equal(new[] { "{11111111-1111-1111-1111-111111111111}" }, step.ToConfig().Adapters);
+    }
+
+    [Fact]
+    public void A_Step_With_No_Adapter_To_Offer_Says_So()
+    {
+        using var env = new Env(Scout(Rule("r", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.NetworkCut))));
+        env.Vm.AdapterSource = new FakeAdapterSource();
+        Assert.True(env.Vm.SelectedRule!.Steps.Single().NoAdapterChoices);
+    }
 }
