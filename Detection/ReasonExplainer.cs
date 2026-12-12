@@ -239,6 +239,11 @@ public static class BuiltinRuleText
             "A scan of the process's memory found strings that stealers and keyloggers carry (for example \"select * from logins\" or \"encrypted_key\"), or three of the common words at once.",
             "Any program that handles text can hold these words, for example a tool reading this documentation or a chat client. A stealer-specific string, or three common ones at once, is what scores."),
 
+        ["builtin-av-second-opinion"] = E(
+            "The installed antivirus detects the program file",
+            "BruceEDR asked the antivirus on this machine about the process's program file (through AMSI, Microsoft Defender's command line tool or a scanner you configured) and it called the file malicious. The points come from integrations.scan.detectedScore and are added once per process. A clean answer never takes points away.",
+            "Antivirus products flag some administration, remote-access and security-testing tools, and heuristic names (ending in !ml, for example) are wrong more often than named families. Read the threat name and check the file's hash."),
+
         ["builtin-trust-discount"] = E(
             "Signed by a trusted publisher",
             "The program's signature verifies and its publisher is on your trusted-publisher list, so the engine takes points off. The discount is applied when the verdict is decided and does not excuse a chain that scores far above the contain score.",

@@ -109,7 +109,16 @@
   },
   "integrations": {
     "securityProducts": { "detect": true, "protectFromContainment": true, "vendorsPath": "integrations/security-vendors.json" },
-    "defenderEvents": { "enabled": true, "score": 40 }
+    "defenderEvents": { "enabled": true, "score": 40 },
+    "scan": {
+      "secondOpinion": "onVerdict",
+      "useAmsi": true,
+      "useDefender": true,
+      "maxFileBytes": 33554432,
+      "timeoutSeconds": 20,
+      "detectedScore": 50,
+      "scanners": []
+    }
   },
   "service": {
     "serviceName": "BruceEDR",

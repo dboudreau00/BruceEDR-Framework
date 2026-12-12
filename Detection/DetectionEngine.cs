@@ -1549,6 +1549,29 @@ public sealed class DetectionEngine
     }
 
     /// <summary>
+    /// Owner-thread only. The installed antivirus calls the process's program file malicious (the second opinion of
+    /// integrations.scan). Scored once per process, whatever the number of scanners that agree, and only against the
+    /// profile the scan was asked for: a non-zero <paramref name="generation"/> that no longer matches means the pid
+    /// passed to another process while the scan ran.
+    /// </summary>
+    public IReadOnlyList<DetectionResult> ApplyAntivirusDetection(int pid, long generation, string scanner, string threatName, int points)
+    {
+        var results = new List<DetectionResult>();
+        if (points <= 0) return results;
+        if (!_profiles.TryGetValue(pid, out var p)) return results;
+        if (generation != 0 && p.Generation != generation) return results;
+        if (p.Exited) return results;
+        if (!p.FiredOnce.Add("av-second-opinion")) return results;
+
+        var now = _clock.UtcNow;
+        Score(p, points, $"Antivirus second opinion: {scanner} reports the program file as {threatName}",
+              "builtin-av-second-opinion", Tech(), now);
+        var r = Decide(p, "AntivirusScan", now);
+        if (r is not null) results.Add(r);
+        return results;
+    }
+
+    /// <summary>
     /// A scanned-for string written the way analysts defang an indicator, with one character in
     /// brackets ("s[t]ealer"). The reason line goes to the incident log, and the log is read: a
     /// log shipper, the GUI, an analyst's editor and VMware Tools copying it out of a guest all

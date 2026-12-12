@@ -26,7 +26,12 @@ public enum PlaybookAction
     /// <summary>Collect a forensic zip before anything destructive runs.</summary>
     CollectTriage,
     /// <summary>Push the incident to the configured webhook/SIEM sink.</summary>
-    NotifyWebhook
+    NotifyWebhook,
+    /// <summary>
+    /// Ask the installed antivirus about the process's program file (integrations.scan) and record the answer on the
+    /// incident. Only reads; runs beside the rest of the response and never holds it up.
+    /// </summary>
+    ScanWithAntivirus
 }
 
 /// <summary>

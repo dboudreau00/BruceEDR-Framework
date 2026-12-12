@@ -160,6 +160,16 @@ public sealed class BruceHost : IDisposable
         public long Generation { get; init; }
     }
 
+    /// <summary>The antivirus second opinion detected the image of this profile (integrations.scan).</summary>
+    private sealed class AntivirusDetectionCommand : Command
+    {
+        public required int Pid { get; init; }
+        public long Generation { get; init; }
+        public required string Scanner { get; init; }
+        public required string ThreatName { get; init; }
+        public required int Points { get; init; }
+    }
+
     private sealed class ImageAnalysisCommand : Command
     {
         public required int Pid { get; init; }
@@ -1071,6 +1081,11 @@ public sealed class BruceHost : IDisposable
                     OnVerdict(verdict);
                 break;
 
+            case AntivirusDetectionCommand av:
+                foreach (var verdict in _engine.ApplyAntivirusDetection(av.Pid, av.Generation, av.Scanner, av.ThreatName, av.Points))
+                    OnVerdict(verdict);
+                break;
+
             case RearmSkippedCommand:
             {
                 int rearmed = _engine.RearmSkippedContainment();
@@ -1254,8 +1269,39 @@ public sealed class BruceHost : IDisposable
         }
     }
 
+    /// <summary>
+    /// Asked once per verdict (warn and above), on the detection thread, with the profile the verdict is about. Set by
+    /// the composition to the antivirus second opinion (integrations.scan), which only queues a scan for its own thread:
+    /// whatever is set here must return at once, and containment never waits for it.
+    /// </summary>
+    public Action<ProfileSnapshot>? VerdictObserver { get; set; }
+
+    /// <summary>
+    /// The installed antivirus detected the program file of the process <paramref name="pid"/> named when the scan was
+    /// asked for. Safe from any thread: the points are added on the detection thread, once per process, and only when
+    /// the pid still belongs to the profile of <paramref name="generation"/>. False when the engine is stopping.
+    /// </summary>
+    public bool ReportAntivirusDetection(int pid, long generation, string scanner, string threatName, int points)
+        => TryPost(new AntivirusDetectionCommand { Pid = pid, Generation = generation, Scanner = scanner, ThreatName = threatName, Points = points });
+
+    private bool _verdictObserverFailed;
+
+    private void ObserveVerdict(ProfileSnapshot snap)
+    {
+        var observer = VerdictObserver;
+        if (observer is null) return;
+        try { observer(snap); }
+        catch (Exception ex)
+        {
+            if (_verdictObserverFailed) return;
+            _verdictObserverFailed = true;
+            _log.Error("verdict observer failed; it keeps being called, and further failures are not logged", ex);
+        }
+    }
+
     private void OnVerdict(DetectionResult verdict)
     {
+        ObserveVerdict(verdict.Snapshot);
         if (verdict.Verdict == Verdict.Warn)
         {
             Metrics.IncDetections("WARN");
@@ -1426,7 +1472,8 @@ public sealed class BruceHost : IDisposable
         for (int i = 0; i < actions.Count; i++)
         {
             var a = actions[i];
-            if (a is not (PlaybookAction.IsolateHost or PlaybookAction.CollectTriage or PlaybookAction.NotifyWebhook))
+            if (a is not (PlaybookAction.IsolateHost or PlaybookAction.CollectTriage or PlaybookAction.NotifyWebhook
+                or PlaybookAction.ScanWithAntivirus))
                 continue;
             (i < destructiveAt ? beforeContain : afterContain).Add(a);
         }
@@ -1455,7 +1502,8 @@ public sealed class BruceHost : IDisposable
 
     /// <summary>Actions that only record or read, so the containment guard never withholds them.</summary>
     private static bool IsReportOnly(PlaybookAction a)
-        => a is PlaybookAction.Log or PlaybookAction.CollectTriage or PlaybookAction.NotifyWebhook;
+        => a is PlaybookAction.Log or PlaybookAction.CollectTriage or PlaybookAction.NotifyWebhook
+            or PlaybookAction.ScanWithAntivirus;
 
     /// <summary>
     /// Runs delegated playbook actions in order on the response worker. A handler that

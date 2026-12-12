@@ -166,6 +166,9 @@ public sealed class Composition : IDisposable
             if (trustProblem(configPath) is { } trust)
                 throw new EngineStartRefusedException(ConfigTrustRefusal(configPath, trust));
             var comp = Build(configPath, extraSink);
+            // Only an engine that may start monitors asks the installed antivirus (integrations.scan). The config was
+            // just checked, so its scanner entries are an administrator's.
+            comp.StartAntivirusScanning(BruceEDR.Security.Scan.FileScanService.ForMachine(() => comp.Config.Integrations.Scan));
             comp._engineGuard = guard;
             comp.Host.EngineGuard = guard;
             comp.ConfigTrustCheck = trustProblem;
@@ -1239,11 +1242,59 @@ public sealed class Composition : IDisposable
             });
     }
 
+    /// <summary>
+    /// The scanners of <c>integrations.scan</c> as this engine uses them: <c>Describe()</c> lists each one and whether it
+    /// can answer now. Null in a composition built without monitors (tests, replay), which never asks an antivirus.
+    /// </summary>
+    public BruceEDR.Security.Scan.FileScanService? Scans { get; private set; }
+    private BruceEDR.Security.Scan.SecondOpinion? _secondOpinion;
+
+    /// <summary>
+    /// Wires the antivirus second opinion to the host: every verdict queues a scan on the second opinion's own thread,
+    /// and a detection comes back to the detection thread as points. Tests pass a service made of fakes.
+    /// </summary>
+    internal void StartAntivirusScanning(BruceEDR.Security.Scan.FileScanService scans, bool background = true)
+    {
+        Scans = scans;
+        var opinion = new BruceEDR.Security.Scan.SecondOpinion(new BruceEDR.Security.Scan.SecondOpinionOptions
+        {
+            Config = () => Config.Integrations.Scan,
+            Scan = scans.Scan,
+            Emit = Log.Action,
+            ReportDetection = (pid, generation, scanner, threat, points) => Host.ReportAntivirusDetection(pid, generation, scanner, threat, points),
+            Background = background
+        });
+        _secondOpinion = opinion;
+        Host.VerdictObserver = s => opinion.OnVerdict(s);
+        try
+        {
+            var scan = Config.Integrations.Scan;
+            var ready = scans.Describe().Where(d => d.Available).Select(d => d.Name).ToArray();
+            Log.Info("antivirus scanning (integrations.scan): " +
+                     (scan.ScansOnVerdict ? "a process that reaches a verdict has its program file scanned once" : "no scan on a verdict (secondOpinion is off)") +
+                     "; scanners that can answer now: " + (ready.Length == 0 ? "none" : string.Join(", ", ready)));
+        }
+        catch (Exception ex) { Log.Error("antivirus scanning: the scanners could not be listed", ex); }
+    }
+
+    /// <summary>Test seam: runs the scans queued so far on the calling thread (a second opinion built with background off).</summary>
+    internal void RunPendingAntivirusScans() => _secondOpinion?.RunPending();
+
     /// <summary>Runs playbook actions the host does not implement itself. Response worker thread.</summary>
     internal void RunExtendedAction(PlaybookAction action, ProfileSnapshot snapshot)
     {
         switch (action)
         {
+            case PlaybookAction.ScanWithAntivirus:
+            {
+                // Only queued here: the scan runs on the second opinion's thread, so the rest of the response is not held up.
+                if (_secondOpinion is not { } opinion)
+                    Log.Action($"pid {snapshot.Pid}: ScanWithAntivirus skipped; this engine was built without antivirus scanning");
+                else if (!opinion.OnPlaybookAction(snapshot))
+                    Log.Action($"pid {snapshot.Pid}: ScanWithAntivirus added nothing; this process was already scanned or queued for a scan, " +
+                               "its program file has no full path, or the scan queue is full");
+                break;
+            }
             case PlaybookAction.IsolateHost:
             {
                 if (!_allowPlaybookIsolation)
@@ -1335,6 +1386,7 @@ public sealed class Composition : IDisposable
         catch { }
         try { ScoutEngine?.Dispose(); } catch { }
         try { SecurityProducts?.Dispose(); } catch { }
+        try { _secondOpinion?.Dispose(); } catch { }
         try { Host.Dispose(); } catch { }
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }

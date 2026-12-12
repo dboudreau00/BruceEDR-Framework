@@ -94,6 +94,7 @@ public sealed class BruceConfig
         SettleScout(issues);
         Integrations = Section(Integrations, "integrations");
         Integrations.SettleSecurityProducts(Warn, Error);
+        Integrations.SettleScan(issues);
         if (Watchlist.Entries is null)
         {
             Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
