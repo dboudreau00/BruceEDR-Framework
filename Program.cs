@@ -98,6 +98,11 @@ if (mode == LaunchMode.ScoutAckCommands) { int rc = ScoutCommandLine.Acknowledge
 if (mode == LaunchMode.ScoutAckPowerOff) { int rc = ScoutCommandLine.AcknowledgePowerOff(configPath); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutRearm) { int rc = ScoutCommandLine.Rearm(configPath, LaunchModes.Value(args, "--scout-rearm") ?? ""); WaitForKeyIfOwnConsole(); return rc; }
 
+// Output commands. Neither starts the engine. --test-outputs is the one command that sends anything: one marked
+// test event to each output the config switches on.
+if (mode == LaunchMode.TestOutputs) { int rc = OutputsCommandLine.Test(configPath, Console.Out); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.SetWebhookSecret) { int rc = OutputsCommandLine.SetWebhookSecret(); WaitForKeyIfOwnConsole(); return rc; }
+
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
 {
@@ -397,6 +402,8 @@ static void PrintUsage()
         "  BruceEDR.exe --scout-ack-commands          read the custom commands warning and type the phrase (admin)\n" +
         "  BruceEDR.exe --scout-ack-poweroff          accept the four PowerOff override consequences, one at a time (admin)\n" +
         "  BruceEDR.exe --scout-rearm <rule-id>       lift the boot loop breaker's hold on a rule's PowerOff (admin)\n" +
+        "  BruceEDR.exe --test-outputs     send one marked test event to every output that is on (event log, syslog, webhook) and say what happened\n" +
+        "  BruceEDR.exe --set-webhook-secret   store the webhook's token where only SYSTEM and Administrators can read it (admin)\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");

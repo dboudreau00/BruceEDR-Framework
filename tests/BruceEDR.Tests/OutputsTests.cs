@@ -8,6 +8,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using BruceEDR.Configuration;
+using BruceEDR.Hosting;
 using BruceEDR.Security;
 using BruceEDR.Telemetry;
 using Xunit;
@@ -15,8 +16,8 @@ using Xunit;
 namespace BruceEDR.Tests;
 
 /// <summary>
-/// The 3.7.0 outputs: webhook headers, the secret header and the Splunk HEC envelope, and syslog over TLS.
-/// Everything that sends does so to a listener these tests open on 127.0.0.1, through the
+/// The 3.7.0 outputs: webhook headers, the secret header and the Splunk HEC envelope; syslog over TLS; and
+/// <c>--test-outputs</c>. Everything that sends does so to a listener these tests open on 127.0.0.1, through the
 /// same factory (<see cref="OutputSinks"/>) the agent uses, so what is asserted is what is on the wire.
 /// </summary>
 public sealed class OutputsTests : IDisposable
@@ -627,5 +628,175 @@ public sealed class OutputsTests : IDisposable
         finally { listener.Stop(); }
     }
 
+    // =============================================================== --test-outputs
 
+    private string WriteConfig(object telemetry)
+    {
+        string path = Path.Combine(_dir, "bruce.config.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new { telemetry }));
+        return path;
+    }
+
+    private static (int Code, string Text) RunTest(string config, Func<string, string?>? trust = null)
+    {
+        var output = new StringWriter();
+        int code = OutputsCommandLine.Test(config, output, trust ?? (_ => null));
+        return (code, output.ToString());
+    }
+
+    [Fact]
+    public void Test_Outputs_Sends_Nothing_When_No_Off_Box_Output_Is_On_And_Says_So()
+    {
+        string jsonl = Path.Combine(_dir, "incidents.jsonl");
+        File.WriteAllText(jsonl, "{\"Level\":\"INFO\"}" + Environment.NewLine);
+        string audit = Path.Combine(_dir, "audit.log");
+        string config = WriteConfig(new { jsonlPath = jsonl, auditPath = audit });
+
+        var (code, text) = RunTest(config);
+
+        Assert.Equal(0, code);
+        Assert.Contains("[ OK ] event log: " + jsonl, text);
+        Assert.Contains("[SKIP] audit log: " + audit, text);
+        Assert.Contains("[ OFF] syslog", text);
+        Assert.Contains("[ OFF] webhook", text);
+        Assert.Contains("nothing left this PC", text);
+        // The local files are not written to by a test: the incident history and the audit chain stay as they were.
+        Assert.Equal("{\"Level\":\"INFO\"}" + Environment.NewLine, File.ReadAllText(jsonl));
+        Assert.False(File.Exists(audit));
+    }
+
+    [Fact]
+    public void Test_Outputs_Sends_One_Marked_Event_To_The_Enabled_Webhook_Only_And_Says_Where()
+    {
+        using var server = new HttpCatcher();
+        string config = WriteConfig(new
+        {
+            jsonlPath = Path.Combine(_dir, "incidents.jsonl"), auditPath = Path.Combine(_dir, "audit.log"), format = "ecs",
+            syslog = new { enabled = false, host = "127.0.0.1", port = 1 },
+            webhook = new { enabled = true, url = server.Url("/in?token=URLTOKEN") },
+        });
+
+        var (code, text) = RunTest(config);
+
+        Assert.Equal(0, code);
+        string request = Assert.Single(server.Requests);
+        using var doc = JsonDocument.Parse(HttpCatcher.Body(request));
+        string message = doc.RootElement.GetProperty("message").GetString()!;
+        Assert.StartsWith("TEST EVENT bruce-output-test-", message);
+        Assert.Contains("not a detection", message);
+        Assert.Equal("event", doc.RootElement.GetProperty("event").GetProperty("kind").GetString());   // not an alert
+        string marker = doc.RootElement.GetProperty("labels").GetProperty("incident_id").GetString()!;
+
+        Assert.Contains($"[ OK ] webhook: http://127.0.0.1:{server.Port}", text);
+        Assert.Contains("payload format ecs", text);
+        Assert.Contains("HTTP 200", text);
+        Assert.Contains(marker, text);                 // the marker to search the SIEM for
+        Assert.DoesNotContain("URLTOKEN", text);       // a token in the URL is not printed
+        Assert.Contains("[ OFF] syslog", text);
+        Assert.Contains("every output that is switched on passed", text);
+    }
+
+    [Fact]
+    public void Test_Outputs_Reports_A_Refusing_Receiver_With_What_To_Check_And_A_Failing_Exit_Code()
+    {
+        using var server = new HttpCatcher(_ => (403, "Forbidden", "{\"text\":\"Invalid token\",\"code\":4}"));
+        Environment.SetEnvironmentVariable("BRUCE_OUTPUTS_TEST_SECRET", Secret);
+        try
+        {
+            string config = WriteConfig(new
+            {
+                jsonlPath = Path.Combine(_dir, "incidents.jsonl"), auditPath = Path.Combine(_dir, "audit.log"),
+                webhook = new
+                {
+                    enabled = true, url = server.Url("/services/collector/event"), envelope = "splunk-hec",
+                    secretHeader = "Authorization", secretPrefix = "Splunk ", secretEnv = "BRUCE_OUTPUTS_TEST_SECRET",
+                },
+            });
+
+            var (code, text) = RunTest(config);
+
+            Assert.Equal(1, code);
+            Assert.Equal("Splunk " + Secret, HttpCatcher.Header(Assert.Single(server.Requests), "Authorization"));
+            Assert.Contains("[FAIL] webhook", text);
+            Assert.Contains("HTTP 403", text);
+            Assert.Contains("Invalid token", text);
+            Assert.Contains("What to check: The server refused the credentials", text);
+            Assert.Contains("1 output(s) FAILED", text);
+            Assert.DoesNotContain(Secret, text);
+        }
+        finally { Environment.SetEnvironmentVariable("BRUCE_OUTPUTS_TEST_SECRET", null); }
+    }
+
+    [Fact]
+    public void Test_Outputs_Reports_A_Syslog_Server_That_Is_Not_There()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int closedPort = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        string config = WriteConfig(new
+        {
+            jsonlPath = Path.Combine(_dir, "incidents.jsonl"), auditPath = Path.Combine(_dir, "audit.log"),
+            syslog = new { enabled = true, host = "127.0.0.1", port = closedPort, protocol = "tcp" },
+        });
+
+        var (code, text) = RunTest(config);
+
+        Assert.Equal(1, code);
+        Assert.Contains($"[FAIL] syslog: tcp 127.0.0.1:{closedPort}", text);
+        Assert.Contains("What to check: Nothing accepted the connection", text);
+    }
+
+    [Fact]
+    public void Test_Outputs_Sends_Nothing_On_A_Config_A_Standard_User_Could_Change()
+    {
+        using var server = new HttpCatcher();
+        string config = WriteConfig(new { webhook = new { enabled = true, url = server.Url() } });
+
+        var (code, text) = RunTest(config, _ => "config is not admin-only: it can be changed by BUILTIN\\Users");
+
+        Assert.Equal(2, code);
+        Assert.StartsWith("Nothing was sent:", text);
+        Assert.Contains("icacls", text);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public void Test_Outputs_Says_Plainly_That_A_Broken_Config_Was_Not_Used()
+    {
+        string config = Path.Combine(_dir, "bruce.config.json");
+        File.WriteAllText(config, "{ \"telemetry\": { ");
+
+        var (code, text) = RunTest(config);
+
+        Assert.Equal(2, code);
+        Assert.StartsWith("Nothing was sent:", text);
+        Assert.Contains("could not be parsed", text);
+        Assert.DoesNotContain("   at ", text);   // no stack trace
+    }
+
+    [Theory]
+    [InlineData("--test-outputs", LaunchMode.TestOutputs)]
+    [InlineData("--set-webhook-secret", LaunchMode.SetWebhookSecret)]
+    public void The_Output_Commands_Are_Known_To_The_Command_Line_And_Never_Start_The_Agent(string flag, LaunchMode expected)
+    {
+        Assert.Equal(expected, LaunchModes.Resolve(new[] { flag }, runningAsService: false));
+        Assert.Equal(expected, LaunchModes.Resolve(new[] { "--config", "c.json", flag, "--no-pause" }, runningAsService: false));
+        // With --console it is the command that runs, not the live agent.
+        Assert.Equal(expected, LaunchModes.Resolve(new[] { "--console", flag }, runningAsService: false));
+        Assert.Equal(LaunchMode.Invalid, LaunchModes.Resolve(new[] { flag, "--install" }, runningAsService: false));
+    }
+
+    [Fact]
+    public void The_Test_Event_Is_Marked_As_A_Test_In_Every_Format()
+    {
+        var e = OutputTest.NewEvent("bruce-output-test-abcd1234", new DateTime(2026, 3, 9, 14, 30, 5, DateTimeKind.Utc));
+        Assert.Equal("INFO", e.Level);
+        foreach (var name in EventFormatters.Names)
+        {
+            string line = EventFormatters.Resolve(name).Format(e);
+            Assert.Contains("bruce-output-test-abcd1234", line);
+            Assert.Contains("output test", line, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 }
