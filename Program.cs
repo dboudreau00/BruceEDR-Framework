@@ -50,6 +50,16 @@ if (mode == LaunchMode.SelfTest)
         OptionValue(args, "--scenarios"),
         configPath: OptionValue(args, "--config"));
 
+// A config that does not parse: say which line and why, in every mode that cannot work without it. (The modes that
+// must run anyway, such as --uninstall, --watchdog and --cleanup, load it leniently; --selftest and --doctor report it
+// themselves; the service writes the reason to the event log.)
+if (mode is LaunchMode.Console or LaunchMode.Install && ConfigPreflight.Problem(configPath) is { } unusableConfig)
+{
+    Console.Error.WriteLine(unusableConfig);
+    WaitForKeyIfOwnConsole();
+    return 2;
+}
+
 if (mode == LaunchMode.Install)
 {
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
@@ -222,6 +232,14 @@ try
         return 1;
     }
     return 0;
+}
+catch (Exception ex) when (ConfigPreflight.IsConfigFailure(ex))
+{
+    // The file was readable a moment ago (the check above) and is not now: still a message, not a stack trace.
+    Console.Error.WriteLine(ConfigPreflight.Describe(configPath, ex));
+    Shutdown();
+    WaitForKeyIfOwnConsole();
+    return 2;
 }
 catch (Exception ex)
 {
