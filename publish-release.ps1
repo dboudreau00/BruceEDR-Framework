@@ -93,6 +93,10 @@ Copy-Item (Join-Path $root "rules") (Join-Path $stage "rules") -Recurse -Force
 # safe-processes/ is what keeps containment off WMI, VMware Tools and the like
 # (response.safeProcessesPath); without it the agent runs with no lists at all.
 Copy-Item (Join-Path $root "safe-processes") (Join-Path $stage "safe-processes") -Recurse -Force
+# integrations/security-vendors.json names the publishers of other security products, whose programs
+# containment never touches (integrations.securityProducts.vendorsPath).
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "integrations") | Out-Null
+Copy-Item (Join-Path $root "integrations/security-vendors.json") (Join-Path $stage "integrations") -Force
 # scout/ holds Scout's starter rules, every one a dry run (scout.loadStarterRules). On Windows the data folder
 # scout/ and the source folder Scout/ are one folder, so copy the rules file only, never the *.cs next to it.
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "scout") | Out-Null

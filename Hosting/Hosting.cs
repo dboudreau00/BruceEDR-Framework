@@ -77,6 +77,12 @@ public sealed class Composition : IDisposable
     /// <summary>The engine behind <see cref="Scout"/>.</summary>
     internal ScoutEngine ScoutEngine { get; private set; } = null!;
 
+    /// <summary>
+    /// The antivirus products on this PC as this engine last saw them (<c>Latest</c>), refreshed in the background
+    /// while it monitors. Null when <c>integrations.securityProducts.detect</c> is off.
+    /// </summary>
+    public SecurityProductWatch? SecurityProducts { get; private set; }
+
     private readonly string _configPath;
     private readonly AuthenticodeVerifier _verifier;
     private readonly CompositeSink _sink;
@@ -302,6 +308,7 @@ public sealed class Composition : IDisposable
         var engine = new DetectionEngine(options, response.IsTrusted, deps);
         var playbook = LoadPlaybook(cfg.Response, log);
         var safeProcesses = LoadSafeProcesses(cfg.Response, log);
+        var securityVendors = LoadSecurityVendors(cfg.Integrations.SecurityProducts, cfg.Response, log);
 
         var activity = new ActivityModel(new ActivityModelOptions
         {
@@ -319,7 +326,7 @@ public sealed class Composition : IDisposable
         var scoutBridge = new ScoutHostBridge
         {
             HostAct = (kind, pid, identity, runId) => hostRef?.ScoutAct(kind, pid, identity, runId) ?? ActionResult.Fail("the engine is not running"),
-            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
+            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
             CollectTriage = m => compRef?.ScoutTriage(m) ?? ActionResult.Fail("the engine is not running"),
             Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp, EngineHost = engineHost
         };
@@ -345,13 +352,28 @@ public sealed class Composition : IDisposable
             Surface = cfg.Api.EnableSurfaceInventory ? surface : null,
             Playbook = playbook,
             Metrics = new BruceMetrics(clock),
-            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
-            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe)
+            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
+            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe),
+            // Read through the composition so a config reload changes the score; whether the log is read at all is
+            // decided at start, like every other monitor.
+            DefenderEventScore = cfg.Integrations.DefenderEvents.Enabled
+                ? () => (compRef?.Config ?? cfg).Integrations.DefenderEvents.Score
+                : null
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
         hostRef = host;
         host.ScoutStatus = scout.Status;
-        host.MonitorsStarted = scout.StartWatching;
+        // The look at the installed antivirus runs with the monitors, in the background: a composition built for a
+        // test or a replay never asks Windows anything.
+        var securityProducts = cfg.Integrations.SecurityProducts.Detect
+            ? new SecurityProductWatch(SecurityProductProbe.ForMachine(), log.Info, log.Warn)
+            : null;
+        if (securityProducts is not null) host.SecurityProducts = () => securityProducts.Latest;
+        host.MonitorsStarted = () =>
+        {
+            scout.StartWatching();
+            securityProducts?.Start();
+        };
 
         var apiPolicy = BuildApiPolicy(cfg.Api.Studio);
 
@@ -365,6 +387,7 @@ public sealed class Composition : IDisposable
         };
 
         compRef = comp;
+        comp.SecurityProducts = securityProducts;
         comp.ScoutEngine = scout;
         comp.Scout = ScoutService.ForEngine(scout, inApp ? "the desktop app" : "the console or service");
         host.ExtendedAction = comp.RunExtendedAction;
@@ -549,6 +572,43 @@ public sealed class Composition : IDisposable
             log.Warn($"safe processes: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {safe.Count} program(s) are exempt from containment" +
                      consequence + ". The lists are read at start-up, so restart the agent after fixing them");
         return safe;
+    }
+
+    /// <summary>
+    /// The publishers of other security products, whose programs containment never touches
+    /// (integrations/security-vendors.json). A list file a standard user could edit is skipped, as for the
+    /// safe-process lists: an entry there would put a program beyond containment.
+    /// </summary>
+    internal static SecurityVendors LoadSecurityVendors(SecurityProductsConfig s, ResponseConfig r, Logger log)
+    {
+        if (!s.ProtectFromContainment)
+        {
+            log.Info("security vendors: integrations.securityProducts.protectFromContainment is false, so the vendor list is not " +
+                     "used; protected processes (most antivirus engines) and the safe-process lists are still left alone");
+            return SecurityVendors.Empty;
+        }
+        if (string.IsNullOrWhiteSpace(s.VendorsPath)) return SecurityVendors.Empty;   // said by the config check
+
+        string consequence = r.IsEnforcing
+            ? "; enforce mode is on, so a part of another security product that does not run protected can be suspended or firewalled"
+            : "; if enforce mode is turned on, a part of another security product that does not run protected can be suspended or firewalled";
+        int problems = 0;
+        SecurityVendors vendors;
+        try
+        {
+            vendors = SecurityVendors.Load(ResolvePath(s.VendorsPath), KernelPolicy.WriteRisk,
+                m => { problems++; log.Warn("security vendors: " + m); });
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"security vendors: the list could not be read ({ex.GetType().Name}: {ex.Message})" + consequence);
+            return SecurityVendors.Empty;
+        }
+        log.Info($"security vendors: {vendors.Count} publisher(s) whose signed, installed programs containment leaves alone");
+        if (problems > 0 || vendors.Count == 0)
+            log.Warn($"security vendors: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {vendors.Count} publisher(s) are on the list" +
+                     consequence + ". The list is read at start-up, so restart the agent after fixing it");
+        return vendors;
     }
 
     internal static IocFeed LoadIntel(IntelConfig i, Logger log)
@@ -1274,6 +1334,7 @@ public sealed class Composition : IDisposable
         }
         catch { }
         try { ScoutEngine?.Dispose(); } catch { }
+        try { SecurityProducts?.Dispose(); } catch { }
         try { Host.Dispose(); } catch { }
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }

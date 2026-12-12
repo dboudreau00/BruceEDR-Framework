@@ -83,6 +83,18 @@ public sealed class Logger
         Emit(detail with { Level = "ACTION", Category = "response" });
     }
 
+    /// <summary>
+    /// What another security product reported (a Microsoft Defender detection), with its subject attached. It goes to
+    /// every sink as a detection event, so a SIEM reads one stream; <paramref name="warning"/> is false for a
+    /// follow-up that needs no one's attention (the product removed the threat).
+    /// </summary>
+    public void Finding(BruceEvent detail, bool warning = true)
+    {
+        if (warning) WriteLine(ConsoleColor.Yellow, "[WARN] " + detail.Message, always: true);
+        else WriteLine(ConsoleColor.Gray, "[*] " + detail.Message);
+        Emit(detail with { Level = warning ? "WARN" : "INFO", Category = "detection" });
+    }
+
     /// <summary>A system warning: something the agent relies on has stopped working and an operator should look.</summary>
     public void Warn(string message)
     {

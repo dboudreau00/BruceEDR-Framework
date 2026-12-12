@@ -26,6 +26,9 @@ public sealed class SafeProcesses
         "regsvcs.exe", "wmic.exe", "python.exe", "pythonw.exe", "node.exe", "java.exe", "javaw.exe",
     };
 
+    /// <summary>True for a file name on the script-host list: such a program is never exempt from containment.</summary>
+    internal static bool IsScriptHost(string fileName) => ScriptHosts.Contains(fileName);
+
     private readonly HashSet<string> _images;
 
     private SafeProcesses(IEnumerable<string> images) => _images = new(images, StringComparer.OrdinalIgnoreCase);

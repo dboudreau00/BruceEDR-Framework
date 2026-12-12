@@ -107,6 +107,10 @@
     "loadStarterRules": false,
     "rules": []
   },
+  "integrations": {
+    "securityProducts": { "detect": true, "protectFromContainment": true, "vendorsPath": "integrations/security-vendors.json" },
+    "defenderEvents": { "enabled": true, "score": 40 }
+  },
   "service": {
     "serviceName": "BruceEDR",
     "heartbeatPath": "C:\\ProgramData\\BruceEDR\\heartbeat",

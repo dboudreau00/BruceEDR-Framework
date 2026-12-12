@@ -78,6 +78,8 @@
          the agent loads them from disk at startup and the console can replay them. -->
     <None Update="rules\**\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="safe-processes\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The publishers of other security products, whose programs containment leaves alone (docs/AV_COEXISTENCE.md). -->
+    <None Update="integrations\security-vendors.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Scout's example rules (every one a dry run), loaded when scout.loadStarterRules is true. -->
     <None Update="scout\starter-rules.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Replay\scenarios\**\*.jsonl" CopyToOutputDirectory="PreserveNewest" />
