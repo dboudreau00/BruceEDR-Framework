@@ -231,6 +231,10 @@
                                         <TextBlock Text="SCORE" Style="{StaticResource Text.Label}" HorizontalAlignment="Right"/>
                                     </StackPanel>
                                 </Grid>
+                                <!-- A trusted program: what was counted, what the signature took off, and what the verdict used. -->
+                                <TextBlock Text="{Binding ScoreNote}" Style="{StaticResource Text.Body}" FontSize="11.5" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Foreground="{StaticResource Brush.Mist}"
+                                           Visibility="{Binding HasScoreNote, Converter={StaticResource BoolToVis}}"/>
 
                                 <Button Content="Show on Dashboard" Style="{StaticResource Btn.Subtle}" Margin="0,12,0,0" HorizontalAlignment="Left"
                                         ToolTipService.ShowOnDisabled="True"

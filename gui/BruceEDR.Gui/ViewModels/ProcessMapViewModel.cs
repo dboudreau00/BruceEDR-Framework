@@ -24,8 +24,15 @@ public sealed class ProcessDetail
     public string Subtitle { get; init; } = "";
     public string Level { get; init; } = "info";
     public string State { get; init; } = "";
+    /// <summary>The score the verdict used: what the engine counted, minus the trusted-signer discount (<see cref="VerdictDisplay.Score(int, bool, int)"/>).</summary>
     public int Score { get; init; }
-    public bool HasScore => Score > 0;
+    /// <summary>What the engine counted before any discount.</summary>
+    public int RawScore { get; init; }
+    /// <summary>A trusted program whose discount brings it to 0 was still flagged: the state and the score stay on the panel.</summary>
+    public bool HasScore => RawScore > 0;
+    /// <summary>How the score adds up for a trusted program ("85 points of activity, minus 30 ..."), or "".</summary>
+    public string ScoreNote { get; init; } = "";
+    public bool HasScoreNote => ScoreNote.Length > 0;
     public string Image { get; init; } = "";
     public bool HasImage => Image.Length > 0;
     public string CommandLine { get; init; } = "";
@@ -277,6 +284,8 @@ public sealed class ProcessMapViewModel : ViewModelBase
         {
             Filter = _filter, Search = _search, AtUtc = AtUtc, Collapsed = _collapsed, Expanded = _expanded
         });
+        // The builder badges each node with the counted score; the map shows the one the verdict used, like the Dashboard.
+        VerdictDisplay.DiscountBadges(result.Root, _hub.TrustDiscount);
         Root = result.Root;
         Note = MapNotes.WithRadialLimit(result.Note, _shape, result.Root);
         Summary = IsEmpty ? ""
@@ -425,7 +434,9 @@ public sealed class ProcessMapViewModel : ViewModelBase
                       : p.Signature.Length > 0 ? p.Signature : "not checked",
             Name = p.Name.Length > 0 ? p.Name : $"pid {p.Pid}",
             Subtitle = $"pid {p.Pid}" + (p.User.Length > 0 ? " · " + p.User : ""),
-            Level = p.Level, State = p.State, Score = p.Score, Image = p.Image, CommandLine = p.CommandLine,
+            Level = p.Level, State = p.State, Image = p.Image, CommandLine = p.CommandLine,
+            Score = VerdictDisplay.Score(p.Score, p.Trusted, _hub.TrustDiscount), RawScore = p.Score,
+            ScoreNote = VerdictDisplay.ScoreNote(p.Score, p.Trusted, _hub.TrustDiscount),
             Parent = parent is null ? (p.ParentPid > 0 ? $"pid {p.ParentPid} (not seen)" : "") : $"{(parent.Name.Length > 0 ? parent.Name : "process")} (pid {parent.Pid})",
             Timing = timing, Reasons = p.Reasons, ReasonRows = ReasonRowsOf(p), Techniques = p.Techniques, Activity = bars,
             Files = string.Join(" · ", parts), FileCount = fileOps.Count,

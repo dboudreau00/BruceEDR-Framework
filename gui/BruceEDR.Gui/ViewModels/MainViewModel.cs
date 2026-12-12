@@ -134,6 +134,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             var initial = ConfigLoader.Load(configPath);
             Settings.LoadFrom(initial);
             WatchlistEditor.LoadFrom(initial);
+            // A saved session can be opened before anything runs: its map shows the score a verdict would use with this config.
+            Activity.TrustDiscount = Math.Max(0, initial.Detection.TrustDiscount);
         }
         catch (Exception ex) { AppLog.Error("initial config load", ex); }
 
@@ -282,7 +284,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             string source = IsReplay ? "Replay · " + ReplayName : "Live";
             foreach (var s in snaps)
                 if ((s.Contained || s.Score >= WarnAt) && s.ReasonLog.Count > 0)
-                    Triage.Upsert(IncidentCase.From(s, source, IsReplay, _startedUtc, ContainAt, IsMonitorOnly));
+                    // The case carries the score the verdict used, as the Dashboard row does: for a trusted program the counted
+                    // score is higher than the number that was compared with the contain score beside it.
+                    Triage.Upsert(IncidentCase.From(s, source, IsReplay, _startedUtc, ContainAt, IsMonitorOnly)
+                        with { Score = VerdictDisplay.Score(s, _trustDiscount) });
         }
         catch (Exception ex) { AppLog.Error("capture incidents", ex); }
     }
@@ -1345,6 +1350,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 ContainAt = detection.QuarantineThreshold;
                 // The engine takes this off a trusted program's score each time it decides; the rows show the score it decided on.
                 _trustDiscount = Math.Max(0, detection.TrustDiscount);
+                Activity.TrustDiscount = _trustDiscount;
             }
             MergeThreats(snaps);
             CaptureIncidents(snaps);
