@@ -2,6 +2,43 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.7.1] - 2026-12-12
+
+Safer clean-up and release, recovery that survives a crash, and the Dashboard says when something needs attention.
+
+### Read before upgrading
+
+- **Cleanup no longer runs while BruceEDR is monitoring.** `--cleanup` and **Settings > Clean up** now take the same one-engine lock as monitoring, so neither half (firewall blocks or suspended processes) can undo containment a running engine still depends on. Stop monitoring first; to release one process while monitoring, use the Dashboard. The uninstaller stops the service before it cleans up, as before.
+- **Release on the Dashboard only gives back the suspensions this engine made.** A process frozen by an earlier run, or by another tool, is no longer resumed with extra resumes; the message says to stop monitoring and run `--cleanup`.
+
+### Added
+
+- **The Dashboard shows BruceEDR's own health while it monitors:** how many suspensions are on record, interrupted releases waiting for a manual check, and the antivirus scan queue (queued and dropped). The sidebar and the status say "Needs attention" when one of them, or an output that is losing events, needs a look.
+- **Settings > Clean up shows what it will touch** before it asks: up to five recorded programs, and how many more. The result reports the firewall and the processes separately.
+- **A failed `--cleanup` is written to the Application event log** (source BruceEDR, event 1001), so a clean-up that the uninstaller ran without a window can still be seen afterwards.
+- **Stopping reports events not yet confirmed sent.** When a syslog or webhook destination is too slow to finish at shutdown, the desktop app and the service log say how many events were unconfirmed.
+
+### Changed
+
+- **The recovery record keeps every suspension.** It used to drop the oldest records past 512, which could leave a frozen process nobody could resume from BruceEDR; 512 is now a warning shown on the Dashboard.
+- **Cleanup checkpoints its work.** Before each resume it marks that process as being released; a clean-up that is interrupted (a crash, a power cut) is not repeated blindly next time, and the process is left for a manual check until it ends.
+- Muted text in the desktop app is lighter, for contrast. Long status and set-up messages wrap and scroll instead of being cut off; the Live events filters give the chips more room in a narrow window.
+
+### Fixed
+
+- **Cleanup could lift firewall containment while an engine was still monitoring.** Cleanup now holds the engine lock across both steps; the watchdog waits while it runs and `--doctor` says so.
+- **Release could resume a process more times than BruceEDR suspended it**, unfreezing something a debugger or another product held. A suspension is now recorded with the process start time read on the same handle that suspended it, and Release checks that identity.
+- **A repeated cleanup could resume a process twice, or drop the record of one it could not check.** Partly finished resumes keep only the count still owed, an unreadable record is left untouched, and a process whose identity cannot be read now is kept for the next cleanup.
+- **An antivirus answer could be filed under file contents it did not judge.** The second opinion compares the hash taken at the verdict, the scanner's hash and the file after the scan; an answer about changed contents is reported as not applied and neither scores nor seeds the cache. A detection still stands when the antivirus removed the file after judging it.
+- **Hashing for a scan could read past `maxFileBytes`** when a file grew after the size check.
+- The console agent and API Studio console dispose their HTTP client.
+- Settings: the cleanup result wraps, is announced to screen readers, and is shown in red from the outcome rather than from its wording; when cleanup cannot start, the page says why before asking anything.
+
+### Known limits
+
+- The clean-up lock, Release, the recovery checkpoints and the uninstaller were checked in a Windows 11 VM; a power cut in the middle of a clean-up was simulated by ending the process, not by cutting power.
+- The 3.7.0 known limits still apply.
+
 ## [3.7.0] - 2026-12-12
 
 Works beside your antivirus and your SIEM, and says whether the PC is ready: BruceEDR now sees the security products on the machine, never contains them, reads Microsoft Defender's detections, asks the installed antivirus for a second opinion, ships SIEM content, and has a `--doctor`.
