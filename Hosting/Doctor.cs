@@ -1,6 +1,9 @@
 using BruceEDR.Api;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
+using BruceEDR.Monitoring;
+using BruceEDR.Security;
+using BruceEDR.Security.Scan;
 
 namespace BruceEDR.Hosting;
 
@@ -101,7 +104,48 @@ public interface IDoctorSystem
     int EtwSessionLimit { get; }
     /// <summary>Whether a Scout lockdown is recorded, and since when; Problem is set when the record cannot be read.</summary>
     (bool Active, DateTime? SinceUtc, string? Problem) ScoutLockdown();
+    /// <summary>The antivirus products Windows reports, and their state. Asks Windows; changes nothing about any product.</summary>
+    SecurityProductReport SecurityProducts();
+    /// <summary>
+    /// The security vendor list at <paramref name="file"/> as the agent would load it: how many publishers it gives,
+    /// and every reason a file or an entry was left out.
+    /// </summary>
+    DoctorVendorList SecurityVendors(string file);
+    /// <summary>Whether Microsoft Defender's Operational event log is there to read. No event is read and none is written.</summary>
+    DoctorDefenderLog DefenderEventLog();
+    /// <summary>
+    /// Each file scanner of <paramref name="scan"/> and whether it could answer now. No file is scanned and no
+    /// scanner program is run. <paramref name="externalRefusal"/> is why configured scanners must not be used, or null.
+    /// </summary>
+    IReadOnlyList<ScannerInfo> Scanners(ScanConfig scan, string? externalRefusal);
+    /// <summary>
+    /// Why the secret the webhook is configured to send cannot be read, in the words the agent logs; null when it can
+    /// be read or none is asked for. The secret itself never leaves this call.
+    /// </summary>
+    string? WebhookSecretProblem(WebhookConfig webhook);
 }
+
+/// <summary>What loading the security vendor list gave.</summary>
+/// <param name="Publishers">Distinct publishers that were loaded.</param>
+/// <param name="Problems">Why a file or an entry was not used; empty when everything loaded.</param>
+public sealed record DoctorVendorList(int Publishers, IReadOnlyList<string> Problems);
+
+/// <summary>The state of Microsoft Defender's Operational event log, as far as the doctor cares.</summary>
+public enum DoctorLogState
+{
+    /// <summary>There, switched on, and this account may read it.</summary>
+    Readable,
+    /// <summary>This PC has no such log: Defender is not installed or was removed.</summary>
+    NotFound,
+    /// <summary>There, but this account may not read it.</summary>
+    Denied,
+    /// <summary>There, but switched off, so nothing is written to it.</summary>
+    Disabled,
+    Unknown
+}
+
+/// <summary>The Defender event log's state and, where there is one, the reason in plain words.</summary>
+public sealed record DoctorDefenderLog(DoctorLogState State, string Detail = "");
 
 /// <summary>
 /// <c>BruceEDR.exe --doctor</c>: a read-only preflight that says, a line at a time with the fix beside it, whether
@@ -125,7 +169,12 @@ public static class Doctor
         new ServiceCheck(),
         new EtwCheck(),
         new DriverCheck(),
+        new SecurityProductsCheck(),
+        new SecurityVendorsCheck(),
+        new DefenderEventLogCheck(),
+        new ScannersCheck(),
         new OutputsCheck(),
+        new WebhookSecretCheck(),
         new ControlApiCheck(),
         new ScoutCheck(),
         new DiskSpaceCheck(),
@@ -682,5 +731,267 @@ internal sealed class DiskSpaceCheck : IDoctorCheck
             else
                 yield return DoctorFinding.Ok($"{Doctor.Size(free)} free on {root} ({what}).");
         }
+    }
+}
+
+// ====================================================================== the checks for other security products
+
+/// <summary>
+/// The antivirus on this PC, as Windows reports it. BruceEDR watches behaviour and is not an antivirus, so a PC
+/// where none is protecting gets a warning. It is a warning and not a problem: BruceEDR itself runs the same.
+/// The check reads; nothing about any product is ever changed by BruceEDR, here or anywhere else.
+/// </summary>
+internal sealed class SecurityProductsCheck : IDoctorCheck
+{
+    internal const string CoexistenceDoc = "docs/AV_COEXISTENCE.md";
+
+    public string Title => "Security products (antivirus)";
+
+    public IEnumerable<DoctorFinding> Run(DoctorContext c)
+    {
+        if (!c.Config.Integrations.SecurityProducts.Detect)
+        {
+            yield return DoctorFinding.Info(
+                "Not checked: integrations.securityProducts.detect is false, so BruceEDR does not ask Windows which antivirus is installed.",
+                "BruceEDR.exe --security-products lists them on request.");
+            yield break;
+        }
+
+        var report = c.System.SecurityProducts();
+        foreach (var p in report.Products)
+        {
+            if (p.Enabled == true && p.UpToDate == false)
+                yield return DoctorFinding.Warning($"{p.Summary}. It is on, but its definitions are out of date, so it does not know recent malware.",
+                    $"Update {p.Name} (for Microsoft Defender: Windows Security > Virus & threat protection > Protection updates). BruceEDR never updates or changes another product.");
+            else if (p.Enabled == true && p.RealTimeProtection == false)
+                yield return DoctorFinding.Warning($"{p.Summary}. It is on, but its real-time protection is off, so files are only checked when a scan is asked for.",
+                    "Turn real-time protection on in Windows Security > Virus & threat protection, unless it is off on purpose in a lab. BruceEDR never changes that setting.");
+            else if (p.Enabled == true)
+                yield return DoctorFinding.Ok(p.Summary + ".");
+            else if (p.State == SecurityProductStates.Passive)
+                yield return DoctorFinding.Info(p.Summary + ". Passive mode is what Microsoft Defender does beside another antivirus: it reports and does not block.");
+            else
+                yield return DoctorFinding.Info(p.Summary + ".");
+        }
+
+        if (!report.AnyEnabled)
+            yield return DoctorFinding.Warning(
+                (report.Products.Count == 0 ? "No antivirus product was found on this PC." : "None of the antivirus products above says it is protecting this PC.") +
+                " BruceEDR runs the same without one, but it watches behaviour and is not an antivirus: it does not scan files for known malware.",
+                "Turn Microsoft Defender Antivirus on in Windows Security, or install an antivirus product. In a lab virtual machine where it is off on purpose, this warning can be ignored.");
+
+        // "no antivirus product was found" is already said above, in a full sentence.
+        string note = string.Join("; ", report.Note.Split("; ", StringSplitOptions.RemoveEmptyEntries)
+            .Where(n => !n.StartsWith("no antivirus product was found", StringComparison.OrdinalIgnoreCase)));
+        if (note.Length > 0)
+            yield return DoctorFinding.Info("About this answer: " + note + ".");
+
+        yield return DoctorFinding.Info(
+            "BruceEDR never changes another security product: it adds no exclusion, turns no protection off and does not contain their processes.",
+            $"How the two sit side by side, and the exclusions you may want to add yourself: {CoexistenceDoc}");
+    }
+}
+
+/// <summary>
+/// The list of security vendors whose signed programs containment leaves alone (integrations/security-vendors.json
+/// and the administrator's own files beside it): how many publishers loaded, and what was left out and why.
+/// </summary>
+internal sealed class SecurityVendorsCheck : IDoctorCheck
+{
+    public string Title => "Security vendor list (programs containment leaves alone)";
+
+    public IEnumerable<DoctorFinding> Run(DoctorContext c)
+    {
+        var cfg = c.Config.Integrations.SecurityProducts;
+        if (!cfg.ProtectFromContainment)
+        {
+            yield return DoctorFinding.Info(
+                "integrations.securityProducts.protectFromContainment is false, so the vendor list is not used. Protected processes (which most antivirus engines are) are still never contained.",
+                "Set it to true unless you have a reason: in enforce mode a signed helper of another security product could otherwise be suspended.");
+            yield break;
+        }
+        if (string.IsNullOrWhiteSpace(cfg.VendorsPath))
+        {
+            // The config check above already counts this as a warning; one count is enough.
+            yield return DoctorFinding.Info("No vendor list is configured (integrations.securityProducts.vendorsPath is empty), so only protected processes and the safe-process lists keep containment off other security products.",
+                "Set it back to integrations/security-vendors.json.");
+            yield break;
+        }
+
+        string file = c.Resolve(cfg.VendorsPath);
+        var list = c.System.SecurityVendors(file);
+        const string fix = "Restore integrations/security-vendors.json from the release. A file that is 'not loaded' because a standard user can change it " +
+                           @"must sit where only administrators can write: copy the whole BruceEDR folder to C:\Program Files\BruceEDR, or use the MSI. Your own additions go in a file named security-vendors.<name>.json beside it (docs/AV_COEXISTENCE.md).";
+
+        if (list.Publishers > 0)
+            yield return DoctorFinding.Ok(
+                $"{list.Publishers} security vendor publisher(s) loaded from {file}. A program with a valid signature from one of them, installed where only administrators can write, is never suspended, killed, firewall-blocked or quarantined; its verdicts are still recorded.");
+        else
+        {
+            // One warning that carries the reasons: the same fix under every line would bury them.
+            string why = list.Problems.Count > 0 ? " (" + string.Join("; ", list.Problems.Take(3)) + (list.Problems.Count > 3 ? "; and more" : "") + ")" : "";
+            yield return DoctorFinding.Warning(
+                $"No security vendor was loaded from {file}{why}. In enforce mode a program of another security product could then be contained, unless it is a protected process or on a safe-process list.",
+                fix);
+            yield break;
+        }
+        foreach (string problem in list.Problems.Take(10))
+            yield return DoctorFinding.Warning("Vendor list: " + problem + ".", fix);
+        if (list.Problems.Count > 10)
+            yield return DoctorFinding.Warning($"Vendor list: {list.Problems.Count - 10} more problem(s).", "BruceEDR.exe --security-products prints every one.");
+    }
+}
+
+/// <summary>
+/// Microsoft Defender's own detections are read from its Operational event log while BruceEDR monitors. A PC
+/// without that log (Defender removed, another antivirus in its place) is not a fault.
+/// </summary>
+internal sealed class DefenderEventLogCheck : IDoctorCheck
+{
+    public string Title => "Microsoft Defender detections (event log)";
+
+    public IEnumerable<DoctorFinding> Run(DoctorContext c)
+    {
+        var cfg = c.Config.Integrations.DefenderEvents;
+        if (!cfg.Enabled)
+        {
+            yield return DoctorFinding.Info("Not read: integrations.defenderEvents.enabled is false, so Microsoft Defender's detections do not reach BruceEDR's outputs.");
+            yield break;
+        }
+
+        const string log = DefenderEventParser.LogName;
+        var state = c.System.DefenderEventLog();
+        string because = state.Detail.Length > 0 ? " (" + state.Detail + ")" : "";
+        switch (state.State)
+        {
+            case DoctorLogState.Readable:
+                yield return DoctorFinding.Ok(
+                    $"The event log '{log}' is there and can be read. While BruceEDR monitors, each Microsoft Defender detection goes to every output" +
+                    (cfg.Score > 0 ? $", and a process the detection names gets +{cfg.Score} points." : "; integrations.defenderEvents.score is 0, so it is reported and adds no points."));
+                break;
+            case DoctorLogState.NotFound:
+                yield return DoctorFinding.Info(
+                    $"This PC has no '{log}' event log: Microsoft Defender is not installed, or another antivirus replaced it. BruceEDR runs without it; the detections of a third-party antivirus are not read.");
+                break;
+            case DoctorLogState.Disabled:
+                yield return DoctorFinding.Warning(
+                    $"The event log '{log}' exists but is switched off, so Microsoft Defender's detections are not written to it and BruceEDR cannot pass them on.",
+                    "Event Viewer > Applications and Services Logs > Microsoft > Windows > Windows Defender > Operational > Enable Log. BruceEDR does not change it for you.");
+                break;
+            case DoctorLogState.Denied when !c.System.IsElevated:
+                yield return DoctorFinding.Info($"The event log '{log}' could not be read without administrator rights{because}. The service runs as SYSTEM and can read it.");
+                break;
+            case DoctorLogState.Denied:
+                yield return DoctorFinding.Warning($"The event log '{log}' may not be read by this account{because}, so Microsoft Defender's detections would not reach BruceEDR.",
+                    "Check the log's permissions in Event Viewer, or set integrations.defenderEvents.enabled to false if you do not want them.");
+                break;
+            default:
+                yield return DoctorFinding.Info($"Whether the event log '{log}' can be read could not be told{because}. When monitoring starts, the log says whether Defender's detections are being read.");
+                break;
+        }
+    }
+}
+
+/// <summary>
+/// The file scanners behind the antivirus second opinion, <c>--scan</c> and the ScanWithAntivirus playbook action:
+/// which are switched on, and which could answer on this PC now. No file is scanned.
+/// </summary>
+internal sealed class ScannersCheck : IDoctorCheck
+{
+    internal const string ScanningDoc = "docs/AV_SCANNING.md";
+
+    public string Title => "Antivirus second opinion (file scanners)";
+
+    public IEnumerable<DoctorFinding> Run(DoctorContext c)
+    {
+        var scan = c.Config.Integrations.Scan;
+        // The config names scanner programs. The agent starts none of them from a config a standard user can change.
+        string? refusal = c.ConfigExists && c.System.WriteRisk(c.ConfigPath) is { } risk
+            ? $"the config that names this scanner is not protected ({risk}), so no program it names is started"
+            : null;
+        var scanners = c.System.Scanners(scan, refusal);
+        int ready = scanners.Count(s => s.Enabled && s.Available);
+
+        yield return scan.ScansOnVerdict
+            ? DoctorFinding.Ok($"The second opinion is on: when a verdict is raised, the program is scanned once by the scanners below, and a detection adds {scan.DetectedScore} points. A clean scan takes nothing away.")
+            : DoctorFinding.Info("The second opinion is off (integrations.scan.secondOpinion). The scanners below still answer BruceEDR.exe --scan <file> and the ScanWithAntivirus playbook action.");
+
+        foreach (var s in scanners)
+        {
+            string line = $"{s.Name}: {s.Detail}";
+            if (!s.Enabled)
+                yield return DoctorFinding.Info(line);
+            else if (s.Available)
+                yield return DoctorFinding.Ok(line);
+            else if (s.Kind == ScannerKinds.External)
+                yield return DoctorFinding.Warning($"The configured scanner {line} It is switched on and cannot be used, so it will never answer.",
+                    $"Correct its entry under integrations.scan.scanners (the program must be a full path where only administrators can write; see {ScanningDoc}), or set its \"enabled\" to false.");
+            else
+                // AMSI without a provider, or no MpCmdRun.exe: normal on a PC whose antivirus does not offer them.
+                yield return DoctorFinding.Info(line);
+        }
+
+        if (ready == 0)
+        {
+            const string none = "No scanner can answer on this PC";
+            const string fix = "Turn on an antivirus with real-time protection (most register an AMSI provider), or add a command line scanner such as ClamAV under integrations.scan.scanners";
+            yield return scan.ScansOnVerdict
+                ? DoctorFinding.Warning($"{none}, so a verdict never gets a second opinion although integrations.scan.secondOpinion asks for one.",
+                    $"{fix} ({ScanningDoc}), or set integrations.scan.secondOpinion to \"off\".")
+                : DoctorFinding.Info($"{none}, so BruceEDR.exe --scan would say 'not scanned'.", $"{fix} ({ScanningDoc}).");
+        }
+        else
+            yield return DoctorFinding.Info($"{ready} scanner(s) can answer. This check scanned nothing.", "To try them on a file: BruceEDR.exe --scan <file>");
+    }
+}
+
+/// <summary>
+/// The secret the webhook sends in a header (a Splunk HEC token, an API key): whether it can be read from where the
+/// config says it is. A secret that cannot be read stops the webhook from sending at all. The value is never shown.
+/// </summary>
+internal sealed class WebhookSecretCheck : IDoctorCheck
+{
+    public string Title => "Webhook secret";
+
+    public IEnumerable<DoctorFinding> Run(DoctorContext c)
+    {
+        var w = c.Config.Telemetry.Webhook;
+        // Nothing to say while the webhook is off: the outputs check above already says so.
+        if (!w.Enabled) yield break;
+
+        string header = (w.SecretHeader ?? "").Trim();
+        if (header.Length == 0)
+        {
+            yield return DoctorFinding.Info("The webhook sends no secret header, so there is no secret file to check.",
+                "If the receiver wants a token (Splunk HEC, an API key): set telemetry.webhook.secretHeader, then BruceEDR.exe --set-webhook-secret as administrator. See docs/SIEM.md.");
+            yield break;
+        }
+
+        bool fromFile = !string.IsNullOrWhiteSpace(w.SecretFile);
+        string where = fromFile ? $"the file {w.SecretFile.Trim()} (telemetry.webhook.secretFile)"
+            : !string.IsNullOrWhiteSpace(w.SecretEnv) ? $"the environment variable {w.SecretEnv.Trim()} (telemetry.webhook.secretEnv)"
+            : "nowhere: neither telemetry.webhook.secretFile nor telemetry.webhook.secretEnv is set";
+
+        string? problem = c.System.WebhookSecretProblem(w);
+        if (problem is null)
+            yield return DoctorFinding.Ok($"The webhook's secret for the '{header}' header can be read from {where}. Its value is not shown.");
+        else if (fromFile && !c.System.IsElevated)
+            // A secret file that is private, as it must be, cannot be opened from here. That is not a fault.
+            yield return DoctorFinding.Info(
+                $"Not checked: the webhook's secret is in {where}, which only SYSTEM and administrators may read, and this window is not an administrator's ({problem}).",
+                "Run BruceEDR.exe --doctor from an administrator prompt to check it.");
+        else
+            yield return DoctorFinding.Problem(
+                $"The webhook is on and is to send a secret in the '{header}' header, but the secret cannot be used: {problem}. BruceEDR sends nothing to the webhook until it can.",
+                fromFile || string.IsNullOrWhiteSpace(w.SecretEnv)
+                    ? "From an administrator prompt: BruceEDR.exe --set-webhook-secret (it stores the secret where only SYSTEM and administrators can read it and prints the path to put in telemetry.webhook.secretFile), restart BruceEDR, then BruceEDR.exe --test-outputs."
+                    : $"Set the variable {w.SecretEnv.Trim()} for the machine and restart BruceEDR, or use a secret file instead: BruceEDR.exe --set-webhook-secret. Then BruceEDR.exe --test-outputs.");
+
+        if (Uri.TryCreate(w.Url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp && !uri.IsLoopback)
+            yield return w.AllowSecretOverHttp
+                ? DoctorFinding.Warning($"The '{header}' secret is sent to {uri.Host} over plain http (telemetry.webhook.allowSecretOverHttp is true): anyone on the path can read it and reuse it.",
+                    "Use an https:// address and set telemetry.webhook.allowSecretOverHttp back to false.")
+                : DoctorFinding.Problem($"The webhook address is plain http, so BruceEDR refuses to send the '{header}' secret to {uri.Host} and sends nothing to the webhook.",
+                    "Use an https:// address. Only on a lab network where that is acceptable: set telemetry.webhook.allowSecretOverHttp to true.");
     }
 }
