@@ -1333,6 +1333,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             {
                 WarnAt = detection.WarnThreshold;
                 ContainAt = detection.QuarantineThreshold;
+                // The engine takes this off a trusted program's score each time it decides; the rows show the score it decided on.
+                _trustDiscount = Math.Max(0, detection.TrustDiscount);
             }
             MergeThreats(snaps);
             CaptureIncidents(snaps);
@@ -1349,7 +1351,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // switch to enforce, a skipped one must never be shown as contained.
             int contained = snaps.Count(s => s.Contained && !s.Terminated && !s.ContainmentSkipped);
             int wouldContain = snaps.Count(s => s.Contained && !s.Terminated && s.ContainmentSkipped);
-            ContainedCount = IsMonitorOnly ? wouldContain : contained;
+            // The "WOULD CONTAIN" tile counts only what enforce mode would really contain; a verdict it would refuse or only log
+            // is still a detection (the status below counts it) but is not promised as a containment.
+            ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(snaps) : contained;
             FlaggedCount = snaps.Count;
             // Counts what is actually on screen, so the header, the map and the tray agree.
             // TotalEndpointCount keeps the true figure.
@@ -1509,8 +1513,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 // By generation, not pid: a pid that passed to another process is another row, and a process that
                 // ended keeps its own row (marked Ended) instead of turning into the next one.
                 var row = Threats.FirstOrDefault(r => r.Generation == s.Generation);
-                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer));
-                else row.Update(s, ContainAt, IsMonitorOnly, _explainer);
+                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount));
+                else row.Update(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
                 if (!snaps.Any(s => s.Generation == Threats[i].Generation))
@@ -1822,6 +1826,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>Every event since start; the feed itself keeps only the newest few hundred.</summary>
     public long TotalEvents { get => _totalEvents; private set => Set(ref _totalEvents, value); }
 
+    private int _trustDiscount;
     private int _warnAt = 40;
     public int WarnAt { get => _warnAt; private set => Set(ref _warnAt, value); }
 

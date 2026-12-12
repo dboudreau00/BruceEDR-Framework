@@ -601,14 +601,15 @@
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Score}" Width="30" Style="{StaticResource SeverityFg}"
                                                            FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
-                                                           FontWeight="Medium" VerticalAlignment="Center"/>
+                                                           FontWeight="Medium" VerticalAlignment="Center"
+                                                           ToolTip="The score the verdict used, after the trusted-signer discount. Select the row to see how it adds up."/>
                                                 <ProgressBar Style="{StaticResource ScoreMeter}" Width="40"
                                                              Value="{Binding Score, Mode=OneWay}"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn Header="STATE" Width="128" SortMemberPath="State">
+                                <DataGridTemplateColumn Header="STATE" Width="150" SortMemberPath="State">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border Style="{StaticResource RowBadge}">
@@ -896,7 +897,7 @@
                                                  Value="{Binding Score}" Severity="{Binding Severity}"
                                                  WarnAt="{Binding DataContext.WarnAt, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                  ContainAt="{Binding DataContext.ContainAt, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                 ToolTip="Ticks mark the warn and contain thresholds"/>
+                                                 ToolTip="The score the verdict used. Ticks mark the warn and contain thresholds."/>
                                     <Grid Grid.Column="1" VerticalAlignment="Center">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
@@ -928,6 +929,16 @@
                                         </StackPanel>
                                     </Grid>
                                 </Grid>
+
+                                <!-- The ring shows the score the verdict used. For a trusted program that is less than what was
+                                     counted, and this line says by how much. -->
+                                <TextBlock Text="{Binding ScoreNote}" Style="{StaticResource Text.Body}" FontSize="10.5"
+                                           Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Visibility="{Binding HasScoreNote, Converter={StaticResource BoolToVis}}"/>
+                                <!-- Monitor mode, and enforce mode would not contain it either: say what it would do instead. -->
+                                <TextBlock Text="{Binding StateNote}" Style="{StaticResource Text.Body}" FontSize="10.5"
+                                           Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Visibility="{Binding HasStateNote, Converter={StaticResource BoolToVis}}"/>
 
                                 <TextBlock Text="WHY IT FLAGGED" Style="{StaticResource DetailLabel}" Margin="0,14,0,3"
                                            ToolTip="Click a reason to see why it is suspicious and what a harmless program doing the same thing looks like."/>

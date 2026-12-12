@@ -614,12 +614,14 @@ public sealed class DetectionEngine
     /// Records that a Quarantine verdict was only reported (response.mode = monitor). Contained
     /// stays set, because it is what stops the verdict repeating on every signal, but snapshots
     /// now say containment was skipped, and <see cref="RearmSkippedContainment"/> can hand the
-    /// process back to enforcement.
+    /// process back to enforcement. <paramref name="wouldNotContain"/> is the monitor-mode host saying why enforce mode
+    /// would not have frozen the process either ("" when it would have).
     /// </summary>
-    public bool MarkContainmentSkipped(int pid)
+    public bool MarkContainmentSkipped(int pid, string wouldNotContain = "")
     {
         if (!_profiles.TryGetValue(pid, out var p) || !p.Contained) return false;
         p.ContainmentSkipped = true;
+        p.WouldNotContain = wouldNotContain ?? "";
         return true;
     }
 
@@ -636,6 +638,7 @@ public sealed class DetectionEngine
         {
             if (!p.ContainmentSkipped || p.Exited || p.Terminated) continue;
             p.ContainmentSkipped = false;
+            p.WouldNotContain = "";
             p.Contained = false;
             p.ReportedTechniques = 0;
             rearmed++;
@@ -1857,6 +1860,7 @@ public sealed class DetectionEngine
         ContainmentRequired = p.ForcedVerdict == Verdict.Quarantine,
         ForcedBy = p.WatchlistRuleId,
         ContainmentSkipped = p.ContainmentSkipped,
+        WouldNotContain = p.ContainmentSkipped ? p.WouldNotContain : "",
         Generation = p.Generation,
         StartedUtc = p.StartedUtc,
         StartSeen = p.StartSeen,
