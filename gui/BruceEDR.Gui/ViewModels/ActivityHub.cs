@@ -47,7 +47,7 @@ public sealed class ActivityHub : ViewModelBase
         get
         {
             var s = Snapshot;
-            if (s.IsEmpty) return _viewed is null ? (_live is null ? "nothing is being monitored" : "nothing seen yet") : "empty";
+            if (s.IsEmpty) return _viewed is null ? (_live is null ? "this app is not monitoring" : "nothing seen yet") : "empty";
             string when = s.StartedUtc == default ? "" : s.StartedUtc.ToLocalTime().ToString("d MMM HH:mm") + " · ";
             string span = s.Span.TotalSeconds >= 1 ? ProcessMapBuilder.Duration(s.Span) + " · " : "";
             return $"{when}{span}{s.Processes.Count:N0} processes · {s.Files.Count:N0} files";

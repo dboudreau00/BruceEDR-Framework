@@ -1,0 +1,65 @@
+using System.IO;
+using BruceEDR.Configuration;
+using BruceEDR.Gui.ViewModels;
+
+namespace BruceEDR.Gui.Services;
+
+/// <summary>The real answer to "is the service running": the Windows service control manager. Reads only.</summary>
+internal sealed class WindowsServiceProbe : IServiceProbe
+{
+    public bool IsRunning(string serviceName)
+    {
+        try
+        {
+            using var sc = new System.ServiceProcess.ServiceController(string.IsNullOrWhiteSpace(serviceName) ? "BruceEDR" : serviceName);
+            return sc.Status == System.ServiceProcess.ServiceControllerStatus.Running;
+        }
+        catch (Exception) { return false; }   // no such service, or no permission to ask: not running as far as this app can tell
+    }
+}
+
+/// <summary>
+/// Reads what the BruceEDR service is doing for the window that runs no engine of its own (see <see cref="ServiceWatch"/>).
+/// The config is read again only when the file has changed, so a poll every few seconds costs one service query and one small
+/// file read. It starts nothing, stops nothing and writes nothing.
+/// </summary>
+internal sealed class ServiceWatcher
+{
+    private readonly string _configPath;
+    private readonly IServiceProbe _probe = new WindowsServiceProbe();
+    private readonly object _gate = new();
+    private ServiceWatchSettings? _settings;
+    private DateTime _settingsStampUtc;
+
+    public ServiceWatcher(string configPath) => _configPath = configPath;
+
+    /// <summary>The state now. Safe on any thread; never throws.</summary>
+    public ServiceWatchState Read()
+    {
+        try { return ServiceWatch.Read(Settings(), _probe, DateTimeOffset.UtcNow); }
+        catch (Exception ex)
+        {
+            AppLog.Error("service state", ex);
+            return ServiceWatchState.NotRunning;
+        }
+    }
+
+    private ServiceWatchSettings Settings()
+    {
+        lock (_gate)
+        {
+            DateTime stamp;
+            try { stamp = File.GetLastWriteTimeUtc(_configPath); }
+            catch (Exception) { stamp = default; }
+            if (_settings is not null && stamp == _settingsStampUtc) return _settings;
+            try { _settings = ServiceWatchSettings.From(ConfigLoader.Load(_configPath), AppContext.BaseDirectory); }
+            catch (Exception)
+            {
+                // A config that does not parse is reported on the set-up screen; here the shipped defaults still find the service.
+                _settings = ServiceWatchSettings.Default(AppContext.BaseDirectory);
+            }
+            _settingsStampUtc = stamp;
+            return _settings;
+        }
+    }
+}

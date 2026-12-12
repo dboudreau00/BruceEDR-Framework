@@ -14,6 +14,7 @@ public sealed class TrayIcon : IDisposable
     private readonly System.Windows.Forms.NotifyIcon _icon;
     private readonly Window _window;
     private readonly Func<bool> _isLive;
+    private readonly Func<ViewModels.ServiceWatchState>? _service;
     private bool _hiddenBalloonShown;   // educate once, then stay quiet
     private bool _disposed;
     private int _balloonPid;             // the process the balloon on screen is about, 0 when it is about BruceEDR itself
@@ -23,10 +24,13 @@ public sealed class TrayIcon : IDisposable
 
     /// <param name="isLive">Whether an engine is running. The tray must never claim to be
     /// watching while the app sits on its set-up screen or after Stop.</param>
-    public TrayIcon(Window window, Func<bool> isLive)
+    /// <param name="service">What the BruceEDR service is doing, for the balloon shown when the window hides with no engine
+    /// in this app: "nothing is being watched" is untrue while the service monitors the PC.</param>
+    public TrayIcon(Window window, Func<bool> isLive, Func<ViewModels.ServiceWatchState>? service = null)
     {
         _window = window;
         _isLive = isLive;
+        _service = service;
 
         var menu = new System.Windows.Forms.ContextMenuStrip();
         menu.Items.Add("Open BruceEDR", null, (_, _) => Restore());
@@ -63,7 +67,13 @@ public sealed class TrayIcon : IDisposable
         {
             _window.Hide();
             if (!_isLive())
-                Notify("Not monitoring", "BruceEDR is in the tray but nothing is being watched. Double-click the tray icon to set it up and start it.");
+            {
+                var service = _service?.Invoke();
+                if (service is { ServiceRunning: true })
+                    Notify(service.Short, service.Headline + " This app is in the tray and runs no engine of its own. Double-click the tray icon to reopen it.");
+                else
+                    Notify("Not monitoring", "BruceEDR is in the tray but nothing is being watched. Double-click the tray icon to set it up and start it.");
+            }
             else if (!_hiddenBalloonShown)
             {
                 _hiddenBalloonShown = true;

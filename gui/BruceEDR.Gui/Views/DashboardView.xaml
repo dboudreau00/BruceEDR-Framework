@@ -659,7 +659,9 @@
                                     </Style.Triggers>
                                 </Style>
                             </StackPanel.Style>
-                            <!-- A green tick means "all clear". With nothing running it is neutral and says nothing is being checked. -->
+                            <!-- A green tick means "all clear". With no engine in this app it is neutral, and the words say who is
+                                 checking: nobody ("Not monitoring. Nothing is being checked."), or the BruceEDR service, which
+                                 monitors the PC while this window is only open beside it (ServiceWatch). -->
                             <Border Width="40" Height="40" HorizontalAlignment="Center">
                                 <Border.Style>
                                     <Style TargetType="Border" BasedOn="{StaticResource IconWell}">
@@ -688,19 +690,28 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </Border>
-                            <TextBlock FontWeight="Medium" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="260"
+                            <TextBlock FontWeight="Medium" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320"
                                        HorizontalAlignment="Center" Margin="0,10,0,0">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
                                         <Setter Property="Text" Value="Nothing flagged"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsLive}" Value="False">
-                                                <Setter Property="Text" Value="Not monitoring. Nothing is being checked."/>
+                                                <Setter Property="Text" Value="{Binding ServiceWatch.Headline}"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
+                            <!-- Only while the service runs: why this window is empty, and where the service's events are. -->
+                            <TextBlock Text="{Binding ServiceWatch.Detail}" Style="{StaticResource Text.Body}" FontSize="11.5"
+                                       Foreground="{StaticResource Brush.Mist}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
+                                       HorizontalAlignment="Center" Margin="0,8,0,0"
+                                       Visibility="{Binding ShowIdleDetail, Converter={StaticResource BoolToVis}}"/>
+                            <Button Content="Show the service's events file" Style="{StaticResource Btn.Subtle}" Padding="12,5" Margin="0,10,0,0"
+                                    HorizontalAlignment="Center" Command="{Binding OpenServiceEventsCommand}"
+                                    ToolTip="{Binding ServiceWatch.EventsPath}"
+                                    Visibility="{Binding ShowIdleDetail, Converter={StaticResource BoolToVis}}"/>
                             <Button Content="Set up and start" Style="{StaticResource Btn.Primary}" Padding="14,6" Margin="0,12,0,0" HorizontalAlignment="Center"
                                     Command="{Binding OpenSetupCommand}"
                                     Visibility="{Binding ShowStartPrompt, Converter={StaticResource BoolToVis}}"/>
