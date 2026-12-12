@@ -39,7 +39,8 @@ Safer clean-up and release, recovery that survives a crash, and the Dashboard sa
 
 ### Known limits
 
-- The clean-up lock, Release, the recovery checkpoints and the uninstaller were checked in a Windows 11 VM; a power cut in the middle of a clean-up was simulated by ending the process, not by cutting power.
+- A crash was simulated by ending the service process; a power cut in the middle of a clean-up was not tested.
+- Open issues: a program opening its own child processes with full access scores as injection (#85); a released row still reads Contained (#86); no reminder when processes are left suspended at stop (#87); no health row while the service is the engine (#88); a stale clean-up message in Settings (#89); events left unconfirmed at shutdown are not in the incident file (#90).
 - The 3.7.0 known limits still apply.
 
 ## [3.7.0] - 2026-12-12
