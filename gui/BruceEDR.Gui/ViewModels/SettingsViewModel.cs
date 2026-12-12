@@ -45,27 +45,31 @@ public sealed class SettingsViewModel : ViewModelBase
     private bool _cleaning;
 
     /// <summary>
-    /// Outbound blocks stay in Windows Firewall after BruceEDR stops; this is the one-click
-    /// way back when an app lost its network access. Runs off the UI thread (COM + netsh).
+    /// Outbound blocks stay in Windows Firewall, and suspended processes stay suspended, after BruceEDR stops; this is
+    /// the one-click way back, the same two steps as BruceEDR.exe --cleanup. Runs off the UI thread (COM + netsh).
     /// </summary>
     private void RemoveFirewallRules()
     {
-        var answer = MessageBox.Show(
-            "This deletes every outbound firewall block BruceEDR added, and lifts host isolation " +
-            "if BruceEDR put it in place. Any process BruceEDR cut off the network gets its " +
-            "network access back.\n\nRemove BruceEDR's firewall rules?",
-            "Remove BruceEDR firewall rules", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        var answer = MessageBox.Show(CleanupWording.Confirm, CleanupWording.ActionName,
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
 
         _cleaning = true;
         CommandManager.InvalidateRequerySuggested();
-        FirewallMessage = "Removing firewall rules...";
-        Task.Run(() => FirewallCleanup.RemoveAll(new Logger())).ContinueWith(t =>
+        FirewallMessage = "Removing firewall rules and resuming suspended processes...";
+        Task.Run(() =>
         {
-            var r = t.IsCompletedSuccessfully ? t.Result
-                  : ActionResult.Fail(t.Exception?.GetBaseException().Message ?? "cleanup failed");
-            AppLog.Info("firewall cleanup: " + r.Message);
-            FirewallMessage = (r.Ok ? "Done: " : "Not finished: ") + r.Message;
+            var firewall = FirewallCleanup.RemoveAll(new Logger());
+            // Only what BruceEDR itself recorded as suspended is resumed, and nothing while an engine (this app's or the
+            // service's) is monitoring: that engine still tracks those processes, and says so in its answer.
+            var resumed = SuspendLedger.ResumeAll();
+            return (firewall, resumed);
+        }).ContinueWith(t =>
+        {
+            var (firewall, resumed) = t.IsCompletedSuccessfully ? t.Result
+                : (ActionResult.Fail(t.Exception?.GetBaseException().Message ?? "cleanup failed"), ActionResult.Fail("no process was resumed"));
+            AppLog.Info("cleanup: firewall: " + firewall.Message + "; suspended processes: " + resumed.Message);
+            FirewallMessage = CleanupWording.Result(firewall, resumed);
             _cleaning = false;
             CommandManager.InvalidateRequerySuggested();
         }, TaskScheduler.FromCurrentSynchronizationContext());

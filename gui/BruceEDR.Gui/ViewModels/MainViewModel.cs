@@ -666,8 +666,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             var go = MessageBox.Show(
                 "BruceEDR could not check for suspended processes: the detection engine did not answer.\n\n" +
-                "Any process it suspended stays suspended after it stops. To resume one later, open Resource Monitor " +
-                "(resmon), CPU tab, right-click the process and choose Resume Process, or restart that program.\n\n" +
+                "Any process it suspended stays suspended after it stops. " + CleanupWording.AfterStop + "\n\n" +
                 "Stop anyway?",
                 title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             return go == MessageBoxResult.Yes;
