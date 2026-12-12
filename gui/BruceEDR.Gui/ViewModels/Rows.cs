@@ -278,8 +278,12 @@ public sealed class EventRow
     public string PidText => (Process.Length > 0 ? "" : "pid ") + LinkedPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
     /// <summary>Why the row is there: the reason that added the most points (the newest one for an update), else the signal kind or the message.</summary>
     public string Detail { get; }
+    /// <summary>The score the verdict used: the event's counted score minus the trusted-signer discount the event records (<see cref="VerdictDisplay.EventScore"/>).</summary>
     public int Score { get; }
-    public bool HasScore => Score > 0;
+    /// <summary>A trusted program whose discount brings it to 0 still scored: the number stays on the row.</summary>
+    public bool HasScore => Raw.Score > 0;
+    /// <summary>"Would contain" or "Would not contain" on the line the engine writes in monitor mode after a contain verdict; "" otherwise.</summary>
+    public string StateWord { get; }
 
     private readonly DateTime _arrivedUtc = DateTime.UtcNow;
     /// <summary>True for a couple of seconds after arrival, so only new rows flash, not a re-filtered list.</summary>
@@ -305,14 +309,18 @@ public sealed class EventRow
         // The raw signal kind ("FileCreate (incident update)") says what the engine looked at, not why it scored. The row leads with the reason.
         string signal = HasProcess && !string.IsNullOrEmpty(e.Trigger) ? e.Trigger : e.Message;
         string why = HasProcess ? EventReason.Top(e.Reasons, e.Trigger.EndsWith(EventLabels.IncidentUpdateSuffix, StringComparison.Ordinal)) : "";
-        Detail = why.Length > 0 ? why : signal;
-        Score = e.Score;
+        // In monitor mode the engine says what enforce mode would run. The row leads with the word every other screen uses for
+        // that verdict, so "would run 'x' -> Log" does not read as a containment that would happen.
+        StateWord = VerdictDisplay.MonitorActionWord(e.Message);
+        Detail = why.Length > 0 ? why : StateWord.Length > 0 ? StateWord + ": " + signal : signal;
+        Score = VerdictDisplay.EventScore(e.Score, e.Reasons);
+        string scoreNote = VerdictDisplay.EventScoreNote(e.Score, e.Reasons);
         Text = HasProcess
-            ? $"pid {e.Pid} {e.Process}: {signal}" + (e.Score > 0 ? $"  (score {e.Score})" : "")
+            ? $"pid {e.Pid} {e.Process}: {signal}" + (e.Score > 0 ? $"  (score {Score})" : "")
             : e.Message;
 
         SearchText = string.Join(' ',
-            Text, why, e.Category, e.Image,
+            Text, why, StateWord, e.Category, e.Image,
             string.Join(' ', e.Techniques), string.Join(' ', e.RuleIds));
 
         var sb = new StringBuilder();
@@ -322,6 +330,7 @@ public sealed class EventRow
         if (e.RuleIds.Count > 0) sb.Append("  ·  rules: ").Append(string.Join(", ", e.RuleIds));
         if (HasProcess && !string.IsNullOrEmpty(e.Trigger) && e.Message != e.Trigger) sb.Append('\n').Append(e.Message);
         if (!string.IsNullOrEmpty(e.Image)) sb.Append('\n').Append(e.Image);
+        if (scoreNote.Length > 0) sb.Append("\nScore: ").Append(scoreNote);
         if (HasLink) sb.Append("\nClick the process to open it on the Dashboard.");
         Tooltip = sb.ToString();
     }

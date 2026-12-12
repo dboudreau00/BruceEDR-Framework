@@ -64,8 +64,10 @@ public class WordingTests
         Assert.DoesNotContain("high-scoring unsigned processes", setup);
         Assert.DoesNotContain("Unsigned tools you build", setup);
         Assert.Contains("is not from a publisher you trust", setup);
-        // The playbook also firewall-blocks script hosts whatever their signer, and the screen has to say so.
-        Assert.Contains("Script hosts such as PowerShell lose network access at a lower score, trusted or not.", setup);
+        // Since 3.7.0 the default playbook no longer firewall-blocks the shared program of a script host: it suspends one
+        // only when it also read saved credentials, and the screen has to say that and not the old promise.
+        Assert.Contains("A script host such as PowerShell is suspended only when it also read saved credentials; otherwise it is logged, and its network access is never blocked.", setup);
+        Assert.DoesNotContain("lose network access at a lower score", setup);
         Assert.Contains("signed by a publisher you have not trusted", setup);
     }
 

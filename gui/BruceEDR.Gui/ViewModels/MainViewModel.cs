@@ -98,6 +98,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _dispatcher = Dispatcher.CurrentDispatcher;
         _configPath = configPath;
         Settings = new SettingsViewModel(configPath);
+        // Built here, filled when its tab is first opened: a look asks Windows (WMI) and must not slow the window down.
+        Integrations = new IntegrationsViewModel(new IntegrationsSource(configPath, () => _composition));
         WatchlistEditor = new WatchlistViewModel(configPath);
         Scout = new ScoutViewModel(configPath)
         {
@@ -132,6 +134,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             var initial = ConfigLoader.Load(configPath);
             Settings.LoadFrom(initial);
             WatchlistEditor.LoadFrom(initial);
+            // A saved session can be opened before anything runs: its map shows the score a verdict would use with this config.
+            Activity.TrustDiscount = Math.Max(0, initial.Detection.TrustDiscount);
         }
         catch (Exception ex) { AppLog.Error("initial config load", ex); }
 
@@ -206,6 +210,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         OpenServiceEventsCommand = new RelayCommand(OpenServiceEvents, () => !IsLive && ServiceWatch.CanShowEvents);
         _scoutTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _scoutTimer.Tick += (_, _) => { _ = Scout.RefreshStatusAsync(); _ = RefreshServiceWatchAsync(); };
+        _scoutTimer.Tick += (_, _) => PollIntegrations();
         _scoutTimer.Start();
         _ = RefreshServiceWatchAsync();
 
@@ -279,7 +284,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             string source = IsReplay ? "Replay · " + ReplayName : "Live";
             foreach (var s in snaps)
                 if ((s.Contained || s.Score >= WarnAt) && s.ReasonLog.Count > 0)
-                    Triage.Upsert(IncidentCase.From(s, source, IsReplay, _startedUtc, ContainAt, IsMonitorOnly));
+                    // The case carries the score the verdict used, as the Dashboard row does: for a trusted program the counted
+                    // score is higher than the number that was compared with the contain score beside it.
+                    Triage.Upsert(IncidentCase.From(s, source, IsReplay, _startedUtc, ContainAt, IsMonitorOnly)
+                        with { Score = VerdictDisplay.Score(s, _trustDiscount) });
         }
         catch (Exception ex) { AppLog.Error("capture incidents", ex); }
     }
@@ -663,8 +671,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             var go = MessageBox.Show(
                 "BruceEDR could not check for suspended processes: the detection engine did not answer.\n\n" +
-                "Any process it suspended stays suspended after it stops. To resume one later, open Resource Monitor " +
-                "(resmon), CPU tab, right-click the process and choose Resume Process, or restart that program.\n\n" +
+                "Any process it suspended stays suspended after it stops. " + CleanupWording.AfterStop + "\n\n" +
                 "Stop anyway?",
                 title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             return go == MessageBoxResult.Yes;
@@ -1343,6 +1350,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 ContainAt = detection.QuarantineThreshold;
                 // The engine takes this off a trusted program's score each time it decides; the rows show the score it decided on.
                 _trustDiscount = Math.Max(0, detection.TrustDiscount);
+                Activity.TrustDiscount = _trustDiscount;
             }
             MergeThreats(snaps);
             CaptureIncidents(snaps);
@@ -1850,8 +1858,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public const int EventsTabIndex = 4;
     public const int InsightsTabIndex = 5;
     public const int ScoutTabIndex = 9;
-    public const int SettingsTabIndex = 11;
-    public const int TabLayoutVersion = 3;
+    public const int IntegrationsTabIndex = 11;
+    public const int SettingsTabIndex = 12;
+    public const int TabLayoutVersion = 4;
 
     private static bool IsActivityTab(int i) => i is ProcessMapTabIndex or FileMapTabIndex or InsightsTabIndex;
 
@@ -2209,7 +2218,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool HasHoveredMarker => _hoveredMarker is not null;
 
     /// <summary>Number of nav items, so shortcut clamping and saved state agree with the XAML.</summary>
-    public const int TabCount = 12;
+    public const int TabCount = 13;
 
     private int _selectedTabIndex;
     public int SelectedTabIndex
@@ -2220,7 +2229,29 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (!Set(ref _selectedTabIndex, value)) return;
             if (value == EventsTabIndex) { UnreadAlerts = 0; UnreadLevel = "watch"; }
             if (IsActivityTab(value)) _ = Activity.RefreshAsync(true);
+            if (value == IntegrationsTabIndex) { _integrationsSawEngine = _composition is not null; _ = Integrations.RefreshAsync(); }
         }
+    }
+
+    // -------------------------------------------------------------- the Integrations page
+    /// <summary>The antivirus beside BruceEDR, the scanners it can ask, and the outputs. Reads off the UI thread; see the class.</summary>
+    public IntegrationsViewModel Integrations { get; }
+
+    /// <summary>How old what the Integrations page shows may get while the page is open. A look asks Windows (WMI), so not every tick.</summary>
+    private static readonly TimeSpan IntegrationsRefresh = TimeSpan.FromSeconds(30);
+    private bool _integrationsSawEngine;
+
+    /// <summary>On the window's timer: only while the page is open, at once when an engine started or stopped, else when the look is stale.</summary>
+    private void PollIntegrations()
+    {
+        if (SelectedTabIndex != IntegrationsTabIndex) return;
+        bool engine = _composition is not null;
+        if (engine != _integrationsSawEngine)
+        {
+            _integrationsSawEngine = engine;
+            _ = Integrations.RefreshAsync();
+        }
+        else _ = Integrations.RefreshIfStaleAsync(IntegrationsRefresh);
     }
 
     // problem banner

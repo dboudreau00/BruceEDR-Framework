@@ -34,6 +34,13 @@ public sealed class ActivityHub : ViewModelBase
     /// <summary>What the views draw.</summary>
     public ActivitySnapshot Snapshot => _viewed ?? _liveLast;
 
+    /// <summary>
+    /// detection.trustDiscount, which the engine takes off a trusted program's score each time it decides. The process map
+    /// shows the score the verdict used, as the Dashboard does. Set by the window from the config, then from the running engine;
+    /// a saved session is shown with today's value, because a session does not record the one it ran with.
+    /// </summary>
+    public int TrustDiscount { get; set; }
+
     public bool IsLive => _viewed is null;
     public bool IsViewing => _viewed is not null;
     public bool HasLiveModel => _live is not null;
