@@ -76,8 +76,11 @@ public static class ScoutAdapterPicker
     /// </summary>
     public static IReadOnlyList<ScoutAdapterInfo> Choices(IEnumerable<ScoutAdapter> interfaces, IEnumerable<ScoutPnpAdapter> pnp)
     {
-        var all = interfaces.ToArray();
         var rows = pnp.ToArray();
+        // The interface table still lists the leftover of a device that was removed (seen in the 3.7.0 VM test as a
+        // second "Ethernet 2"), and Plug and Play does not. When Plug and Play answered, only what it lists is offered.
+        var present = new HashSet<Guid>(rows.Select(r => r.InterfaceGuid));
+        var all = interfaces.Where(a => rows.Length == 0 || present.Contains(a.InterfaceGuid)).ToArray();
         var off = new HashSet<Guid>(all.Where(a => !a.AdminUp).Select(a => a.InterfaceGuid));
         off.UnionWith(rows.Where(r => r.Disabled).Select(r => r.InterfaceGuid));
 

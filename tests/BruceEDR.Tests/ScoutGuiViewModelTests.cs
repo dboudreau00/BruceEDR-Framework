@@ -1610,6 +1610,7 @@ public class ScoutGuiViewModelTests
         {
             new(Usb, "Ethernet 2", "USB dock", 6, Hardware: true, Filter: false, Disabled: true),                      // gone from the interface table
             new(Eth, "Ethernet0", "Intel Gigabit", 6, Hardware: true, Filter: false, Disabled: true),                  // says the listed one is disabled
+            new(Wifi, "Wi-Fi", "Wireless AX", 71, Hardware: true, Filter: false, Disabled: false),
             new(Guid.Parse("77777777-7777-7777-7777-777777777777"), "vEthernet (Default Switch)", "Hyper-V", 6, Hardware: false, Filter: false, Disabled: true),
             new(Guid.Parse("88888888-8888-8888-8888-888888888888"), "Tunnel", "Teredo", 131, Hardware: true, Filter: false, Disabled: false),
             new(Guid.Parse("22222222-2222-2222-2222-222222222222"), "vEthernet (WSL)", "", 6, Hardware: true, Filter: false, Disabled: false),   // the interface table already said no
@@ -1620,6 +1621,15 @@ public class ScoutGuiViewModelTests
         Assert.True(offered.Single(a => a.Name == "Ethernet 2").Disabled);
         Assert.True(offered.Single(a => a.Name == "Ethernet0").Disabled);
         Assert.False(offered.Single(a => a.Name == "Wi-Fi").Disabled);
+    }
+
+    [Fact]
+    public void The_Adapter_Picker_Does_Not_Offer_The_Leftover_Of_A_Removed_Device()
+    {
+        // The interface table still lists it; Plug and Play, which answered, does not.
+        var pnp = new ScoutPnpAdapter[] { new(Eth, "Ethernet0", "Intel Gigabit", 6, Hardware: true, Filter: false, Disabled: false) };
+        var offered = ScoutAdapterPicker.Choices(Interfaces(ethernetUp: true, wifiUp: false), pnp);
+        Assert.Equal(new[] { "Ethernet0" }, offered.Select(a => a.Name));
     }
 
     [Fact]

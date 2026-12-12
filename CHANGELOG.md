@@ -54,7 +54,7 @@ Works beside your antivirus and your SIEM, and says whether the PC is ready: Bru
 - **Events and the control API named a release that never existed** (`2.0.0`).
 - **A rule's pattern could time out on a busy machine and silently not score.** The match is asked once more before the rule is skipped.
 - A Defender detection raised by BruceEDR's own scan is reported but not scored a second time.
-- Found in the live VM test before release: a click on a Scout block lost the focus again to the page behind it; a closed Scout drop-down showed the option's internal text; the adapter picker offered a network device that had been removed.
+- Found in the live VM test before release: a click on a Scout block lost the focus again to the page behind it; a closed Scout drop-down showed the option's internal text; the adapter picker offered a network device that had been removed; `--doctor` without administrator rights called BruceEDR's private data folder "not private" and advised deleting it, because a standard account cannot read its permissions (it now says "not checked").
 - Smaller app fixes: empty lists say why they are empty, a button that could not be pressed is hidden, tooltips show on greyed buttons, and the stop and crash messages name `--cleanup` instead of Resource Monitor.
 
 ### Known limits

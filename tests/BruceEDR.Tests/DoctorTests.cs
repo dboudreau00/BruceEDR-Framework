@@ -369,6 +369,20 @@ public sealed class DoctorTests : IDisposable
     // ------------------------------------------------------------------ folders
 
     [Fact]
+    public void Without_administrator_rights_a_private_data_folder_is_not_checked_instead_of_called_wrong()
+    {
+        // A standard account cannot read the permissions of a folder that is private: that is the folder being right.
+        var pc = new FakePc { IsElevated = false };
+        pc.Risks[FoldersCheck.DataFolder] = "its permissions could not be read (UnauthorizedAccessException)";
+        var findings = Findings<FoldersCheck>(pc);
+        Assert.DoesNotContain(findings, f => f.Text.Contains("is not private"));
+        Assert.Contains(findings, f => f.Text.StartsWith("Not checked: the permissions of BruceEDR's data folder"));
+
+        pc.IsElevated = true;   // elevated, the same answer is a real problem
+        Assert.Contains(Findings<FoldersCheck>(pc), f => f.Text.Contains("is not private"));
+    }
+
+    [Fact]
     public void A_user_writable_install_folder_a_missing_rule_folder_and_a_squatted_data_folder_are_each_named()
     {
         var pc = new FakePc();

@@ -414,9 +414,13 @@ internal sealed class FoldersCheck : IDoctorCheck
         string data = DataFolder;
         if (!sys.DirectoryExists(data))
             yield return DoctorFinding.Info($"{data} does not exist yet. BruceEDR creates it, private to SYSTEM and administrators, the first time it monitors.");
-        else if (sys.WriteRisk(data) is { } dataRisk)
+        else if (sys.WriteRisk(data) is { } dataRisk && !sys.IsElevated && dataRisk.Contains("could not be read", StringComparison.OrdinalIgnoreCase))
+            // A private folder is one a standard account cannot even read the permissions of: that is the folder
+            // being right, not wrong. Only an elevated run can say more.
+            yield return DoctorFinding.Info($"Not checked: the permissions of BruceEDR's data folder {data} cannot be read without administrator rights, which is what a private folder looks like from here. Run the doctor as administrator to check it.");
+        else if (sys.WriteRisk(data) is { } dataRisk2)
             yield return DoctorFinding.Problem(
-                $"BruceEDR's data folder {data} is not private ({dataRisk}). BruceEDR refuses to keep its heartbeat, control token and Scout state in a folder someone else controls.",
+                $"BruceEDR's data folder {data} is not private ({dataRisk2}). BruceEDR refuses to keep its heartbeat, control token and Scout state in a folder someone else controls.",
                 $"From an administrator prompt, with BruceEDR stopped: rmdir /s /q \"{data}\" (BruceEDR creates it again, private). Copy anything you want to keep out of it first.");
         else
             yield return DoctorFinding.Ok($"BruceEDR's data folder {data} is private to SYSTEM and administrators.");
