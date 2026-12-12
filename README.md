@@ -222,20 +222,25 @@ monitored; the finish page says so. Check with `sc query BruceEDR`. An uninstall
 While the service runs the app's own Start is refused (one engine per PC), and the set-up screen
 says so. To use the app instead, stop the watchdog and then the service
 (`schtasks /End /TN BruceEDRWatchdog`, then `sc stop BruceEDR`, as Administrator): the watchdog starts
-a stopped service again within about 30 seconds.
+a stopped service again within about 30 seconds. Once the app (or a console agent) is monitoring, a
+watchdog that is still running leaves the service alone, and starts it again when that engine stops.
 
-### Firewall rules outlive the agent
+### Firewall rules and suspended processes outlive the agent
 
 An enforce-mode containment adds an outbound Windows Firewall block keyed to the process's
-image path, and it stays after BruceEDR exits. Releasing the process (`resume` in the console,
-**Release** in the app) removes its block. To remove every rule BruceEDR ever created, and lift
-host isolation if BruceEDR applied it:
+image path, and it stays after BruceEDR exits. So does a suspended process: it stays frozen.
+Releasing the process (`resume` in the console, **Release** in the app) removes its block and
+lets it run. To remove every rule BruceEDR ever created, lift host isolation if BruceEDR applied
+it, and resume every process BruceEDR suspended:
 
 ```bash
-BruceEDR.exe --cleanup      # as Administrator; also Settings > Remove rules in the app
+BruceEDR.exe --cleanup      # as Administrator
 ```
 
-The uninstaller runs the same clean-up.
+**Settings > Remove rules** in the app removes the firewall rules only. `--cleanup` resumes only
+what BruceEDR recorded as suspended by itself (same process id and same start time), never a
+process something else froze, and it resumes nothing while a BruceEDR engine is still monitoring:
+release from the Dashboard then, or stop BruceEDR first. The uninstaller runs the same clean-up.
 
 ## Analyst console
 

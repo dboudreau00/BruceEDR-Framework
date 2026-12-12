@@ -8,7 +8,7 @@ public enum LaunchMode
     Install,
     Uninstall,
     Watchdog,
-    /// <summary>Remove every firewall rule BruceEDR created, then exit.</summary>
+    /// <summary>Remove every firewall rule BruceEDR created and resume every process it suspended, then exit.</summary>
     Cleanup,
     Service,
     /// <summary>Open BruceEDR.Gui.exe and exit. Never monitors.</summary>

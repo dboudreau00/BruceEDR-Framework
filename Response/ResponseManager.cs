@@ -214,7 +214,81 @@ public sealed class ResponseManager
             int status = NtSuspendProcess(h);
             if (status != 0) return ActionResult.Fail(NtFailure("suspend", pid, status));
             OurSuspends.AddOrUpdate(pid, 1, (_, n) => n + 1);
+            RecordSuspend(pid);
             return ActionResult.Success($"pid {pid} suspended");
+        }
+        finally { CloseHandle(h); }
+    }
+
+    /// <summary>
+    /// Writes the suspend to the record on disk (<see cref="SuspendLedger"/>) so --cleanup can resume this process, and
+    /// only this one, after the engine is gone. The process is frozen while this runs, so the pid cannot change hands
+    /// between the suspend and the read of its creation time. Without a creation time nothing is recorded: cleanup
+    /// never resumes by pid alone.
+    /// </summary>
+    private static void RecordSuspend(int pid)
+    {
+        if (SuspendLedger.FilePath is null) return;
+        IntPtr q = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (q == IntPtr.Zero) return;
+        try
+        {
+            if (!GetProcessTimes(q, out long created, out _, out _, out _) || created <= 0) return;
+            SuspendLedger.Record(pid, created, (ImageName(q) ?? "") is { Length: > 0 } n ? n + ".exe" : "", DateTime.UtcNow);
+        }
+        finally { CloseHandle(q); }
+    }
+
+    /// <summary>The creation time (a FILETIME) of the process running as <paramref name="pid"/> now; null when there is none or it cannot be read.</summary>
+    internal static long? CreatedFileTime(int pid)
+    {
+        if (pid <= 4) return null;
+        IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            if (!GetProcessTimes(h, out long created, out _, out _, out _) || created <= 0) return null;
+            // A process that has exited can still be opened while anything holds a handle to it. It is no longer in
+            // the list of running processes, which is what this asks.
+            try { using var p = Process.GetProcessById(pid); }
+            catch (ArgumentException) { return null; }
+            return created;
+        }
+        finally { CloseHandle(h); }
+    }
+
+    /// <summary>
+    /// Resumes a process from the record on disk, for --cleanup: one handle, the creation time checked on it, then
+    /// exactly the recorded number of resumes on that same handle. A process still frozen afterwards is held by
+    /// something else as well, and is left that way.
+    /// </summary>
+    internal static SuspendLedger.ResumeOutcome ResumeRecorded(SuspendRecord record)
+    {
+        IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, false, record.Pid);
+        if (h == IntPtr.Zero)
+        {
+            int error = Marshal.GetLastWin32Error();
+            return error == 87
+                ? new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Gone)
+                : new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Failed, OpenFailure("resume", record.Pid, error));
+        }
+        try
+        {
+            if (!GetProcessTimes(h, out long created, out _, out _, out _) || created != record.Created)
+                return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Gone);
+            for (int i = 0; i < record.Count; i++)
+            {
+                int status = NtResumeProcess(h);
+                if (unchecked((uint)status) == 0xC000010A)   // STATUS_PROCESS_IS_TERMINATING: it ended, nothing to resume
+                    return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Gone);
+                if (status != 0)
+                    return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Failed, NtFailure("resume", record.Pid, status));
+            }
+            OurSuspends.TryRemove(record.Pid, out _);
+            return StillFrozen(record.Pid)
+                ? new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Failed,
+                    $"pid {record.Pid} {record.Name} was given back every suspend BruceEDR made and is still frozen: something else keeps it suspended")
+                : new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Resumed);
         }
         finally { CloseHandle(h); }
     }
@@ -229,7 +303,10 @@ public sealed class ResponseManager
     {
         int ours = SuspendsHeld(pid);
         if (ours == 0 && IsFrozen(pid) == false)
+        {
+            SuspendLedger.Forget(pid);
             return ActionResult.Success($"pid {pid} was not suspended; nothing to resume");
+        }
 
         IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
         if (h == IntPtr.Zero) return ActionResult.Fail(OpenFailure("resume", pid, Marshal.GetLastWin32Error()));
@@ -254,6 +331,7 @@ public sealed class ResponseManager
                 int status = NtResumeProcess(h);
                 if (status != 0) return ActionResult.Fail(NtFailure("resume", pid, status));
             }
+            SuspendLedger.Forget(pid);
             return ActionResult.Success($"pid {pid} resumed");
         }
         finally { CloseHandle(h); }
@@ -308,6 +386,7 @@ public sealed class ResponseManager
                 if (p.WaitForExit(3000))
                 {
                     OurSuspends.TryRemove(pid, out _);
+                    SuspendLedger.Forget(pid);
                     return ActionResult.Success($"pid {pid} terminated; {ex.InnerExceptions.Count} child process(es) " +
                                                 "could not be ended and are still running");
                 }
@@ -317,6 +396,7 @@ public sealed class ResponseManager
                 return ActionResult.Fail($"pid {pid} was told to end but is still running after 3 s (it may be " +
                                          "protected or hung). Refresh in a moment to see whether it ended.");
             OurSuspends.TryRemove(pid, out _);
+            SuspendLedger.Forget(pid);
             return ActionResult.Success($"pid {pid} terminated");
         }
         catch (ArgumentException) { return ActionResult.Fail($"no process with pid {pid}"); }

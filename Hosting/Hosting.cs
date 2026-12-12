@@ -147,7 +147,13 @@ public sealed class Composition : IDisposable
     /// Throws <see cref="EngineStartRefusedException"/> for both.
     /// </summary>
     public static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink = null)
-        => BuildForMonitoring(configPath, holder, extraSink, EngineGuard.MachineWideName, p => ConfigLoader.TrustProblem(p));
+    {
+        var comp = BuildForMonitoring(configPath, holder, extraSink, EngineGuard.MachineWideName, p => ConfigLoader.TrustProblem(p));
+        // From here on every suspend is written to disk, so --cleanup can resume exactly what this engine froze
+        // after it has stopped or crashed. Only the real engine does this; the test seam below records nothing.
+        SuspendLedger.UseMachineFile();
+        return comp;
+    }
 
     /// <summary>Test seam: a guard name of the test's own and a stand-in for the ACL check.</summary>
     internal static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink,

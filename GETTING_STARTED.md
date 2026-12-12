@@ -566,6 +566,7 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
 | Double-clicking `BruceEDR.exe` opened the desktop app, not a console | By design since 3.2.0. The console agent needs `--console` (section 5). |
 | Nothing was suspended during the simulation | Monitor mode (the default) only reports. Look for `monitor mode, nothing done` in the log; switch to enforce to test containment. |
 | An app lost network access after a containment | BruceEDR's outbound blocks persist after it exits. Run `BruceEDR.exe --cleanup` as Administrator, or **Settings > Remove rules** in the app. |
+| A program stayed frozen after BruceEDR stopped | A process BruceEDR suspended stays suspended when the agent exits. Stop BruceEDR, then run `BruceEDR.exe --cleanup` as Administrator: it resumes every process BruceEDR itself suspended. |
 | Falls back to `WMI(process)` only | You're not elevated, or ETW is blocked; file/network correlation is limited until ETW works. |
 | Build error about platform / `AnyCPU` | Set the VS platform dropdown to **x64**. |
 | NuGet restore fails | Check the VM's internet/proxy; retry **Restore NuGet Packages**. |

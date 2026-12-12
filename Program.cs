@@ -85,8 +85,11 @@ if (mode == LaunchMode.Cleanup)
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
     var cleaned = BruceEDR.Response.FirewallCleanup.RemoveAll(new BruceEDR.Core.Logger());
     Console.WriteLine(cleaned.Ok ? cleaned.Message : "cleanup incomplete: " + cleaned.Message);
+    // A suspended process outlives the agent too. Only what BruceEDR itself recorded as suspended is resumed.
+    var resumed = BruceEDR.Response.SuspendLedger.ResumeAll();
+    Console.WriteLine(resumed.Ok ? resumed.Message : "cleanup incomplete: " + resumed.Message);
     WaitForKeyIfOwnConsole();
-    return cleaned.Ok ? 0 : 1;
+    return cleaned.Ok && resumed.Ok ? 0 : 1;
 }
 
 // Scout commands. None starts the engine; the dry run needs no administrator, the others say so when they do.
@@ -385,7 +388,7 @@ static void PrintUsage()
         "  BruceEDR.exe --install          install + start the Windows Service (+ watchdog task)\n" +
         "  BruceEDR.exe --uninstall        stop + remove the service and watchdog task\n" +
         "  BruceEDR.exe --watchdog         run the heartbeat watchdog (used by the scheduled task)\n" +
-        "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created (admin)\n" +
+        "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created and resume every process it suspended (admin)\n" +
         "  BruceEDR.exe --selftest         check the config, rule packs and safe-process lists, and replay the scenarios (no admin)\n" +
         "      --allow-empty                    pass even when a folder or file to check is missing\n" +
         "      --rules <dir>                    override the detection rule directory\n" +
