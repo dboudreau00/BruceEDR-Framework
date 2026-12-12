@@ -260,7 +260,7 @@ detection walkthrough below works with either front-end.
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 3,713 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 4,212 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -293,6 +293,53 @@ is missing fails too, unless you pass `--allow-empty`. `--verbose` also prints, 
 scenario, each reason with its points and the rule behind it. It reads your config and rule
 files but starts no monitors and needs no elevation, so it is safe to run anywhere.
 
+### 4c. The preflight (no admin needed, more with it)
+
+```
+BruceEDR.exe --doctor
+```
+
+Where `--selftest` checks the detection content, `--doctor` checks the PC: administrator rights,
+the Windows version, the config and who can change it, the folders BruceEDR uses, the service and
+its watchdog task, who is monitoring right now, room for the event tracing sessions, the optional
+kernel driver, the antivirus Windows reports, the security vendor list, Microsoft Defender's event
+log, the file scanners behind the antivirus second opinion, where events go and whether the
+webhook's secret can be read, whether the control API is exposed, Scout, and disk space. It is
+read-only: it starts no monitor, no event tracing session and no service, and changes nothing, so
+it is safe on any PC and while BruceEDR is running. Each line is `[ OK ]`, `[INFO]`, `[WARN]` or
+`[FAIL]`, and every warning and failure has a `Fix:` line under it. It exits 0 when the PC is
+ready, 1 with warnings, 2 with problems. Run it from an administrator prompt to check everything;
+without one it says which checks it could not make. Where being sure would mean starting something
+(an event tracing session, for example) it reports what can be known without that and says so.
+
+### 4d. Three more checks that start nothing
+
+Each of these looks at one thing the preflight only summarises. None starts monitoring, and each
+can run while the service is running.
+
+```
+BruceEDR.exe --security-products
+BruceEDR.exe --scan C:\Windows\System32\notepad.exe
+BruceEDR.exe --test-outputs
+```
+
+- `--security-products` lists the antivirus products Windows knows about with their state, and how
+  many publishers are on the security vendor list that containment leaves alone. It needs no
+  administrator and changes nothing about any product. It exits 0 when a product is protecting the
+  PC and 1 when none is. See [`docs/AV_COEXISTENCE.md`](docs/AV_COEXISTENCE.md).
+- `--scan <file>` asks every file scanner that is switched on (AMSI, Microsoft Defender's command
+  line tool, any scanner you configured) about one file and prints each answer. The file is left
+  where it is. It exits 0 when a scanner looked and none detected anything, 3 on a detection, and 2
+  when no scanner could answer. Notepad is only an example of a file that is certainly there. See
+  [`docs/AV_SCANNING.md`](docs/AV_SCANNING.md).
+- `--test-outputs` checks that the incident file can be written and sends one event, marked as a
+  test, through every output the config switches on (syslog, the webhook), then prints per output
+  what came back and what to fix. On a fresh install both are off, and it says so. See
+  [`docs/SIEM.md`](docs/SIEM.md).
+
+Every place BruceEDR meets another product, these included, is on one page:
+[`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
+
 ---
 
 ## 5. Run the agent interactively (the main beta loop)
@@ -305,6 +352,22 @@ The agent **requires elevation**. `BruceEDR.exe --console` from a normal termina
 stays open with the error and a "Press Enter to close" pause. QuickEdit selection is
 turned off while the agent runs (a selection would pause every console write, and the
 agent with it) and restored on exit.
+
+**Run it from a folder only administrators can change.** BruceEDR refuses to monitor on a
+`bruce.config.json` that a standard user can change (whoever can change that file can switch the
+agent off), and a build folder under your own profile is such a place: `--console` and the app's
+**Start monitoring** stop with `BruceEDR did not start: config ... is not admin-only`. Replay and
+`--selftest` are not affected. So, from an **elevated** prompt in the repository folder, copy the
+build output to an admin-only folder once after each build, and run the agent from there:
+
+```
+robocopy bin\x64\Release\net8.0-windows "C:\Program Files\BruceEDR-dev" /E
+cd /d "C:\Program Files\BruceEDR-dev"
+BruceEDR.exe --doctor
+```
+
+`--doctor` (section 4c) says whether the folder and the PC are ready and what to fix if not. The
+paths below use the build folder for short; use your copy.
 
 For the cleanest experience, run it from an elevated terminal. Pick one:
 
@@ -555,6 +618,9 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
     chain). For proof against an equal-privilege adversary, forward every event off-box to
     an append-only SIEM (enable the `syslog`/`webhook` sinks) and reconcile against that
     remote head — the local chain is evidence, not a guarantee, once the host is owned.
+- Sending events to Splunk, Elastic, Microsoft Sentinel, Wazuh or a plain syslog server is
+  walked through in [`docs/SIEM.md`](docs/SIEM.md); check the result with
+  `BruceEDR.exe --test-outputs` (section 4d).
 
 ---
 
@@ -562,10 +628,17 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
 
 | Symptom | Fix |
 |---------|-----|
+| Not sure what is wrong, or whether the PC is ready | `BruceEDR.exe --doctor` from an administrator prompt (section 4c). It changes nothing and prints a fix beside each finding. |
+| Events do not arrive in the SIEM | `BruceEDR.exe --test-outputs` (section 4d) sends one marked test event to every output that is on and says what each answered. `--doctor` says whether the webhook's secret can be read. |
+| The antivirus and BruceEDR seem to get in each other's way | `BruceEDR.exe --security-products` shows what BruceEDR sees and which vendors containment leaves alone; `docs/AV_COEXISTENCE.md` lists the exclusions you may add yourself. BruceEDR never adds one. |
+| An incident says the antivirus scan was not done | `BruceEDR.exe --scan <file>` prints why each scanner did or did not answer (section 4d); `docs/AV_SCANNING.md` says what each one needs. |
 | App prints `Run as Administrator` and exits | Launch from an elevated terminal (section 5, Option A). |
+| `BruceEDR did not start: config ... is not admin-only` | The config file, or a folder above it, can be changed by a standard user. Run BruceEDR from a folder only administrators can change (section 5), or use the MSI. |
+| `BruceEDR did not start: its config file could not be read` | `bruce.config.json` has a mistake in it. The message names the line and the reason; fix it, then run `BruceEDR.exe --selftest`. |
 | Double-clicking `BruceEDR.exe` opened the desktop app, not a console | By design since 3.2.0. The console agent needs `--console` (section 5). |
 | Nothing was suspended during the simulation | Monitor mode (the default) only reports. Look for `monitor mode, nothing done` in the log; switch to enforce to test containment. |
-| An app lost network access after a containment | BruceEDR's outbound blocks persist after it exits. Run `BruceEDR.exe --cleanup` as Administrator, or **Settings > Remove rules** in the app. |
+| An app lost network access after a containment | BruceEDR's outbound blocks persist after it exits. Run `BruceEDR.exe --cleanup` as Administrator, or **Settings > Clean up** in the app. |
+| A program stayed frozen after BruceEDR stopped | A process BruceEDR suspended stays suspended when the agent exits. Stop BruceEDR, then run `BruceEDR.exe --cleanup` as Administrator: it resumes every process BruceEDR itself suspended. |
 | Falls back to `WMI(process)` only | You're not elevated, or ETW is blocked; file/network correlation is limited until ETW works. |
 | Build error about platform / `AnyCPU` | Set the VS platform dropdown to **x64**. |
 | NuGet restore fails | Check the VM's internet/proxy; retry **Restore NuGet Packages**. |
@@ -589,7 +662,7 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-What *is* verified on every build: the solution compiles with zero warnings, 3,713 unit
+What *is* verified on every build: the solution compiles with zero warnings, 4,212 unit
 tests pass, all 72 detection rules validate, and all four replay scenarios meet their
 expectations — including the benign one that must produce no verdicts at all.
 

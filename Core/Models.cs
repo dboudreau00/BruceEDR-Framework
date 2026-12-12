@@ -236,6 +236,14 @@ public sealed record ProfileSnapshot
     public bool ContainmentSkipped { get; init; }
 
     /// <summary>
+    /// Set only beside <see cref="ContainmentSkipped"/> by a monitor-mode verdict: why enforce mode would not have frozen
+    /// the process either (the containment guard would refuse it, or the playbook selects no action, or none that
+    /// suspends). "" when enforce mode would contain it. Without it every verdict monitor mode skipped read "would
+    /// contain", also the ones enforce mode would only log.
+    /// </summary>
+    public string WouldNotContain { get; init; } = "";
+
+    /// <summary>
     /// Identity of the profile instance this snapshot was taken from. Async work (memory
     /// scans, PE analysis) carries it back so a result cannot land on a different process
     /// that has since reused the pid.
@@ -292,6 +300,8 @@ public sealed class ThreatProfile
     public bool Contained { get; set; }
     /// <summary>Contained by a verdict that monitor mode only reported. See ProfileSnapshot.ContainmentSkipped.</summary>
     public bool ContainmentSkipped { get; set; }
+    /// <summary>Why enforce mode would not have contained it either. See ProfileSnapshot.WouldNotContain.</summary>
+    public string WouldNotContain { get; set; } = "";
     public bool SuspendedByAnalyst { get; set; }
     public bool Terminated { get; set; }
     public bool MemoryScanned { get; set; }

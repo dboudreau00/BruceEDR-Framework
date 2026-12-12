@@ -1,0 +1,110 @@
+<!--
+  BruceEDR rules for Wazuh, for events in BruceEDR's native format (telemetry.format "native").
+
+  Copy to /var/ossec/etc/rules/ on the Wazuh server and restart the manager. The ids 100700 to
+  100719 are in the range Wazuh keeps for your own rules; change them if you already use them.
+
+  The rules match on the fields of the native event (integrations/siem/samples/native.jsonl), however
+  it arrived: read from incidents.jsonl by a Wazuh agent, or over syslog through bruceedr_decoders.xml.
+
+  Levels: INFO events are level 2, below Wazuh's default alert level of 3, so the agent's routine
+  messages do not fill the dashboard. Everything else alerts.
+
+  Written from the Wazuh documentation, NOT run against a live Wazuh. Check with
+  /var/ossec/bin/wazuh-logtest and a line from the samples before relying on it.
+-->
+<group name="bruceedr,">
+
+  <!-- Any BruceEDR event: it has one of BruceEDR's five levels, a category and an ISO timestamp. -->
+  <rule id="100700" level="0">
+    <field name="Level">^INFO$|^ACTION$|^WARN$|^ERROR$|^QUARANTINE$</field>
+    <field name="Category">^detection$|^response$|^system$|^api$</field>
+    <field name="TimeUtc">^\d\d\d\d-\d\d-\d\dT</field>
+    <description>BruceEDR event.</description>
+  </rule>
+
+  <rule id="100701" level="2">
+    <if_sid>100700</if_sid>
+    <field name="Level">^INFO$</field>
+    <description>BruceEDR: $(Message)</description>
+  </rule>
+
+  <!-- The event the output test sends (BruceEDR.exe with the test-outputs option). Level 3 so that it shows up: seeing it is the point. -->
+  <rule id="100702" level="3">
+    <if_sid>100701</if_sid>
+    <field name="Trigger">^BruceEDR output test$</field>
+    <description>BruceEDR output test received ($(IncidentId)). Not a detection.</description>
+  </rule>
+
+  <rule id="100703" level="6">
+    <if_sid>100700</if_sid>
+    <field name="Level">^ERROR$</field>
+    <description>BruceEDR agent problem: $(Message)</description>
+    <group>bruceedr_health,</group>
+  </rule>
+
+  <rule id="100704" level="5">
+    <if_sid>100700</if_sid>
+    <field name="Level">^WARN$</field>
+    <field name="Category">^system$</field>
+    <description>BruceEDR agent warning: $(Message)</description>
+    <group>bruceedr_health,</group>
+  </rule>
+
+  <rule id="100705" level="8">
+    <if_sid>100700</if_sid>
+    <field name="Level">^WARN$</field>
+    <field name="Category">^detection$</field>
+    <description>BruceEDR warning: $(Process) (pid $(Pid)), score $(Score): $(Trigger)</description>
+    <group>bruceedr_detection,</group>
+  </rule>
+
+  <rule id="100706" level="12">
+    <if_sid>100700</if_sid>
+    <field name="Level">^QUARANTINE$</field>
+    <description>BruceEDR decided to contain $(Process) (pid $(Pid)), score $(Score), incident $(IncidentId): $(Trigger)</description>
+    <group>bruceedr_detection,</group>
+  </rule>
+
+  <rule id="100707" level="5">
+    <if_sid>100700</if_sid>
+    <field name="Level">^ACTION$</field>
+    <description>BruceEDR action: $(Message)</description>
+    <group>bruceedr_response,</group>
+  </rule>
+
+  <rule id="100708" level="7">
+    <if_sid>100707</if_sid>
+    <field name="Trigger">^Process contained$</field>
+    <description>BruceEDR contained a program: $(Message)</description>
+    <group>bruceedr_response,</group>
+  </rule>
+
+  <!-- The verdict stands and the program is still running: the one to look at first. -->
+  <rule id="100709" level="13">
+    <if_sid>100707</if_sid>
+    <field name="Trigger">^Process not contained$</field>
+    <description>BruceEDR could NOT contain a program: $(Message)</description>
+    <group>bruceedr_response,</group>
+  </rule>
+
+  <rule id="100710" level="10">
+    <if_sid>100707</if_sid>
+    <field name="Trigger">^Analyst action failed$|^Analyst action incomplete$|^Scout action failed$</field>
+    <description>BruceEDR: an action did not complete: $(Message)</description>
+    <group>bruceedr_response,</group>
+  </rule>
+
+  <!-- Credential access, by the technique ids the event lists (T1003 OS credential dumping, T1555 password stores). -->
+  <rule id="100711" level="13">
+    <if_sid>100705, 100706</if_sid>
+    <field name="Techniques">T1003|T1555</field>
+    <description>BruceEDR: credential access by $(Process) (pid $(Pid)), incident $(IncidentId): $(Trigger)</description>
+    <mitre>
+      <id>T1003</id>
+      <id>T1555</id>
+    </mitre>
+    <group>bruceedr_detection,</group>
+  </rule>
+
+</group>

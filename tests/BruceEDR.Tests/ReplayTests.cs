@@ -1596,7 +1596,12 @@ public class ReplayScenarioFileTests
     [MemberData(nameof(ShippedScenarios))]
     public void Shipped_Scenario_Meets_Its_Own_Expectations_Against_The_Real_Engine(string file)
     {
-        var result = RealReplay(Load(file, out _));
+        // This engine runs without the JSON rule pack on purpose (see RealDetectionReplayEngine), so the rule: and
+        // no-rule: expectations, which name pack rules, are not its to check: --selftest checks them with the pack
+        // loaded, and ShippedRuleProofTests proves a dead rule fails there.
+        var scenario = TeachingFixtures.WithoutRuleExpectations(Load(file, out _));
+        Assert.NotEmpty(scenario.Expect);
+        var result = RealReplay(scenario);
         Assert.True(result.Success, result.Summary);
     }
 

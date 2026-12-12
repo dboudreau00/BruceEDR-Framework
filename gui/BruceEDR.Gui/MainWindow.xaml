@@ -25,7 +25,8 @@
         <KeyBinding Key="D9" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="8"/>
         <KeyBinding Key="D0" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="10"/>
         <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="9"/>
-        <KeyBinding Key="OemComma" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="11"/>
+        <KeyBinding Key="I" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="11"/>
+        <KeyBinding Key="OemComma" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="12"/>
     </Window.InputBindings>
 
     <Window.Resources>
@@ -268,6 +269,10 @@
             <TabItem Header="Coverage" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+0"
                      v:Nav.Icon="&#xE8A9;">
                 <v:CoverageView/>
+            </TabItem>
+            <TabItem Header="Integrations" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+I"
+                     v:Nav.Icon="&#xEA86;">
+                <v:IntegrationsView DataContext="{Binding Integrations}"/>
             </TabItem>
             <TabItem Header="Settings" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+,"
                      v:Nav.Icon="&#xE713;">

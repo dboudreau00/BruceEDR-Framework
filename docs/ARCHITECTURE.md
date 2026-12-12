@@ -110,12 +110,15 @@ criterion it sets holds:
 | 1 | `credential-theft-critical` | score 90 or more, the program is not from a trusted publisher, and a technique starting `T1003` was seen | Suspend, CollectTriage, FirewallBlock, QuarantineFiles, NotifyWebhook, Kill; then stop |
 | 2 | `high-score-untrusted` | score 70 or more and not from a trusted publisher | Log, Suspend, CollectTriage, FirewallBlock, QuarantineFiles, NotifyWebhook |
 | 3 | `script-host-credential-theft` | score 70 or more, the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...), and a technique starting `T1555` (stored credentials) was seen, whoever signed the script host; then stop | Log, Suspend, CollectTriage, NotifyWebhook |
-| 4 | `scripting-host-suspicious` | score 40 or more and the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...) | Log, FirewallBlock |
+| 4 | `scripting-host-suspicious` | score 40 or more and the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...) | Log |
 | 5 | `observe` | score 1 or more | Log |
 
 Rule 3 exists because a script host is signed by Microsoft whatever script it runs, so "not from a
 trusted publisher" never holds for it. It suspends that one process and does not block the network:
 a firewall block is on the program's path, which would cut every PowerShell on the machine off.
+Rule 4 only logs for the same reason. Up to 3.6.0 it also ordered FirewallBlock, so one script host at
+score 40 in enforce mode took the network away from every PowerShell and cmd on the PC. If you want a
+block for a script host, write it in your own playbook file and know that it is machine-wide.
 
 `QuarantineFiles` moves staged archives into the encrypted vault; it is the only thing in the
 project that is a quarantine. `IsolateHost` is never in the default ladder and needs a second
@@ -154,9 +157,10 @@ response off while the agent still looked healthy.
 The first rule is the suppression idiom: it matches a known-good program, orders nothing, and
 `stop` shadows every rule below it. `processNameGlobs` take `*` and `?`. A required technique
 `T1003` also matches `T1003.001`, but a required sub-technique matches only itself. The actions
-are `Log`, `Suspend`, `FirewallBlock`, `QuarantineFiles`, `Kill`, `IsolateHost`, `CollectTriage`
-and `NotifyWebhook`; the list is ordered, and everything before `Kill` runs before the process
-is ended.
+are `Log`, `Suspend`, `FirewallBlock`, `QuarantineFiles`, `Kill`, `IsolateHost`, `CollectTriage`,
+`NotifyWebhook` and `ScanWithAntivirus` (ask the installed antivirus about the program file, see
+[AV_SCANNING.md](AV_SCANNING.md)); the list is ordered, and everything before `Kill` runs before
+the process is ended.
 
 ## Where it is thin
 

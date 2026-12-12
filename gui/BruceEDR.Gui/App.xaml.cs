@@ -106,9 +106,8 @@ public partial class App : Application
             $"in a row ({ex.GetType().Name}: {ex.Message}).\n\n" +
             (frozen.Count == 0
                 ? "No process was shown as suspended by BruceEDR. "
-                : "These processes it suspended stay suspended: " + string.Join(", ", frozen) + ". To resume one, open " +
-                  "Resource Monitor (resmon), CPU tab, right-click it and choose Resume Process, or restart that program. ") +
-            "Outbound blocks it added stay in place until released (BruceEDR.exe --cleanup removes them all).\n\n" +
+                : "These processes it suspended stay suspended: " + string.Join(", ", frozen) + ". ") +
+            "Outbound blocks it added stay in place too. " + CleanupWording.AfterStop + "\n\n" +
             "Start BruceEDR again to keep monitoring. Details: " + AppLog.LogPath;
         AppLog.Info("Stopping after repeated window failure: " + text.Replace('\n', ' '));
         WriteLastCrash(text);
@@ -130,9 +129,8 @@ public partial class App : Application
         // The window is about to disappear: say so, and leave it for the next start too.
         string text =
             $"BruceEDR stopped unexpectedly at {DateTime.Now:HH:mm} ({ex.GetType().Name}: {ex.Message}). Monitoring has " +
-            "stopped. Any process it suspended is still suspended: resume it in Resource Monitor (resmon), CPU tab, " +
-            "right-click, Resume Process, or restart that program. Outbound blocks it added stay until released " +
-            "(BruceEDR.exe --cleanup).\n\nDetails: " + AppLog.LogPath;
+            "stopped. Any process it suspended is still suspended, and outbound blocks it added stay in place. " +
+            CleanupWording.AfterStop + "\n\nDetails: " + AppLog.LogPath;
         WriteLastCrash(text);
         try { MessageBox.Show(text, "BruceEDR stopped unexpectedly", MessageBoxButton.OK, MessageBoxImage.Error); }
         catch { }

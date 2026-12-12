@@ -27,32 +27,49 @@ public sealed class SettingsViewModel : ViewModelBase
         RemoveAssistantKeyCommand = new RelayCommand(RemoveAssistantKey, () => Assistant?.HasKey == true);
         TestAssistantCommand = new RelayCommand(TestAssistant, () => !_testing && Assistant?.HasKey == true);
         ToggleAssistantCommand = new RelayCommand(() => AssistantOpen = !AssistantOpen);
+        SetWebhookSecretCommand = new RelayCommandP(SetWebhookSecret);
+    }
+
+    /// <summary>
+    /// The PasswordBox is passed in so the webhook's secret never sits in a bindable string property. It goes straight to the
+    /// protected file (<see cref="BruceEDR.Telemetry.WebhookSecret.Write"/>); the config only ever names that file.
+    /// </summary>
+    private void SetWebhookSecret(object? p)
+    {
+        if (p is not System.Windows.Controls.PasswordBox box) return;
+        string secret = box.Password;
+        box.Clear();
+        if (Outputs.SetSecret(secret)) AppLog.Info("webhook secret: written to the protected file");
     }
 
     private bool _cleaning;
 
     /// <summary>
-    /// Outbound blocks stay in Windows Firewall after BruceEDR stops; this is the one-click
-    /// way back when an app lost its network access. Runs off the UI thread (COM + netsh).
+    /// Outbound blocks stay in Windows Firewall, and suspended processes stay suspended, after BruceEDR stops; this is
+    /// the one-click way back, the same two steps as BruceEDR.exe --cleanup. Runs off the UI thread (COM + netsh).
     /// </summary>
     private void RemoveFirewallRules()
     {
-        var answer = MessageBox.Show(
-            "This deletes every outbound firewall block BruceEDR added, and lifts host isolation " +
-            "if BruceEDR put it in place. Any process BruceEDR cut off the network gets its " +
-            "network access back.\n\nRemove BruceEDR's firewall rules?",
-            "Remove BruceEDR firewall rules", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        var answer = MessageBox.Show(CleanupWording.Confirm, CleanupWording.ActionName,
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
 
         _cleaning = true;
         CommandManager.InvalidateRequerySuggested();
-        FirewallMessage = "Removing firewall rules...";
-        Task.Run(() => FirewallCleanup.RemoveAll(new Logger())).ContinueWith(t =>
+        FirewallMessage = "Removing firewall rules and resuming suspended processes...";
+        Task.Run(() =>
         {
-            var r = t.IsCompletedSuccessfully ? t.Result
-                  : ActionResult.Fail(t.Exception?.GetBaseException().Message ?? "cleanup failed");
-            AppLog.Info("firewall cleanup: " + r.Message);
-            FirewallMessage = (r.Ok ? "Done: " : "Not finished: ") + r.Message;
+            var firewall = FirewallCleanup.RemoveAll(new Logger());
+            // Only what BruceEDR itself recorded as suspended is resumed, and nothing while an engine (this app's or the
+            // service's) is monitoring: that engine still tracks those processes, and says so in its answer.
+            var resumed = SuspendLedger.ResumeAll();
+            return (firewall, resumed);
+        }).ContinueWith(t =>
+        {
+            var (firewall, resumed) = t.IsCompletedSuccessfully ? t.Result
+                : (ActionResult.Fail(t.Exception?.GetBaseException().Message ?? "cleanup failed"), ActionResult.Fail("no process was resumed"));
+            AppLog.Info("cleanup: firewall: " + firewall.Message + "; suspended processes: " + resumed.Message);
+            FirewallMessage = CleanupWording.Result(firewall, resumed);
             _cleaning = false;
             CommandManager.InvalidateRequerySuggested();
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -258,6 +275,7 @@ public sealed class SettingsViewModel : ViewModelBase
     public ICommand RemoveAssistantKeyCommand { get; }
     public ICommand TestAssistantCommand { get; }
     public ICommand ToggleAssistantCommand { get; }
+    public ICommand SetWebhookSecretCommand { get; }
 
     public void LoadFrom(BruceConfig c)
     {
@@ -276,12 +294,7 @@ public sealed class SettingsViewModel : ViewModelBase
         AllowSubjectMatch = c.Allowlist.AllowSubjectMatch;
         CheckRevocation = c.Allowlist.CheckRevocation;
 
-        SyslogEnabled = c.Telemetry.Syslog.Enabled;
-        SyslogHost = c.Telemetry.Syslog.Host;
-        SyslogPort = c.Telemetry.Syslog.Port;
-        SyslogTcp = string.Equals(c.Telemetry.Syslog.Protocol, "tcp", StringComparison.OrdinalIgnoreCase);
-        WebhookEnabled = c.Telemetry.Webhook.Enabled;
-        WebhookUrl = c.Telemetry.Webhook.Url;
+        Outputs.LoadFrom(c.Telemetry);
 
         SaveMessage = "";
     }
@@ -294,11 +307,7 @@ public sealed class SettingsViewModel : ViewModelBase
         if (QuarantineThreshold > 100) return "Contain at score cannot be above 100.";
         if (TrustDiscount < 0) return "The trusted-signer discount cannot be negative.";
         if (CorrelationWindowSeconds < 1) return "The correlation window must be at least 1 second.";
-        if (SyslogEnabled && (SyslogPort < 1 || SyslogPort > 65535)) return "Syslog port must be between 1 and 65535.";
-        if (WebhookEnabled && (!Uri.TryCreate(WebhookUrl.Trim(), UriKind.Absolute, out var u) ||
-            (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)))
-            return "Webhook URL must be a full http:// or https:// address when webhook forwarding is on.";
-        return null;
+        return Outputs.Problem();
     }
 
     private bool _saveFailed;
@@ -337,12 +346,9 @@ public sealed class SettingsViewModel : ViewModelBase
             onDisk.Allowlist.AllowSubjectMatch = AllowSubjectMatch;
             onDisk.Allowlist.CheckRevocation = CheckRevocation;
 
-            onDisk.Telemetry.Syslog.Enabled = SyslogEnabled;
-            onDisk.Telemetry.Syslog.Host = SyslogHost;
-            onDisk.Telemetry.Syslog.Port = SyslogPort;
-            onDisk.Telemetry.Syslog.Protocol = SyslogTcp ? "tcp" : "udp";
-            onDisk.Telemetry.Webhook.Enabled = WebhookEnabled;
-            onDisk.Telemetry.Webhook.Url = WebhookUrl;
+            // The editor writes the transport it was given back (udp, tcp or tls). A switch that only knew "TCP or not"
+            // used to stand here and turned a tls setting into udp on every save: encrypted forwarding became plain text.
+            Outputs.ApplyTo(onDisk.Telemetry);
 
             ConfigLoader.Save(onDisk, _configPath);
             // reflect any clamping the save applied
@@ -387,12 +393,8 @@ public sealed class SettingsViewModel : ViewModelBase
     private bool _allowSubject = true; public bool AllowSubjectMatch { get => _allowSubject; set => Set(ref _allowSubject, value); }
     private bool _checkRevocation; public bool CheckRevocation { get => _checkRevocation; set => Set(ref _checkRevocation, value); }
 
-    private bool _syslogEnabled; public bool SyslogEnabled { get => _syslogEnabled; set => Set(ref _syslogEnabled, value); }
-    private string _syslogHost = "127.0.0.1"; public string SyslogHost { get => _syslogHost; set => Set(ref _syslogHost, value); }
-    private int _syslogPort = 514; public int SyslogPort { get => _syslogPort; set => Set(ref _syslogPort, value); }
-    private bool _syslogTcp; public bool SyslogTcp { get => _syslogTcp; set => Set(ref _syslogTcp, value); }
-    private bool _webhookEnabled; public bool WebhookEnabled { get => _webhookEnabled; set => Set(ref _webhookEnabled, value); }
-    private string _webhookUrl = ""; public string WebhookUrl { get => _webhookUrl; set => Set(ref _webhookUrl, value); }
+    /// <summary>The "Alert forwarding" fields (telemetry.syslog and telemetry.webhook). Plain C#, so its load and save are tested.</summary>
+    public OutputsEditor Outputs { get; } = new();
 
     private string _saveMessage = ""; public string SaveMessage { get => _saveMessage; set => Set(ref _saveMessage, value); }
     private string _firewallMessage = "";

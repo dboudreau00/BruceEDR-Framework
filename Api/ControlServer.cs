@@ -104,6 +104,13 @@ public sealed class ControlServer : IDisposable
 {
     internal const string JsonContentType = "application/json; charset=utf-8";
 
+    /// <summary>
+    /// The content type of the Prometheus text exposition format, which is what <c>/api/v1/metrics</c> answers with.
+    /// A scraper chooses its parser from this header; labelled as JSON the body is refused by a Prometheus that
+    /// checks.
+    /// </summary>
+    internal const string PrometheusContentType = "text/plain; version=0.0.4; charset=utf-8";
+
     /// <summary>Default page size for <c>/events</c> when the caller does not ask.</summary>
     internal const int DefaultEventLimit = 100;
 
@@ -338,7 +345,7 @@ public sealed class ControlServer : IDisposable
         {
             case "status": return isGet ? Guarded(backend.Status) : MethodNotAllowed();
             case "surface": return isGet ? Guarded(backend.Surface) : MethodNotAllowed();
-            case "metrics": return isGet ? Guarded(backend.Metrics) : MethodNotAllowed();
+            case "metrics": return isGet ? Metrics(backend) : MethodNotAllowed();
             case "rules": return isGet ? Guarded(backend.Rules) : MethodNotAllowed();
             case "attack": return isGet ? Guarded(backend.AttackCoverage) : MethodNotAllowed();
             case "audit/verify": return isGet ? AuditVerify(backend) : MethodNotAllowed();
@@ -710,6 +717,27 @@ public sealed class ControlServer : IDisposable
             // Never emit a zero-length body under a JSON content type: a client that
             // parses on faith should get a valid document.
             return (200, JsonContentType, string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        }
+        catch (Exception)
+        {
+            return (500, JsonContentType, JsonError("internal error"));
+        }
+    }
+
+    /// <summary>
+    /// The metrics route is the one route that does not answer in JSON: its body is Prometheus text and says so.
+    /// An error is still the generic JSON error every route gives, with the JSON content type.
+    /// </summary>
+    private static (int, string, string) Metrics(IControlBackend backend)
+    {
+        try
+        {
+            string body = backend.Metrics();
+            // An empty exposition is valid, but a comment tells a person with curl that the route answered.
+            if (string.IsNullOrWhiteSpace(body)) body = "# no metrics\n";
+            // The format wants every line, the last included, ended by a line feed.
+            if (!body.EndsWith('\n')) body += "\n";
+            return (200, PrometheusContentType, body);
         }
         catch (Exception)
         {

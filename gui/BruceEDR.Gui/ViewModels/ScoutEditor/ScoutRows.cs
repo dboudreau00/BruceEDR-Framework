@@ -45,7 +45,11 @@ public sealed class ScoutIssueLine
 }
 
 /// <summary>One option of a small drop-down (a value as the file spells it, and the words the screen shows).</summary>
-public sealed record ScoutOption(string Value, string Label);
+public sealed record ScoutOption(string Value, string Label)
+{
+    /// <summary>The words the screen shows: a closed drop-down prints the chosen item with ToString.</summary>
+    public override string ToString() => Label;
+}
 
 /// <summary>One adapter in a NetworkCut step's picker. Chosen adapters are stored by GUID.</summary>
 public sealed class ScoutAdapterChoice : ScoutObservable
@@ -53,17 +57,27 @@ public sealed class ScoutAdapterChoice : ScoutObservable
     private bool _selected;
     internal Action<ScoutAdapterChoice>? Toggled;
 
-    public ScoutAdapterChoice(string id, string label, string detail, bool present)
+    /// <summary>What the chip of a disabled adapter says after its name.</summary>
+    public const string DisabledMark = "disabled now";
+
+    public ScoutAdapterChoice(string id, string label, string detail, bool present, bool disabled = false)
     {
         Id = id;
         Label = label;
-        Detail = detail;
         Present = present;
+        Disabled = disabled;
+        Detail = !disabled ? detail
+            : (detail.Length > 0 ? detail.TrimEnd('.') + ". " : "")
+              + "Disabled now, by a lockdown or by hand. A step that names it turns it off if it is on when the step runs.";
     }
 
     public string Id { get; }
     public string Label { get; }
     public string Detail { get; }
+    /// <summary>True for an adapter that is present but switched off now. It can still be chosen.</summary>
+    public bool Disabled { get; }
+    /// <summary>The words on the chip: the adapter's name, and that it is disabled now when it is.</summary>
+    public string Display => Disabled ? $"{Label} ({DisabledMark})" : Label;
     /// <summary>False for a value the file holds that matches no adapter on this PC now (kept, never dropped).</summary>
     public bool Present { get; }
     public bool IsSelected
@@ -386,6 +400,8 @@ public sealed class ScoutStepRow : ScoutObservable
     public ObservableCollection<ScoutAdapterChoice> AdapterChoices { get; } = new();
     public ObservableCollection<ScoutCommandFile> CommandFiles { get; } = new();
     public bool HasAdapterChoices => AdapterChoices.Count > 0;
+    /// <summary>The picker has nothing to offer: the screen says so instead of showing an empty space under its label.</summary>
+    public bool NoAdapterChoices => AdapterChoices.Count == 0;
     public bool HasCommandFiles => CommandFiles.Count > 0;
 
     /// <summary>Fills the adapter picker from what is present now, keeping every adapter the file already names.</summary>
@@ -396,7 +412,7 @@ public sealed class ScoutStepRow : ScoutObservable
         var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var a in present)
         {
-            var c = new ScoutAdapterChoice(a.Id, a.Name, a.Description, present: true);
+            var c = new ScoutAdapterChoice(a.Id, a.Name, a.Description, present: true, disabled: a.Disabled);
             c.IsSelected = chosen.Contains(a.Id) || chosen.Contains(a.Name);
             shown.Add(a.Id);
             shown.Add(a.Name);
@@ -407,6 +423,7 @@ public sealed class ScoutStepRow : ScoutObservable
                 AdapterChoices.Add(new ScoutAdapterChoice(name, name, "not present on this PC now", present: false) { IsSelected = true });
         foreach (var c in AdapterChoices) c.Toggled = OnAdapterToggled;
         OnPropertyChanged(nameof(HasAdapterChoices));
+        OnPropertyChanged(nameof(NoAdapterChoices));
     }
 
     private void OnAdapterToggled(ScoutAdapterChoice _)

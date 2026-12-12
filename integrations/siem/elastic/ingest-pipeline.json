@@ -1,0 +1,29 @@
+{
+  "description": "BruceEDR ECS events: stamp the ingest time and, when an event names exactly one destination address, add its location.",
+  "processors": [
+    {
+      "set": {
+        "description": "When Elasticsearch received the event; @timestamp is when BruceEDR raised it.",
+        "field": "event.ingested",
+        "value": "{{{_ingest.timestamp}}}"
+      }
+    },
+    {
+      "geoip": {
+        "description": "Public addresses only; skipped quietly when the GeoIP database is not available.",
+        "field": "destination.ip",
+        "target_field": "destination.geo",
+        "ignore_missing": true,
+        "ignore_failure": true
+      }
+    }
+  ],
+  "on_failure": [
+    {
+      "set": {
+        "field": "error.message",
+        "value": "{{{_ingest.on_failure_message}}}"
+      }
+    }
+  ]
+}

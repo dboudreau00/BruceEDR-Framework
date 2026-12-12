@@ -30,11 +30,11 @@ public partial class MainWindow : Window
         {
             try
             {
-                _tray = new TrayIcon(this, () => _vm.IsLive);
+                _tray = new TrayIcon(this, () => _vm.IsLive, () => _vm.ServiceWatch);
                 UpdateTrayStatus();
                 _vm.PropertyChanged += (_, e) =>
                 {
-                    if (e.PropertyName is nameof(MainViewModel.IsLive) or nameof(MainViewModel.IsMonitorOnly))
+                    if (e.PropertyName is nameof(MainViewModel.IsLive) or nameof(MainViewModel.IsMonitorOnly) or nameof(MainViewModel.ServiceWatch))
                         UpdateTrayStatus();
                 };
                 _vm.Scout.PropertyChanged += (_, e) =>
@@ -84,7 +84,8 @@ public partial class MainWindow : Window
 
     private void UpdateTrayStatus()
     {
-        string line = !_vm.IsLive ? "BruceEDR: not monitoring"
+        // With no engine in this app the tray says what the service is doing, not "not monitoring" while it monitors the PC.
+        string line = !_vm.IsLive ? _vm.ServiceWatch.TrayLine
                     : _vm.IsMonitorOnly ? "BruceEDR: monitoring (monitor only)"
                     : "BruceEDR: monitoring (enforcing)";
         // Scout has its own switch: the tooltip says whether it is watching, so "monitor only" is never the whole story.

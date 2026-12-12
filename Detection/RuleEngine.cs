@@ -760,6 +760,12 @@ public sealed class RuleEngine
                 }
                 catch (RegexMatchTimeoutException)
                 {
+                    // The budget is wall-clock time, so on a busy machine a harmless pattern times out when the
+                    // thread is simply not scheduled for a moment, and the rule would silently not score. Ask once
+                    // more: a pattern that is really slow times out again (two budgets, still far inside
+                    // EvaluationBudget), one that was only unlucky answers.
+                    try { return c.Rx.IsMatch(value) ? Tri.Yes : Tri.No; }
+                    catch (RegexMatchTimeoutException) { }
                     // Reported as Error, not No: for a condition under 'none' a silent "no"
                     // would let the clause fire, turning a timeout into a false positive.
                     return Tri.Error;

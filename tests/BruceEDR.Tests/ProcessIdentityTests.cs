@@ -81,7 +81,8 @@ public sealed class ProcessIdentityTests
         Assert.True(BruceEDR.Activity.ActionNotice.CanRelease("Ended"));
         Assert.Contains("host.Resume(pid, generation)", vm);
 
-        Assert.Contains(": s.Exited ? \"Ended\"", rows);
+        Assert.Contains("State = VerdictDisplay.State(s, monitorOnly);", rows);
+        Assert.Contains(": s.Exited ? \"Ended\"", GuiSource("ViewModels", "Status", "VerdictDisplay.cs"));
         Assert.Contains("Ended = s.Terminated || s.Exited;", rows);
         Assert.Contains("Generation = s.Generation;", rows);
     }

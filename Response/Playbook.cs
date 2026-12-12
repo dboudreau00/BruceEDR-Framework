@@ -26,7 +26,12 @@ public enum PlaybookAction
     /// <summary>Collect a forensic zip before anything destructive runs.</summary>
     CollectTriage,
     /// <summary>Push the incident to the configured webhook/SIEM sink.</summary>
-    NotifyWebhook
+    NotifyWebhook,
+    /// <summary>
+    /// Ask the installed antivirus about the process's program file (integrations.scan) and record the answer on the
+    /// incident. Only reads; runs beside the rest of the response and never holds it up.
+    /// </summary>
+    ScanWithAntivirus
 }
 
 /// <summary>
@@ -163,6 +168,11 @@ public sealed class Playbook
             },
             Stop = true
         },
+        // Log only. This rule used to order FirewallBlock as well. A block is a Windows Firewall rule on the program's
+        // path, and every PowerShell, cmd and rundll32 on the machine runs from the same path: one script host at
+        // score 40 in enforce mode cut all of them off the network, for every user, until someone ran --cleanup.
+        // The rule stays so the decision still names a script host; the process itself is frozen by the rule above
+        // when it also took credentials, and by high-score-untrusted when it is an unsigned copy.
         new PlaybookRule
         {
             Name = "scripting-host-suspicious",
@@ -172,7 +182,7 @@ public sealed class Playbook
                 "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe",
                 "mshta.exe", "rundll32.exe", "regsvr32.exe"
             },
-            Actions = new[] { PlaybookAction.Log, PlaybookAction.FirewallBlock }
+            Actions = new[] { PlaybookAction.Log }
         },
         new PlaybookRule
         {

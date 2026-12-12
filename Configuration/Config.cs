@@ -48,6 +48,8 @@ public sealed class BruceConfig
     public WatchlistConfig Watchlist { get; set; } = new();
     /// <summary>Scout: exact-name tripwires with their own switch, separate from <c>response.mode</c>. Off by default.</summary>
     public ScoutConfig Scout { get; set; } = new();
+    /// <summary>Working beside antivirus and other security products (docs/AV_COEXISTENCE.md).</summary>
+    public IntegrationsConfig Integrations { get; set; } = new();
 
     /// <summary>
     /// Everything the loader found wrong with the file this config was read from and worked around: an
@@ -90,6 +92,9 @@ public sealed class BruceConfig
         Api.Studio = Section(Api.Studio, "api.studio");
         Scout = Section(Scout, "scout");
         SettleScout(issues);
+        Integrations = Section(Integrations, "integrations");
+        Integrations.SettleSecurityProducts(Warn, Error);
+        Integrations.SettleScan(issues);
         if (Watchlist.Entries is null)
         {
             Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
@@ -108,7 +113,10 @@ public sealed class BruceConfig
             new[] { ResponseModes.Monitor, ResponseModes.Enforce }, ResponseModes.Monitor,
             ", so nothing is suspended, blocked, quarantined or killed automatically", issues);
         Telemetry.Syslog.Protocol = Choice(Telemetry.Syslog.Protocol, "telemetry.syslog.protocol",
-            new[] { "udp", "tcp" }, "udp", "", issues);
+            new[] { "udp", "tcp", "tls" }, "udp", "", issues);
+        Telemetry.Webhook.Envelope = Choice(Telemetry.Webhook.Envelope, "telemetry.webhook.envelope",
+            new[] { WebhookEnvelopes.None, WebhookEnvelopes.SplunkHec }, WebhookEnvelopes.None, "", issues);
+        OutputSettings.Settle(Telemetry, issues);
         if (!EventFormatters.TryResolve(Telemetry.Format, out _) && !string.IsNullOrWhiteSpace(Telemetry.Format))
         {
             string? near = ConfigKeyCheck.Nearest(Telemetry.Format.Trim(), EventFormatters.Names);
@@ -593,14 +601,95 @@ public sealed class SyslogConfig
     public bool Enabled { get; set; } = false;
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 514;
-    public string Protocol { get; set; } = "udp";   // "udp" | "tcp"
+    /// <summary>
+    /// <c>udp</c>, <c>tcp</c> (one message per line) or <c>tls</c> (RFC 5425: TLS, each message prefixed with its
+    /// length). Only <c>tls</c> is encrypted; its registered port is 6514.
+    /// </summary>
+    public string Protocol { get; set; } = "udp";   // "udp" | "tcp" | "tls"
     public string AppName { get; set; } = "BruceEDR";
+
+    /// <summary>
+    /// <c>tls</c> only. On (the default), the server's certificate must chain to a root this PC trusts and carry the
+    /// name in <see cref="Host"/> (or <see cref="TlsServerName"/>). Off, any certificate is accepted: the events are
+    /// encrypted, but anyone on the network path can pose as the server. Prefer <see cref="TlsCertificateSha256"/>
+    /// for a lab server with a self-signed certificate.
+    /// </summary>
+    public bool TlsValidateCertificate { get; set; } = true;
+
+    /// <summary><c>tls</c> only. The name the server's certificate must carry, when it is not <see cref="Host"/> (a host given as an address).</summary>
+    public string TlsServerName { get; set; } = "";
+
+    /// <summary>
+    /// <c>tls</c> only. The SHA-256 fingerprint of the one certificate the server must present (64 hex characters;
+    /// colons and spaces are ignored). When set, that exact certificate is accepted and no other, whatever the
+    /// trust store says: the way to use a self-signed certificate without turning validation off.
+    /// </summary>
+    public string TlsCertificateSha256 { get; set; } = "";
+}
+
+/// <summary>The body shapes the webhook can send; see <see cref="WebhookConfig.Envelope"/>.</summary>
+public static class WebhookEnvelopes
+{
+    /// <summary>The event as rendered by <c>telemetry.format</c>, nothing around it.</summary>
+    public const string None = "none";
+    /// <summary>Splunk HTTP Event Collector: <c>{"time":..,"host":..,"source":..,"sourcetype":..,"event":..}</c>.</summary>
+    public const string SplunkHec = "splunk-hec";
 }
 
 public sealed class WebhookConfig
 {
     public bool Enabled { get; set; } = false;
     public string Url { get; set; } = "";
+
+    /// <summary>
+    /// Extra request headers that are not secrets (a routing or tenant header). The config file can be read by every
+    /// user of the PC, so a header that looks like a credential is refused here: use <see cref="SecretHeader"/>.
+    /// </summary>
+    public WebhookHeaderConfig[] Headers { get; set; } = Array.Empty<WebhookHeaderConfig>();
+
+    /// <summary>The header that carries the secret, for example <c>Authorization</c>. Empty sends no secret header.</summary>
+    public string SecretHeader { get; set; } = "";
+
+    /// <summary>Text put before the secret in the header value, for example <c>"Splunk "</c>, <c>"Bearer "</c> or <c>"ApiKey "</c>.</summary>
+    public string SecretPrefix { get; set; } = "";
+
+    /// <summary>
+    /// Where the secret comes from: a file only SYSTEM and Administrators can read. <c>BruceEDR.exe
+    /// --set-webhook-secret</c> creates it at the default place; write that path here. A file other users can read or
+    /// change is refused. Used before <see cref="SecretEnv"/> when both are set.
+    /// </summary>
+    public string SecretFile { get; set; } = "";
+
+    /// <summary>
+    /// Where the secret comes from: the name of an environment variable of the agent's process. Weaker than
+    /// <see cref="SecretFile"/> on Windows, where a machine-wide variable can be read by every user.
+    /// </summary>
+    public string SecretEnv { get; set; } = "";
+
+    /// <summary>
+    /// Off (the default), the secret header is only ever sent over https, or over http to this PC itself. On, it is
+    /// also sent over plain http to another machine, where anyone on the network path can read it.
+    /// </summary>
+    public bool AllowSecretOverHttp { get; set; } = false;
+
+    /// <summary><c>none</c> (the event as <c>telemetry.format</c> renders it) or <c>splunk-hec</c> (wrapped for Splunk's HTTP Event Collector).</summary>
+    public string Envelope { get; set; } = WebhookEnvelopes.None;
+
+    /// <summary><c>splunk-hec</c> only. The sourcetype; empty uses <c>bruceedr:&lt;format&gt;</c>, which the shipped Splunk props match.</summary>
+    public string HecSourcetype { get; set; } = "";
+
+    /// <summary><c>splunk-hec</c> only. The source.</summary>
+    public string HecSource { get; set; } = "bruceedr";
+
+    /// <summary><c>splunk-hec</c> only. The index; empty leaves it to the token's default index.</summary>
+    public string HecIndex { get; set; } = "";
+}
+
+/// <summary>One extra webhook request header. An array of these, like every other list in the config.</summary>
+public sealed class WebhookHeaderConfig
+{
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";
 }
 
 public sealed class ServiceConfig

@@ -73,8 +73,16 @@
     "auditPath": "audit.log",
     "format": "native",
     "enableMetrics": true,
-    "syslog": { "enabled": false, "host": "127.0.0.1", "port": 514, "protocol": "udp", "appName": "BruceEDR" },
-    "webhook": { "enabled": false, "url": "" }
+    "syslog": {
+      "enabled": false, "host": "127.0.0.1", "port": 514, "protocol": "udp", "appName": "BruceEDR",
+      "tlsValidateCertificate": true, "tlsServerName": "", "tlsCertificateSha256": ""
+    },
+    "webhook": {
+      "enabled": false, "url": "",
+      "headers": [],
+      "secretHeader": "", "secretPrefix": "", "secretFile": "", "secretEnv": "", "allowSecretOverHttp": false,
+      "envelope": "none", "hecSourcetype": "", "hecSource": "bruceedr", "hecIndex": ""
+    }
   },
   "watchlist": {
     "enabled": true,
@@ -106,6 +114,19 @@
     "maxHostActionRunsPerHour": 3,
     "loadStarterRules": false,
     "rules": []
+  },
+  "integrations": {
+    "securityProducts": { "detect": true, "protectFromContainment": true, "vendorsPath": "integrations/security-vendors.json" },
+    "defenderEvents": { "enabled": true, "score": 40 },
+    "scan": {
+      "secondOpinion": "onVerdict",
+      "useAmsi": true,
+      "useDefender": true,
+      "maxFileBytes": 33554432,
+      "timeoutSeconds": 20,
+      "detectedScore": 50,
+      "scanners": []
+    }
   },
   "service": {
     "serviceName": "BruceEDR",

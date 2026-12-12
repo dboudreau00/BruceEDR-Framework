@@ -54,6 +54,15 @@ public sealed class BruceHostOptions
     /// </summary>
     public Action<Signal>? SignalObserver { get; init; }
 
+    /// <summary>
+    /// Read Microsoft Defender's detections from its event log once the monitors are up (integrations.defenderEvents).
+    /// The function gives the points a detection adds to a process it is about, read per event. Null leaves it off.
+    /// </summary>
+    public Func<int>? DefenderEventScore { get; init; }
+
+    /// <summary>Test seam: where the Defender events come from. Null reads the live event log.</summary>
+    internal IDefenderEventSource? DefenderEventSource { get; init; }
+
     /// <summary>Test seam for the automatic, identity-checked suspend. Null uses <see cref="ResponseManager.SuspendProcess(int, ProcessIdentity)"/>.</summary>
     internal Func<int, ProcessIdentity, ActionResult>? SuspendProcess { get; init; }
 
@@ -115,6 +124,12 @@ public sealed class BruceHost : IDisposable
         public required TaskCompletionSource<ActionResult> Result { get; init; }
     }
 
+    /// <summary>Another security product reported a detection; the engine scores the processes it is about.</summary>
+    private sealed class ExternalDetectionCommand : Command
+    {
+        public required ExternalDetection Detection { get; init; }
+    }
+
     /// <summary>Enforcement was switched on: re-arm processes monitor mode only reported.</summary>
     private sealed class RearmSkippedCommand : Command { }
 
@@ -143,6 +158,16 @@ public sealed class BruceHost : IDisposable
         public required IReadOnlyList<string> Hits { get; init; }
         /// <summary>Profile generation the scan was claimed under; a mismatch on apply means pid reuse.</summary>
         public long Generation { get; init; }
+    }
+
+    /// <summary>The antivirus second opinion detected the image of this profile (integrations.scan).</summary>
+    private sealed class AntivirusDetectionCommand : Command
+    {
+        public required int Pid { get; init; }
+        public long Generation { get; init; }
+        public required string Scanner { get; init; }
+        public required string ThreatName { get; init; }
+        public required int Points { get; init; }
     }
 
     private sealed class ImageAnalysisCommand : Command
@@ -202,6 +227,7 @@ public sealed class BruceHost : IDisposable
     private DnsMonitor? _dns;
     private AmsiMonitor? _amsi;
     private ProcessAccessMonitor? _procAccess;
+    private DefenderEventMonitor? _defender;
 
     private readonly BruceHostOptions _options;
     private readonly Playbook _playbook;
@@ -240,7 +266,7 @@ public sealed class BruceHost : IDisposable
     public IReadOnlyList<MonitorHealth> GetMonitorHealth()
     {
         var list = new List<MonitorHealth>();
-        foreach (IMonitorHealth? m in new IMonitorHealth?[] { _etw, _wmi, _registry, _dns, _amsi, _procAccess })
+        foreach (IMonitorHealth? m in new IMonitorHealth?[] { _etw, _wmi, _registry, _dns, _amsi, _procAccess, _defender })
         {
             if (m is null) continue;
             try { list.Add(m.Health); } catch { }
@@ -500,6 +526,9 @@ public sealed class BruceHost : IDisposable
             return false;
         }
         foreach (var gap in gaps) _log.Warn("limited monitoring: " + gap);
+        // After the check above: Defender's log is another product's findings, not a telemetry source of BruceEDR's
+        // own, so it never counts as "a monitor started" and its absence is never a coverage gap.
+        if (_options.DefenderEventScore is { } defenderScore) StartDefenderEvents(defenderScore);
         try { MonitorsStarted?.Invoke(); }
         catch (Exception ex) { _log.Error("after the monitors started", ex); }
         return true;
@@ -507,6 +536,56 @@ public sealed class BruceHost : IDisposable
 
     /// <summary>Called once real monitors are running (never for a host without monitors): Scout starts its background checks.</summary>
     public Action? MonitorsStarted { get; set; }
+
+    /// <summary>
+    /// What became of reading Microsoft Defender's detections: "off" (not configured, or the monitors are not
+    /// running), "reading", or "not available: ..." with the reason (no Defender log on this PC).
+    /// </summary>
+    public string DefenderEvents { get; private set; } = "off";
+
+    internal void StartDefenderEvents(Func<int> score)
+    {
+        var monitor = new DefenderEventMonitor(ReportExternalDetection, _log, score, _options.DefenderEventSource);
+        try
+        {
+            monitor.Start();
+            _defender = monitor;
+            DefenderEvents = "reading";
+            ActiveMonitors += ", DefenderEvents";
+            _log.Info("Microsoft Defender detections: reading its event log; each detection is sent to every sink");
+        }
+        catch (DefenderLogUnavailableException ex)
+        {
+            // Quiet on purpose: a PC with another antivirus, or none, is a normal PC.
+            monitor.Dispose();
+            DefenderEvents = "not available: " + ex.Message;
+            _log.Info($"Microsoft Defender detections: not available, {ex.Message}. Nothing else is affected.");
+        }
+        catch (Exception ex)
+        {
+            monitor.Dispose();
+            DefenderEvents = "not available: " + ex.Message;
+            _log.Warn($"Microsoft Defender detections: its event log could not be read ({ex.GetType().Name}: {ex.Message}). " +
+                      "BruceEDR's own monitoring is not affected.");
+        }
+    }
+
+    /// <summary>
+    /// Queues a detection another security product reported, behind the signals already waiting, so the events of the
+    /// process it is about are scored first. Dropped, and counted as dropped, when the queue is full.
+    /// </summary>
+    internal void ReportExternalDetection(ExternalDetection detection)
+    {
+        try
+        {
+            if (!_signalQueue.TryAdd(new ExternalDetectionCommand { Detection = detection }))
+            {
+                Interlocked.Increment(ref _signalsDropped);
+                Metrics.IncDropped();
+            }
+        }
+        catch (InvalidOperationException) { /* shutting down */ }
+    }
 
     private void TryStartMonitor(List<string> active, List<string> gaps, string name, string watches,
         Action start, Action cleanup)
@@ -531,6 +610,7 @@ public sealed class BruceHost : IDisposable
         SafeDispose(ref _dns);
         SafeDispose(ref _amsi);
         SafeDispose(ref _procAccess);
+        SafeDispose(ref _defender);
 
         try { _signalQueue.CompleteAdding(); } catch { }
         try { _lifecycleQueue.CompleteAdding(); } catch { }
@@ -673,7 +753,21 @@ public sealed class BruceHost : IDisposable
             NotMonitoringReason = NotMonitoringReason(),
             SinkProblems = CurrentSinkProblems(),
             Scout = TryScoutStatus(),
+            SecurityProducts = TrySecurityProducts(),
+            DefenderEvents = DefenderEvents,
         };
+    }
+
+    /// <summary>
+    /// The installed security products as last looked up, for <see cref="HostStats.SecurityProducts"/>; set by the
+    /// composition. It must answer from memory: the status is read on a timer.
+    /// </summary>
+    public Func<BruceEDR.Security.SecurityProductReport>? SecurityProducts { get; set; }
+
+    private BruceEDR.Security.SecurityProductReport? TrySecurityProducts()
+    {
+        try { return SecurityProducts?.Invoke(); }
+        catch { return null; }
     }
 
     private BruceEDR.Scout.ScoutStatus? TryScoutStatus()
@@ -982,6 +1076,16 @@ public sealed class BruceHost : IDisposable
                     OnVerdict(verdict);
                 break;
 
+            case ExternalDetectionCommand ed:
+                foreach (var verdict in _engine.ApplyExternalDetection(ed.Detection))
+                    OnVerdict(verdict);
+                break;
+
+            case AntivirusDetectionCommand av:
+                foreach (var verdict in _engine.ApplyAntivirusDetection(av.Pid, av.Generation, av.Scanner, av.ThreatName, av.Points))
+                    OnVerdict(verdict);
+                break;
+
             case RearmSkippedCommand:
             {
                 int rearmed = _engine.RearmSkippedContainment();
@@ -1165,8 +1269,39 @@ public sealed class BruceHost : IDisposable
         }
     }
 
+    /// <summary>
+    /// Asked once per verdict (warn and above), on the detection thread, with the profile the verdict is about. Set by
+    /// the composition to the antivirus second opinion (integrations.scan), which only queues a scan for its own thread:
+    /// whatever is set here must return at once, and containment never waits for it.
+    /// </summary>
+    public Action<ProfileSnapshot>? VerdictObserver { get; set; }
+
+    /// <summary>
+    /// The installed antivirus detected the program file of the process <paramref name="pid"/> named when the scan was
+    /// asked for. Safe from any thread: the points are added on the detection thread, once per process, and only when
+    /// the pid still belongs to the profile of <paramref name="generation"/>. False when the engine is stopping.
+    /// </summary>
+    public bool ReportAntivirusDetection(int pid, long generation, string scanner, string threatName, int points)
+        => TryPost(new AntivirusDetectionCommand { Pid = pid, Generation = generation, Scanner = scanner, ThreatName = threatName, Points = points });
+
+    private bool _verdictObserverFailed;
+
+    private void ObserveVerdict(ProfileSnapshot snap)
+    {
+        var observer = VerdictObserver;
+        if (observer is null) return;
+        try { observer(snap); }
+        catch (Exception ex)
+        {
+            if (_verdictObserverFailed) return;
+            _verdictObserverFailed = true;
+            _log.Error("verdict observer failed; it keeps being called, and further failures are not logged", ex);
+        }
+    }
+
     private void OnVerdict(DetectionResult verdict)
     {
+        ObserveVerdict(verdict.Snapshot);
         if (verdict.Verdict == Verdict.Warn)
         {
             Metrics.IncDetections("WARN");
@@ -1228,7 +1363,13 @@ public sealed class BruceHost : IDisposable
             // Monitor mode: the verdict and incident are recorded exactly as in enforce mode,
             // but nothing touches the process. Naming what enforce mode would have run lets an
             // operator judge the playbook against their own machine before arming it.
-            _engine.MarkContainmentSkipped(snap.Pid);
+            // Enforce mode contains only by suspending (Kill and auto-kill act on a frozen process, see Contain). A verdict it
+            // would refuse, or answer with no action or none that suspends, is marked so no screen says "would contain" for it.
+            string wouldNotContain = actions.Count == 0 ? "the playbook selects no action for it"
+                : refusal is not null ? "the containment guard would refuse: " + refusal
+                : !actions.Contains(PlaybookAction.Suspend) ? "the playbook would only run " + string.Join(", ", actions) + ", which does not suspend it"
+                : "";
+            _engine.MarkContainmentSkipped(snap.Pid, wouldNotContain);
             var would = new List<PlaybookAction>(actions);
             // Auto-kill only acts inside a containment, so it is only named when one would run.
             if (_autoKill && would.Count > 0 && !would.Contains(PlaybookAction.Kill)) would.Add(PlaybookAction.Kill);
@@ -1331,7 +1472,8 @@ public sealed class BruceHost : IDisposable
         for (int i = 0; i < actions.Count; i++)
         {
             var a = actions[i];
-            if (a is not (PlaybookAction.IsolateHost or PlaybookAction.CollectTriage or PlaybookAction.NotifyWebhook))
+            if (a is not (PlaybookAction.IsolateHost or PlaybookAction.CollectTriage or PlaybookAction.NotifyWebhook
+                or PlaybookAction.ScanWithAntivirus))
                 continue;
             (i < destructiveAt ? beforeContain : afterContain).Add(a);
         }
@@ -1360,7 +1502,8 @@ public sealed class BruceHost : IDisposable
 
     /// <summary>Actions that only record or read, so the containment guard never withholds them.</summary>
     private static bool IsReportOnly(PlaybookAction a)
-        => a is PlaybookAction.Log or PlaybookAction.CollectTriage or PlaybookAction.NotifyWebhook;
+        => a is PlaybookAction.Log or PlaybookAction.CollectTriage or PlaybookAction.NotifyWebhook
+            or PlaybookAction.ScanWithAntivirus;
 
     /// <summary>
     /// Runs delegated playbook actions in order on the response worker. A handler that
@@ -1574,4 +1717,8 @@ public sealed record HostStats
     public IReadOnlyList<string> SinkProblems { get; init; } = Array.Empty<string>();
     /// <summary>Scout's state, or null when this host has no Scout.</summary>
     public BruceEDR.Scout.ScoutStatus? Scout { get; init; }
+    /// <summary>The antivirus products on this PC as last looked up, or null when this host does not look (integrations.securityProducts.detect).</summary>
+    public BruceEDR.Security.SecurityProductReport? SecurityProducts { get; init; }
+    /// <summary>"off", "reading", or "not available: ..." (see <see cref="BruceHost.DefenderEvents"/>).</summary>
+    public string DefenderEvents { get; init; } = "off";
 }

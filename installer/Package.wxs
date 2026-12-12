@@ -90,6 +90,7 @@
         <Directory Id="ShippedRulesDetectionDir" Name="detection" />
       </Directory>
       <Directory Id="ShippedSafeProcessesDir" Name="safe-processes" />
+      <Directory Id="ShippedIntegrationsDir" Name="integrations" />
       <Directory Id="ShippedScoutDir" Name="scout">
         <Directory Id="ScoutCommandsDir" Name="commands" />
         <Directory Id="ScoutBlockedDir" Name="blocked" />
@@ -120,6 +121,8 @@
 
         <RemoveFile Id="StaleSafeVirtualization" Directory="ShippedSafeProcessesDir" Name="virtualization.json" On="install" />
         <RemoveFile Id="StaleSafeWindows" Directory="ShippedSafeProcessesDir" Name="windows.json" On="install" />
+
+        <RemoveFile Id="StaleSecurityVendors" Directory="ShippedIntegrationsDir" Name="security-vendors.json" On="install" />
 
         <RemoveFile Id="StaleScoutStarterRules" Directory="ShippedScoutDir" Name="starter-rules.json" On="install" />
 

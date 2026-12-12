@@ -160,7 +160,8 @@ public class GuiResourceTests
         string tail = xaml[fold..end];
         Assert.Single(Regex.Matches(tail, @"Style=""\{StaticResource SectionCard\}"""));
         Assert.Contains("Visibility=\"{Binding AssistantOpen", tail, StringComparison.Ordinal);
-        int key = xaml.IndexOf("<PasswordBox", StringComparison.Ordinal);
+        // The page has a second password box, for the webhook's secret under Alert forwarding; this is about the assistant's.
+        int key = xaml.IndexOf("<PasswordBox x:Name=\"AssistantKey\"", StringComparison.Ordinal);
         Assert.True(key > fold && key < end, "the API key field must sit inside the folded Assistant section");
     }
 
@@ -276,6 +277,8 @@ public class GuiResourceTests
             Path.Combine("ViewModels", "MainViewModel.cs"),
             Path.Combine("ViewModels", "SetupViewModel.cs"),
             Path.Combine("ViewModels", "SettingsViewModel.cs"),
+            // The alert forwarding fields of Settings live in SettingsViewModel.Outputs.
+            Path.Combine("ViewModels", "Status", "OutputsEditor.cs"),
             Path.Combine("ViewModels", "WatchlistViewModel.cs"),
             Path.Combine("ViewModels", "TriageViewModel.cs"),
             // The set-up screen shows Scout's state through MainViewModel.Scout.

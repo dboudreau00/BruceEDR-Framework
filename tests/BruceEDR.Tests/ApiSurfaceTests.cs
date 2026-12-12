@@ -850,6 +850,8 @@ internal sealed class ApiControlFakeBackend : IControlBackend
     public bool ActionSucceeds { get; set; } = true;
     public bool AuditOk { get; set; } = true;
     public string EmptyBodyFor { get; set; } = "";
+    /// <summary>What the metrics route gets from the backend; null for the generic body of <see cref="Body"/>.</summary>
+    public string? MetricsBody { get; set; }
 
     public bool? LastOnlyContained { get; private set; }
     public int? LastProfilePid { get; private set; }
@@ -868,7 +870,7 @@ internal sealed class ApiControlFakeBackend : IControlBackend
 
     public string Status() => Body("status");
     public string Surface() => Body("surface");
-    public string Metrics() => Body("metrics");
+    public string Metrics() => MetricsBody is null || Throw ? Body("metrics") : MetricsBody;
     public string Rules() => Body("rules");
     public string AttackCoverage() => Body("attack");
 
@@ -917,7 +919,6 @@ public class ApiControlServerRouteTests
     [Theory]
     [InlineData("/api/v1/status", "status")]
     [InlineData("/api/v1/surface", "surface")]
-    [InlineData("/api/v1/metrics", "metrics")]
     [InlineData("/api/v1/rules", "rules")]
     [InlineData("/api/v1/attack", "attack")]
     public void Read_Only_Routes_Return_The_Backend_Body(string path, string marker)
@@ -927,6 +928,56 @@ public class ApiControlServerRouteTests
         Assert.Equal(200, status);
         Assert.Equal("application/json; charset=utf-8", contentType);
         Assert.Contains(marker, body);
+    }
+
+    /// <summary>
+    /// A Prometheus scraper picks its parser from the content type. The metrics route used to label its Prometheus
+    /// text as JSON like every other route, which a scraper that checks refuses.
+    /// </summary>
+    [Fact]
+    public void The_Metrics_Route_Answers_Prometheus_Text_With_The_Prometheus_Content_Type()
+    {
+        const string exposition = "# HELP bruceedr_signals_total Signals accepted.\n# TYPE bruceedr_signals_total counter\nbruceedr_signals_total 42\n";
+        var (status, contentType, body) = Get("/api/v1/metrics", backend: new ApiControlFakeBackend { MetricsBody = exposition });
+
+        Assert.Equal(200, status);
+        Assert.Equal("text/plain; version=0.0.4; charset=utf-8", contentType);
+        Assert.Equal(exposition, body);
+
+        // The same through the authenticated entry point the listener uses.
+        var handled = ControlServer.Handle("GET", "/api/v1/metrics", null, "Bearer " + MetricsToken, MetricsToken,
+            new ApiControlFakeBackend { MetricsBody = exposition }, allowActions: false);
+        Assert.Equal((200, "text/plain; version=0.0.4; charset=utf-8", exposition), handled);
+
+        // And what the agent's own counters render is passed through untouched.
+        string real = new BruceEDR.Telemetry.BruceMetrics().ToPrometheusText();
+        Assert.Equal(real, Get("/api/v1/metrics", backend: new ApiControlFakeBackend { MetricsBody = real }).body);
+    }
+
+    private const string MetricsToken = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    [Theory]
+    [InlineData("", "# no metrics\n")]                       // never a zero-length answer, and never "{}" under a text type
+    [InlineData("bruceedr_up 1", "bruceedr_up 1\n")]         // the last line ends with a line feed, as the format asks
+    [InlineData("# metrics disabled\n", "# metrics disabled\n")]
+    public void The_Metrics_Body_Is_Always_Valid_Exposition_Text(string fromBackend, string expected)
+    {
+        var (status, contentType, body) = Get("/api/v1/metrics", backend: new ApiControlFakeBackend { MetricsBody = fromBackend });
+
+        Assert.Equal(200, status);
+        Assert.Equal("text/plain; version=0.0.4; charset=utf-8", contentType);
+        Assert.Equal(expected, body);
+    }
+
+    [Fact]
+    public void A_Metrics_Failure_Or_A_Wrong_Method_Is_Still_The_Json_Error()
+    {
+        var failed = Get("/api/v1/metrics", backend: new ApiControlFakeBackend { Throw = true });
+        Assert.Equal((500, "application/json; charset=utf-8", "{\"error\":\"internal error\"}"), failed);
+
+        var post = ControlServer.Route("POST", "/api/v1/metrics", null, new ApiControlFakeBackend(), allowActions: false);
+        Assert.Equal(405, post.status);
+        Assert.Equal("application/json; charset=utf-8", post.contentType);
     }
 
     [Fact]

@@ -46,6 +46,33 @@ A few everyday words (contain, quarantine, trusted, triage, profile, covered) ha
 here, and [`docs/GLOSSARY.md`](docs/GLOSSARY.md) says which. How a single event becomes a score, a
 verdict and an action is walked through in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
+## Works with your antivirus and your SIEM
+
+BruceEDR is not an antivirus and does not try to be your SIEM. It is built to sit beside the ones you
+have, and every place it meets another product is on one page: [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
+
+- **Beside your antivirus.** It lists the antivirus products Windows knows about
+  (`BruceEDR.exe --security-products`), never suspends, blocks or quarantines another security product
+  (a vendor list you can extend), and reads Microsoft Defender's own detections into the same event
+  stream and the score of the process involved. It never adds an exclusion or changes a setting of
+  another product. See [`docs/AV_COEXISTENCE.md`](docs/AV_COEXISTENCE.md).
+- **A second opinion from it.** When a process reaches a verdict, its program file is scanned through
+  **AMSI** (whichever product is registered), **Microsoft Defender**'s command line tool, or a command
+  line scanner you configure (ClamAV and others), and the answer is written on the incident. A
+  detection adds points; a clean scan never removes any. `BruceEDR.exe --scan <file>` asks by hand.
+  Nothing is uploaded and no file is changed. See [`docs/AV_SCANNING.md`](docs/AV_SCANNING.md).
+- **Into your SIEM.** Every event goes to a file, and on request to syslog (UDP, TCP or TLS) or an
+  HTTPS webhook, in native JSON, Elastic Common Schema, OCSF or CEF. Ready-made content for Splunk,
+  Elastic, Microsoft Sentinel and Wazuh is in [`integrations/siem`](integrations/siem/README.md), and
+  `BruceEDR.exe --test-outputs` sends one marked test event and says what came back. See
+  [`docs/SIEM.md`](docs/SIEM.md).
+- **From your own automation.** A local, token-protected REST API, off by default and read-only by
+  default, with Prometheus metrics. See [`docs/CONTROL_API.md`](docs/CONTROL_API.md).
+
+What was tested, plainly: only Microsoft Defender on Windows 11 was exercised on a live machine, and the
+SIEM recipes and content were written from each product's documentation and not run against a live
+instance. The pages above say so where it matters.
+
 <div align="center">
 <img src="docs/dashboard.png" alt="BruceEDR dashboard: a replayed credential-theft chain with its score, lineage, command line and ATT&CK techniques" width="880" />
 </div>
@@ -116,7 +143,8 @@ tool that overstates itself is worse than one that admits its edges.
 | **ATT&CK** | Every alert carries technique ids; `attack` in the console and the **Coverage** tab render rule coverage against what the host has actually exhibited. **71 techniques across 8 tactics** covered by the default packs. |
 | **Analytics** | C2 **beacon detection** (median interval + MAD jitter, not naive equality), **DGA and DNS-tunnel scoring**, and full **process lineage** with PID-reuse and cycle safety. |
 | **Watchlist** | Your own detections without writing a rule: name a **process, path, SHA-256 or command line** and *contain on sight*, warn, score, or **allow** a program you trust. A contain entry deliberately **overrides a trusted signature**, and is refused against protected Windows processes so a typo cannot bugcheck the host. Hot-reloaded. |
-| **Scout** | Exact-name tripwires with their own switch: when a program you name (`mimikatz.exe`) starts, run an ordered schedule of steps (notify, suspend, dump, end, block its name, isolate, cut the network, lock USB storage, power a VM off), dry run first, armed only when you say so, even while the rest of BruceEDR only monitors. Reversible changes hold the machine in a lockdown until an unlock password is entered. See [`docs/SCOUT.md`](docs/SCOUT.md). |
+| **Scout** | Exact-name tripwires with their own switch, off by default: when a program you name starts, run an ordered schedule of steps, dry run first. See [Scout](#scout). |
+| **Integrations** | Runs beside the antivirus you have, asks it for a second opinion, reads Microsoft Defender's detections, and sends everything to your SIEM. See [Works with your antivirus and your SIEM](#works-with-your-antivirus-and-your-siem) and the map in [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md). |
 | **Intel** | Drop hash / domain / IP / CIDR / URL indicator feeds into `intel/feeds/`; matching is hash-set based, so a million-entry feed costs the same per event as ten. |
 | **File analysis** | Dependency-free PE reader: sections, entropy, imphash, packer indicators, suspicious imports, SHA-256 — bounds-checked at every offset, because it gets pointed at hostile files. |
 | **Trust** | Full **Authenticode** verification (`WinVerifyTrust` chain validation + thumbprint pinning); programs signed by a publisher on your trusted-publisher list get a scoring discount. Trust is only granted on a cryptographically valid chain. |
@@ -143,6 +171,19 @@ trusted publishers, a monitoring profile and its scores) and only goes live when
 monitoring** in the status bar takes it back to set-up, and offers to resume anything BruceEDR
 suspended. **Replay a recorded attack** on the same screen runs a shipped trace through the real
 engine with no monitors and every action off, which is the safe way to see the app working.
+
+**Step one after installing: ask the doctor.** From an administrator prompt:
+
+```
+"C:\Program Files\BruceEDR\BruceEDR.exe" --doctor
+```
+
+It checks the PC without starting or changing anything: administrator rights, Windows version, the
+config and who can change it, folders, the service and its watchdog, room for the event tracing
+sessions, the optional driver, the antivirus Windows reports, the security vendor list, Microsoft
+Defender's event log, the file scanners, where events go and the webhook's secret, the control API,
+Scout and disk space. Every finding comes with its fix. Exit code 0 is ready, 1 is ready with
+warnings, 2 is not ready.
 
 - **Monitor mode is the default.** Detections are scored, logged and shown with what BruceEDR
   *would* have done, and no process is suspended, firewall-blocked, vaulted or ended
@@ -171,6 +212,15 @@ engine with no monitors and every action off, which is the safe way to see the a
   want them gone.
 - Prefer a zip? `BruceEDR-v<version>-win-x64.zip` has the same files: run `BruceEDR.Gui.exe`.
   Double-clicking `BruceEDR.exe` opens the desktop app too; it never starts monitoring by itself.
+  Replay works from wherever you unzip it. **Start monitoring** does not work from Downloads or the
+  Desktop: BruceEDR refuses a `bruce.config.json` that a standard user can change, because whoever
+  can change it can switch the agent off. Copy the unzipped folder to `C:\Program Files\BruceEDR`
+  from an administrator prompt (copy, not move, so the files take that folder's permissions) and
+  run it from there. The MSI does this for you.
+- **Something not working later?** Run `BruceEDR.exe --doctor` again: it is read-only and safe while
+  BruceEDR is running. `BruceEDR.exe --security-products` shows the antivirus it sees,
+  `BruceEDR.exe --scan <file>` asks that antivirus about one file, and `BruceEDR.exe --test-outputs`
+  proves events reach your SIEM.
 
 ### Build from source
 
@@ -187,7 +237,12 @@ dotnet run --project BruceEDR.csproj -c Release -- --selftest
 # WPF desktop app (opens on the set-up screen)
 dotnet run --project gui/BruceEDR.Gui -c Release
 
-# Console agent, live in this terminal (elevated)
+# Is this PC, and this folder, ready to monitor? Read-only, with a fix per finding
+dotnet run --project BruceEDR.csproj -c Release -- --doctor
+
+# Console agent, live in this terminal (elevated). From a build folder that a standard user can
+# change this is refused, with the reason: copy the build output to an admin-only folder first
+# (GETTING_STARTED.md, section 5)
 dotnet run --project BruceEDR.csproj -c Release -- --console
 
 # Release zip + MSI into artifacts/ (version from Directory.Build.props)
@@ -222,20 +277,25 @@ monitored; the finish page says so. Check with `sc query BruceEDR`. An uninstall
 While the service runs the app's own Start is refused (one engine per PC), and the set-up screen
 says so. To use the app instead, stop the watchdog and then the service
 (`schtasks /End /TN BruceEDRWatchdog`, then `sc stop BruceEDR`, as Administrator): the watchdog starts
-a stopped service again within about 30 seconds.
+a stopped service again within about 30 seconds. Once the app (or a console agent) is monitoring, a
+watchdog that is still running leaves the service alone, and starts it again when that engine stops.
 
-### Firewall rules outlive the agent
+### Firewall rules and suspended processes outlive the agent
 
 An enforce-mode containment adds an outbound Windows Firewall block keyed to the process's
-image path, and it stays after BruceEDR exits. Releasing the process (`resume` in the console,
-**Release** in the app) removes its block. To remove every rule BruceEDR ever created, and lift
-host isolation if BruceEDR applied it:
+image path, and it stays after BruceEDR exits. So does a suspended process: it stays frozen.
+Releasing the process (`resume` in the console, **Release** in the app) removes its block and
+lets it run. To remove every rule BruceEDR ever created, lift host isolation if BruceEDR applied
+it, and resume every process BruceEDR suspended:
 
 ```bash
-BruceEDR.exe --cleanup      # as Administrator; also Settings > Remove rules in the app
+BruceEDR.exe --cleanup      # as Administrator
 ```
 
-The uninstaller runs the same clean-up.
+**Settings > Clean up** in the app does the same two steps. `--cleanup` resumes only
+what BruceEDR recorded as suspended by itself (same process id and same start time), never a
+process something else froze, and it resumes nothing while a BruceEDR engine is still monitoring:
+release from the Dashboard then, or stop BruceEDR first. The uninstaller runs the same clean-up.
 
 ## Analyst console
 
@@ -384,6 +444,44 @@ through a real engine on a simulated clock. Four ship by default, and one of the
 `benign-developer-day.jsonl`, exists purely to prove the rules *don't* fire on ordinary work.
 That false-positive guard matters as much as the malicious ones.
 
+## Scout
+
+Scout is a set of exact-name tripwires with a switch of its own. A rule names programs
+(`mimikatz.exe`, a remote-control tool you do not use); when one starts, Scout runs the rule's steps
+in order: notify, suspend, collect evidence, dump memory, end, block the name from starting again,
+isolate the host, cut the network, lock USB storage, power a VM off, or run a program of your own.
+An armed rule acts even while the rest of BruceEDR only monitors, which is why it is separate.
+
+**Scout is off by default** (`"mode": "off"`, no rules). This is the smallest useful rule: a pure
+alert that changes nothing on the machine, in dry run, which reports what it would do:
+
+```json
+"scout": {
+  "mode": "dryrun",
+  "rules": [
+    {
+      "id": "remote-tool-alert",
+      "note": "Someone started a remote-control tool we do not use",
+      "mode": "dryrun",
+      "names": ["anydesk.exe"],
+      "steps": [
+        { "id": "s1", "action": "Notify", "afterSeconds": 0 },
+        { "id": "s2", "action": "Log", "afterSeconds": 0, "message": "AnyDesk started; we do not use it here" }
+      ]
+    }
+  ]
+}
+```
+
+`BruceEDR.exe --scout-test remote-tool-alert` prints the steps and their times and executes nothing.
+A rule only acts once both `scout.mode` and the rule's own `mode` say `armed`. Steps that act on the
+whole machine (isolate, cut the network, lock USB storage, power off) also need
+`scout.allowHostActions`; the ones that can be undone hold the machine in a lockdown until an unlock
+password is entered; and running your own program needs a further switch and a typed
+acknowledgement. A name is all Scout matches: a renamed copy walks past it, so it complements the
+behavioural rules and does not replace them.
+[`docs/SCOUT.md`](docs/SCOUT.md) has every action, the guards, and how to undo a lockdown.
+
 ## Verifying a build
 
 ```powershell
@@ -393,7 +491,7 @@ That false-positive guard matters as much as the malicious ones.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every
 detection scenario. As of this commit:
 
-- **3,713 tests passing**, 0 skipped
+- **4,212 tests passing**, 0 skipped
 - **0 build warnings**
 - 72 rules loading with 0 validation errors
 - 4/4 replay scenarios meeting their expectations
@@ -519,7 +617,8 @@ BruceEDR.sln              Console + GUI + Tests (VS2022, x64)
 ├─ gui/BruceEDR.Gui/              WPF app (dashboard/events/surface/map/watchlist/coverage)
 ├─ kernel/BruceFilter/                C file-system minifilter (built with the WDK)
 ├─ rules/detection/                    JSON detection rule packs (+ authoring guide)
-├─ docs/                               glossary, architecture walk-through, screenshots
+├─ docs/                               glossary, architecture, integrations, SIEM and API guides, screenshots
+├─ integrations/                       security vendor list; SIEM content for Splunk, Elastic, Sentinel, Wazuh
 ├─ safe-processes/                     programs containment leaves alone, by full path
 ├─ intel/feeds/                        drop your indicator feeds here
 ├─ intel/geo/                          offline IP->country + world outline for the map

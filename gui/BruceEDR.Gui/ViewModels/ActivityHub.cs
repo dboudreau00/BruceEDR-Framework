@@ -34,6 +34,13 @@ public sealed class ActivityHub : ViewModelBase
     /// <summary>What the views draw.</summary>
     public ActivitySnapshot Snapshot => _viewed ?? _liveLast;
 
+    /// <summary>
+    /// detection.trustDiscount, which the engine takes off a trusted program's score each time it decides. The process map
+    /// shows the score the verdict used, as the Dashboard does. Set by the window from the config, then from the running engine;
+    /// a saved session is shown with today's value, because a session does not record the one it ran with.
+    /// </summary>
+    public int TrustDiscount { get; set; }
+
     public bool IsLive => _viewed is null;
     public bool IsViewing => _viewed is not null;
     public bool HasLiveModel => _live is not null;
@@ -47,7 +54,7 @@ public sealed class ActivityHub : ViewModelBase
         get
         {
             var s = Snapshot;
-            if (s.IsEmpty) return _viewed is null ? (_live is null ? "nothing is being monitored" : "nothing seen yet") : "empty";
+            if (s.IsEmpty) return _viewed is null ? (_live is null ? "this app is not monitoring" : "nothing seen yet") : "empty";
             string when = s.StartedUtc == default ? "" : s.StartedUtc.ToLocalTime().ToString("d MMM HH:mm") + " · ";
             string span = s.Span.TotalSeconds >= 1 ? ProcessMapBuilder.Duration(s.Span) + " · " : "";
             return $"{when}{span}{s.Processes.Count:N0} processes · {s.Files.Count:N0} files";

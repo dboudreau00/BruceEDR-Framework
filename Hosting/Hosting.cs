@@ -77,6 +77,12 @@ public sealed class Composition : IDisposable
     /// <summary>The engine behind <see cref="Scout"/>.</summary>
     internal ScoutEngine ScoutEngine { get; private set; } = null!;
 
+    /// <summary>
+    /// The antivirus products on this PC as this engine last saw them (<c>Latest</c>), refreshed in the background
+    /// while it monitors. Null when <c>integrations.securityProducts.detect</c> is off.
+    /// </summary>
+    public SecurityProductWatch? SecurityProducts { get; private set; }
+
     private readonly string _configPath;
     private readonly AuthenticodeVerifier _verifier;
     private readonly CompositeSink _sink;
@@ -147,7 +153,13 @@ public sealed class Composition : IDisposable
     /// Throws <see cref="EngineStartRefusedException"/> for both.
     /// </summary>
     public static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink = null)
-        => BuildForMonitoring(configPath, holder, extraSink, EngineGuard.MachineWideName, p => ConfigLoader.TrustProblem(p));
+    {
+        var comp = BuildForMonitoring(configPath, holder, extraSink, EngineGuard.MachineWideName, p => ConfigLoader.TrustProblem(p));
+        // From here on every suspend is written to disk, so --cleanup can resume exactly what this engine froze
+        // after it has stopped or crashed. Only the real engine does this; the test seam below records nothing.
+        SuspendLedger.UseMachineFile();
+        return comp;
+    }
 
     /// <summary>Test seam: a guard name of the test's own and a stand-in for the ACL check.</summary>
     internal static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink,
@@ -160,6 +172,9 @@ public sealed class Composition : IDisposable
             if (trustProblem(configPath) is { } trust)
                 throw new EngineStartRefusedException(ConfigTrustRefusal(configPath, trust));
             var comp = Build(configPath, extraSink);
+            // Only an engine that may start monitors asks the installed antivirus (integrations.scan). The config was
+            // just checked, so its scanner entries are an administrator's.
+            comp.StartAntivirusScanning(BruceEDR.Security.Scan.FileScanService.ForMachine(() => comp.Config.Integrations.Scan));
             comp._engineGuard = guard;
             comp.Host.EngineGuard = guard;
             comp.ConfigTrustCheck = trustProblem;
@@ -302,6 +317,7 @@ public sealed class Composition : IDisposable
         var engine = new DetectionEngine(options, response.IsTrusted, deps);
         var playbook = LoadPlaybook(cfg.Response, log);
         var safeProcesses = LoadSafeProcesses(cfg.Response, log);
+        var securityVendors = LoadSecurityVendors(cfg.Integrations.SecurityProducts, cfg.Response, log);
 
         var activity = new ActivityModel(new ActivityModelOptions
         {
@@ -319,7 +335,7 @@ public sealed class Composition : IDisposable
         var scoutBridge = new ScoutHostBridge
         {
             HostAct = (kind, pid, identity, runId) => hostRef?.ScoutAct(kind, pid, identity, runId) ?? ActionResult.Fail("the engine is not running"),
-            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
+            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
             CollectTriage = m => compRef?.ScoutTriage(m) ?? ActionResult.Fail("the engine is not running"),
             Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp, EngineHost = engineHost
         };
@@ -345,13 +361,28 @@ public sealed class Composition : IDisposable
             Surface = cfg.Api.EnableSurfaceInventory ? surface : null,
             Playbook = playbook,
             Metrics = new BruceMetrics(clock),
-            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
-            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe)
+            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
+            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe),
+            // Read through the composition so a config reload changes the score; whether the log is read at all is
+            // decided at start, like every other monitor.
+            DefenderEventScore = cfg.Integrations.DefenderEvents.Enabled
+                ? () => (compRef?.Config ?? cfg).Integrations.DefenderEvents.Score
+                : null
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
         hostRef = host;
         host.ScoutStatus = scout.Status;
-        host.MonitorsStarted = scout.StartWatching;
+        // The look at the installed antivirus runs with the monitors, in the background: a composition built for a
+        // test or a replay never asks Windows anything.
+        var securityProducts = cfg.Integrations.SecurityProducts.Detect
+            ? new SecurityProductWatch(SecurityProductProbe.ForMachine(), log.Info, log.Warn)
+            : null;
+        if (securityProducts is not null) host.SecurityProducts = () => securityProducts.Latest;
+        host.MonitorsStarted = () =>
+        {
+            scout.StartWatching();
+            securityProducts?.Start();
+        };
 
         var apiPolicy = BuildApiPolicy(cfg.Api.Studio);
 
@@ -365,6 +396,7 @@ public sealed class Composition : IDisposable
         };
 
         compRef = comp;
+        comp.SecurityProducts = securityProducts;
         comp.ScoutEngine = scout;
         comp.Scout = ScoutService.ForEngine(scout, inApp ? "the desktop app" : "the console or service");
         host.ExtendedAction = comp.RunExtendedAction;
@@ -549,6 +581,43 @@ public sealed class Composition : IDisposable
             log.Warn($"safe processes: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {safe.Count} program(s) are exempt from containment" +
                      consequence + ". The lists are read at start-up, so restart the agent after fixing them");
         return safe;
+    }
+
+    /// <summary>
+    /// The publishers of other security products, whose programs containment never touches
+    /// (integrations/security-vendors.json). A list file a standard user could edit is skipped, as for the
+    /// safe-process lists: an entry there would put a program beyond containment.
+    /// </summary>
+    internal static SecurityVendors LoadSecurityVendors(SecurityProductsConfig s, ResponseConfig r, Logger log)
+    {
+        if (!s.ProtectFromContainment)
+        {
+            log.Info("security vendors: integrations.securityProducts.protectFromContainment is false, so the vendor list is not " +
+                     "used; protected processes (most antivirus engines) and the safe-process lists are still left alone");
+            return SecurityVendors.Empty;
+        }
+        if (string.IsNullOrWhiteSpace(s.VendorsPath)) return SecurityVendors.Empty;   // said by the config check
+
+        string consequence = r.IsEnforcing
+            ? "; enforce mode is on, so a part of another security product that does not run protected can be suspended or firewalled"
+            : "; if enforce mode is turned on, a part of another security product that does not run protected can be suspended or firewalled";
+        int problems = 0;
+        SecurityVendors vendors;
+        try
+        {
+            vendors = SecurityVendors.Load(ResolvePath(s.VendorsPath), KernelPolicy.WriteRisk,
+                m => { problems++; log.Warn("security vendors: " + m); });
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"security vendors: the list could not be read ({ex.GetType().Name}: {ex.Message})" + consequence);
+            return SecurityVendors.Empty;
+        }
+        log.Info($"security vendors: {vendors.Count} publisher(s) whose signed, installed programs containment leaves alone");
+        if (problems > 0 || vendors.Count == 0)
+            log.Warn($"security vendors: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {vendors.Count} publisher(s) are on the list" +
+                     consequence + ". The list is read at start-up, so restart the agent after fixing it");
+        return vendors;
     }
 
     internal static IocFeed LoadIntel(IntelConfig i, Logger log)
@@ -899,13 +968,11 @@ public sealed class Composition : IDisposable
         }
         catch (Exception ex) { log.Error("audit log unavailable; audit sink disabled", ex); }
 
+        // Built by the same code as BruceEDR.exe --test-outputs, so the test sends what the agent sends.
         if (t.Syslog.Enabled)
-            sinks.Add(new SyslogSink(t.Syslog.Host, t.Syslog.Port, t.Syslog.Protocol, t.Syslog.AppName,
-                native ? null : formatter.Format));
+            sinks.Add(OutputSinks.Syslog(t.Syslog, formatter));
         if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url))
-            sinks.Add(new WebhookSink(t.Webhook.Url, native ? null : formatter.Format,
-                string.Equals(formatter.Name, "cef", StringComparison.OrdinalIgnoreCase)
-                    ? "text/plain" : "application/json"));
+            sinks.Add(OutputSinks.Webhook(t.Webhook, formatter));
 
         sinks.Add(events);
         if (extra is not null)
@@ -1128,6 +1195,7 @@ public sealed class Composition : IDisposable
         Text("telemetry.syslog.appName", ot.Syslog.AppName, nt.Syslog.AppName);
         Flag("telemetry.webhook.enabled", ot.Webhook.Enabled, nt.Webhook.Enabled);
         Text("telemetry.webhook.url", ot.Webhook.Url, nt.Webhook.Url);
+        foreach (var name in OutputSinks.RestartRequiredChanges(ot, nt)) changed.Add(name);
 
         var oi = old.Intel; var ni = next.Intel;
         // Turning intel OFF does take effect (the reload installs an empty feed); turning it
@@ -1179,11 +1247,59 @@ public sealed class Composition : IDisposable
             });
     }
 
+    /// <summary>
+    /// The scanners of <c>integrations.scan</c> as this engine uses them: <c>Describe()</c> lists each one and whether it
+    /// can answer now. Null in a composition built without monitors (tests, replay), which never asks an antivirus.
+    /// </summary>
+    public BruceEDR.Security.Scan.FileScanService? Scans { get; private set; }
+    private BruceEDR.Security.Scan.SecondOpinion? _secondOpinion;
+
+    /// <summary>
+    /// Wires the antivirus second opinion to the host: every verdict queues a scan on the second opinion's own thread,
+    /// and a detection comes back to the detection thread as points. Tests pass a service made of fakes.
+    /// </summary>
+    internal void StartAntivirusScanning(BruceEDR.Security.Scan.FileScanService scans, bool background = true)
+    {
+        Scans = scans;
+        var opinion = new BruceEDR.Security.Scan.SecondOpinion(new BruceEDR.Security.Scan.SecondOpinionOptions
+        {
+            Config = () => Config.Integrations.Scan,
+            Scan = scans.Scan,
+            Emit = Log.Action,
+            ReportDetection = (pid, generation, scanner, threat, points) => Host.ReportAntivirusDetection(pid, generation, scanner, threat, points),
+            Background = background
+        });
+        _secondOpinion = opinion;
+        Host.VerdictObserver = s => opinion.OnVerdict(s);
+        try
+        {
+            var scan = Config.Integrations.Scan;
+            var ready = scans.Describe().Where(d => d.Available).Select(d => d.Name).ToArray();
+            Log.Info("antivirus scanning (integrations.scan): " +
+                     (scan.ScansOnVerdict ? "a process that reaches a verdict has its program file scanned once" : "no scan on a verdict (secondOpinion is off)") +
+                     "; scanners that can answer now: " + (ready.Length == 0 ? "none" : string.Join(", ", ready)));
+        }
+        catch (Exception ex) { Log.Error("antivirus scanning: the scanners could not be listed", ex); }
+    }
+
+    /// <summary>Test seam: runs the scans queued so far on the calling thread (a second opinion built with background off).</summary>
+    internal void RunPendingAntivirusScans() => _secondOpinion?.RunPending();
+
     /// <summary>Runs playbook actions the host does not implement itself. Response worker thread.</summary>
     internal void RunExtendedAction(PlaybookAction action, ProfileSnapshot snapshot)
     {
         switch (action)
         {
+            case PlaybookAction.ScanWithAntivirus:
+            {
+                // Only queued here: the scan runs on the second opinion's thread, so the rest of the response is not held up.
+                if (_secondOpinion is not { } opinion)
+                    Log.Action($"pid {snapshot.Pid}: ScanWithAntivirus skipped; this engine was built without antivirus scanning");
+                else if (!opinion.OnPlaybookAction(snapshot))
+                    Log.Action($"pid {snapshot.Pid}: ScanWithAntivirus added nothing; this process was already scanned or queued for a scan, " +
+                               "its program file has no full path, or the scan queue is full");
+                break;
+            }
             case PlaybookAction.IsolateHost:
             {
                 if (!_allowPlaybookIsolation)
@@ -1274,6 +1390,8 @@ public sealed class Composition : IDisposable
         }
         catch { }
         try { ScoutEngine?.Dispose(); } catch { }
+        try { SecurityProducts?.Dispose(); } catch { }
+        try { _secondOpinion?.Dispose(); } catch { }
         try { Host.Dispose(); } catch { }
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }
@@ -1570,15 +1688,30 @@ public static class Watchdog
         using var stop = new ManualResetEventSlim(false);
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); };
 
+        EngineHolder? standingDownFor = null;
         while (!stop.IsSet)
         {
             try
             {
-                if (HeartbeatAge(hbPath) is not { } age || age > stale)
+                var step = Decide(HeartbeatAge(hbPath), stale, EngineGuard.CurrentHolder());
+                if (step == WatchdogStep.Restart)
                 {
+                    if (standingDownFor is not null)
+                        Console.WriteLine("[watchdog] the other BruceEDR engine has stopped; supervising the service again");
+                    standingDownFor = null;
                     Console.WriteLine($"[watchdog] heartbeat stale; restarting '{svc}'");
                     ServiceControl.Restart(svc);
                 }
+                else if (step == WatchdogStep.StandDown)
+                {
+                    // Said once per holder, not every interval: this line used to be a restart and a critical
+                    // event in the Application log every few seconds for as long as the app was monitoring.
+                    var holder = EngineGuard.CurrentHolder();
+                    if (holder is not null && holder != standingDownFor)
+                        Console.WriteLine("[watchdog] " + StandDownMessage(svc, holder.Value));
+                    standingDownFor = holder ?? standingDownFor;
+                }
+                else standingDownFor = null;
             }
             catch (Exception ex) { Console.Error.WriteLine($"[watchdog] {ex.Message}"); }
 
@@ -1586,6 +1719,40 @@ public static class Watchdog
         }
         return 0;
     }
+
+    /// <summary>What the watchdog does on one pass.</summary>
+    internal enum WatchdogStep
+    {
+        /// <summary>The heartbeat is fresh: the service is monitoring.</summary>
+        Healthy,
+        /// <summary>The heartbeat is stale or missing and nothing else holds the engine: restart the service.</summary>
+        Restart,
+        /// <summary>
+        /// The heartbeat is stale because the desktop app or a console agent holds the one-engine lock. The service
+        /// would be refused again, so it is left alone until that engine stops.
+        /// </summary>
+        StandDown
+    }
+
+    /// <summary>
+    /// One pass of the watchdog, from what it can read. A service the engine lock refused exits with a failure, its
+    /// heartbeat stays stale, and the watchdog used to start it again every interval for as long as the desktop app
+    /// was monitoring, each start refused and logged as a critical event. Only a holder that is known to be another
+    /// engine stands the watchdog down: with the service itself as holder (a hung service) or no holder that can be
+    /// told, it restarts as before.
+    /// </summary>
+    internal static WatchdogStep Decide(TimeSpan? heartbeatAge, TimeSpan stale, EngineHolder? engineHolder)
+    {
+        if (heartbeatAge is { } age && age <= stale) return WatchdogStep.Healthy;
+        return engineHolder is EngineHolder.DesktopApp or EngineHolder.Console ? WatchdogStep.StandDown : WatchdogStep.Restart;
+    }
+
+    internal static string StandDownMessage(string service, EngineHolder holder)
+        => (holder == EngineHolder.DesktopApp
+               ? "the BruceEDR desktop app is monitoring this PC"
+               : "a BruceEDR console agent (--console) is monitoring this PC") +
+           $", and only one engine can run at a time. The service '{service}' is not restarted while it does; " +
+           "it is started again when that engine stops.";
 
     /// <summary>
     /// The heartbeat file both the service and the watchdog use. Its folder (ProgramData\BruceEDR

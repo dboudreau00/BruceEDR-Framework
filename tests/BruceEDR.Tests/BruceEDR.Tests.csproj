@@ -20,6 +20,9 @@
     <!-- The Scout tab's behaviour (ordering, arming, the custom commands modal, saving) is plain C# with no WPF types, so it is
          compiled into the tests and run against a fake IScoutService. Only this folder: the rest of the GUI needs WPF. -->
     <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\ScoutEditor\*.cs" LinkBase="ScoutEditor" />
+    <!-- The same for what the window says about itself: which service state reads as "monitoring", and the word a verdict gets.
+         Plain C#, no WPF types, so the wording is tested by running it and not only by reading the XAML. -->
+    <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Status\*.cs" LinkBase="GuiStatus" />
   </ItemGroup>
 
   <ItemGroup>

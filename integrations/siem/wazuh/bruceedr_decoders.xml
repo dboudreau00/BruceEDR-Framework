@@ -1,0 +1,31 @@
+<!--
+  BruceEDR decoders for Wazuh.
+
+  You only need this file when BruceEDR sends syslog straight to the Wazuh server (a <remote> block
+  with <connection>syslog</connection>) in the native format. When a Wazuh agent on the PC reads
+  incidents.jsonl with <log_format>json</log_format>, Wazuh's own JSON decoder already decodes every
+  field and this file is not used.
+
+  Copy to /var/ossec/etc/decoders/ on the Wazuh server and restart the manager.
+
+  A BruceEDR syslog line (integrations/siem/samples/syslog-native.log) looks like:
+    <12>1 2026-03-09T14:30:05.123Z WORKSTATION-01 BruceEDR 6184 detection - {"Level":"WARN", ...}
+  The first decoder matches the end of that RFC 5424 header and hands the JSON after it to the JSON
+  decoder. The second is for a server whose pre-decoding has already taken the header apart and set
+  the program name. Which one applies depends on the Wazuh version.
+
+  Written from the Wazuh documentation, NOT run against a live Wazuh. Before relying on it, paste a
+  line of samples/syslog-native.log into /var/ossec/bin/wazuh-logtest and check that phase 2 lists
+  the fields Level, Trigger and IncidentId. If it does not, change the <prematch> to fit what phase 1
+  shows as the remaining log.
+-->
+<decoder name="bruceedr-syslog">
+  <prematch>BruceEDR \d+ \w+ - </prematch>
+  <plugin_decoder offset="after_prematch">JSON_Decoder</plugin_decoder>
+</decoder>
+
+<decoder name="bruceedr-syslog-predecoded">
+  <program_name>^BruceEDR$</program_name>
+  <prematch>^\w+ - |^- </prematch>
+  <plugin_decoder offset="after_prematch">JSON_Decoder</plugin_decoder>
+</decoder>

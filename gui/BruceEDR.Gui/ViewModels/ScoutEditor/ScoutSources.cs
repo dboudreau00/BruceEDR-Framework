@@ -51,8 +51,53 @@ public sealed class ScoutServiceProcessSource : IScoutRunningProcessSource
     }
 }
 
-/// <summary>A network adapter present now. <see cref="Id"/> is its interface GUID, which is what a NetworkCut step stores.</summary>
-public sealed record ScoutAdapterInfo(string Id, string Name, string Description);
+/// <summary>
+/// A network adapter present now. <see cref="Id"/> is its interface GUID, which is what a NetworkCut step stores.
+/// <see cref="Disabled"/> is true for one that is switched off now (by a lockdown that cut the network, or by hand): it is still
+/// listed, so a step can be given its adapters while the network is cut, and the picker marks it.
+/// </summary>
+public sealed record ScoutAdapterInfo(string Id, string Name, string Description, bool Disabled = false);
+
+/// <summary>
+/// One adapter as Plug and Play knows it (a row of MSFT_NetAdapter), which still lists an adapter that is disabled.
+/// <see cref="Disabled"/> is its State 3.
+/// </summary>
+public sealed record ScoutPnpAdapter(Guid InterfaceGuid, string Name, string Description, uint InterfaceType, bool Hardware, bool Filter, bool Disabled);
+
+/// <summary>Which adapters the NetworkCut picker offers. Pure, so it runs in the tests with invented adapters.</summary>
+public static class ScoutAdapterPicker
+{
+    /// <summary>
+    /// The adapters of the kind NetworkCut takes, whatever their state. The kind is the engine's own choice
+    /// (<see cref="ScoutChoices.AdaptersToCut"/> with no names: hardware, no filter, Ethernet, Wi-Fi or mobile broadband), asked
+    /// as if every adapter were switched on, because "switched on now" is a fact about this moment and not about which adapters a
+    /// step may name. During a lockdown that cut the network every such adapter is off, and the picker used to be empty.
+    /// <paramref name="pnp"/> adds an adapter the interface table no longer lists, by the same rule, and says which are disabled.
+    /// </summary>
+    public static IReadOnlyList<ScoutAdapterInfo> Choices(IEnumerable<ScoutAdapter> interfaces, IEnumerable<ScoutPnpAdapter> pnp)
+    {
+        var rows = pnp.ToArray();
+        // The interface table still lists the leftover of a device that was removed (seen in the 3.7.0 VM test as a
+        // second "Ethernet 2"), and Plug and Play does not. When Plug and Play answered, only what it lists is offered.
+        var present = new HashSet<Guid>(rows.Select(r => r.InterfaceGuid));
+        var all = interfaces.Where(a => rows.Length == 0 || present.Contains(a.InterfaceGuid)).ToArray();
+        var off = new HashSet<Guid>(all.Where(a => !a.AdminUp).Select(a => a.InterfaceGuid));
+        off.UnionWith(rows.Where(r => r.Disabled).Select(r => r.InterfaceGuid));
+
+        var list = ScoutChoices.AdaptersToCut(all.Select(a => a with { AdminUp = true }), null, out _)
+            .Select(a => new ScoutAdapterInfo(IdOf(a.InterfaceGuid), a.Alias, a.Description, off.Contains(a.InterfaceGuid)))
+            .ToList();
+        // An adapter the interface table lists was judged above, chosen or not: Plug and Play gets no second opinion on it.
+        var judged = new HashSet<Guid>(all.Select(a => a.InterfaceGuid));
+        foreach (var r in rows)
+            if (judged.Add(r.InterfaceGuid) && r.Hardware && !r.Filter && ScoutChoices.CutTypes.Contains(r.InterfaceType))
+                list.Add(new ScoutAdapterInfo(IdOf(r.InterfaceGuid), r.Name, r.Description, r.Disabled));
+        return list.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>The spelling a step stores: braces, upper case.</summary>
+    public static string IdOf(Guid interfaceGuid) => interfaceGuid.ToString("B").ToUpperInvariant();
+}
 
 public interface IScoutAdapterSource
 {

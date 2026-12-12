@@ -23,6 +23,19 @@ internal static class TeachingFixtures
 
     public static RuleSet ShippedRules() => RuleEngine.LoadDirectory(RepoFile("rules", "detection"));
 
+    /// <summary>
+    /// A scenario without its <c>rule:</c> and <c>no-rule:</c> expectations, for a test that is about scores or
+    /// verdicts. Which rule scored is checked where the replay runs alone (<c>--selftest</c> in the gate, and the
+    /// tests in <see cref="ReplayAloneCollection"/>): a rule regex has a 25 ms wall-clock budget, and on a test
+    /// machine busy with a thousand parallel tests a match can run out of it, after which the built-in check that
+    /// reads the same event scores in the rule's place with the same points.
+    /// </summary>
+    public static TraceScenario WithoutRuleExpectations(TraceScenario scenario) => scenario with
+    {
+        Expect = scenario.Expect.Where(e => !e.StartsWith("rule:", StringComparison.OrdinalIgnoreCase) &&
+                                            !e.StartsWith("no-rule:", StringComparison.OrdinalIgnoreCase)).ToList()
+    };
+
     /// <summary>The engine after a scenario has been replayed through it, with the shipped rule pack unless told otherwise.</summary>
     public sealed record Replayed(DetectionEngine Engine, TraceScenario Scenario, IReadOnlyList<DetectionResult> Verdicts);
 
@@ -61,4 +74,14 @@ internal static class TeachingFixtures
         }
         return new Replayed(engine, scenario, verdicts);
     }
+}
+
+/// <summary>
+/// Tests that replay the shipped scenarios through <c>SelfTest</c> with their <c>rule:</c> expectations run in this
+/// collection, which xUnit runs by itself after the parallel ones: see <see cref="TeachingFixtures.WithoutRuleExpectations"/>.
+/// </summary>
+[Xunit.CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class ReplayAloneCollection
+{
+    public const string Name = "replay alone";
 }

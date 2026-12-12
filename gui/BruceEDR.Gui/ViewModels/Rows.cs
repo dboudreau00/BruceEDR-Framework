@@ -77,9 +77,18 @@ public sealed class ThreatRow : ViewModelBase
     /// <summary>The process has exited (or was ended): Suspend and End have nothing left to act on.</summary>
     public bool Ended { get; private set; }
     public string Name { get; private set; } = "";
+    /// <summary>The score the verdict used: the raw score minus the trusted-signer discount (<see cref="VerdictDisplay.Score"/>).</summary>
     public int Score { get; private set; }
+    /// <summary>What the engine counted before any discount. Equal to <see cref="Score"/> unless a trusted publisher signed the program.</summary>
+    public int RawScore { get; private set; }
+    /// <summary>"85 points of activity, minus 30 because a trusted publisher signed it. The verdict uses 55." or "".</summary>
+    public string ScoreNote { get; private set; } = "";
+    public bool HasScoreNote => ScoreNote.Length > 0;
     public int PeakScore { get; private set; }
     public string State { get; private set; } = "";
+    /// <summary>Why the state is "Would not contain" (what enforce mode would do instead), or "".</summary>
+    public string StateNote { get; private set; } = "";
+    public bool HasStateNote => StateNote.Length > 0;
     public string Severity { get; private set; } = "watch";   // safe | watch | threat | ended
     public bool Trusted { get; private set; }
     /// <summary>Who signed the image ("signed by Mozilla Corporation", "unsigned"), or "" when it was not looked at.</summary>
@@ -129,11 +138,11 @@ public sealed class ThreatRow : ViewModelBase
     /// <summary>The same reasons as <see cref="Reasons"/>, each openable to show the check's own explanation. Kept between refreshes so an opened one stays open.</summary>
     public ObservableCollection<ReasonRow> ReasonRows { get; } = new();
 
-    public ThreatRow(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null)
+    public ThreatRow(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null, int trustDiscount = 0)
     {
         Pid = s.Pid;
         Generation = s.Generation;
-        Update(s, containAt, monitorOnly, explainer);
+        Update(s, containAt, monitorOnly, explainer, trustDiscount);
     }
 
     /// <summary>
@@ -164,10 +173,13 @@ public sealed class ThreatRow : ViewModelBase
     /// mode it was flagged and NOT contained (the playbook only logged or blocked the network, or
     /// the guard refused), and the row must say so rather than "Would contain".
     /// </param>
-    public void Update(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null)
+    /// <param name="trustDiscount">detection.trustDiscount, which the engine takes off a trusted program's score when it decides.</param>
+    public void Update(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null, int trustDiscount = 0)
     {
         Name = s.ProcessName;
-        Score = s.Score;
+        Score = VerdictDisplay.Score(s, trustDiscount);
+        RawScore = s.Score;
+        ScoreNote = VerdictDisplay.ScoreNote(s, trustDiscount);
         PeakScore = s.PeakScore;
         Trusted = s.Trusted;
         Signature = s.Signature;
@@ -195,16 +207,9 @@ public sealed class ThreatRow : ViewModelBase
             Ancestry = ancestry;
             Lineage = chain.Select((n, i) => new LineageStep(n, i == chain.Length - 1)).ToArray();
         }
-        State = s.Terminated ? "Terminated"
-              : s.Exited ? "Ended"
-              : s.SuspendedByAnalyst ? "Suspended"
-              : s.Contained ? (!s.ContainmentSkipped ? "Contained" : monitorOnly ? "Would contain" : "Not contained")
-              : "Flagged";
-        Severity = s.Terminated || s.Exited ? "ended"
-                 : s.Contained ? "threat"
-                 : s.Trusted ? "safe"
-                 : s.Score >= containAt ? "threat"
-                 : "watch";
+        State = VerdictDisplay.State(s, monitorOnly);
+        StateNote = VerdictDisplay.StateNote(s, monitorOnly);
+        Severity = VerdictDisplay.Severity(s, containAt, trustDiscount);
 
         OnPropertyChanged(string.Empty);
     }
@@ -233,6 +238,8 @@ public sealed class ThreatRow : ViewModelBase
         sb.AppendLine($"process   : {Name} (pid {Pid}, started {Started})");
         if (IncidentId.Length > 0) sb.AppendLine($"incident  : {IncidentId}");
         sb.AppendLine($"state     : {State}   score {Score} (peak {PeakScore})   {Trust}");
+        if (HasScoreNote) sb.AppendLine($"score     : {ScoreNote}");
+        if (HasStateNote) sb.AppendLine($"note      : {StateNote}");
         sb.AppendLine($"image     : {ImagePath}");
         if (HasCommandLine) sb.AppendLine($"cmdline   : {CommandLine}");
         if (HasAncestry) sb.AppendLine($"ancestry  : {Ancestry}");
@@ -271,8 +278,12 @@ public sealed class EventRow
     public string PidText => (Process.Length > 0 ? "" : "pid ") + LinkedPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
     /// <summary>Why the row is there: the reason that added the most points (the newest one for an update), else the signal kind or the message.</summary>
     public string Detail { get; }
+    /// <summary>The score the verdict used: the event's counted score minus the trusted-signer discount the event records (<see cref="VerdictDisplay.EventScore"/>).</summary>
     public int Score { get; }
-    public bool HasScore => Score > 0;
+    /// <summary>A trusted program whose discount brings it to 0 still scored: the number stays on the row.</summary>
+    public bool HasScore => Raw.Score > 0;
+    /// <summary>"Would contain" or "Would not contain" on the line the engine writes in monitor mode after a contain verdict; "" otherwise.</summary>
+    public string StateWord { get; }
 
     private readonly DateTime _arrivedUtc = DateTime.UtcNow;
     /// <summary>True for a couple of seconds after arrival, so only new rows flash, not a re-filtered list.</summary>
@@ -298,14 +309,18 @@ public sealed class EventRow
         // The raw signal kind ("FileCreate (incident update)") says what the engine looked at, not why it scored. The row leads with the reason.
         string signal = HasProcess && !string.IsNullOrEmpty(e.Trigger) ? e.Trigger : e.Message;
         string why = HasProcess ? EventReason.Top(e.Reasons, e.Trigger.EndsWith(EventLabels.IncidentUpdateSuffix, StringComparison.Ordinal)) : "";
-        Detail = why.Length > 0 ? why : signal;
-        Score = e.Score;
+        // In monitor mode the engine says what enforce mode would run. The row leads with the word every other screen uses for
+        // that verdict, so "would run 'x' -> Log" does not read as a containment that would happen.
+        StateWord = VerdictDisplay.MonitorActionWord(e.Message);
+        Detail = why.Length > 0 ? why : StateWord.Length > 0 ? StateWord + ": " + signal : signal;
+        Score = VerdictDisplay.EventScore(e.Score, e.Reasons);
+        string scoreNote = VerdictDisplay.EventScoreNote(e.Score, e.Reasons);
         Text = HasProcess
-            ? $"pid {e.Pid} {e.Process}: {signal}" + (e.Score > 0 ? $"  (score {e.Score})" : "")
+            ? $"pid {e.Pid} {e.Process}: {signal}" + (e.Score > 0 ? $"  (score {Score})" : "")
             : e.Message;
 
         SearchText = string.Join(' ',
-            Text, why, e.Category, e.Image,
+            Text, why, StateWord, e.Category, e.Image,
             string.Join(' ', e.Techniques), string.Join(' ', e.RuleIds));
 
         var sb = new StringBuilder();
@@ -315,6 +330,7 @@ public sealed class EventRow
         if (e.RuleIds.Count > 0) sb.Append("  ·  rules: ").Append(string.Join(", ", e.RuleIds));
         if (HasProcess && !string.IsNullOrEmpty(e.Trigger) && e.Message != e.Trigger) sb.Append('\n').Append(e.Message);
         if (!string.IsNullOrEmpty(e.Image)) sb.Append('\n').Append(e.Image);
+        if (scoreNote.Length > 0) sb.Append("\nScore: ").Append(scoreNote);
         if (HasLink) sb.Append("\nClick the process to open it on the Dashboard.");
         Tooltip = sb.ToString();
     }

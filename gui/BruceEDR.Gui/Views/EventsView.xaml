@@ -366,6 +366,11 @@
                         </Border>
                         <TextBlock Text="No events yet" Style="{StaticResource Text.Body}" FontWeight="Medium"
                                    HorizontalAlignment="Center" Margin="0,10,0,0"/>
+                        <!-- With no engine in this app, "yet" would promise events that cannot come: say why the feed is empty. -->
+                        <TextBlock Text="{Binding EmptyListNote}" Style="{StaticResource Text.Body}" FontSize="11.5"
+                                   Foreground="{StaticResource Brush.Mist}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
+                                   HorizontalAlignment="Center" Margin="0,6,0,0"
+                                   Visibility="{Binding EmptyListNote, Converter={StaticResource NonEmptyToVis}}"/>
                     </StackPanel>
 
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"

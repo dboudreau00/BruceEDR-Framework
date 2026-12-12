@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using BruceEDR.Detection;
 using BruceEDR.Driver;
+using BruceEDR.Security;
 using static BruceEDR.Native.NativeMethods;
 
 namespace BruceEDR.Response;
@@ -34,6 +35,8 @@ internal sealed record LiveProcess(string Name, string? ImagePath, bool Protecte
 /// account. The user's own shell programs (explorer, sihost, ctfmon and the like) run as the user,
 /// where the account tells a real one from a copy no better than the name does; they are refused by
 /// name and path, which leaves a hollowed copy of one uncontained.
+///
+/// Also refused: a program another security product's vendor signed, see <see cref="VendorRefusal"/>.
 /// </summary>
 public static class ContainmentGuard
 {
@@ -60,8 +63,26 @@ public static class ContainmentGuard
         }
     }
 
+    /// <summary>
+    /// As <see cref="Refusal(int, SafeProcesses)"/>, and also refusing a program another security product's vendor
+    /// signed (<see cref="SecurityVendors"/>).
+    /// </summary>
+    public static string? Refusal(int pid, SafeProcesses safe, SecurityVendors vendors)
+    {
+        int self = Environment.ProcessId;
+        try
+        {
+            return Refusal(pid, self, pid <= 4 || pid == self ? null : Describe(pid), KernelPolicy.WriteRisk, safe, vendors);
+        }
+        catch (Exception ex)
+        {
+            return $"pid {pid} could not be identified ({ex.GetType().Name})";
+        }
+    }
+
     internal static string? Refusal(int pid, int selfPid, LiveProcess? live, Func<string, string?> writeRisk,
-        SafeProcesses? safe = null)
+        SafeProcesses? safe = null, SecurityVendors? vendors = null,
+        Func<string, (SignatureState State, string? Publisher)>? inspect = null)
     {
         if (pid <= 4) return $"pid {pid} is the Windows System or Idle process";
         if (pid == selfPid) return "it is the BruceEDR agent itself";
@@ -69,6 +90,34 @@ public static class ContainmentGuard
         if (live is null) return null;
         if (live.Protected) return $"{live.Name} runs as a protected process, as only Windows and signed security software can";
 
+        return ListedRefusal(live, writeRisk, safe) ?? VendorRefusal(live, writeRisk, vendors, inspect);
+    }
+
+    /// <summary>
+    /// Another antivirus or EDR product: the program carries a valid signature from a publisher on the security vendor
+    /// list and no standard user could have put the file there. Two agents suspending each other's processes leave a
+    /// PC with neither. There is no check on who started it, because these products run parts of themselves as the
+    /// signed-in user; so a vendor's signed program that was made to load someone else's code (side-loading) is
+    /// reported and scored like any other process, and not contained. docs/AV_COEXISTENCE.md says so.
+    /// </summary>
+    private static string? VendorRefusal(LiveProcess live, Func<string, string?> writeRisk, SecurityVendors? vendors,
+        Func<string, (SignatureState State, string? Publisher)>? inspect)
+    {
+        if (vendors is null || vendors.Count == 0 || string.IsNullOrEmpty(live.ImagePath)) return null;
+        // A file a non-administrator could have put there proves nothing by its signature's name alone: a signed
+        // vendor program copied into a user's folder loads whatever DLL sits beside it.
+        if (writeRisk(live.ImagePath) is not null) return null;
+        var (state, publisher) = (inspect ?? AuthenticodeVerifier.Inspect)(live.ImagePath);
+        if (state != SignatureState.Signed) return null;
+        var vendor = vendors.Match(publisher, live.ImagePath);
+        if (vendor is null) return null;
+        return $"{live.Name} ({live.ImagePath}) is signed by {vendor.Publisher}, on the security vendor list" +
+               (vendor.Product.Length > 0 ? $" ({vendor.Product})" : "") +
+               "; BruceEDR does not act against another security product";
+    }
+
+    private static string? ListedRefusal(LiveProcess live, Func<string, string?> writeRisk, SafeProcesses? safe)
+    {
         bool listed = safe?.Contains(live.ImagePath) == true;
         bool named = Watchlist.IsProtected(live.Name);
         if (!listed && !named) return null;

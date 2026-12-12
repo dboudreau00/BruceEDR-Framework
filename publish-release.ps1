@@ -93,6 +93,10 @@ Copy-Item (Join-Path $root "rules") (Join-Path $stage "rules") -Recurse -Force
 # safe-processes/ is what keeps containment off WMI, VMware Tools and the like
 # (response.safeProcessesPath); without it the agent runs with no lists at all.
 Copy-Item (Join-Path $root "safe-processes") (Join-Path $stage "safe-processes") -Recurse -Force
+# integrations/security-vendors.json names the publishers of other security products, whose programs
+# containment never touches (integrations.securityProducts.vendorsPath).
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "integrations") | Out-Null
+Copy-Item (Join-Path $root "integrations/security-vendors.json") (Join-Path $stage "integrations") -Force
 # scout/ holds Scout's starter rules, every one a dry run (scout.loadStarterRules). On Windows the data folder
 # scout/ and the source folder Scout/ are one folder, so copy the rules file only, never the *.cs next to it.
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "scout") | Out-Null
@@ -111,6 +115,10 @@ foreach ($doc in "README.md","LICENSE","GETTING_STARTED.md") {
     Copy-Item (Join-Path $root $doc) $stage -Force
 }
 Copy-Item (Join-Path $root "docs") (Join-Path $stage "docs") -Recurse -Force
+# integrations/siem holds the SIEM content docs/SIEM.md points at (Splunk, Elastic, Sentinel, Wazuh) and the
+# generated sample events. Only that subfolder is copied here; other integrations files are staged by their owners.
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "integrations") | Out-Null
+Copy-Item (Join-Path $root "integrations/siem") (Join-Path $stage "integrations/siem") -Recurse -Force
 
 # 4b) Gate the release on the packaged content actually working. This runs the shipped
 #     exe against the shipped rules and scenarios, so a rule pack that got left out of the

@@ -50,6 +50,16 @@ if (mode == LaunchMode.SelfTest)
         OptionValue(args, "--scenarios"),
         configPath: OptionValue(args, "--config"));
 
+// A config that does not parse: say which line and why, in every mode that cannot work without it. (The modes that
+// must run anyway, such as --uninstall, --watchdog and --cleanup, load it leniently; --selftest and --doctor report it
+// themselves; the service writes the reason to the event log.)
+if (mode is LaunchMode.Console or LaunchMode.Install && ConfigPreflight.Problem(configPath) is { } unusableConfig)
+{
+    Console.Error.WriteLine(unusableConfig);
+    WaitForKeyIfOwnConsole();
+    return 2;
+}
+
 if (mode == LaunchMode.Install)
 {
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
@@ -85,8 +95,20 @@ if (mode == LaunchMode.Cleanup)
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
     var cleaned = BruceEDR.Response.FirewallCleanup.RemoveAll(new BruceEDR.Core.Logger());
     Console.WriteLine(cleaned.Ok ? cleaned.Message : "cleanup incomplete: " + cleaned.Message);
+    // A suspended process outlives the agent too. Only what BruceEDR itself recorded as suspended is resumed.
+    var resumed = BruceEDR.Response.SuspendLedger.ResumeAll();
+    Console.WriteLine(resumed.Ok ? resumed.Message : "cleanup incomplete: " + resumed.Message);
     WaitForKeyIfOwnConsole();
-    return cleaned.Ok ? 0 : 1;
+    return cleaned.Ok && resumed.Ok ? 0 : 1;
+}
+
+// The preflight. Read-only: it starts no monitor, session or service and changes nothing, so it needs no
+// administrator (it says which checks it could not make without one). 0 ready, 1 warnings, 2 problems.
+if (mode == LaunchMode.Doctor)
+{
+    int rc = Doctor.Run(configPath, Console.Out);
+    WaitForKeyIfOwnConsole();
+    return rc;
 }
 
 // Scout commands. None starts the engine; the dry run needs no administrator, the others say so when they do.
@@ -97,6 +119,22 @@ if (mode == LaunchMode.ScoutUnlock) { int rc = ScoutCommandLine.Unlock(configPat
 if (mode == LaunchMode.ScoutAckCommands) { int rc = ScoutCommandLine.AcknowledgeCommands(configPath); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutAckPowerOff) { int rc = ScoutCommandLine.AcknowledgePowerOff(configPath); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutRearm) { int rc = ScoutCommandLine.Rearm(configPath, LaunchModes.Value(args, "--scout-rearm") ?? ""); WaitForKeyIfOwnConsole(); return rc; }
+
+// What antivirus this PC has and how BruceEDR treats it. Read only; starts no engine and needs no administrator.
+if (mode == LaunchMode.SecurityProducts)
+{
+    int rc = BruceEDR.Security.SecurityProductsCommandLine.Run(configPath, Console.Out);
+    WaitForKeyIfOwnConsole();
+    return rc;
+}
+// Ask the installed antivirus about one file (integrations.scan). Starts no engine and no monitor, changes nothing.
+// Exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed.
+if (mode == LaunchMode.Scan)
+    return BruceEDR.Security.Scan.ScanCommandLine.Run(configPath, LaunchModes.Value(args, "--scan") ?? "", Console.Out);
+// Output commands. Neither starts the engine. --test-outputs is the one command that sends anything: one marked
+// test event to each output the config switches on.
+if (mode == LaunchMode.TestOutputs) { int rc = OutputsCommandLine.Test(configPath, Console.Out); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.SetWebhookSecret) { int rc = OutputsCommandLine.SetWebhookSecret(); WaitForKeyIfOwnConsole(); return rc; }
 
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
@@ -219,6 +257,14 @@ try
         return 1;
     }
     return 0;
+}
+catch (Exception ex) when (ConfigPreflight.IsConfigFailure(ex))
+{
+    // The file was readable a moment ago (the check above) and is not now: still a message, not a stack trace.
+    Console.Error.WriteLine(ConfigPreflight.Describe(configPath, ex));
+    Shutdown();
+    WaitForKeyIfOwnConsole();
+    return 2;
 }
 catch (Exception ex)
 {
@@ -385,7 +431,9 @@ static void PrintUsage()
         "  BruceEDR.exe --install          install + start the Windows Service (+ watchdog task)\n" +
         "  BruceEDR.exe --uninstall        stop + remove the service and watchdog task\n" +
         "  BruceEDR.exe --watchdog         run the heartbeat watchdog (used by the scheduled task)\n" +
-        "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created (admin)\n" +
+        "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created and resume every process it suspended (admin)\n" +
+        "  BruceEDR.exe --doctor           check whether this PC is ready, with a fix per finding; starts and changes nothing\n" +
+        "                                  (exit code 0 ready, 1 warnings, 2 problems; run it as administrator to check everything)\n" +
         "  BruceEDR.exe --selftest         check the config, rule packs and safe-process lists, and replay the scenarios (no admin)\n" +
         "      --allow-empty                    pass even when a folder or file to check is missing\n" +
         "      --rules <dir>                    override the detection rule directory\n" +
@@ -397,6 +445,11 @@ static void PrintUsage()
         "  BruceEDR.exe --scout-ack-commands          read the custom commands warning and type the phrase (admin)\n" +
         "  BruceEDR.exe --scout-ack-poweroff          accept the four PowerOff override consequences, one at a time (admin)\n" +
         "  BruceEDR.exe --scout-rearm <rule-id>       lift the boot loop breaker's hold on a rule's PowerOff (admin)\n" +
+        "  BruceEDR.exe --security-products           list the antivirus products on this PC and their state; changes nothing (no admin)\n" +
+        "  BruceEDR.exe --scan <file>      ask the installed antivirus about one file (AMSI, Microsoft Defender, configured scanners);\n" +
+        "                                  changes nothing; exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed\n" +
+        "  BruceEDR.exe --test-outputs     send one marked test event to every output that is on (event log, syslog, webhook) and say what happened\n" +
+        "  BruceEDR.exe --set-webhook-secret   store the webhook's token where only SYSTEM and Administrators can read it (admin)\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");

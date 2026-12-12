@@ -345,7 +345,9 @@
                 </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Title}" FontSize="15" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                    <!-- The mode is this app's engine's. With no engine here it would say MONITOR ONLY beside a service that may be enforcing. -->
+                    <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" Margin="12,0,0,0" VerticalAlignment="Center"
+                               Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
                 <TextBlock Grid.Column="2" Margin="14,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Monitors}"
                            HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -391,7 +393,8 @@
                                 </Ellipse>
                                 <Ellipse Style="{StaticResource StatDot}"/>
                             </Grid>
-                            <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" VerticalAlignment="Center"
+                                       Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                         <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Display}" Margin="0,5,0,0"
                                    TextTrimming="CharacterEllipsis"/>
@@ -601,14 +604,15 @@
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Score}" Width="30" Style="{StaticResource SeverityFg}"
                                                            FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
-                                                           FontWeight="Medium" VerticalAlignment="Center"/>
+                                                           FontWeight="Medium" VerticalAlignment="Center"
+                                                           ToolTip="The score the verdict used, after the trusted-signer discount. Select the row to see how it adds up."/>
                                                 <ProgressBar Style="{StaticResource ScoreMeter}" Width="40"
                                                              Value="{Binding Score, Mode=OneWay}"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn Header="STATE" Width="128" SortMemberPath="State">
+                                <DataGridTemplateColumn Header="STATE" Width="150" SortMemberPath="State">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border Style="{StaticResource RowBadge}">
@@ -659,7 +663,9 @@
                                     </Style.Triggers>
                                 </Style>
                             </StackPanel.Style>
-                            <!-- A green tick means "all clear". With nothing running it is neutral and says nothing is being checked. -->
+                            <!-- A green tick means "all clear". With no engine in this app it is neutral, and the words say who is
+                                 checking: nobody ("Not monitoring. Nothing is being checked."), or the BruceEDR service, which
+                                 monitors the PC while this window is only open beside it (ServiceWatch). -->
                             <Border Width="40" Height="40" HorizontalAlignment="Center">
                                 <Border.Style>
                                     <Style TargetType="Border" BasedOn="{StaticResource IconWell}">
@@ -688,19 +694,28 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </Border>
-                            <TextBlock FontWeight="Medium" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="260"
+                            <TextBlock FontWeight="Medium" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320"
                                        HorizontalAlignment="Center" Margin="0,10,0,0">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
                                         <Setter Property="Text" Value="Nothing flagged"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsLive}" Value="False">
-                                                <Setter Property="Text" Value="Not monitoring. Nothing is being checked."/>
+                                                <Setter Property="Text" Value="{Binding ServiceWatch.Headline}"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
+                            <!-- Only while the service runs: why this window is empty, and where the service's events are. -->
+                            <TextBlock Text="{Binding ServiceWatch.Detail}" Style="{StaticResource Text.Body}" FontSize="11.5"
+                                       Foreground="{StaticResource Brush.Mist}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
+                                       HorizontalAlignment="Center" Margin="0,8,0,0"
+                                       Visibility="{Binding ShowIdleDetail, Converter={StaticResource BoolToVis}}"/>
+                            <Button Content="Show the service's events file" Style="{StaticResource Btn.Subtle}" Padding="12,5" Margin="0,10,0,0"
+                                    HorizontalAlignment="Center" Command="{Binding OpenServiceEventsCommand}"
+                                    ToolTip="{Binding ServiceWatch.EventsPath}"
+                                    Visibility="{Binding ShowIdleDetail, Converter={StaticResource BoolToVis}}"/>
                             <Button Content="Set up and start" Style="{StaticResource Btn.Primary}" Padding="14,6" Margin="0,12,0,0" HorizontalAlignment="Center"
                                     Command="{Binding OpenSetupCommand}"
                                     Visibility="{Binding ShowStartPrompt, Converter={StaticResource BoolToVis}}"/>
@@ -847,7 +862,8 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <Button Grid.Column="0" Style="{StaticResource Btn.Suspend}" Padding="6,7"
-                                            ToolTip="Freeze the process until it is released"
+                                            ToolTip="Freeze the process until it is released. Off for a process that is already suspended or has ended, and during a replay."
+                                            ToolTipService.ShowOnDisabled="True"
                                             Command="{Binding DataContext.SuspendCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE769;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,6,0"/>
@@ -855,7 +871,8 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Grid.Column="2" Style="{StaticResource Btn.Release}" Padding="6,7"
-                                            ToolTip="Resume a process BruceEDR suspended and remove its firewall block. Only a suspended process can be released."
+                                            ToolTip="Give back what BruceEDR holds: resume a process it suspended and remove its firewall block. Off when nothing is held, as on a row that is only Flagged, Would contain or Would not contain."
+                                            ToolTipService.ShowOnDisabled="True"
                                             Command="{Binding DataContext.ReleaseCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,6,0"/>
@@ -863,7 +880,8 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Grid.Column="4" Style="{StaticResource Btn.Danger}" Padding="6,7"
-                                            ToolTip="End the process and its child tree"
+                                            ToolTip="End the process and its child tree. Off for a process that has already ended, and during a replay."
+                                            ToolTipService.ShowOnDisabled="True"
                                             Command="{Binding DataContext.EndCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,6,0"/>
@@ -885,7 +903,7 @@
                                                  Value="{Binding Score}" Severity="{Binding Severity}"
                                                  WarnAt="{Binding DataContext.WarnAt, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                  ContainAt="{Binding DataContext.ContainAt, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                 ToolTip="Ticks mark the warn and contain thresholds"/>
+                                                 ToolTip="The score the verdict used. Ticks mark the warn and contain thresholds."/>
                                     <Grid Grid.Column="1" VerticalAlignment="Center">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
@@ -917,6 +935,16 @@
                                         </StackPanel>
                                     </Grid>
                                 </Grid>
+
+                                <!-- The ring shows the score the verdict used. For a trusted program that is less than what was
+                                     counted, and this line says by how much. -->
+                                <TextBlock Text="{Binding ScoreNote}" Style="{StaticResource Text.Body}" FontSize="10.5"
+                                           Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Visibility="{Binding HasScoreNote, Converter={StaticResource BoolToVis}}"/>
+                                <!-- Monitor mode, and enforce mode would not contain it either: say what it would do instead. -->
+                                <TextBlock Text="{Binding StateNote}" Style="{StaticResource Text.Body}" FontSize="10.5"
+                                           Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Visibility="{Binding HasStateNote, Converter={StaticResource BoolToVis}}"/>
 
                                 <TextBlock Text="WHY IT FLAGGED" Style="{StaticResource DetailLabel}" Margin="0,14,0,3"
                                            ToolTip="Click a reason to see why it is suspicious and what a harmless program doing the same thing looks like."/>
