@@ -271,6 +271,32 @@ public sealed class OutputsTests : IDisposable
     }
 
     [Fact]
+    public void A_Secret_File_This_Account_May_Not_Open_Says_To_Run_Elevated()
+    {
+        string path = Path.Combine(_dir, "locked.secret");
+        File.WriteAllText(path, Secret);
+        var info = new FileInfo(path);
+        var security = info.GetAccessControl();
+        using var me = WindowsIdentity.GetCurrent();
+        security.AddAccessRule(new FileSystemAccessRule(me.User!, FileSystemRights.ReadData, AccessControlType.Deny));
+        info.SetAccessControl(security);
+        try
+        {
+            bool judged = false;
+            Assert.Null(WebhookSecret.Read(new WebhookConfig { SecretHeader = "Authorization", SecretFile = path }, out string? problem,
+                _ => { judged = true; return "its permissions could not be read"; }));
+            Assert.Contains("cannot be read by this account", problem);
+            Assert.Contains("administrator prompt", problem);
+            Assert.False(judged);   // not reported as an unsafe file
+        }
+        finally
+        {
+            security.RemoveAccessRule(new FileSystemAccessRule(me.User!, FileSystemRights.ReadData, AccessControlType.Deny));
+            info.SetAccessControl(security);
+        }
+    }
+
+    [Fact]
     public void No_Secret_Header_Means_No_Secret_Is_Looked_For()
     {
         bool asked = false;

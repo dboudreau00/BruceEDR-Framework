@@ -226,15 +226,17 @@ public static class WebhookSecret
                 problem = $"the secret file {path} does not exist. Create it from an administrator prompt with: BruceEDR.exe --set-webhook-secret";
                 return null;
             }
-            if ((fileRisk ?? FileRisk)(path) is { } risk)
-            {
-                problem = $"the secret file {path} is not private ({risk}), so it is not used. Create it again from an " +
-                          "administrator prompt with: BruceEDR.exe --set-webhook-secret";
-                return null;
-            }
             try
             {
+                // Opened before its permissions are judged: an account that may not open it at all (a console that is
+                // not elevated) is told to elevate, not that the file is unsafe.
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if ((fileRisk ?? FileRisk)(path) is { } risk)
+                {
+                    problem = $"the secret file {path} is not private ({risk}), so it is not used. Create it again from an " +
+                              "administrator prompt with: BruceEDR.exe --set-webhook-secret";
+                    return null;
+                }
                 if (fs.Length > MaxBytes) { problem = $"the secret file {path} is larger than {MaxBytes} bytes; that is not a token"; return null; }
                 var buffer = new byte[(int)fs.Length];
                 int read = 0;
