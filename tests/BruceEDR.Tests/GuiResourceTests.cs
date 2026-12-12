@@ -276,6 +276,8 @@ public class GuiResourceTests
             Path.Combine("ViewModels", "MainViewModel.cs"),
             Path.Combine("ViewModels", "SetupViewModel.cs"),
             Path.Combine("ViewModels", "SettingsViewModel.cs"),
+            // The alert forwarding fields of Settings live in SettingsViewModel.Outputs.
+            Path.Combine("ViewModels", "Status", "OutputsEditor.cs"),
             Path.Combine("ViewModels", "WatchlistViewModel.cs"),
             Path.Combine("ViewModels", "TriageViewModel.cs"),
             // The set-up screen shows Scout's state through MainViewModel.Scout.

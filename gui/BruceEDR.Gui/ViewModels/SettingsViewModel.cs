@@ -276,12 +276,7 @@ public sealed class SettingsViewModel : ViewModelBase
         AllowSubjectMatch = c.Allowlist.AllowSubjectMatch;
         CheckRevocation = c.Allowlist.CheckRevocation;
 
-        SyslogEnabled = c.Telemetry.Syslog.Enabled;
-        SyslogHost = c.Telemetry.Syslog.Host;
-        SyslogPort = c.Telemetry.Syslog.Port;
-        SyslogTcp = string.Equals(c.Telemetry.Syslog.Protocol, "tcp", StringComparison.OrdinalIgnoreCase);
-        WebhookEnabled = c.Telemetry.Webhook.Enabled;
-        WebhookUrl = c.Telemetry.Webhook.Url;
+        Outputs.LoadFrom(c.Telemetry);
 
         SaveMessage = "";
     }
@@ -294,11 +289,7 @@ public sealed class SettingsViewModel : ViewModelBase
         if (QuarantineThreshold > 100) return "Contain at score cannot be above 100.";
         if (TrustDiscount < 0) return "The trusted-signer discount cannot be negative.";
         if (CorrelationWindowSeconds < 1) return "The correlation window must be at least 1 second.";
-        if (SyslogEnabled && (SyslogPort < 1 || SyslogPort > 65535)) return "Syslog port must be between 1 and 65535.";
-        if (WebhookEnabled && (!Uri.TryCreate(WebhookUrl.Trim(), UriKind.Absolute, out var u) ||
-            (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)))
-            return "Webhook URL must be a full http:// or https:// address when webhook forwarding is on.";
-        return null;
+        return Outputs.Problem();
     }
 
     private bool _saveFailed;
@@ -337,12 +328,9 @@ public sealed class SettingsViewModel : ViewModelBase
             onDisk.Allowlist.AllowSubjectMatch = AllowSubjectMatch;
             onDisk.Allowlist.CheckRevocation = CheckRevocation;
 
-            onDisk.Telemetry.Syslog.Enabled = SyslogEnabled;
-            onDisk.Telemetry.Syslog.Host = SyslogHost;
-            onDisk.Telemetry.Syslog.Port = SyslogPort;
-            onDisk.Telemetry.Syslog.Protocol = SyslogTcp ? "tcp" : "udp";
-            onDisk.Telemetry.Webhook.Enabled = WebhookEnabled;
-            onDisk.Telemetry.Webhook.Url = WebhookUrl;
+            // The editor writes the transport it was given back (udp, tcp or tls). A switch that only knew "TCP or not"
+            // used to stand here and turned a tls setting into udp on every save: encrypted forwarding became plain text.
+            Outputs.ApplyTo(onDisk.Telemetry);
 
             ConfigLoader.Save(onDisk, _configPath);
             // reflect any clamping the save applied
@@ -387,12 +375,8 @@ public sealed class SettingsViewModel : ViewModelBase
     private bool _allowSubject = true; public bool AllowSubjectMatch { get => _allowSubject; set => Set(ref _allowSubject, value); }
     private bool _checkRevocation; public bool CheckRevocation { get => _checkRevocation; set => Set(ref _checkRevocation, value); }
 
-    private bool _syslogEnabled; public bool SyslogEnabled { get => _syslogEnabled; set => Set(ref _syslogEnabled, value); }
-    private string _syslogHost = "127.0.0.1"; public string SyslogHost { get => _syslogHost; set => Set(ref _syslogHost, value); }
-    private int _syslogPort = 514; public int SyslogPort { get => _syslogPort; set => Set(ref _syslogPort, value); }
-    private bool _syslogTcp; public bool SyslogTcp { get => _syslogTcp; set => Set(ref _syslogTcp, value); }
-    private bool _webhookEnabled; public bool WebhookEnabled { get => _webhookEnabled; set => Set(ref _webhookEnabled, value); }
-    private string _webhookUrl = ""; public string WebhookUrl { get => _webhookUrl; set => Set(ref _webhookUrl, value); }
+    /// <summary>The "Alert forwarding" fields (telemetry.syslog and telemetry.webhook). Plain C#, so its load and save are tested.</summary>
+    public OutputsEditor Outputs { get; } = new();
 
     private string _saveMessage = ""; public string SaveMessage { get => _saveMessage; set => Set(ref _saveMessage, value); }
     private string _firewallMessage = "";
