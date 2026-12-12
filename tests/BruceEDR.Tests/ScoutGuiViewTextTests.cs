@@ -58,8 +58,15 @@ public class ScoutGuiViewTextTests
         string handler = code[code.IndexOf("private void OnBlockMouseDown", StringComparison.Ordinal)..];
         handler = handler[..handler.IndexOf("/// <summary>Enter in the offset box", StringComparison.Ordinal)];
         Assert.Contains("block.Focus()", handler);
-        Assert.DoesNotContain("e.Handled = true", handler);            // the drag handle and the scrim still see the click
+        // Handled once the block has the focus: unhandled, the click reaches the page's ScrollViewer, which takes the
+        // focus back (the 3.7.0 VM test). The drag handle listens on the tunnelling event, so it still sees the click.
+        Assert.Contains("e.Handled = block.IsKeyboardFocused", handler);
+        Assert.Contains("PreviewMouseLeftButtonDown=\"OnHandleMouseDown\"", ScoutXaml);
     }
+
+    [Fact]
+    public void A_Closed_Drop_Down_Shows_The_Options_Words_Not_The_Record()
+        => Assert.Equal("Default (all)", new BruceEDR.Gui.ViewModels.ScoutOption("", "Default (all)").ToString());
 
     [Fact]
     public void Dragging_A_Block_Goes_Through_The_View_Models_DropStep_And_Needs_A_Handle()

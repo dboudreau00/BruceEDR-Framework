@@ -243,6 +243,12 @@ tool or your own scanners; AMSI answers without elevation.
   for script content. A clean AMSI answer for an executable is weaker than a clean answer from the
   product's own file scanner. That is why Defender's command line tool and your own scanners are
   asked as well.
+- **Defender's AMSI provider only answers while its real-time protection is on.** With real-time
+  protection paused, AMSI is reported as `not scanned` with the reason (error 0x80070015, "not ready"),
+  and Defender's command line tool still answers. In the live test of 3.7.0 this meant an AMSI
+  `DETECTED` on a program file was never seen: with protection on Defender removed the test file before
+  it could be read, and with protection paused AMSI did not answer. The AMSI detection path is covered
+  by tests with a stand-in provider only.
 - **The real-time scanner was there first.** If the antivirus already knew the file, it would
   normally have blocked it before the process started. The second opinion mostly catches what real-time
   protection did not act on: a file that was excluded, a product in passive mode, definitions that
@@ -296,6 +302,7 @@ configured.
    which is the antivirus doing its job, and then there is nothing left for `--scan` to read. Whether
    to pause real-time protection in your test machine for this check is your decision and is done in
    the product itself; BruceEDR never changes it. With the file on disk, `BruceEDR.exe --scan` on it
-   should print `DETECTED`, exit with 3, and leave the file where it was.
+   should print `DETECTED` on the Microsoft Defender line (the AMSI line reads `not scanned` while
+   real-time protection is paused, see the limits above), exit with 3, and leave the file where it was.
 3. For the second opinion itself, raise a verdict ([FIRST_HOUR.md](FIRST_HOUR.md) shows safe ways) and look for
    the `Antivirus scan` event that follows it in the event feed, under the same incident id.

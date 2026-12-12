@@ -491,7 +491,7 @@ behavioural rules and does not replace them.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every
 detection scenario. As of this commit:
 
-- **4,209 tests passing**, 0 skipped
+- **4,210 tests passing**, 0 skipped
 - **0 build warnings**
 - 72 rules loading with 0 validation errors
 - 4/4 replay scenarios meeting their expectations

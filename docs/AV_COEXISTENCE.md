@@ -278,7 +278,7 @@ Be clear about this before you rely on it.
 
 | Product | Found by `--security-products` | Containment leaves it alone | Its detections read |
 | --- | --- | --- | --- |
-| Microsoft Defender Antivirus (Windows 11) | tested on a live machine | tested on a live machine | tested on a live machine |
+| Microsoft Defender Antivirus (Windows 11) | tested on a live machine | the list loading, and its refusal when a standard user can change it, tested on a live machine; a refused containment of a Defender program was checked with tests that stand in for the signature, not live | tested on a live machine |
 | Microsoft Defender on Windows Server | built for it (falls back to Defender's WMI class), not tested live | by protected process and the vendor list, not tested live | same event log, not tested live |
 | ESET | publisher name checked against real ESET program files; not otherwise tested | by the vendor list, checked with tests that stand in for the signature, not on a live ESET machine | not read |
 | Every other vendor on the list | not tested | by the vendor list; the publisher names are the ones these vendors are known to sign with and were not each checked against a live install | not read |

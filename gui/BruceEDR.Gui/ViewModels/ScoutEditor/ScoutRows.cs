@@ -45,7 +45,11 @@ public sealed class ScoutIssueLine
 }
 
 /// <summary>One option of a small drop-down (a value as the file spells it, and the words the screen shows).</summary>
-public sealed record ScoutOption(string Value, string Label);
+public sealed record ScoutOption(string Value, string Label)
+{
+    /// <summary>The words the screen shows: a closed drop-down prints the chosen item with ToString.</summary>
+    public override string ToString() => Label;
+}
 
 /// <summary>One adapter in a NetworkCut step's picker. Chosen adapters are stored by GUID.</summary>
 public sealed class ScoutAdapterChoice : ScoutObservable

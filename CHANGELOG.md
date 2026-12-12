@@ -54,6 +54,7 @@ Works beside your antivirus and your SIEM, and says whether the PC is ready: Bru
 - **Events and the control API named a release that never existed** (`2.0.0`).
 - **A rule's pattern could time out on a busy machine and silently not score.** The match is asked once more before the rule is skipped.
 - A Defender detection raised by BruceEDR's own scan is reported but not scored a second time.
+- Found in the live VM test before release: a click on a Scout block lost the focus again to the page behind it; a closed Scout drop-down showed the option's internal text; the adapter picker offered a network device that had been removed.
 - Smaller app fixes: empty lists say why they are empty, a button that could not be pressed is hidden, tooltips show on greyed buttons, and the stop and crash messages name `--cleanup` instead of Resource Monitor.
 
 ### Known limits
@@ -61,6 +62,7 @@ Works beside your antivirus and your SIEM, and says whether the PC is ready: Bru
 - Only Microsoft Defender on Windows 11 was exercised live. Other antivirus products go through the same code (Security Center, AMSI, the vendor list) and were not each tested.
 - The SIEM recipes and the ClamAV example were written from product documentation and not run against a live instance.
 - A scan sees the program's file, not its memory, and AMSI providers differ in what they judge.
+- Defender's AMSI provider answers only while its real-time protection is on. In the live test an AMSI detection of a program file was never seen (Defender's command line tool detected the test file); that path is covered by tests with a stand-in provider.
 - Syslog over TLS has no client certificate (mutual TLS) and no CA file setting; a private CA goes in the Windows trusted root store.
 - `--doctor` does not start an event tracing session, so it shows there is room for BruceEDR's sessions, not that each will start.
 - A process suspended by 3.6.0 or earlier is not in the new record, so `--cleanup` cannot resume it.

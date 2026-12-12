@@ -49,13 +49,16 @@ public sealed class SystemAdapterSource : IScoutAdapterSource
         try
         {
             using var searcher = new ManagementObjectSearcher(new ManagementScope(@"root\StandardCimv2"),
-                new ObjectQuery("SELECT InterfaceGuid, Name, InterfaceDescription, InterfaceType, HardwareInterface, IMFilter, State FROM MSFT_NetAdapter"),
+                new ObjectQuery("SELECT * FROM MSFT_NetAdapter"),
                 new System.Management.EnumerationOptions { Timeout = TimeSpan.FromSeconds(3), ReturnImmediately = false });
             using var found = searcher.Get();
             foreach (ManagementBaseObject o in found)
                 using (o)
                 {
                     if (!Guid.TryParse(o["InterfaceGuid"] as string, out var guid)) continue;
+                    // A device that is not there any more (an adapter that was removed) is still listed, hidden.
+                    // It cannot be cut, so it is not offered.
+                    if (IsHidden(o)) continue;
                     rows.Add(new ScoutPnpAdapter(guid, o["Name"] as string ?? "", o["InterfaceDescription"] as string ?? "",
                         Convert.ToUInt32(o["InterfaceType"] ?? 0u), o["HardwareInterface"] as bool? ?? false, o["IMFilter"] as bool? ?? false,
                         Convert.ToUInt32(o["State"] ?? 0u) == 3));
@@ -63,6 +66,12 @@ public sealed class SystemAdapterSource : IScoutAdapterSource
         }
         catch (Exception ex) { AppLog.Error("scout adapters (plug and play list)", ex); }
         return rows;
+    }
+
+    private static bool IsHidden(ManagementBaseObject o)
+    {
+        try { return o["Hidden"] as bool? ?? false; }
+        catch (ManagementException) { return false; }   // a Windows that does not report it: offer the adapter
     }
 }
 

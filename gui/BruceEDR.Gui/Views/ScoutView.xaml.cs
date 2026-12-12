@@ -70,7 +70,11 @@ public partial class ScoutView : UserControl
     /// </summary>
     private void OnBlockMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is Border { Focusable: true } block && !block.IsKeyboardFocused) block.Focus();
+        if (sender is not Border { Focusable: true } block) return;
+        if (!block.IsKeyboardFocused) block.Focus();
+        // Handled, or the click bubbles on to the page's ScrollViewer, which takes the focus for itself when a mouse
+        // down reaches it unhandled, and the block loses it again in the same click (seen in the 3.7.0 VM test).
+        e.Handled = block.IsKeyboardFocused;
     }
 
     /// <summary>Enter in the offset box applies the time now and keeps the focus on the block, wherever it moves to.</summary>
