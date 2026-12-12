@@ -1570,15 +1570,30 @@ public static class Watchdog
         using var stop = new ManualResetEventSlim(false);
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); };
 
+        EngineHolder? standingDownFor = null;
         while (!stop.IsSet)
         {
             try
             {
-                if (HeartbeatAge(hbPath) is not { } age || age > stale)
+                var step = Decide(HeartbeatAge(hbPath), stale, EngineGuard.CurrentHolder());
+                if (step == WatchdogStep.Restart)
                 {
+                    if (standingDownFor is not null)
+                        Console.WriteLine("[watchdog] the other BruceEDR engine has stopped; supervising the service again");
+                    standingDownFor = null;
                     Console.WriteLine($"[watchdog] heartbeat stale; restarting '{svc}'");
                     ServiceControl.Restart(svc);
                 }
+                else if (step == WatchdogStep.StandDown)
+                {
+                    // Said once per holder, not every interval: this line used to be a restart and a critical
+                    // event in the Application log every few seconds for as long as the app was monitoring.
+                    var holder = EngineGuard.CurrentHolder();
+                    if (holder is not null && holder != standingDownFor)
+                        Console.WriteLine("[watchdog] " + StandDownMessage(svc, holder.Value));
+                    standingDownFor = holder ?? standingDownFor;
+                }
+                else standingDownFor = null;
             }
             catch (Exception ex) { Console.Error.WriteLine($"[watchdog] {ex.Message}"); }
 
@@ -1586,6 +1601,40 @@ public static class Watchdog
         }
         return 0;
     }
+
+    /// <summary>What the watchdog does on one pass.</summary>
+    internal enum WatchdogStep
+    {
+        /// <summary>The heartbeat is fresh: the service is monitoring.</summary>
+        Healthy,
+        /// <summary>The heartbeat is stale or missing and nothing else holds the engine: restart the service.</summary>
+        Restart,
+        /// <summary>
+        /// The heartbeat is stale because the desktop app or a console agent holds the one-engine lock. The service
+        /// would be refused again, so it is left alone until that engine stops.
+        /// </summary>
+        StandDown
+    }
+
+    /// <summary>
+    /// One pass of the watchdog, from what it can read. A service the engine lock refused exits with a failure, its
+    /// heartbeat stays stale, and the watchdog used to start it again every interval for as long as the desktop app
+    /// was monitoring, each start refused and logged as a critical event. Only a holder that is known to be another
+    /// engine stands the watchdog down: with the service itself as holder (a hung service) or no holder that can be
+    /// told, it restarts as before.
+    /// </summary>
+    internal static WatchdogStep Decide(TimeSpan? heartbeatAge, TimeSpan stale, EngineHolder? engineHolder)
+    {
+        if (heartbeatAge is { } age && age <= stale) return WatchdogStep.Healthy;
+        return engineHolder is EngineHolder.DesktopApp or EngineHolder.Console ? WatchdogStep.StandDown : WatchdogStep.Restart;
+    }
+
+    internal static string StandDownMessage(string service, EngineHolder holder)
+        => (holder == EngineHolder.DesktopApp
+               ? "the BruceEDR desktop app is monitoring this PC"
+               : "a BruceEDR console agent (--console) is monitoring this PC") +
+           $", and only one engine can run at a time. The service '{service}' is not restarted while it does; " +
+           "it is started again when that engine stops.";
 
     /// <summary>
     /// The heartbeat file both the service and the watchdog use. Its folder (ProgramData\BruceEDR
