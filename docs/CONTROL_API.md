@@ -54,12 +54,13 @@ response, event or log line.
 
 ## Routes
 
-All answers are JSON (`application/json; charset=utf-8`) and carry `Cache-Control: no-store`. Paths
-are matched without regard to case; a trailing slash is ignored. No route reads a request body.
+All answers are JSON (`application/json; charset=utf-8`), except `/api/v1/metrics`, which answers
+in Prometheus text. All carry `Cache-Control: no-store`. Paths are matched without regard to case; a
+trailing slash is ignored. No route reads a request body.
 
 | Method and path | Token | What it returns |
 |---|---|---|
-| `GET /health` (also `/api/v1/health`) | no | `{"status":"ok","version":"..."}`: the agent is up |
+| `GET /health` (also `/api/v1/health`) | no | `{"status":"ok","version":"..."}`: the agent is up, and which BruceEDR release it is |
 | `GET /api/v1/status` | yes | what the agent is doing and what it cannot see |
 | `GET /api/v1/events?limit=N` | yes | the most recent events, newest first |
 | `GET /api/v1/profiles` | yes | every process the agent is following |
@@ -84,6 +85,9 @@ Invoke-RestMethod "$api/api/v1/status" -Headers $headers
 ```text
 curl -s -H "Authorization: Bearer %TOKEN%" http://127.0.0.1:8787/api/v1/status
 ```
+
+`version` is the BruceEDR release that is running (the same number `/health`, the CEF header and
+OCSF `metadata.product.version` carry).
 
 The fields: `product`, `version`, `startedUtc`, `uptimeSeconds`, `machine`, `monitors`,
 `engineAlive`, `notMonitoring`, `monitorProblems`, `coverageGaps`, `sinkProblems`,
@@ -125,11 +129,14 @@ that pid.
 curl -s -H "Authorization: Bearer %TOKEN%" http://127.0.0.1:8787/api/v1/metrics
 ```
 
-Prometheus text. When `telemetry.enableMetrics` is `false` the route answers with a single comment
-line and no series. Two things a scraper has to cope with: the route needs the bearer token like
-every other, and the reply is labelled `application/json` like every other, although its body is
-Prometheus text. Configure the scrape job with the token and, on a Prometheus version that insists
-on the content type, with a fallback scrape protocol of `PrometheusText0.0.4`.
+Prometheus text, sent as `text/plain; version=0.0.4; charset=utf-8`, the content type of the
+Prometheus text exposition format, so a scraper reads it without extra settings. (Up to 3.6.0 the
+reply was labelled `application/json`; a scrape job that set a fallback scrape protocol for that no
+longer needs it.) When `telemetry.enableMetrics` is `false` the route answers with a single comment
+line and no series. The route needs the bearer token like every other: give the scrape job the token
+(`authorization` with `credentials_file`, or a `bearer_token_file`), and run the scraper on the same
+PC or behind the tunnel described below, because the API listens on loopback only. An error
+(`401`, `405`, `500`) is the JSON error object every route gives.
 
 ### Audit verification
 
