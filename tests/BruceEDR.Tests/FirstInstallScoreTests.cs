@@ -658,5 +658,6 @@ public sealed class FirstInstallScoreTests
             }).ToList();
 
         public IReadOnlyDictionary<int, int> Scores() => _engine.AllScores();
+        public IReadOnlyList<ReplayFinding>? Findings() => BruceEDR.Hosting.SelfTest.FindingsOf(_engine);
     }
 }

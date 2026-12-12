@@ -16,6 +16,10 @@ keep `benign-developer-day.jsonl` clean.
 | `melted-dropper.jsonl` | A script on a mounted disk image drops `kb5004.exe` in Temp and runs it; the payload calls out, drops and starts a second program that persists itself, reads the browser's saved logins, stages a zip, renames the user's documents and uploads. `kb5004.exe` is then removed by a `cmd.exe` it started, a third program deletes itself on close, and an ordinary installer is deleted after it ran. Built to show the file map's "melted" files, and what the engine does not flag (see its `description`); expects no contain verdict on Explorer, Chrome or svchost, and the second program caught. |
 | `benign-developer-day.jsonl` | One developer, one morning: git, npm, msbuild, two release archives. Expects **no contain verdict for any pid**. This is the false-positive regression guard and it is as load-bearing as the attack traces. |
 
+The three attack scenarios also name the rules that must score in them (`rule:<id>:pid=<n>`), so a
+shipped rule that stops matching fails `--selftest` and the gate even when another rule still pushes
+the process over the line. When you change a rule one of them names, run the self-test.
+
 ## What replay does and does not prove
 
 It proves that detection logic reaches the stated verdicts for a given signal sequence,
