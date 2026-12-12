@@ -426,6 +426,39 @@ public sealed class ReviewRegressionTests : IDisposable
         Assert.Equal(1, charged);
     }
 
+    [Fact]
+    public void An_archive_BruceEDR_writes_in_its_own_folder_is_charged_to_nobody()
+    {
+        // The 3.7.1 VM test: the service's own saved session (ProgramData\BruceEDR\sessions\*.bruce-session.gz) was
+        // charged to the flagged process that happened to be active and helped contain it.
+        var engine = new DetectionEngine(new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70,
+                OwnFolders = new[] { @"C:\ProgramData\BruceEDR" } }, _ => false,
+            new EngineDependencies { ResolveProcessName = null });
+        engine.Ingest(Sig(21, "discord.exe", cmd: "-enc AAAA", atSeconds: 1));
+        int before = engine.SnapshotOne(21)!.Score;
+
+        engine.Ingest(new Signal { Kind = SignalKind.FileCreate, Pid = 0,
+            FilePath = @"C:\ProgramData\BruceEDR\sessions\2026-12-12_162956.bruce-session.gz",
+            TimestampUtc = new DateTime(2026, 1, 1, 0, 0, 2, DateTimeKind.Utc) });
+        Assert.Equal(before, engine.SnapshotOne(21)!.Score);
+        Assert.Empty(engine.SnapshotOne(21)!.StagedArchives);
+
+        // A folder that only starts with the same letters is not BruceEDR's.
+        engine.Ingest(new Signal { Kind = SignalKind.FileCreate, Pid = 0, FilePath = @"C:\ProgramData\BruceEDRx\loot.zip",
+            TimestampUtc = new DateTime(2026, 1, 1, 0, 0, 3, DateTimeKind.Utc) });
+        Assert.True(engine.SnapshotOne(21)!.Score > before);
+    }
+
+    [Fact]
+    public void The_host_names_BruceEDRs_data_vault_and_triage_folders_as_its_own()
+    {
+        var own = Composition.OwnFolders(new BruceConfig());
+        Assert.Contains(own, f => f.EndsWith(@"\BruceEDR", StringComparison.OrdinalIgnoreCase)
+                                  && f.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(own, f => f.EndsWith(@"\quarantine", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(own, f => f.EndsWith(@"\triage", StringComparison.OrdinalIgnoreCase));
+    }
+
     // ================================================================ playbook
 
     [Fact]

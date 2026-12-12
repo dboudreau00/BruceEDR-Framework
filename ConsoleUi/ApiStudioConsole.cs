@@ -15,7 +15,7 @@ namespace BruceEDR.ConsoleUi;
 /// unrestricted HTTP client that anyone with console access can point anywhere would be a
 /// liability rather than a feature. Widening it is a deliberate edit to bruce.config.json.
 /// </summary>
-public sealed class ApiStudioConsole
+public sealed class ApiStudioConsole : IDisposable
 {
     private readonly Composition _composition;
     private readonly Logger _log;
@@ -27,6 +27,8 @@ public sealed class ApiStudioConsole
     private ApiRequest? _lastRequest;
     private ApiClient? _sharedClient;
     private ApiSafetyPolicy? _sharedClientPolicy;
+
+    public void Dispose() => _sharedClient?.Dispose();
 
     public ApiStudioConsole(Composition composition, Logger log)
     {

@@ -10,6 +10,7 @@ namespace BruceEDR.Tests;
 /// (same pid and same creation time) and nothing else. The only real processes touched here are this test's own
 /// ping.exe children; the record is a file in a temp folder, never the machine's.
 /// </summary>
+[Collection("Exclusive suspension ledger")]
 public sealed class CleanupResumeTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "bruce-suspended-" + Guid.NewGuid().ToString("N"));
@@ -229,6 +230,127 @@ public sealed class CleanupResumeTests : IDisposable
         Assert.True(ResponseManager.IsFrozen(wrongTime.Id));
     }
 
+    [Fact]
+    public void A_manual_release_preserves_holds_from_an_earlier_engine()
+    {
+        SuspendLedger.Use(File_, Trusted);
+        var r = new SuspendRecord(900_053, 111, "one.exe", 3, DateTime.UtcNow);
+        Write(r);
+        SuspendLedger.Released(r with { Created = 222 }, 1);
+        SuspendLedger.Released(r, 1);
+        Assert.Equal(2, Assert.Single(SuspendLedger.ReadSettled(File_)!).Count);
+    }
+
+    [Fact]
+    public void An_unreadable_identity_is_kept_without_blocking_other_releases()
+    {
+        var r = new SuspendRecord(900_054, 111, "one.exe", 1, DateTime.UtcNow);
+        Write(r, r with { Pid = 900_055 });
+        var result = SuspendLedger.ResumeAll(File_, Trusted, false,
+            pid => pid == r.Pid ? throw new IOException("cannot verify") : 111,
+            _ => new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Resumed));
+        Assert.False(result.Ok);
+        Assert.Contains("cannot verify", result.Message);
+        Assert.Equal(r, Assert.Single(SuspendLedger.ReadSettled(File_)!));
+    }
+
+    [Fact]
+    public void Retry_only_releases_the_remaining_count()
+    {
+        Write(new SuspendRecord(900_050, 111, "partial.exe", 3, DateTime.UtcNow),
+              new SuspendRecord(900_051, 111, "held.exe", 1, DateTime.UtcNow));
+        var result = SuspendLedger.ResumeAll(File_, Trusted, false, _ => 111,
+            _ => new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Failed, "still frozen", 1));
+        Assert.False(result.Ok);
+        var remaining = Assert.Single(SuspendLedger.ReadSettled(File_)!);
+        Assert.Equal(900_050, remaining.Pid);
+        Assert.Equal(2, remaining.Count);
+    }
+
+    [Fact]
+    public void Unreadable_or_duplicate_records_survive_edits_and_cleanup()
+    {
+        SuspendLedger.Use(File_, Trusted);
+        var r = new SuspendRecord(900_052, 111, "one.exe", 1, DateTime.UtcNow);
+        Write(r, r);
+        var original = File.ReadAllText(File_);
+        SuspendLedger.Forget(r.Pid);
+        Assert.NotNull(SuspendLedger.LastProblem);
+        Assert.False(SuspendLedger.ResumeAll(File_, Trusted, false, _ => 111, _ => throw new Exception()).Ok);
+        Assert.Equal(original, File.ReadAllText(File_));
+    }
+
+    [Fact]
+    public void Volume_warning_preserves_the_oldest_record_and_counts_survive_restart()
+    {
+        var now = DateTime.UtcNow;
+        Write(Enumerable.Range(1, 512).Select(i => new SuspendRecord(910000 + i, i, "saved.exe", 1, now)).ToArray());
+        SuspendLedger.Use(File_, Trusted);
+        Assert.True(SuspendLedger.Health.HighVolume);
+        SuspendLedger.Record(920000, 900, "new.exe", now);
+        SuspendLedger.Use(File_, Trusted);
+        Assert.Equal(513, SuspendLedger.Health.Records);
+        var records = SuspendLedger.ReadSettled(File_)!;
+        Assert.Equal(910001, records.First().Pid);
+        Assert.Equal(920000, records.Last().Pid);
+        Assert.Contains("Plus 508 more", SuspendLedger.Preview(records));
+    }
+
+    [Fact]
+    public void Interrupted_release_is_not_repeated_after_restart()
+    {
+        var first = new SuspendRecord(930001, 123, "held.exe", 1, DateTime.UtcNow);
+        Write(first, first with { Pid = 930002 });
+        SuspendLedger.Use(File_, Trusted);
+        Assert.True(SuspendLedger.BeginRelease(first));
+        SuspendLedger.Use(File_, Trusted);
+        Assert.Equal(1, SuspendLedger.Health.PendingReview);
+        var asked = new List<int>();
+        var result = SuspendLedger.ResumeAll(File_, Trusted, false, _ => 123, r =>
+        {
+            asked.Add(r.Pid);
+            return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Resumed);
+        });
+        Assert.False(result.Ok);
+        Assert.Equal(new[] { 930002 }, asked);
+        var pending = Assert.Single(SuspendLedger.ReadSettled(File_)!);
+        Assert.True(pending.ReleasePending);
+        Assert.Contains("manual review", SuspendLedger.Preview(new[] { pending }));
+        Assert.False(SuspendLedger.BeginRelease(first));
+    }
+
+    [Fact]
+    public void A_record_that_cannot_be_written_does_not_block_a_release()
+    {
+        var record = new SuspendRecord(930101, 123, "held.exe", 1, DateTime.UtcNow);
+        Write(record);
+        SuspendLedger.Use(File_, _ => "the folder is not private");
+        Assert.True(SuspendLedger.BeginRelease(record));
+        Assert.NotNull(SuspendLedger.LastProblem);
+    }
+
+    [Fact]
+    public void Cleanup_checkpoints_completed_work_and_leaves_untouched_entries_available()
+    {
+        var first = new SuspendRecord(940001, 321, "sample.exe", 1, DateTime.UtcNow);
+        Write(first, first with { Pid = 940002 }, first with { Pid = 940003 });
+        List<SuspendRecord>? checkpoint = null;
+        var result = SuspendLedger.ResumeAll(File_, Trusted, false, _ => 321, r =>
+        {
+            if (r.Pid == 940002)
+            {
+                checkpoint = SuspendLedger.Read(File_);
+                throw new IOException("interrupted");
+            }
+            return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Resumed);
+        });
+        Assert.False(result.Ok);
+        Assert.Equal(new[] { 940002, 940003 }, checkpoint!.Select(r => r.Pid));
+        Assert.True(checkpoint![0].ReleasePending);
+        Assert.False(checkpoint[1].ReleasePending);
+        Assert.True(Assert.Single(SuspendLedger.Read(File_)!).ReleasePending);
+    }
+
     // ------------------------------------------------------------------ wiring
 
     [Fact]
@@ -237,7 +359,10 @@ public sealed class CleanupResumeTests : IDisposable
         string hosting = File.ReadAllText(TeachingFixtures.RepoFile("Hosting", "Hosting.cs"));
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(hosting, @"SuspendLedger\.UseMachineFile\(\)"));
         string program = File.ReadAllText(TeachingFixtures.RepoFile("Program.cs"));
-        Assert.Contains("SuspendLedger.ResumeAll()", program);
+        Assert.Contains("SuspendLedger.Cleanup()", program);
         Assert.Contains("return cleaned.Ok && resumed.Ok ? 0 : 1;", program);
     }
 }
+
+[CollectionDefinition("Exclusive suspension ledger", DisableParallelization = true)]
+public sealed class ExclusiveLedgerCollection { }

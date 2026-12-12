@@ -33,6 +33,13 @@ public sealed class EngineOptions
     /// <summary>Hard ceiling on tracked profiles so a telemetry flood cannot exhaust memory.</summary>
     public int MaxTrackedProcesses { get; init; } = 16384;
 
+    /// <summary>
+    /// BruceEDR's own folders (its data folder, the quarantine vault, triage output, saved sessions). An archive
+    /// BruceEDR writes there is its own work, never a sign that someone is staging data: a saved session landing in
+    /// ProgramData was charged to whichever flagged process was active and helped contain it (3.7.1 VM test).
+    /// </summary>
+    public IReadOnlyList<string> OwnFolders { get; init; } = Array.Empty<string>();
+
     // NOTE: the watchlist's "alert on every hit" policy deliberately does NOT live here.
     // EngineOptions is captured once at construction, so a setting parked here could never
     // be changed by a config reload. It rides on the compiled Watchlist instead.
@@ -298,6 +305,8 @@ public sealed class DetectionEngine
 
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
             return results;
+
+        if (s.Kind is SignalKind.FileCreate && IsOwnFile(s.FilePath)) return results;
 
         if (s.Kind == SignalKind.FileCreate && s.Pid == 0)
         {
@@ -1364,6 +1373,17 @@ public sealed class DetectionEngine
         _deps.Surface?.MarkBeaconing(p.Pid, endpoint, verdict.Confidence);
         Score(p, _opt.BeaconScore, verdict.Explanation, "builtin-beacon",
               Tech("T1071", "T1008"), whenUtc);
+    }
+
+    private bool IsOwnFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || _opt.OwnFolders.Count == 0) return false;
+        foreach (var folder in _opt.OwnFolders)
+        {
+            string f = folder.EndsWith('\\') ? folder : folder + "\\";
+            if (path.StartsWith(f, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     private void CorrelateUnattributedArchive(Signal s, List<DetectionResult> results)

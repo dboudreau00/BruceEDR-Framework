@@ -814,13 +814,14 @@
                 </StackPanel>
                 <!-- No rules, or rules that were refused: said beside Start, not only in a card that may be below the fold. -->
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0">
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,4"
+                <DockPanel Margin="0,0,0,4"
                             Visibility="{Binding Setup.RulesMissing, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource Font.Icon}" FontSize="12" Foreground="{StaticResource Brush.Watch}"
                                VerticalAlignment="Top" Margin="0,2,8,0"/>
                     <TextBlock Text="{Binding Setup.RulesSummary}" TextWrapping="Wrap" Foreground="{StaticResource Brush.Watch}" FontSize="11.5"
                                MaxWidth="560" AutomationProperties.Name="Detection rules warning"/>
-                </StackPanel>
+                </DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="72">
                 <TextBlock Text="{Binding Setup.Message}"
                            TextWrapping="Wrap"
                            Visibility="{Binding Setup.HasMessage, Converter={StaticResource BoolToVis}}">
@@ -835,6 +836,7 @@
                         </Style>
                     </TextBlock.Style>
                 </TextBlock>
+                </ScrollViewer>
                 </StackPanel>
             </Grid>
         </Border>

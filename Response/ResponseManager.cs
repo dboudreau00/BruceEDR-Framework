@@ -200,54 +200,50 @@ public sealed class ResponseManager
     // NtResumeProcess takes one away. Two suspends of the same process (two verdicts from one
     // watchlist hit did this) needed two resumes, so "resume" left it frozen and said "resumed".
     // Every suspend this agent makes is counted here, and a resume gives all of them back.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, int> OurSuspends = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, SuspendRecord> OurSuspends = new();
+    private static readonly object SuspendGate = new();
 
-    /// <summary>How many suspends of <paramref name="pid"/> this agent has made and not yet resumed.</summary>
-    internal static int SuspendsHeld(int pid) => OurSuspends.TryGetValue(pid, out int n) ? n : 0;
+    internal static int SuspendsHeld(int pid) => OurSuspends.TryGetValue(pid, out var r) ? r.Count : 0;
 
     public static ActionResult SuspendProcess(int pid)
     {
-        IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
+        // Identify the process on the same handle used for suspension. Never inherit a previous PID owner's count.
+        IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         if (h == IntPtr.Zero) return ActionResult.Fail(OpenFailure("suspend", pid, Marshal.GetLastWin32Error()));
         try
         {
-            int status = NtSuspendProcess(h);
-            if (status != 0) return ActionResult.Fail(NtFailure("suspend", pid, status));
-            OurSuspends.AddOrUpdate(pid, 1, (_, n) => n + 1);
-            RecordSuspend(pid);
-            return ActionResult.Success($"pid {pid} suspended");
+            if (!GetProcessTimes(h, out long created, out _, out _, out _) || created <= 0)
+                return ActionResult.Fail($"Could not verify the start time of pid {pid}. Nothing was suspended.");
+            string name = ImageName(h) is { Length: > 0 } n ? n + ".exe" : "";
+            lock (SuspendGate)
+            {
+                int status = NtSuspendProcess(h);
+                if (status != 0) return ActionResult.Fail(NtFailure("suspend", pid, status));
+                var record = new SuspendRecord(pid, created, name, 1, DateTime.UtcNow);
+                OurSuspends.AddOrUpdate(pid, record, (_, prior) => prior.Created == created
+                    ? prior with { Count = prior.Count + 1 } : record);
+                SuspendLedger.Record(pid, created, name, record.SuspendedUtc);
+                return ActionResult.Success($"pid {pid} suspended");
+            }
         }
         finally { CloseHandle(h); }
     }
 
-    /// <summary>
-    /// Writes the suspend to the record on disk (<see cref="SuspendLedger"/>) so --cleanup can resume this process, and
-    /// only this one, after the engine is gone. The process is frozen while this runs, so the pid cannot change hands
-    /// between the suspend and the read of its creation time. Without a creation time nothing is recorded: cleanup
-    /// never resumes by pid alone.
-    /// </summary>
-    private static void RecordSuspend(int pid)
-    {
-        if (SuspendLedger.FilePath is null) return;
-        IntPtr q = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (q == IntPtr.Zero) return;
-        try
-        {
-            if (!GetProcessTimes(q, out long created, out _, out _, out _) || created <= 0) return;
-            SuspendLedger.Record(pid, created, (ImageName(q) ?? "") is { Length: > 0 } n ? n + ".exe" : "", DateTime.UtcNow);
-        }
-        finally { CloseHandle(q); }
-    }
-
-    /// <summary>The creation time (a FILETIME) of the process running as <paramref name="pid"/> now; null when there is none or it cannot be read.</summary>
+    /// <summary>The creation time (a FILETIME) of the process running as <paramref name="pid"/> now; null when there is none. An unreadable identity must leave the record intact.</summary>
     internal static long? CreatedFileTime(int pid)
     {
         if (pid <= 4) return null;
         IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (h == IntPtr.Zero) return null;
+        if (h == IntPtr.Zero)
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (error == 87) return null;
+            throw new IOException(OpenFailure("check", pid, error));
+        }
         try
         {
-            if (!GetProcessTimes(h, out long created, out _, out _, out _) || created <= 0) return null;
+            if (!GetProcessTimes(h, out long created, out _, out _, out _) || created <= 0)
+                throw new IOException($"Could not verify the start time of pid {pid}.");
             // A process that has exited can still be opened while anything holds a handle to it. It is no longer in
             // the list of running processes, which is what this asks.
             try { using var p = Process.GetProcessById(pid); }
@@ -274,7 +270,9 @@ public sealed class ResponseManager
         }
         try
         {
-            if (!GetProcessTimes(h, out long created, out _, out _, out _) || created != record.Created)
+            if (!GetProcessTimes(h, out long created, out _, out _, out _))
+                return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Failed, $"Could not verify the start time of pid {record.Pid}.");
+            if (created != record.Created)
                 return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Gone);
             for (int i = 0; i < record.Count; i++)
             {
@@ -282,59 +280,46 @@ public sealed class ResponseManager
                 if (unchecked((uint)status) == 0xC000010A)   // STATUS_PROCESS_IS_TERMINATING: it ended, nothing to resume
                     return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Gone);
                 if (status != 0)
-                    return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Failed, NtFailure("resume", record.Pid, status));
+                    return new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Failed, NtFailure("resume", record.Pid, status), i);
             }
             OurSuspends.TryRemove(record.Pid, out _);
             return StillFrozen(record.Pid)
                 ? new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Failed,
-                    $"pid {record.Pid} {record.Name} was given back every suspend BruceEDR made and is still frozen: something else keeps it suspended")
+                    $"pid {record.Pid} {record.Name} was given back every suspend BruceEDR made and is still frozen: something else keeps it suspended", record.Count)
                 : new SuspendLedger.ResumeOutcome(SuspendLedger.ResumeState.Resumed);
         }
         finally { CloseHandle(h); }
     }
 
     /// <summary>
-    /// Resumes every suspend this agent made, then checks the process really runs again. A
-    /// process whose threads are all still suspended afterwards (suspended again by an earlier
-    /// run, or by another tool) gets a few more resumes; if it is still frozen the result says
-    /// so instead of "resumed". A process that was never frozen is left alone and said to be so.
+    /// Release only this engine's holds. A remaining suspension may belong to a debugger or another product.
     /// </summary>
     public static ActionResult ResumeProcess(int pid)
     {
-        int ours = SuspendsHeld(pid);
-        if (ours == 0 && IsFrozen(pid) == false)
+        lock (SuspendGate)
         {
-            SuspendLedger.Forget(pid);
-            return ActionResult.Success($"pid {pid} was not suspended; nothing to resume");
-        }
+            if (!OurSuspends.TryGetValue(pid, out var record))
+                return IsFrozen(pid) == false
+                    ? ActionResult.Success($"pid {pid} was not suspended; nothing to resume")
+                    : ActionResult.Fail($"This engine has no recorded suspension for pid {pid}. For an earlier run, stop monitoring and use --cleanup.");
 
-        IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
-        if (h == IntPtr.Zero) return ActionResult.Fail(OpenFailure("resume", pid, Marshal.GetLastWin32Error()));
-        try
-        {
-            for (int i = 0; i < Math.Max(1, ours); i++)
+            if (!SuspendLedger.BeginRelease(record))
+                return ActionResult.Fail($"pid {pid} was not resumed: an earlier release of it was interrupted, so how many " +
+                    "suspends are still held is not known. Check it in Resource Monitor before resuming it there.");
+            var result = ResumeRecorded(record);
+            if (result.State == SuspendLedger.ResumeState.Gone)
             {
-                int status = NtResumeProcess(h);
-                if (status != 0) return ActionResult.Fail(NtFailure("resume", pid, status));
+                OurSuspends.TryRemove(pid, out _);
+                SuspendLedger.Released(record, record.Count);
+                return ActionResult.Fail($"The recorded process with pid {pid} has ended. No replacement process was resumed.");
             }
-            OurSuspends.TryRemove(pid, out _);
-
-            // Threads leave the suspended wait asynchronously: look again for a moment before
-            // deciding anything is left, and only then resume what is still held.
-            const int ExtraResumes = 8;
-            for (int extra = 0; extra <= ExtraResumes && StillFrozen(pid); extra++)
-            {
-                if (extra == ExtraResumes)
-                    return ActionResult.Fail($"pid {pid} is still suspended after resume: something else keeps it " +
-                                             "frozen. Resume it in Resource Monitor (resmon, CPU tab, right-click, " +
-                                             "Resume Process) or restart that program.");
-                int status = NtResumeProcess(h);
-                if (status != 0) return ActionResult.Fail(NtFailure("resume", pid, status));
-            }
-            SuspendLedger.Forget(pid);
-            return ActionResult.Success($"pid {pid} resumed");
+            int released = result.State == SuspendLedger.ResumeState.Resumed ? record.Count : result.Released;
+            if (released > 0 && released < record.Count)
+                OurSuspends[pid] = record with { Count = record.Count - released };
+            SuspendLedger.Released(record, released);
+            return result.State == SuspendLedger.ResumeState.Resumed
+                ? ActionResult.Success($"pid {pid} resumed") : ActionResult.Fail(result.Message);
         }
-        finally { CloseHandle(h); }
     }
 
     /// <summary>True when every thread stays in the suspended wait for about half a second.</summary>

@@ -224,6 +224,21 @@ public static class ScanFiles
         }
     }
 
+    // A file can grow after the initial metadata check. Limit work even when a writer keeps appending.
+    internal static string? BoundedHash(Stream input, long maxBytes)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[64 * 1024];
+        while (maxBytes > 0)
+        {
+            int read = input.Read(buffer, 0, (int)Math.Min(maxBytes, buffer.Length));
+            if (read == 0) return Convert.ToHexString(hash.GetHashAndReset());
+            hash.AppendData(buffer, 0, read);
+            maxBytes -= read;
+        }
+        return input.ReadByte() == -1 ? Convert.ToHexString(hash.GetHashAndReset()) : null;
+    }
+
     /// <summary>SHA-256 of the file, upper-case hex, or null when it cannot be read or is larger than <paramref name="maxBytes"/>.</summary>
     public static string? Sha256(string filePath, long maxBytes)
     {
@@ -231,7 +246,7 @@ public static class ScanFiles
         {
             if (Problem(filePath, maxBytes, out _) is not null) return null;
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
-            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs));
+            return BoundedHash(fs, maxBytes);
         }
         catch { return null; }
     }

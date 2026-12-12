@@ -52,6 +52,36 @@ public sealed class EngineGuardTests : IDisposable
     }
 
     [Fact]
+    public void Cleanup_excludes_monitoring_and_other_cleanups_for_both_steps()
+    {
+        int steps = 0;
+        ActionResult Step()
+        {
+            Assert.Equal(EngineHolder.Cleanup, EngineGuard.CurrentHolder(_name));
+            using var blocked = EngineGuard.TryAcquire(EngineHolder.Service, out string reason, _name);
+            Assert.Null(blocked);
+            Assert.Contains("cleanup", reason);
+            steps++;
+            return ActionResult.Success("ok");
+        }
+        using (var engine = EngineGuard.TryAcquire(EngineHolder.Console, out _, _name))
+        {
+            Assert.NotNull(engine);
+            var refused = BruceEDR.Response.SuspendLedger.Cleanup(_name, Step, Step);
+            Assert.False(refused.Firewall.Ok);
+            Assert.False(refused.Resumed.Ok);
+            Assert.Equal(0, steps);
+            // The words of a clean-up, not of a second engine ("To monitor from here instead").
+            Assert.Contains("console agent is monitoring", refused.Firewall.Message);
+            Assert.Contains("run the clean-up again", refused.Firewall.Message);
+            Assert.DoesNotContain("monitor from here", refused.Firewall.Message);
+        }
+        BruceEDR.Response.SuspendLedger.Cleanup(_name, Step, Step);
+        Assert.Equal(2, steps);
+        Assert.False(EngineGuard.IsHeld(_name));
+    }
+
+    [Fact]
     public void A_Second_Holder_Is_Refused_And_Told_Who_Holds_The_Engine()
     {
         var first = EngineGuard.TryAcquire(EngineHolder.Service, out string none, _name);

@@ -13,6 +13,35 @@ namespace BruceEDR.Tests;
 /// </summary>
 public sealed class SinkHealthTests : IDisposable
 {
+    private sealed class SlowDestination : AsyncSinkBase
+    {
+        public readonly ManualResetEventSlim Entered = new();
+        public readonly ManualResetEventSlim Release = new();
+        public SlowDestination() : base("test destination") { }
+        protected override void Send(BruceEvent e)
+        {
+            Entered.Set();
+            Release.Wait(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    [Fact]
+    public void Shutdown_reports_inflight_and_queued_events_without_claiming_loss()
+    {
+        using var sink = new SlowDestination();
+        using var group = new CompositeSink(new[] { sink });
+        try
+        {
+            group.Emit(new BruceEvent());
+            Assert.True(sink.Entered.Wait(TimeSpan.FromSeconds(10)));
+            group.Emit(new BruceEvent());
+            sink.Drain(TimeSpan.Zero);
+            Assert.Contains("2 unconfirmed", Assert.Single(group.ShutdownWarnings));
+            Assert.Equal(0, sink.Errors);
+        }
+        finally { sink.Release.Set(); }
+    }
+
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "bruce-sinks-" + Guid.NewGuid().ToString("N"));
     public SinkHealthTests() => Directory.CreateDirectory(_dir);
     public void Dispose() { try { Directory.Delete(_dir, recursive: true); } catch { } }

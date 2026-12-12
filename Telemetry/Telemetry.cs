@@ -141,6 +141,9 @@ public sealed class CompositeSink : IEventSink
     private readonly IEventSink[] _sinks;
     public CompositeSink(IEnumerable<IEventSink> sinks) => _sinks = sinks.ToArray();
 
+    public IReadOnlyList<string> ShutdownWarnings => _sinks.OfType<AsyncSinkBase>()
+        .Select(s => s.ShutdownWarning).OfType<string>().ToArray();
+
     /// <summary>The health of every sink that reports one.</summary>
     public IReadOnlyList<SinkHealth> Health => _sinks.OfType<IHasSinkHealth>().Select(s => s.Health).ToArray();
 
@@ -302,6 +305,8 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
     private long _errors;
 
     public long Errors => Interlocked.Read(ref _errors);
+    private int _outstanding;
+    public string? ShutdownWarning { get; private set; }
 
     /// <summary>Whether events reach the destination; set by the derived sink's name.</summary>
     public SinkHealth Health { get; }
@@ -315,13 +320,17 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
 
     public void Emit(BruceEvent e)
     {
+        Interlocked.Increment(ref _outstanding);
+        bool accepted = false;
         try
         {
-            if (_queue.TryAdd(e)) return;
+            accepted = _queue.TryAdd(e);
+            if (accepted) return;
             Interlocked.Increment(ref _errors);
             Health.Fail("the send queue is full, so events are being dropped (the destination is too slow or unreachable)");
         }
         catch (InvalidOperationException) { /* shutting down */ }
+        finally { if (!accepted) Interlocked.Decrement(ref _outstanding); }
     }
 
     private void Loop()
@@ -336,6 +345,7 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
                     Interlocked.Increment(ref _errors);
                     Health.Fail(Describe(ex));
                 }
+                finally { Interlocked.Decrement(ref _outstanding); }
             }
         }
         catch { /* ignore */ }
@@ -357,10 +367,19 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
         catch (Exception ex) { return Describe(ex); }
     }
 
-    public virtual void Dispose()
+    public virtual void Dispose() => Drain(TimeSpan.FromSeconds(3));
+
+    internal void Drain(TimeSpan timeout)
     {
         try { _queue.CompleteAdding(); } catch { }
-        try { _worker.Join(TimeSpan.FromSeconds(3)); } catch { }
+        try { if (_worker.Join(timeout)) return; } catch { return; }
+        int pending = Volatile.Read(ref _outstanding);
+        if (pending > 0)
+        {
+            // A send may still finish. Don't mark these as lost or emit into the queue being drained.
+            ShutdownWarning = $"{Health.Name} had {pending} unconfirmed event(s) at shutdown.";
+            try { Console.Error.WriteLine(ShutdownWarning); } catch { }
+        }
     }
 }
 

@@ -400,6 +400,9 @@
                     <StopStoryboard BeginStoryboardName="haloPulse"/>
                 </DataTrigger.ExitActions>
             </DataTrigger>
+            <DataTrigger Binding="{Binding NeedsReview}" Value="True">
+                <Setter Property="Fill" Value="{StaticResource Brush.Watch}"/>
+            </DataTrigger>
             <DataTrigger Binding="{Binding IsReplay}" Value="True">
                 <Setter Property="Fill" Value="{StaticResource Brush.Accent}"/>
             </DataTrigger>
@@ -411,6 +414,9 @@
         <Style.Triggers>
             <DataTrigger Binding="{Binding IsRunning}" Value="True">
                 <Setter Property="Fill" Value="{StaticResource Brush.Safe}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding NeedsReview}" Value="True">
+                <Setter Property="Fill" Value="{StaticResource Brush.Watch}"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding IsReplay}" Value="True">
                 <Setter Property="Fill" Value="{StaticResource Brush.Accent}"/>

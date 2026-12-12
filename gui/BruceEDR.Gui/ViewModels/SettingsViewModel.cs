@@ -48,31 +48,42 @@ public sealed class SettingsViewModel : ViewModelBase
     /// Outbound blocks stay in Windows Firewall, and suspended processes stay suspended, after BruceEDR stops; this is
     /// the one-click way back, the same two steps as BruceEDR.exe --cleanup. Runs off the UI thread (COM + netsh).
     /// </summary>
-    private void RemoveFirewallRules()
+    private async void RemoveFirewallRules()
     {
-        var answer = MessageBox.Show(CleanupWording.Confirm, CleanupWording.ActionName,
-            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-        if (answer != MessageBoxResult.Yes) return;
-
+        // Avoid prompting for an operation we already know cannot start. The worker acquires the lock
+        // after confirmation in case monitoring started while the dialog was open.
+        if (EngineGuard.IsHeld())
+        {
+            FirewallFailed = true;
+            FirewallMessage = CleanupWording.Busy(EngineGuard.CurrentHolder());
+            return;
+        }
         _cleaning = true;
         CommandManager.InvalidateRequerySuggested();
-        FirewallMessage = "Removing firewall rules and resuming suspended processes...";
-        Task.Run(() =>
+        try
         {
-            var firewall = FirewallCleanup.RemoveAll(new Logger());
-            // Only what BruceEDR itself recorded as suspended is resumed, and nothing while an engine (this app's or the
-            // service's) is monitoring: that engine still tracks those processes, and says so in its answer.
-            var resumed = SuspendLedger.ResumeAll();
-            return (firewall, resumed);
-        }).ContinueWith(t =>
-        {
-            var (firewall, resumed) = t.IsCompletedSuccessfully ? t.Result
-                : (ActionResult.Fail(t.Exception?.GetBaseException().Message ?? "cleanup failed"), ActionResult.Fail("no process was resumed"));
+            var preview = await Task.Run(SuspendLedger.Preview);
+            var answer = MessageBox.Show(CleanupWording.Confirmation(preview), CleanupWording.ActionName,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (answer != MessageBoxResult.Yes) return;
+            FirewallFailed = false;
+            FirewallMessage = "Cleaning up firewall rules and recorded suspensions...";
+            var (firewall, resumed) = await Task.Run(SuspendLedger.Cleanup);
             AppLog.Info("cleanup: firewall: " + firewall.Message + "; suspended processes: " + resumed.Message);
+            FirewallFailed = !firewall.Ok || !resumed.Ok;
             FirewallMessage = CleanupWording.Result(firewall, resumed);
+        }
+        catch (Exception ex)
+        {
+            FirewallFailed = true;
+            FirewallMessage = "Cleanup incomplete. " + ex.Message;
+            AppLog.Error("cleanup", ex);
+        }
+        finally
+        {
             _cleaning = false;
             CommandManager.InvalidateRequerySuggested();
-        }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
     }
 
     /// <summary>Incident triage assistant settings, shared with the triage view.</summary>
@@ -401,7 +412,12 @@ public sealed class SettingsViewModel : ViewModelBase
     public string FirewallMessage
     {
         get => _firewallMessage;
-        set { if (Set(ref _firewallMessage, value)) OnPropertyChanged(nameof(FirewallFailed)); }
+        set => Set(ref _firewallMessage, value);
     }
-    public bool FirewallFailed => _firewallMessage.StartsWith("Not finished:", StringComparison.Ordinal);
+    private bool _firewallFailed;
+    public bool FirewallFailed
+    {
+        get => _firewallFailed;
+        private set => Set(ref _firewallFailed, value);
+    }
 }

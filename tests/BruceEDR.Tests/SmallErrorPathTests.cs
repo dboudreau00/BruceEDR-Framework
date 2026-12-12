@@ -47,6 +47,6 @@ public class SmallErrorPathTests
         string vm = GuiSource("ViewModels", "MainViewModel.cs");
         Assert.Contains("_keyStoreProblem = ex.Message;", vm);
         Assert.Contains("_triageStoreProblem = ex.Message;", vm);
-        Assert.Contains("nothing saved there survives a restart", vm);
+        Assert.Contains("Nothing saved there survives a restart", vm);
     }
 }
