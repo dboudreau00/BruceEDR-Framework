@@ -302,6 +302,7 @@ public sealed class Composition : IDisposable
         var engine = new DetectionEngine(options, response.IsTrusted, deps);
         var playbook = LoadPlaybook(cfg.Response, log);
         var safeProcesses = LoadSafeProcesses(cfg.Response, log);
+        var securityVendors = LoadSecurityVendors(cfg.Integrations.SecurityProducts, cfg.Response, log);
 
         var activity = new ActivityModel(new ActivityModelOptions
         {
@@ -319,7 +320,7 @@ public sealed class Composition : IDisposable
         var scoutBridge = new ScoutHostBridge
         {
             HostAct = (kind, pid, identity, runId) => hostRef?.ScoutAct(kind, pid, identity, runId) ?? ActionResult.Fail("the engine is not running"),
-            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
+            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
             CollectTriage = m => compRef?.ScoutTriage(m) ?? ActionResult.Fail("the engine is not running"),
             Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp, EngineHost = engineHost
         };
@@ -345,7 +346,7 @@ public sealed class Composition : IDisposable
             Surface = cfg.Api.EnableSurfaceInventory ? surface : null,
             Playbook = playbook,
             Metrics = new BruceMetrics(clock),
-            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses),
+            RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
             SignalObserver = ObserverChain(log, activity.Observe, scout.Observe)
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
@@ -549,6 +550,43 @@ public sealed class Composition : IDisposable
             log.Warn($"safe processes: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {safe.Count} program(s) are exempt from containment" +
                      consequence + ". The lists are read at start-up, so restart the agent after fixing them");
         return safe;
+    }
+
+    /// <summary>
+    /// The publishers of other security products, whose programs containment never touches
+    /// (integrations/security-vendors.json). A list file a standard user could edit is skipped, as for the
+    /// safe-process lists: an entry there would put a program beyond containment.
+    /// </summary>
+    internal static SecurityVendors LoadSecurityVendors(SecurityProductsConfig s, ResponseConfig r, Logger log)
+    {
+        if (!s.ProtectFromContainment)
+        {
+            log.Info("security vendors: integrations.securityProducts.protectFromContainment is false, so the vendor list is not " +
+                     "used; protected processes (most antivirus engines) and the safe-process lists are still left alone");
+            return SecurityVendors.Empty;
+        }
+        if (string.IsNullOrWhiteSpace(s.VendorsPath)) return SecurityVendors.Empty;   // said by the config check
+
+        string consequence = r.IsEnforcing
+            ? "; enforce mode is on, so a part of another security product that does not run protected can be suspended or firewalled"
+            : "; if enforce mode is turned on, a part of another security product that does not run protected can be suspended or firewalled";
+        int problems = 0;
+        SecurityVendors vendors;
+        try
+        {
+            vendors = SecurityVendors.Load(ResolvePath(s.VendorsPath), KernelPolicy.WriteRisk,
+                m => { problems++; log.Warn("security vendors: " + m); });
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"security vendors: the list could not be read ({ex.GetType().Name}: {ex.Message})" + consequence);
+            return SecurityVendors.Empty;
+        }
+        log.Info($"security vendors: {vendors.Count} publisher(s) whose signed, installed programs containment leaves alone");
+        if (problems > 0 || vendors.Count == 0)
+            log.Warn($"security vendors: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {vendors.Count} publisher(s) are on the list" +
+                     consequence + ". The list is read at start-up, so restart the agent after fixing it");
+        return vendors;
     }
 
     internal static IocFeed LoadIntel(IntelConfig i, Logger log)

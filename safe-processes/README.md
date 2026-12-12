@@ -27,6 +27,10 @@ The containment guard (`Response/ContainmentGuard.cs`) always refuses:
 The lists here are for everything else a machine needs: WMI, Search, VM guest tools, your
 backup or management agent.
 
+Antivirus and EDR products have a list of their own, by publisher instead of by path:
+`integrations/security-vendors.json`, described in `docs/AV_COEXISTENCE.md`. A program signed by
+a vendor on it is left alone wherever that vendor installs it.
+
 ## Format
 
 ```json
