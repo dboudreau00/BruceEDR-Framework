@@ -269,11 +269,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             Settings.AssistantMessage = "The saved assistant key cannot be used this run: " + key +
                                         " A key saved now does not survive a restart.";
         var lost = new List<string>();
-        if (_keyStoreProblem is { } k) lost.Add("the assistant key folder (" + k + ")");
-        if (_triageStoreProblem is { } t) lost.Add("the incident library folder (" + t + ")");
+        if (_keyStoreProblem is not null) lost.Add("assistant keys");
+        if (_triageStoreProblem is not null) lost.Add("incident history");
         if (lost.Count > 0)
-            Setup.Message = "BruceEDR could not use " + string.Join(" or ", lost) +
-                            ". A temporary folder is used instead, so nothing saved there survives a restart.";
+            Setup.Message = "BruceEDR could not open storage for " + string.Join(" and ", lost) +
+                            ". Temporary storage is active. Nothing saved there survives a restart. See the app log in Settings.";
     }
 
     /// <summary>Every flagged profile becomes (or refreshes) a library entry the analyst can replay later.</summary>
@@ -726,6 +726,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             SignalsProcessed = "0";
             LatencyP95 = "n/a";
             DroppedSignals = 0;
+            DashboardHealth = null;
             Uptime = "0s";
             RateHistory = Array.Empty<double>();
             RuleCount = RejectedRuleCount = IndicatorCount = CoveredTechniqueCount = ObservedTechniqueCount = 0;
@@ -817,6 +818,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 // The set-up screen used to look the same whether the run was kept or lost.
                 if (comp is Composition stopped && stopped.LastSessionSaveError is { } notSaved)
                     Setup.Message += " This run was not saved, so Explore history will not show it: " + notSaved;
+                if (comp is Composition finished)
+                    foreach (var warning in finished.ForwardingWarnings)
+                    {
+                        Setup.Message += " " + warning;
+                        AppLog.Info(warning);
+                    }
                 AppLog.Info(wasReplay ? "Replay ended by the operator." : "Engine stopped by the operator.");
                 CommandManager.InvalidateRequerySuggested();
             });
@@ -1402,6 +1409,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                             : "none";
                 StatusText = StatusLevel == "threat" ? (contained > 0 ? "Threat contained" : "Threat detected")
                            : snaps.Count > 0 ? "Watching activity"
+                           : DashboardHealth?.NeedsAttention == true || health.HasOutputProblem ? "Needs attention"
                            : health.Partial ? "Monitoring partly down"
                            : "All clear";
                 RaiseBadges();
@@ -1412,6 +1420,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     }
 
     private string _lastHealthAlert = "";
+    private DashboardHealth? _dashboardHealth;
+    public DashboardHealth? DashboardHealth
+    {
+        get => _dashboardHealth;
+        private set { if (Set(ref _dashboardHealth, value)) RaiseRail(); }
+    }
 
     /// <summary>
     /// Puts what the engine is not seeing in the banner: an engine that does not answer, a
@@ -1419,7 +1433,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// A new problem also raises the tray balloon once. Returns whether nothing at all is being
     /// monitored, and whether part of it is down.
     /// </summary>
-    private (bool NotMonitoring, bool Partial) ShowEngineHealth(BruceHost host, bool engineAnswered)
+    private (bool NotMonitoring, bool Partial, bool HasOutputProblem) ShowEngineHealth(BruceHost host, bool engineAnswered)
     {
         try
         {
@@ -1445,6 +1459,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // Detection still works, but what it finds is not being kept: a learner looking at an
             // empty incidents.jsonl or SIEM must be able to see why.
             foreach (var p in stats.SinkProblems) lines.Add("Events are being lost: " + p + ".");
+            DashboardHealth = !IsReplay && IsLive && _composition is { } comp
+                ? new DashboardHealth(BruceEDR.Response.SuspendLedger.Health, comp.ScanQueue, comp.Config.Integrations.Scan.ScansOnVerdict)
+                : null;
+            if (DashboardHealth?.RecoveryWarning is { } warning) lines.Add(warning);
             if (_coverageGaps.Count > 0)
                 lines.Add("Limited monitoring: " + string.Join("; ", _coverageGaps) + ".");
 
@@ -1462,17 +1480,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 if (alertKey.Length > 0 && alertKey != _lastHealthAlert && !IsReplay)
                 {
                     LastAlertPid = 0;   // about the agent itself: a click on the balloon only brings the window forward
-                    AlertRaised?.Invoke(notMonitoring ? "BruceEDR is not monitoring" : "Part of BruceEDR's monitoring stopped",
+                    AlertRaised?.Invoke(notMonitoring ? "BruceEDR is not monitoring" : "BruceEDR needs attention",
                         lines[0]);
                 }
                 _lastHealthAlert = alertKey;
             }
-            return (notMonitoring, down.Count > 0 || _coverageGaps.Count > 0);
+            return (notMonitoring, lines.Count > 0 || DashboardHealth?.HasDrops == true, stats.SinkProblems.Count > 0);
         }
         catch (Exception ex)
         {
             AppLog.Error("engine health", ex);
-            return (false, false);
+            return (false, true, false);
         }
     }
 
@@ -1759,6 +1777,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private void RaiseRail()
     {
+        OnPropertyChanged(nameof(NeedsReview));
         OnPropertyChanged(nameof(RailStatus));
         OnPropertyChanged(nameof(RailDetail));
     }
@@ -1823,7 +1842,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private bool _replayFinished;
     public bool ReplayFinished { get => _replayFinished; private set => Set(ref _replayFinished, value); }
 
-    public string RailStatus => _isReplay ? "Replay" : _isLive ? (_isRunning ? "Monitoring" : "Starting") : _serviceWatch.Short;
+    public bool NeedsReview => _isLive && !_isReplay && (HasProblem || DashboardHealth?.NeedsAttention == true);
+    public string RailStatus => _isReplay ? "Replay" : _isLive
+        ? NeedsReview ? "Needs attention" : _isRunning ? "Monitoring" : "Starting"
+        : _serviceWatch.Short;
     public string RailDetail => _isReplay ? _replayDetail
                               : _isLive ? $"{(_isMonitorOnly ? "monitor only" : "enforcing")} · up {_uptime}"
                               : "set-up open";
@@ -2256,7 +2278,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     // problem banner
     private bool _hasProblem;
-    public bool HasProblem { get => _hasProblem; set => Set(ref _hasProblem, value); }
+    public bool HasProblem { get => _hasProblem; set { if (Set(ref _hasProblem, value)) RaiseRail(); } }
 
     private string _problemText = "";
     public string ProblemText { get => _problemText; set => Set(ref _problemText, value); }

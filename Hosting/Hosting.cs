@@ -1252,7 +1252,11 @@ public sealed class Composition : IDisposable
     /// can answer now. Null in a composition built without monitors (tests, replay), which never asks an antivirus.
     /// </summary>
     public BruceEDR.Security.Scan.FileScanService? Scans { get; private set; }
+    public IReadOnlyList<string> ForwardingWarnings => _sink.ShutdownWarnings;
+
     private BruceEDR.Security.Scan.SecondOpinion? _secondOpinion;
+    public (int Pending, long Dropped)? ScanQueue =>
+        _secondOpinion is { } queue ? (queue.Pending, queue.Dropped) : null;
 
     /// <summary>
     /// Wires the antivirus second opinion to the host: every verdict queues a scan on the second opinion's own thread,
@@ -1629,6 +1633,9 @@ public sealed class BruceWorker : BackgroundService
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         try { _composition?.Dispose(); } catch { }
+        if (_composition is { } stopped)
+            foreach (var warning in stopped.ForwardingWarnings)
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(_logger, "{ForwardingWarning}", warning);
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -1744,11 +1751,12 @@ public static class Watchdog
     internal static WatchdogStep Decide(TimeSpan? heartbeatAge, TimeSpan stale, EngineHolder? engineHolder)
     {
         if (heartbeatAge is { } age && age <= stale) return WatchdogStep.Healthy;
-        return engineHolder is EngineHolder.DesktopApp or EngineHolder.Console ? WatchdogStep.StandDown : WatchdogStep.Restart;
+        return engineHolder is EngineHolder.DesktopApp or EngineHolder.Console or EngineHolder.Cleanup ? WatchdogStep.StandDown : WatchdogStep.Restart;
     }
 
     internal static string StandDownMessage(string service, EngineHolder holder)
-        => (holder == EngineHolder.DesktopApp
+        => holder == EngineHolder.Cleanup ? $"Waiting for BruceEDR cleanup to finish before restarting {service}." :
+           (holder == EngineHolder.DesktopApp
                ? "the BruceEDR desktop app is monitoring this PC"
                : "a BruceEDR console agent (--console) is monitoring this PC") +
            $", and only one engine can run at a time. The service '{service}' is not restarted while it does; " +

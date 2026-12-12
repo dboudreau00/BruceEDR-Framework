@@ -93,11 +93,20 @@ if (mode == LaunchMode.Watchdog)
 if (mode == LaunchMode.Cleanup)
 {
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
-    var cleaned = BruceEDR.Response.FirewallCleanup.RemoveAll(new BruceEDR.Core.Logger());
+    var (cleaned, resumed) = BruceEDR.Response.SuspendLedger.Cleanup();
     Console.WriteLine(cleaned.Ok ? cleaned.Message : "cleanup incomplete: " + cleaned.Message);
-    // A suspended process outlives the agent too. Only what BruceEDR itself recorded as suspended is resumed.
-    var resumed = BruceEDR.Response.SuspendLedger.ResumeAll();
     Console.WriteLine(resumed.Ok ? resumed.Message : "cleanup incomplete: " + resumed.Message);
+    if (!cleaned.Ok || !resumed.Ok)
+    {
+        // The MSI runs this command without a console. Leave an operator-visible failure after uninstall.
+        try
+        {
+            EventLog.WriteEntry("BruceEDR",
+                $"Cleanup incomplete. Firewall: {cleaned.Message} Suspensions: {resumed.Message}",
+                EventLogEntryType.Error, 1001);
+        }
+        catch (Exception ex) { Console.Error.WriteLine($"Could not write the cleanup failure to the Application log: {ex.Message}"); }
+    }
     WaitForKeyIfOwnConsole();
     return cleaned.Ok && resumed.Ok ? 0 : 1;
 }
@@ -243,7 +252,7 @@ try
     if (savedInputMode is not null)
         composition.Log.Info("QuickEdit selection is off while the agent runs, so a click in this window cannot pause it.");
 
-    var console = new AnalystConsole(composition.Host, composition.Log,
+    using var console = new AnalystConsole(composition.Host, composition.Log,
         reloadConfig: composition.ReloadConfig,
         verifyAudit: composition.VerifyAudit,
         composition: composition);

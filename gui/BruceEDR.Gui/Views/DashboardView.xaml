@@ -280,11 +280,35 @@
             <Border Margin="0,0,0,12" CornerRadius="8" Padding="14,11"
                     Background="{StaticResource Brush.ThreatDim}" BorderBrush="#66F2555A" BorderThickness="1"
                     Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
-                <StackPanel Orientation="Horizontal">
+                <DockPanel>
                     <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" Foreground="{StaticResource Brush.Threat}" Margin="0,0,10,0"/>
-                    <TextBlock Text="{Binding ProblemText}" TextWrapping="Wrap" VerticalAlignment="Center"
-                               Style="{StaticResource Text.Body}"/>
-                </StackPanel>
+                    <ScrollViewer MaxHeight="88" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock Text="{Binding ProblemText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                   Style="{StaticResource Text.Body}"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+
+            <Border Padding="12,7" Margin="0,0,0,10" CornerRadius="7" Background="{StaticResource Brush.InkRaised}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DashboardHealth}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding DashboardHealth.NeedsAttention}" Value="True">
+                                <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Mist}"/>
+                    </Style>
+                </Border.Style>
+                <DockPanel TextElement.FontSize="12">
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding DashboardHealth.ScanText}"
+                               ToolTip="Waiting scans and requests dropped because the queue was full during this run."/>
+                    <TextBlock Text="{Binding DashboardHealth.RecoveryText}" TextTrimming="CharacterEllipsis"
+                               ToolTip="Saved process identities for cleanup. Some processes may have exited."/>
+                </DockPanel>
             </Border>
 
             <!-- Replay banner: these processes are not on this machine -->
@@ -344,9 +368,9 @@
                     <Ellipse Style="{StaticResource StatDot}"/>
                 </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Title}" FontSize="15" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" MaxWidth="310" TextTrimming="CharacterEllipsis" Style="{StaticResource Text.Title}" FontSize="15" VerticalAlignment="Center"/>
                     <!-- The mode is this app's engine's. With no engine here it would say MONITOR ONLY beside a service that may be enforcing. -->
-                    <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" Margin="12,0,0,0" VerticalAlignment="Center"
+                    <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" MinWidth="98" Margin="12,0,0,0" VerticalAlignment="Center"
                                Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
                 <TextBlock Grid.Column="2" Margin="14,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Monitors}"
@@ -396,7 +420,7 @@
                             <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" VerticalAlignment="Center"
                                        Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
-                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Display}" Margin="0,5,0,0"
+                        <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" Style="{StaticResource Text.Display}" Margin="0,5,0,0"
                                    TextTrimming="CharacterEllipsis"/>
                         <TextBlock Margin="0,4,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Monitors}"
                                    FontFamily="{StaticResource Font.Data}" FontSize="10.5" Foreground="{StaticResource Brush.Faint}">
@@ -672,6 +696,10 @@
                                         <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
                                         <Setter Property="BorderBrush" Value="#4D34D399"/>
                                         <Style.Triggers>
+                                            <DataTrigger Binding="{Binding NeedsReview}" Value="True">
+                                                <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+                                                <Setter Property="BorderBrush" Value="{StaticResource Brush.Watch}"/>
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsLive}" Value="False">
                                                 <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
                                                 <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
@@ -685,6 +713,10 @@
                                             <Setter Property="Text" Value="&#xE73E;"/>
                                             <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
                                             <Style.Triggers>
+                                                <DataTrigger Binding="{Binding NeedsReview}" Value="True">
+                                                    <Setter Property="Text" Value="&#xE7BA;"/>
+                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                                </DataTrigger>
                                                 <DataTrigger Binding="{Binding IsLive}" Value="False">
                                                     <Setter Property="Text" Value="&#xE946;"/>
                                                     <Setter Property="Foreground" Value="{StaticResource Brush.Faint}"/>
@@ -700,6 +732,9 @@
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
                                         <Setter Property="Text" Value="Nothing flagged"/>
                                         <Style.Triggers>
+                                            <DataTrigger Binding="{Binding NeedsReview}" Value="True">
+                                                <Setter Property="Text" Value="No verdicts to show. Check monitoring status."/>
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsLive}" Value="False">
                                                 <Setter Property="Text" Value="{Binding ServiceWatch.Headline}"/>
                                             </DataTrigger>

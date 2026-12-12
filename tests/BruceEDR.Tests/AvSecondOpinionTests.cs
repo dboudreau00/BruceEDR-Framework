@@ -85,6 +85,63 @@ public sealed class AvSecondOpinionTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Growing_input_is_bounded_even_after_the_initial_size_check()
+    {
+        using var stream = new MemoryStream(new byte[100_000]);
+        Assert.Null(ScanFiles.BoundedHash(stream, 65536));
+        Assert.Equal(65537, stream.Position);
+        stream.Position = 0;
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream.ToArray())),
+                     ScanFiles.BoundedHash(stream, stream.Length));
+    }
+
+    [Fact]
+    public void Changed_content_cannot_score_or_seed_the_cache_and_can_be_retried()
+    {
+        var rig = new Rig();
+        var path = Image("changed.exe", "original");
+        var snap = Snap(700099, path) with { Sha256 = ScanFiles.Sha256(path, long.MaxValue)! };
+        rig.Answer = p =>
+        {
+            var report = Report(p, ScanResult.Detected("AMSI", "test"));
+            File.WriteAllText(p, "replacement");
+            return report;
+        };
+        rig.Opinion.OnVerdict(snap);
+        rig.Opinion.RunPending();
+        Assert.Equal(SecondOpinion.NotScannedTrigger, Assert.Single(rig.Events).Trigger);
+        Assert.Contains("Antivirus result unverified", BruceEDR.Activity.EventReason.Top(rig.Events[0].Reasons, false));
+        Assert.True(rig.Opinion.OnVerdict(snap));
+        rig.Opinion.RunPending();
+        Assert.Equal(1, rig.Scans);
+        File.WriteAllText(path, "original");
+        rig.Answer = p => Report(p, ScanResult.Clean("AMSI"));
+        Assert.True(rig.Opinion.OnVerdict(snap));
+        rig.Opinion.RunPending();
+        Assert.Equal(2, rig.Scans);
+        Assert.Empty(rig.Reported);
+        Assert.Equal(SecondOpinion.ScannedTrigger, rig.Events.Last().Trigger);
+    }
+
+    [Fact]
+    public void A_detection_stands_when_the_antivirus_removed_the_file_after_judging_it()
+    {
+        var rig = new Rig();
+        var path = Image("removed.exe", "original");
+        var snap = Snap(700098, path) with { Sha256 = ScanFiles.Sha256(path, long.MaxValue)! };
+        rig.Answer = p =>
+        {
+            var report = Report(p, ScanResult.Detected("AMSI", "test"));
+            File.Delete(p);   // real-time protection or the product's own remediation
+            return report;
+        };
+        rig.Opinion.OnVerdict(snap);
+        rig.Opinion.RunPending();
+        Assert.NotEmpty(rig.Reported);
+        Assert.DoesNotContain(rig.Events, e => e.Trigger == SecondOpinion.NotScannedTrigger);
+    }
+
     // --------------------------------------------------------- the scan queue
 
     [Fact]

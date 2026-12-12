@@ -144,7 +144,7 @@ public sealed class WindowsDoctorSystem : IDoctorSystem
 
     public bool EngineRunning
     {
-        get { try { return EngineGuard.IsHeld(); } catch { return false; } }
+        get { try { return EngineGuard.IsHeld() && EngineHolder != BruceEDR.Core.EngineHolder.Cleanup; } catch { return false; } }
     }
 
     /// <summary>

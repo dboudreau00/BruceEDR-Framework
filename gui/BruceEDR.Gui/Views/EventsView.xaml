@@ -68,7 +68,7 @@
         <Style x:Key="FilterChip" TargetType="Button" BasedOn="{StaticResource Chip}">
             <Setter Property="Command" Value="{Binding SetEventFilterCommand}"/>
             <Setter Property="CommandParameter" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Margin" Value="0,2,6,2"/>
             <Style.Triggers>
                 <DataTrigger Value="True">
                     <DataTrigger.Binding>
@@ -169,8 +169,8 @@
         <!-- Search + severity chips -->
         <Grid Grid.Row="2" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="240"/>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="1*" MaxWidth="240" MinWidth="142"/>
+                <ColumnDefinition Width="3*"/>
             </Grid.ColumnDefinitions>
             <TextBox Grid.Column="0" Style="{StaticResource Input.Search}" Height="30"
                      ToolTip="Filter by process, message, rule id or technique"

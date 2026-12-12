@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 namespace BruceEDR.Core;
 
 /// <summary>The kind of BruceEDR process that runs the engine, so a second one can say who is in the way.</summary>
-public enum EngineHolder { Service, Console, DesktopApp }
+public enum EngineHolder { Service, Console, DesktopApp, Cleanup }
 
 /// <summary>
 /// One engine per machine. Every monitor uses a fixed ETW session name, and starting a monitor
@@ -85,6 +85,7 @@ public sealed class EngineGuard : IDisposable
     /// <summary>The plain message a loser shows, naming the holder when it could be told.</summary>
     internal static string HeldMessage(EngineHolder? holder)
     {
+        if (holder == EngineHolder.Cleanup) return "BruceEDR cleanup is in progress. Wait for it to finish and try again.";
         string who = holder switch
         {
             EngineHolder.Service => "The BruceEDR service is already monitoring this PC.",
@@ -116,7 +117,7 @@ public sealed class EngineGuard : IDisposable
 
     private static EngineHolder? FindHolder(string name)
     {
-        foreach (var kind in new[] { EngineHolder.Service, EngineHolder.Console, EngineHolder.DesktopApp })
+        foreach (var kind in new[] { EngineHolder.Service, EngineHolder.Console, EngineHolder.DesktopApp, EngineHolder.Cleanup })
             if (Exists(MarkerName(name, kind))) return kind;
         return null;
     }

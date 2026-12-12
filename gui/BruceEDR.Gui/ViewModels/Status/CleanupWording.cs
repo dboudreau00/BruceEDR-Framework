@@ -19,16 +19,28 @@ public static class CleanupWording
         "To resume what it suspended and remove the outbound blocks it added, run BruceEDR.exe --cleanup from an administrator " +
         "prompt once BruceEDR has stopped, or open the app again and use Settings, \"" + ActionName + "\".";
 
+    public static string Busy(EngineHolder? holder) => holder switch
+    {
+        EngineHolder.Cleanup => "Cleanup is already running. Wait for it to finish.",
+        EngineHolder.DesktopApp => "Stop monitoring before cleanup. To release one process, use the Dashboard.",
+        EngineHolder.Service => "The BruceEDR service is monitoring this PC. Stop it first, from an administrator prompt: schtasks /End /TN BruceEDRWatchdog, then sc stop BruceEDR. Then clean up.",
+        EngineHolder.Console => "The console agent is monitoring this PC. Use the console to release one process or quit the agent before cleanup.",
+        _ => "BruceEDR is busy. Check monitoring status and try again."
+    };
+
     /// <summary>The question asked before the Settings button does anything.</summary>
     public const string Confirm =
-        "This undoes what BruceEDR left on this PC, the same as BruceEDR.exe --cleanup:\n\n" +
-        "1. Every outbound firewall block BruceEDR added is deleted, and host isolation is lifted if BruceEDR put it in place.\n" +
-        "2. Every process BruceEDR suspended is resumed. While BruceEDR is monitoring, none is: release those on the Dashboard.\n\n" +
-        "A program that was contained gets its network access back and runs again.\n\nGo ahead?";
+        "Contained programs may run again and regain network access.\n\n" +
+        "Cleanup removes BruceEDR firewall blocks, lifts host isolation applied by BruceEDR and releases recorded suspensions. " +
+        "Other tools may still keep a program suspended.\n\n" +
+        "While monitoring is active, cleanup makes no changes.";
 
-    /// <summary>One line for both halves. It starts with "Not finished:" when either half failed, which the page shows in red.</summary>
+    public static string Confirmation(string preview) => Confirm + "\n\n" + preview + "\n\nContinue with cleanup?";
+
+    /// <summary>Show both outcomes separately, even when only one step succeeded.</summary>
     public static string Result(ActionResult firewall, ActionResult resumed)
-        => (firewall.Ok && resumed.Ok ? "Done: " : "Not finished: ") + Sentence(firewall.Message) + " " + Sentence(resumed.Message);
+        => $"Firewall · {(firewall.Ok ? "Done" : "Incomplete")}: {Sentence(firewall.Message)}\n" +
+           $"Processes · {(resumed.Ok ? "Done" : "Incomplete")}: {Sentence(resumed.Message)}";
 
     private static string Sentence(string? text)
     {

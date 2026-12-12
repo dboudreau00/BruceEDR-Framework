@@ -12,7 +12,7 @@ namespace BruceEDR.ConsoleUi;
 /// suspends / kills them by the number from the last listing. 'reload' re-reads
 /// config; 'audit' verifies the tamper-evident log. Runs on the main thread.
 /// </summary>
-public sealed class AnalystConsole
+public sealed class AnalystConsole : IDisposable
 {
     private readonly BruceHost _host;
     private readonly Logger _log;
@@ -23,6 +23,8 @@ public sealed class AnalystConsole
     // Each entry keeps the generation of the profile that was listed, so 'kill 2' acts on the process the
     // analyst saw and is refused once its pid belongs to another process.
     private List<(int Pid, long Generation)> _listing = new();
+
+    public void Dispose() => _api?.Dispose();
 
     public AnalystConsole(BruceHost host, Logger log,
         Action? reloadConfig = null, Func<string>? verifyAudit = null,

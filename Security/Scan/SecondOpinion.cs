@@ -145,6 +145,11 @@ public sealed class SecondOpinion : IDisposable
 
         // The file is hashed here, on this thread, as it is now: the answer is filed under what was scanned.
         string sha = ScanFiles.Sha256(s.ImagePath, cfg.MaxFileBytes) ?? "";
+        if (sha.Length > 0 && !string.IsNullOrEmpty(s.Sha256) && !string.Equals(s.Sha256, sha, StringComparison.OrdinalIgnoreCase))
+        {
+            Unverified(request, "The file differs from the process image recorded at the verdict.");
+            return;
+        }
         FileScanReport? report = null;
         bool fromCache = false;
         if (sha.Length > 0)
@@ -163,8 +168,19 @@ public sealed class SecondOpinion : IDisposable
         {
             report = _o.Scan(s.ImagePath, _stop.Token);
             // Only a real answer is kept. "Not scanned" and errors are asked again for the next process.
-            if (sha.Length > 0 && report.Overall is ScanOutcome.Clean or ScanOutcome.Detected)
+            if (report.Overall is ScanOutcome.Clean or ScanOutcome.Detected)
             {
+                // The queue, scanner and cache refer to a path. Verify that they observed the same bytes.
+                // A file the antivirus removed after detecting it cannot be read again. The scanner already said which
+                // bytes it judged (report.Sha256), so that detection stands; dropping it would let the removal hide it.
+                string? after = ScanFiles.Sha256(s.ImagePath, cfg.MaxFileBytes);
+                bool removedAfterDetection = after is null && report.Overall == ScanOutcome.Detected;
+                if (sha.Length == 0 || !string.Equals(sha, report.Sha256, StringComparison.OrdinalIgnoreCase)
+                    || (!removedAfterDetection && !string.Equals(sha, after, StringComparison.OrdinalIgnoreCase)))
+                {
+                    Unverified(request, "The file changed or could not be verified during scanning. " + report.Summary());
+                    return;
+                }
                 lock (_gate)
                 {
                     if (_cache.Count >= MaxCached) _cache.Clear();
@@ -211,6 +227,21 @@ public sealed class SecondOpinion : IDisposable
             string by = string.Join(" and ", detections.Select(d => d.Provider));
             _o.ReportDetection(s.Pid, s.Generation, by, first.ThreatName, points);
         }
+    }
+
+    private void Unverified(Request request, string reason)
+    {
+        var s = request.Snapshot;
+        lock (_gate) _asked.Remove((s.Pid, s.Generation));
+        _o.Emit(new BruceEvent
+        {
+            Level = "ACTION", Category = "response", Trigger = NotScannedTrigger,
+            Reasons = new[] { "[+0] Antivirus result unverified. File identity could not be confirmed" },
+            Pid = s.Pid, Process = s.ProcessName, Image = s.ImagePath, IncidentId = s.IncidentId,
+            Score = s.Score, ParentPid = s.ParentPid, Sha256 = s.Sha256,
+            ProcessStartUtc = s.StartSeen ? s.StartedUtc : null,
+            Message = $"pid {s.Pid}: {reason} No antivirus result was applied. The score is unchanged."
+        });
     }
 
     public void Dispose()

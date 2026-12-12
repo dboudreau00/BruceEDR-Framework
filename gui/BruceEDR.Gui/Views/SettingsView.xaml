@@ -100,9 +100,9 @@
                         <Grid>
                             <StackPanel Margin="0,0,150,0">
                                 <TextBlock Text="Undo what BruceEDR left behind" Style="{StaticResource Text.Body}"/>
-                                <TextBlock Text="Outbound blocks stay in Windows Firewall, and suspended processes stay suspended, after BruceEDR stops. This removes the blocks, lifts host isolation that BruceEDR applied, and resumes the processes BruceEDR suspended. While BruceEDR is monitoring it resumes none: release those on the Dashboard. The same as BruceEDR.exe --cleanup."
+                                <TextBlock Text="Stop monitoring first. Review recorded programs before confirming. Cleanup removes BruceEDR firewall blocks, lifts its host isolation and releases recorded suspensions. For one program, use Dashboard while monitoring. The same as BruceEDR.exe --cleanup."
                                            Style="{StaticResource Caption}"/>
-                                <TextBlock Text="{Binding FirewallMessage}" Margin="0,6,0,0">
+                                <TextBlock Text="{Binding FirewallMessage}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,6,0,0">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
                                             <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>

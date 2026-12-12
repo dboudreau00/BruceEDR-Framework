@@ -206,6 +206,24 @@ public sealed class ContainmentHonestyTests : IDisposable
     }
 
     [Fact]
+    public void Release_leaves_an_independent_suspension_in_place()
+    {
+        var child = StartPing();
+        Thread.Sleep(300);
+        Assert.Equal(0, BruceEDR.Native.NativeMethods.NtSuspendProcess(child.Handle));
+        try
+        {
+            Assert.True(ResponseManager.SuspendProcess(child.Id).Ok);
+            Assert.True(WaitFor(() => ResponseManager.IsFrozen(child.Id) == true, 3000));
+            Assert.False(ResponseManager.ResumeProcess(child.Id).Ok);
+            Assert.Equal(0, ResponseManager.SuspendsHeld(child.Id));
+            Assert.False(ResponseManager.ResumeProcess(child.Id).Ok);
+            Assert.True(ResponseManager.IsFrozen(child.Id));
+        }
+        finally { BruceEDR.Native.NativeMethods.NtResumeProcess(child.Handle); }
+    }
+
+    [Fact]
     public void Resume_Of_A_Process_That_Was_Never_Suspended_Says_So()
     {
         var child = StartPing();

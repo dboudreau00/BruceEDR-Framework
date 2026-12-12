@@ -10,7 +10,16 @@ namespace BruceEDR.Response;
 /// <param name="Name">The image name, for the message only.</param>
 /// <param name="Count">How many suspends BruceEDR holds on it. Suspends are counted by Windows; each needs its own resume.</param>
 /// <param name="SuspendedUtc">When the first of them was made.</param>
-internal sealed record SuspendRecord(int Pid, long Created, string Name, int Count, DateTime SuspendedUtc);
+internal sealed record SuspendRecord(int Pid, long Created, string Name, int Count, DateTime SuspendedUtc)
+{
+    // An interrupted release has an unknown OS count. Never replay it automatically.
+    public bool ReleasePending { get; init; }
+}
+
+public sealed record RecoveryHealth(int Records, int PendingReview, string? Problem)
+{
+    public bool HighVolume => Records >= SuspendLedger.VolumeWarning;
+}
 
 /// <summary>
 /// A small record, on disk, of the processes BruceEDR suspended. The count of suspends used to live only in the
@@ -30,8 +39,12 @@ internal sealed record SuspendRecord(int Pid, long Created, string Name, int Cou
 /// </summary>
 public static class SuspendLedger
 {
-    /// <summary>More suspended processes than this is not a state BruceEDR gets into; the oldest records are dropped first.</summary>
-    internal const int MaxRecords = 512;
+    // The previous hard limit discarded live records. Use it as an alert threshold only.
+    internal const int VolumeWarning = 512;
+    private static volatile RecoveryHealth _health = new(0, 0, null);
+    public static RecoveryHealth Health => _health;
+    private static void Publish(List<SuspendRecord> records) =>
+        _health = new(records.Count, records.Count(r => r.ReleasePending), null);
 
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
@@ -45,8 +58,11 @@ public static class SuspendLedger
     internal static string? FilePath { get; private set; }
     private static Func<string, string?> _folderProblem = TrustedFolderProblem;
 
-    /// <summary>Why the last write did not happen, or null. Read by <c>--doctor</c> and the tests.</summary>
-    internal static string? LastProblem { get; private set; }
+    internal static string? LastProblem
+    {
+        get => _health.Problem;
+        private set => _health = _health with { Problem = value };
+    }
 
     /// <summary>Turns recording on for this process, into the machine's file. Called by every mode that may start monitors.</summary>
     public static void UseMachineFile() => Use(MachinePath, TrustedFolderProblem);
@@ -58,8 +74,27 @@ public static class SuspendLedger
         {
             FilePath = path;
             _folderProblem = folderProblem ?? TrustedFolderProblem;
-            LastProblem = null;
+            _health = new(0, 0, null);
+            if (path is null) return;
+            try
+            {
+                if (!Exists(path)) return;
+                if (_folderProblem(Path.GetDirectoryName(Path.GetFullPath(path))!) is { } problem)
+                    LastProblem = problem;
+                else if (SafePaths.FindLink(path) is not null || Read(path) is not { } records)
+                    LastProblem = "The suspension record cannot be verified.";
+                else Publish(records);
+            }
+            catch (Exception ex) { LastProblem = ex.Message; }
         }
+    }
+
+    // File.Exists also returns false on access errors. Only genuine absence means an empty ledger.
+    private static bool Exists(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
     }
 
     /// <summary>Null when <paramref name="folder"/> is private and owned by SYSTEM or Administrators (it is created if missing).</summary>
@@ -72,16 +107,47 @@ public static class SuspendLedger
         Change(list =>
         {
             int at = list.FindIndex(r => r.Pid == pid && r.Created == created);
-            if (at >= 0) { list[at] = list[at] with { Count = list[at].Count + 1 }; return; }
+            if (at >= 0) { list[at] = list[at] with { Count = checked(list[at].Count + 1) }; return; }
             // The same pid with another creation time is a process that has ended: its record names nothing now.
             list.RemoveAll(r => r.Pid == pid);
             list.Add(new SuspendRecord(pid, created, name, 1, nowUtc));
-            if (list.Count > MaxRecords) list.RemoveRange(0, list.Count - MaxRecords);
         });
     }
 
     /// <summary>Drops the record of <paramref name="pid"/>: it was resumed or ended.</summary>
     internal static void Forget(int pid) => Change(list => list.RemoveAll(r => r.Pid == pid));
+
+    // Commit the intent before calling Windows. If this process dies before Released, the next
+    // cleanup will preserve the uncertain count for manual review instead of repeating the call.
+    // Returns false only when this process already has an interrupted release on record. A record that cannot be
+    // written does not block a release: the engine's own count is exact, and LastProblem says the record is behind.
+    internal static bool BeginRelease(SuspendRecord record)
+    {
+        lock (Gate)
+        {
+            if (FilePath is null) return true;
+            bool interrupted = false;
+            Change(list =>
+            {
+                int at = list.FindIndex(r => r.Pid == record.Pid && r.Created == record.Created);
+                if (at < 0) return; // a failed recording left only the in-memory count
+                if (list[at].ReleasePending) { interrupted = true; return; }
+                list[at] = list[at] with { ReleasePending = true };
+            });
+            if (interrupted) LastProblem = $"Review the interrupted release of pid {record.Pid} first.";
+            return !interrupted;
+        }
+    }
+
+    // The disk record may also include suspensions from an earlier engine.
+    internal static void Released(SuspendRecord record, int count) => Change(list =>
+    {
+        int index = list.FindIndex(r => r.Pid == record.Pid && r.Created == record.Created);
+        if (index < 0) return;
+        var prior = list[index];
+        if (prior.Count <= count) list.RemoveAt(index);
+        else list[index] = prior with { Count = prior.Count - count, ReleasePending = false };
+    });
 
     private static void Change(Action<List<SuspendRecord>> edit)
     {
@@ -96,12 +162,19 @@ public static class SuspendLedger
                     LastProblem = $"the record of suspended processes was not written: {problem}";
                     return;
                 }
-                var list = File.Exists(path) ? Read(path) ?? new List<SuspendRecord>() : new List<SuspendRecord>();
+                if (SafePaths.FindLink(path) is { } link)
+                    throw new IOException($"The suspension record is reached through a link ({link}).");
+                var list = Exists(path) ? Read(path) : new List<SuspendRecord>();
+                if (list is null)
+                {
+                    LastProblem = $"Could not read {path}. The existing suspension record was preserved.";
+                    return;
+                }
                 int before = list.Count;
                 edit(list);
-                if (list.Count == 0 && before == 0 && !File.Exists(path)) return;
-                SafePaths.ReplacePrivateFile(path, JsonSerializer.SerializeToUtf8Bytes(list, Json));
-                LastProblem = null;
+                if (list.Count != 0 || before != 0 || Exists(path))
+                    SafePaths.ReplacePrivateFile(path, JsonSerializer.SerializeToUtf8Bytes(list, Json));
+                Publish(list);
             }
             catch (Exception ex)
             {
@@ -122,7 +195,10 @@ public static class SuspendLedger
         try
         {
             var list = JsonSerializer.Deserialize<List<SuspendRecord>>(File.ReadAllBytes(path), Json);
-            return list?.Where(r => r is not null && r.Pid > 4 && r.Created > 0 && r.Count > 0).ToList();
+            if (list is null) return null;
+            var seen = new HashSet<int>();
+            return list.All(r => r is not null && r.Pid > 4 && r.Created > 0 && r.Count > 0 && seen.Add(r.Pid))
+                ? list : null;
         }
         catch { return null; }
     }
@@ -138,7 +214,7 @@ public static class SuspendLedger
         Failed
     }
 
-    internal sealed record ResumeOutcome(ResumeState State, string Message = "");
+    internal sealed record ResumeOutcome(ResumeState State, string Message = "", int Released = 0);
 
     /// <summary>
     /// Resumes every process in the machine's record. Used by <c>BruceEDR.exe --cleanup</c>. While an engine is
@@ -146,7 +222,49 @@ public static class SuspendLedger
     /// its back would leave it showing "suspended" for programs that run.
     /// </summary>
     public static ActionResult ResumeAll()
-        => ResumeAll(MachinePath, TrustedFolderProblem, EngineGuard.IsHeld(), ResponseManager.CreatedFileTime, ResponseManager.ResumeRecorded);
+    {
+        using var guard = EngineGuard.TryAcquire(EngineHolder.Cleanup, out string refusal);
+        return guard is null ? ActionResult.Fail(refusal) : ResumeUnderGuard();
+    }
+
+    private static ActionResult ResumeUnderGuard()
+        => ResumeAll(MachinePath, TrustedFolderProblem, false, ResponseManager.CreatedFileTime, ResponseManager.ResumeRecorded);
+
+    /// <summary>Read-only summary for the confirmation dialog. Cleanup revalidates every process under the lock.</summary>
+    public static string Preview()
+    {
+        try
+        {
+            if (!Exists(MachinePath)) return "No suspended processes are recorded.";
+            if (SafePaths.FindLink(MachinePath) is null && SecretFiles.IsProtected(MachinePath)
+                && Read(MachinePath) is { } records) return Preview(records);
+        }
+        catch { }
+        return "The suspension list could not be verified. Check the cleanup result.";
+    }
+
+    internal static string Preview(IReadOnlyList<SuspendRecord> records)
+    {
+        if (records.Count == 0) return "No suspended processes are recorded.";
+        // Display a bounded, single-line name. Never treat a stored name as identity.
+        var names = records.Take(5).Select(r =>
+            $"PID {r.Pid}  {new string((r.Name ?? "").Where(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_').Take(44).ToArray())}" +
+            (r.ReleasePending ? " (manual review)" : ""));
+        return $"Recorded processes ({records.Count}). Cleanup checks each start time again.\n" +
+            string.Join("\n", names) + (records.Count > 5 ? $"\nPlus {records.Count - 5} more." : "");
+    }
+
+    /// <summary>Hold the machine lock across both steps so monitoring and other cleanups cannot overlap either.</summary>
+    public static (ActionResult Firewall, ActionResult Resumed) Cleanup()
+        => Cleanup(EngineGuard.MachineWideName, () => FirewallCleanup.RemoveAll(new Logger()), ResumeUnderGuard);
+
+    internal static (ActionResult Firewall, ActionResult Resumed) Cleanup(string name, Func<ActionResult> firewall, Func<ActionResult> resume)
+    {
+        using var guard = EngineGuard.TryAcquire(EngineHolder.Cleanup, out string refusal, name);
+        if (guard is null)
+            return (ActionResult.Fail("Cleanup did not start. " + refusal), ActionResult.Fail("No firewall rules or processes were changed."));
+        return (firewall(), resume());
+    }
 
     internal static ActionResult ResumeAll(string path, Func<string, string?> folderProblem, bool engineRunning,
         Func<int, long?> createdOf, Func<SuspendRecord, ResumeOutcome> resume)
@@ -156,7 +274,7 @@ public static class SuspendLedger
         {
             try
             {
-                if (!File.Exists(path)) return ActionResult.Success("no process is recorded as suspended by BruceEDR");
+                if (!Exists(path)) return ActionResult.Success("no process is recorded as suspended by BruceEDR");
 
                 // Checked before the file is believed: a record a standard user could have written is a list of
                 // processes that user wants resumed, not a list of what BruceEDR suspended.
@@ -169,8 +287,23 @@ public static class SuspendLedger
                 if (Read(path) is not { } records)
                     return ActionResult.Fail($"no process was resumed: the record of what BruceEDR suspended ({path}) could not be read. {ByHand}");
 
-                var alive = records.Where(r => createdOf(r.Pid) == r.Created).ToList();
-                int ended = records.Count - alive.Count;
+                var alive = new List<SuspendRecord>();
+                var kept = new List<SuspendRecord>();
+                var failures = new List<string>();
+                int ended = 0;
+                foreach (var r in records)
+                {
+                    try
+                    {
+                        if (createdOf(r.Pid) == r.Created) alive.Add(r);
+                        else ended++;
+                    }
+                    catch (IOException ex)
+                    {
+                        kept.Add(r);
+                        failures.Add(ex.Message);
+                    }
+                }
                 if (engineRunning && alive.Count > 0)
                     return ActionResult.Fail(
                         $"{alive.Count} process(es) BruceEDR suspended were left suspended ({Names(alive)}), because BruceEDR is " +
@@ -178,32 +311,56 @@ public static class SuspendLedger
                         "or stop BruceEDR and run --cleanup again.");
 
                 var resumed = new List<SuspendRecord>();
-                var kept = new List<SuspendRecord>();
-                var failures = new List<string>();
-                foreach (var r in alive)
+                // Before each call, persist the previous outcomes and mark only this identity
+                // uncertain. A restart can still recover the unprocessed tail.
+                for (int i = 0; i < alive.Count; i++)
                 {
-                    var outcome = resume(r);
+                    var r = alive[i];
+                    if (r.ReleasePending)
+                    {
+                        kept.Add(r);
+                        failures.Add($"pid {r.Pid} needs manual review after an interrupted release");
+                        continue;
+                    }
+                    var pending = r with { ReleasePending = true };
+                    var checkpoint = kept.Append(pending).Concat(alive.Skip(i + 1));
+                    SafePaths.ReplacePrivateFile(path, JsonSerializer.SerializeToUtf8Bytes(checkpoint, Json));
+                    ResumeOutcome outcome;
+                    try { outcome = resume(r); }
+                    catch (Exception ex)
+                    {
+                        kept.Add(pending);
+                        failures.Add($"pid {r.Pid}: {ex.Message}. Review the suspension before resuming manually");
+                        continue;
+                    }
                     if (outcome.State == ResumeState.Resumed) resumed.Add(r);
                     else if (outcome.State == ResumeState.Gone) ended++;
-                    else { kept.Add(r); failures.Add(outcome.Message); }
+                    else
+                    {
+                        // A later cleanup must never repeat successful resumes, even if another tool still holds the process.
+                        if (outcome.Released < r.Count) kept.Add(r with { Count = r.Count - outcome.Released });
+                        failures.Add(outcome.Message);
+                    }
                 }
 
-                // With an engine running the file is that engine's to write; every record left in it is of a
-                // process that has ended, which the next cleanup drops.
+                // With an engine running the file is that engine's to write.
                 if (!engineRunning)
                 {
                     if (kept.Count == 0) SafePaths.DeleteFile(path);
                     else SafePaths.ReplacePrivateFile(path, JsonSerializer.SerializeToUtf8Bytes(kept, Json));
+                    if (path == FilePath) Publish(kept);
                 }
 
                 var notes = new List<string>
                 {
                     resumed.Count == 0
-                        ? "no process needed resuming"
+                        ? failures.Count == 0 ? "no process needed resuming" : "no process was confirmed resumed"
                         : $"resumed {resumed.Count} process(es) BruceEDR had suspended ({Names(resumed)})"
                 };
                 if (ended > 0) notes.Add($"{ended} recorded process(es) had already ended");
-                if (failures.Count > 0) notes.Add($"{failures.Count} could NOT be resumed: " + string.Join("; ", failures) + ". " + ByHand);
+                if (failures.Count > 0)
+                    notes.Add($"{failures.Count} could NOT be resumed: " + string.Join("; ", failures) +
+                        ". Check which tool still holds each process before taking any action. " + ByHand);
                 string message = string.Join("; ", notes);
                 return failures.Count == 0 ? ActionResult.Success(message) : ActionResult.Fail(message);
             }

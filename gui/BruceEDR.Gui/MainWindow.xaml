@@ -388,14 +388,25 @@
                     <TextBlock Text="{Binding SignalRate}" Style="{StaticResource Metric.Value}"
                                Foreground="{StaticResource Brush.Accent}"/>
 
-                    <Border Style="{StaticResource Metric.Sep}"/>
-                    <TextBlock Text="PROCESSED" Style="{StaticResource Metric.Label}"/>
-                    <TextBlock Text="{Binding SignalsProcessed}" Style="{StaticResource Metric.Value}"/>
+                    <StackPanel Orientation="Horizontal" ToolTip="Processed signals and 95th percentile latency">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Grid}, Converter={StaticResource LessThan}, ConverterParameter=1150}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Border Style="{StaticResource Metric.Sep}"/>
+                        <TextBlock Text="PROCESSED" Style="{StaticResource Metric.Label}"/>
+                        <TextBlock Text="{Binding SignalsProcessed}" Style="{StaticResource Metric.Value}"/>
 
-                    <Border Style="{StaticResource Metric.Sep}"/>
-                    <TextBlock Text="P95" Style="{StaticResource Metric.Label}"/>
-                    <TextBlock Text="{Binding LatencyP95}" Style="{StaticResource Metric.Value}"/>
+                        <Border Style="{StaticResource Metric.Sep}"/>
+                        <TextBlock Text="P95" Style="{StaticResource Metric.Label}"/>
+                        <TextBlock Text="{Binding LatencyP95}" Style="{StaticResource Metric.Value}"/>
 
+                    </StackPanel>
                     <Border Style="{StaticResource Metric.Sep}"/>
                     <TextBlock Text="RULES" Style="{StaticResource Metric.Label}"/>
                     <TextBlock Text="{Binding RuleCount}">

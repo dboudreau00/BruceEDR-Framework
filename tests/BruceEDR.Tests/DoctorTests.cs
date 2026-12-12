@@ -450,6 +450,16 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains(findings, f => f.Text.Contains("another BruceEDR engine is monitoring", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Cleanup_is_not_reported_as_monitoring()
+    {
+        var pc = new FakePc { Task = DoctorTaskState.Running, EngineHolder = EngineHolder.Cleanup };
+        pc.Services["BruceEDR"] = DoctorServiceState.Stopped;
+        var findings = Findings<ServiceCheck>(pc);
+        Assert.Contains(findings, f => f.Text.Contains("Cleanup is in progress", StringComparison.Ordinal));
+        Assert.DoesNotContain(findings, f => f.Fix.StartsWith("sc start", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(DoctorTaskState.NotFound, "is not there")]
     [InlineData(DoctorTaskState.Ready, "is not running")]

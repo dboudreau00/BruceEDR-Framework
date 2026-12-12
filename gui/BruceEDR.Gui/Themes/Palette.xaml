@@ -24,7 +24,7 @@
     <!-- Text tiers (ps-text-*) -->
     <Color x:Key="Paper">#E8ECF5</Color>      <!-- primary -->
     <Color x:Key="Mist">#99A2B8</Color>       <!-- secondary -->
-    <Color x:Key="Faint">#5C6479</Color>      <!-- muted / labels -->
+    <Color x:Key="Faint">#8994AD</Color>      <!-- muted / labels -->
 
     <!-- Semantic state colours (ps-state-*); Dim = 12% fills for badges -->
     <Color x:Key="Safe">#34D399</Color>

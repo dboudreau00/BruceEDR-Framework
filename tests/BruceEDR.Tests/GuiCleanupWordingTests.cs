@@ -12,6 +12,21 @@ namespace BruceEDR.Tests;
 /// </summary>
 public class GuiCleanupWordingTests
 {
+    [Fact]
+    public void Dashboard_shows_recovery_and_scan_queue_health_independently()
+    {
+        var health = new DashboardHealth(new BruceEDR.Response.RecoveryHealth(2, 0, null), (3, 0L), true);
+        Assert.False(health.NeedsAttention);
+        Assert.Contains("3 queued", health.ScanText);
+        Assert.Contains("2 suspension records", health.RecoveryText);
+        Assert.True((health with { Queue = (0, 7L) }).NeedsAttention);
+        Assert.Contains("manual review", (health with { Recovery = new(2, 1, null) }).RecoveryWarning);
+        Assert.Contains("disk full", (health with { Recovery = new(2, 0, "disk full") }).RecoveryWarning);
+        Assert.Contains("unavailable", (health with { Queue = null }).ScanText);
+        Assert.Contains("off", (health with { Automatic = false }).ScanText);
+        Assert.Contains("DashboardHealth.ScanText", Gui("Views", "DashboardView.xaml"));
+    }
+
     private static string Gui(params string[] parts)
         => File.ReadAllText(TeachingFixtures.RepoFile(new[] { "gui", "BruceEDR.Gui" }.Concat(parts).ToArray()));
 
@@ -20,37 +35,42 @@ public class GuiCleanupWordingTests
     {
         string done = CleanupWording.Result(ActionResult.Success("removed 3 BruceEDR firewall rule(s)"),
                                             ActionResult.Success("resumed 1 process(es) BruceEDR had suspended (ping.exe)"));
-        Assert.Equal("Done: Removed 3 BruceEDR firewall rule(s). Resumed 1 process(es) BruceEDR had suspended (ping.exe).", done);
+        Assert.Equal("Firewall · Done: Removed 3 BruceEDR firewall rule(s).\nProcesses · Done: Resumed 1 process(es) BruceEDR had suspended (ping.exe).", done);
+        var partial = CleanupWording.Result(ActionResult.Success("no rules"), ActionResult.Fail("access denied"));
+        Assert.Equal("Firewall · Done: No rules.\nProcesses · Incomplete: Access denied.", partial);
+        Assert.StartsWith("Firewall · Incomplete", CleanupWording.Result(ActionResult.Fail("netsh failed"), ActionResult.Success("no process needed resuming")));
 
-        string tracked = CleanupWording.Result(ActionResult.Success("no BruceEDR firewall rules were present"),
-            ActionResult.Fail("1 process(es) BruceEDR suspended were left suspended (ping.exe), because BruceEDR is monitoring this PC and still tracks them."));
-        Assert.StartsWith("Not finished: No BruceEDR firewall rules were present. 1 process(es) BruceEDR suspended were left suspended", tracked);
-        Assert.EndsWith("still tracks them.", tracked);                  // one full stop, not two
+        Assert.Contains("FirewallFailed = !firewall.Ok || !resumed.Ok;", Gui("ViewModels", "SettingsViewModel.cs"));
+    }
 
-        Assert.StartsWith("Not finished: ", CleanupWording.Result(ActionResult.Fail("netsh failed"), ActionResult.Success("no process needed resuming")));
-
-        // The page turns the line red on exactly this prefix.
-        Assert.Contains("public bool FirewallFailed => _firewallMessage.StartsWith(\"Not finished:\", StringComparison.Ordinal);", Gui("ViewModels", "SettingsViewModel.cs"));
+    [Fact]
+    public void Busy_feedback_names_the_current_activity_before_asking_for_confirmation()
+    {
+        Assert.Contains("already running", CleanupWording.Busy(EngineHolder.Cleanup));
+        Assert.Contains("Dashboard", CleanupWording.Busy(EngineHolder.DesktopApp));
+        Assert.Contains("service", CleanupWording.Busy(EngineHolder.Service));
+        Assert.Contains("console", CleanupWording.Busy(EngineHolder.Console));
+        string vm = Gui("ViewModels", "SettingsViewModel.cs");
+        int busy = vm.IndexOf("CleanupWording.Busy(", StringComparison.Ordinal);
+        Assert.True(busy >= 0 && busy < vm.IndexOf("MessageBox.Show(CleanupWording.Confirm", StringComparison.Ordinal));
     }
 
     [Fact]
     public void The_Settings_Button_Removes_The_Blocks_And_Resumes_What_BruceEDR_Suspended_And_Says_So_First()
     {
         string vm = Gui("ViewModels", "SettingsViewModel.cs");
-        int remove = vm.IndexOf("var firewall = FirewallCleanup.RemoveAll(new Logger());", StringComparison.Ordinal);
-        int resume = vm.IndexOf("var resumed = SuspendLedger.ResumeAll();", StringComparison.Ordinal);
-        Assert.True(remove > 0 && resume > remove, "the button must do both steps of --cleanup, in its order");
-        Assert.Contains("MessageBox.Show(CleanupWording.Confirm, CleanupWording.ActionName,", vm);
+        Assert.Contains("Task.Run(SuspendLedger.Cleanup)", vm);
+        Assert.Contains("MessageBox.Show(CleanupWording.Confirmation(preview), CleanupWording.ActionName,", vm);
         Assert.Contains("FirewallMessage = CleanupWording.Result(firewall, resumed);", vm);
 
-        Assert.Contains("Every outbound firewall block BruceEDR added is deleted", CleanupWording.Confirm);
-        Assert.Contains("Every process BruceEDR suspended is resumed", CleanupWording.Confirm);
-        Assert.Contains("While BruceEDR is monitoring, none is", CleanupWording.Confirm);
-        Assert.Contains("runs again", CleanupWording.Confirm);
+        Assert.Contains("removes BruceEDR firewall blocks", CleanupWording.Confirm);
+        Assert.Contains("releases recorded suspensions", CleanupWording.Confirm);
+        Assert.Contains("While monitoring is active, cleanup makes no changes", CleanupWording.Confirm);
+        Assert.Contains("may run again", CleanupWording.Confirm);
 
         string xaml = Gui("Views", "SettingsView.xaml");
         Assert.Contains("Text=\"" + CleanupWording.ActionName + "\"", xaml);
-        Assert.Contains("resumes the processes BruceEDR suspended", xaml);
+        Assert.Contains("releases recorded suspensions", xaml);
         Assert.Contains("The same as BruceEDR.exe --cleanup.", xaml);
         Assert.Contains("<TextBlock Text=\"Clean up\"/>", xaml);
         Assert.DoesNotContain("Text=\"Remove rules\"", xaml);            // it no longer only removes rules
