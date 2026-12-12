@@ -673,7 +673,20 @@ public sealed class BruceHost : IDisposable
             NotMonitoringReason = NotMonitoringReason(),
             SinkProblems = CurrentSinkProblems(),
             Scout = TryScoutStatus(),
+            SecurityProducts = TrySecurityProducts(),
         };
+    }
+
+    /// <summary>
+    /// The installed security products as last looked up, for <see cref="HostStats.SecurityProducts"/>; set by the
+    /// composition. It must answer from memory: the status is read on a timer.
+    /// </summary>
+    public Func<BruceEDR.Security.SecurityProductReport>? SecurityProducts { get; set; }
+
+    private BruceEDR.Security.SecurityProductReport? TrySecurityProducts()
+    {
+        try { return SecurityProducts?.Invoke(); }
+        catch { return null; }
     }
 
     private BruceEDR.Scout.ScoutStatus? TryScoutStatus()
@@ -1574,4 +1587,6 @@ public sealed record HostStats
     public IReadOnlyList<string> SinkProblems { get; init; } = Array.Empty<string>();
     /// <summary>Scout's state, or null when this host has no Scout.</summary>
     public BruceEDR.Scout.ScoutStatus? Scout { get; init; }
+    /// <summary>The antivirus products on this PC as last looked up, or null when this host does not look (integrations.securityProducts.detect).</summary>
+    public BruceEDR.Security.SecurityProductReport? SecurityProducts { get; init; }
 }

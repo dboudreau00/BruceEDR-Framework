@@ -77,6 +77,12 @@ public sealed class Composition : IDisposable
     /// <summary>The engine behind <see cref="Scout"/>.</summary>
     internal ScoutEngine ScoutEngine { get; private set; } = null!;
 
+    /// <summary>
+    /// The antivirus products on this PC as this engine last saw them (<c>Latest</c>), refreshed in the background
+    /// while it monitors. Null when <c>integrations.securityProducts.detect</c> is off.
+    /// </summary>
+    public SecurityProductWatch? SecurityProducts { get; private set; }
+
     private readonly string _configPath;
     private readonly AuthenticodeVerifier _verifier;
     private readonly CompositeSink _sink;
@@ -352,7 +358,17 @@ public sealed class Composition : IDisposable
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
         hostRef = host;
         host.ScoutStatus = scout.Status;
-        host.MonitorsStarted = scout.StartWatching;
+        // The look at the installed antivirus runs with the monitors, in the background: a composition built for a
+        // test or a replay never asks Windows anything.
+        var securityProducts = cfg.Integrations.SecurityProducts.Detect
+            ? new SecurityProductWatch(SecurityProductProbe.ForMachine(), log.Info, log.Warn)
+            : null;
+        if (securityProducts is not null) host.SecurityProducts = () => securityProducts.Latest;
+        host.MonitorsStarted = () =>
+        {
+            scout.StartWatching();
+            securityProducts?.Start();
+        };
 
         var apiPolicy = BuildApiPolicy(cfg.Api.Studio);
 
@@ -366,6 +382,7 @@ public sealed class Composition : IDisposable
         };
 
         compRef = comp;
+        comp.SecurityProducts = securityProducts;
         comp.ScoutEngine = scout;
         comp.Scout = ScoutService.ForEngine(scout, inApp ? "the desktop app" : "the console or service");
         host.ExtendedAction = comp.RunExtendedAction;
@@ -1312,6 +1329,7 @@ public sealed class Composition : IDisposable
         }
         catch { }
         try { ScoutEngine?.Dispose(); } catch { }
+        try { SecurityProducts?.Dispose(); } catch { }
         try { Host.Dispose(); } catch { }
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }

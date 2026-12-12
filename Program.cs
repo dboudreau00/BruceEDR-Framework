@@ -98,6 +98,14 @@ if (mode == LaunchMode.ScoutAckCommands) { int rc = ScoutCommandLine.Acknowledge
 if (mode == LaunchMode.ScoutAckPowerOff) { int rc = ScoutCommandLine.AcknowledgePowerOff(configPath); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutRearm) { int rc = ScoutCommandLine.Rearm(configPath, LaunchModes.Value(args, "--scout-rearm") ?? ""); WaitForKeyIfOwnConsole(); return rc; }
 
+// What antivirus this PC has and how BruceEDR treats it. Read only; starts no engine and needs no administrator.
+if (mode == LaunchMode.SecurityProducts)
+{
+    int rc = BruceEDR.Security.SecurityProductsCommandLine.Run(configPath, Console.Out);
+    WaitForKeyIfOwnConsole();
+    return rc;
+}
+
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
 {
@@ -397,6 +405,7 @@ static void PrintUsage()
         "  BruceEDR.exe --scout-ack-commands          read the custom commands warning and type the phrase (admin)\n" +
         "  BruceEDR.exe --scout-ack-poweroff          accept the four PowerOff override consequences, one at a time (admin)\n" +
         "  BruceEDR.exe --scout-rearm <rule-id>       lift the boot loop breaker's hold on a rule's PowerOff (admin)\n" +
+        "  BruceEDR.exe --security-products           list the antivirus products on this PC and their state; changes nothing (no admin)\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");

@@ -53,6 +53,22 @@ internal sealed class ControlBackend : IControlBackend
         };
     }
 
+    private object? SecurityProductsJson()
+    {
+        if (_composition.SecurityProducts?.Latest is not { } report) return null;
+        return new
+        {
+            checkedUtc = report.CheckedUtc == DateTime.MinValue ? (DateTime?)null : report.CheckedUtc,
+            note = report.Note,
+            anyEnabled = report.AnyEnabled,
+            products = report.Products.Select(p => new
+            {
+                name = p.Name, state = p.State, enabled = p.Enabled, upToDate = p.UpToDate,
+                realTimeProtection = p.RealTimeProtection, microsoftDefender = p.IsMicrosoftDefender, source = p.Source, detail = p.Detail
+            })
+        };
+    }
+
     public string Status()
     {
         var host = _composition.Host;
@@ -86,7 +102,9 @@ internal sealed class ControlBackend : IControlBackend
             warns = m.Warns,
             quarantines = m.Quarantines,
             // Read only: the control API can see Scout and dry-run a rule; it can never arm, edit, acknowledge or unlock.
-            scout = ScoutStatusJson()
+            scout = ScoutStatusJson(),
+            // The antivirus products on this PC as last looked up.
+            securityProducts = SecurityProductsJson()
         }, Json);
     }
 

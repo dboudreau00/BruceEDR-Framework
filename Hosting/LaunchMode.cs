@@ -27,6 +27,8 @@ public enum LaunchMode
     ScoutAckPowerOff,
     /// <summary>--scout-rearm &lt;rule-id&gt;: lift the boot loop breaker's hold on a rule's PowerOff.</summary>
     ScoutRearm,
+    /// <summary>--security-products: list the antivirus products on this PC and their state. Read only, needs no administrator.</summary>
+    SecurityProducts,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -60,6 +62,7 @@ public static class LaunchModes
         if (Has(args, "--scout-ack-commands")) return LaunchMode.ScoutAckCommands;
         if (Has(args, "--scout-ack-poweroff")) return LaunchMode.ScoutAckPowerOff;
         if (Has(args, "--scout-rearm")) return LaunchMode.ScoutRearm;
+        if (Has(args, "--security-products")) return LaunchMode.SecurityProducts;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
@@ -67,7 +70,8 @@ public static class LaunchModes
     private static readonly string[] Commands =
     {
         "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup",
-        "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff"
+        "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff",
+        "--security-products"
     };
     /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
     private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm" };
