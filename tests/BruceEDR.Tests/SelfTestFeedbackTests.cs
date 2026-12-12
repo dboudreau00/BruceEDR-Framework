@@ -13,6 +13,7 @@ namespace BruceEDR.Tests;
 /// and nothing printed which rules fired. A scenario with a single backslash in a path failed as "0 signals" with no
 /// line number. These pin the three fixes: <c>rule:&lt;id&gt;</c>, printed parse warnings, and <c>--verbose</c>.
 /// </summary>
+[Collection(ReplayAloneCollection.Name)]
 public sealed class SelfTestFeedbackTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "bruce-selftest-" + Guid.NewGuid().ToString("N"));

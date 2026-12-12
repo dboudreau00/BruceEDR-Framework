@@ -20,6 +20,10 @@ scenario and press **Replay selected scenario** (or double-click it). The app ju
 Dashboard and plays the trace in about twenty seconds. The banner at the top says what the scenario
 is and what to look at. **End replay** takes you back.
 
+Replay needs nothing from the PC. When you later move on to monitoring this machine for real, run
+`BruceEDR.exe --doctor` first: it checks the PC without starting or changing anything and prints a
+fix beside everything it finds.
+
 ## Stop 1: the infostealer chain (15 minutes)
 
 **The attacker.** A Word document, opened from an email, runs a macro. The macro starts PowerShell

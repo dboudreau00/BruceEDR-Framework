@@ -173,6 +173,16 @@ engine with no monitors and every action off, which is the safe way to see the a
   want them gone.
 - Prefer a zip? `BruceEDR-v<version>-win-x64.zip` has the same files: run `BruceEDR.Gui.exe`.
   Double-clicking `BruceEDR.exe` opens the desktop app too; it never starts monitoring by itself.
+  Replay works from wherever you unzip it. **Start monitoring** does not work from Downloads or the
+  Desktop: BruceEDR refuses a `bruce.config.json` that a standard user can change, because whoever
+  can change it can switch the agent off. Copy the unzipped folder to `C:\Program Files\BruceEDR`
+  from an administrator prompt (copy, not move, so the files take that folder's permissions) and
+  run it from there. The MSI does this for you.
+- **Not sure the PC is ready?** `BruceEDR.exe --doctor` checks it without starting or changing
+  anything: administrator rights, Windows version, the config and who can change it, folders, the
+  service and its watchdog, room for the event tracing sessions, the optional driver, where events
+  go, the control API, Scout and disk space. Every finding comes with its fix. Exit code 0 is ready,
+  1 is ready with warnings, 2 is not ready.
 
 ### Build from source
 
@@ -189,7 +199,12 @@ dotnet run --project BruceEDR.csproj -c Release -- --selftest
 # WPF desktop app (opens on the set-up screen)
 dotnet run --project gui/BruceEDR.Gui -c Release
 
-# Console agent, live in this terminal (elevated)
+# Is this PC, and this folder, ready to monitor? Read-only, with a fix per finding
+dotnet run --project BruceEDR.csproj -c Release -- --doctor
+
+# Console agent, live in this terminal (elevated). From a build folder that a standard user can
+# change this is refused, with the reason: copy the build output to an admin-only folder first
+# (GETTING_STARTED.md, section 5)
 dotnet run --project BruceEDR.csproj -c Release -- --console
 
 # Release zip + MSI into artifacts/ (version from Directory.Build.props)
@@ -224,20 +239,25 @@ monitored; the finish page says so. Check with `sc query BruceEDR`. An uninstall
 While the service runs the app's own Start is refused (one engine per PC), and the set-up screen
 says so. To use the app instead, stop the watchdog and then the service
 (`schtasks /End /TN BruceEDRWatchdog`, then `sc stop BruceEDR`, as Administrator): the watchdog starts
-a stopped service again within about 30 seconds.
+a stopped service again within about 30 seconds. Once the app (or a console agent) is monitoring, a
+watchdog that is still running leaves the service alone, and starts it again when that engine stops.
 
-### Firewall rules outlive the agent
+### Firewall rules and suspended processes outlive the agent
 
 An enforce-mode containment adds an outbound Windows Firewall block keyed to the process's
-image path, and it stays after BruceEDR exits. Releasing the process (`resume` in the console,
-**Release** in the app) removes its block. To remove every rule BruceEDR ever created, and lift
-host isolation if BruceEDR applied it:
+image path, and it stays after BruceEDR exits. So does a suspended process: it stays frozen.
+Releasing the process (`resume` in the console, **Release** in the app) removes its block and
+lets it run. To remove every rule BruceEDR ever created, lift host isolation if BruceEDR applied
+it, and resume every process BruceEDR suspended:
 
 ```bash
-BruceEDR.exe --cleanup      # as Administrator; also Settings > Remove rules in the app
+BruceEDR.exe --cleanup      # as Administrator
 ```
 
-The uninstaller runs the same clean-up.
+**Settings > Remove rules** in the app removes the firewall rules only. `--cleanup` resumes only
+what BruceEDR recorded as suspended by itself (same process id and same start time), never a
+process something else froze, and it resumes nothing while a BruceEDR engine is still monitoring:
+release from the Dashboard then, or stop BruceEDR first. The uninstaller runs the same clean-up.
 
 ## Analyst console
 

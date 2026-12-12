@@ -15,6 +15,7 @@ namespace BruceEDR.Tests;
 /// value in the wrong place) and check that what comes back is a message naming the mistake, not a
 /// guess. Each one started life as a probe that failed on 3.4.6.
 /// </summary>
+[Collection(ReplayAloneCollection.Name)]   // its self-test facts replay the shipped scenarios with their rule: expectations
 public sealed partial class StrictInputTests : IDisposable
 {
     private readonly List<string> _tempDirs = new();

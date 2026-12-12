@@ -105,6 +105,15 @@ public sealed class EngineGuard : IDisposable
                "event sessions and leave it watching nothing. " + next;
     }
 
+    /// <summary>
+    /// Who holds the engine lock right now, without taking it: null when nobody does, or when the holder left no
+    /// marker to tell by. Read-only. The watchdog asks before it restarts the service, and --doctor reports it.
+    /// </summary>
+    public static EngineHolder? CurrentHolder(string name = MachineWideName) => Exists(name) ? FindHolder(name) : null;
+
+    /// <summary>True when some BruceEDR engine holds the lock, whoever it is.</summary>
+    public static bool IsHeld(string name = MachineWideName) => Exists(name);
+
     private static EngineHolder? FindHolder(string name)
     {
         foreach (var kind in new[] { EngineHolder.Service, EngineHolder.Console, EngineHolder.DesktopApp })

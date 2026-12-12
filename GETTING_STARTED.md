@@ -293,6 +293,23 @@ is missing fails too, unless you pass `--allow-empty`. `--verbose` also prints, 
 scenario, each reason with its points and the rule behind it. It reads your config and rule
 files but starts no monitors and needs no elevation, so it is safe to run anywhere.
 
+### 4c. The preflight (no admin needed, more with it)
+
+```
+BruceEDR.exe --doctor
+```
+
+Where `--selftest` checks the detection content, `--doctor` checks the PC: administrator rights,
+the Windows version, the config and who can change it, the folders BruceEDR uses, the service and
+its watchdog task, who is monitoring right now, room for the event tracing sessions, the optional
+kernel driver, where events go, whether the control API is exposed, Scout, and disk space. It is
+read-only: it starts no monitor, no event tracing session and no service, and changes nothing, so
+it is safe on any PC and while BruceEDR is running. Each line is `[ OK ]`, `[INFO]`, `[WARN]` or
+`[FAIL]`, and every warning and failure has a `Fix:` line under it. It exits 0 when the PC is
+ready, 1 with warnings, 2 with problems. Run it from an administrator prompt to check everything;
+without one it says which checks it could not make. Where being sure would mean starting something
+(an event tracing session, for example) it reports what can be known without that and says so.
+
 ---
 
 ## 5. Run the agent interactively (the main beta loop)
@@ -305,6 +322,22 @@ The agent **requires elevation**. `BruceEDR.exe --console` from a normal termina
 stays open with the error and a "Press Enter to close" pause. QuickEdit selection is
 turned off while the agent runs (a selection would pause every console write, and the
 agent with it) and restored on exit.
+
+**Run it from a folder only administrators can change.** BruceEDR refuses to monitor on a
+`bruce.config.json` that a standard user can change (whoever can change that file can switch the
+agent off), and a build folder under your own profile is such a place: `--console` and the app's
+**Start monitoring** stop with `BruceEDR did not start: config ... is not admin-only`. Replay and
+`--selftest` are not affected. So, from an **elevated** prompt in the repository folder, copy the
+build output to an admin-only folder once after each build, and run the agent from there:
+
+```
+robocopy bin\x64\Release\net8.0-windows "C:\Program Files\BruceEDR-dev" /E
+cd /d "C:\Program Files\BruceEDR-dev"
+BruceEDR.exe --doctor
+```
+
+`--doctor` (section 4c) says whether the folder and the PC are ready and what to fix if not. The
+paths below use the build folder for short; use your copy.
 
 For the cleanest experience, run it from an elevated terminal. Pick one:
 
@@ -562,10 +595,14 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
 
 | Symptom | Fix |
 |---------|-----|
+| Not sure what is wrong, or whether the PC is ready | `BruceEDR.exe --doctor` from an administrator prompt (section 4c). It changes nothing and prints a fix beside each finding. |
 | App prints `Run as Administrator` and exits | Launch from an elevated terminal (section 5, Option A). |
+| `BruceEDR did not start: config ... is not admin-only` | The config file, or a folder above it, can be changed by a standard user. Run BruceEDR from a folder only administrators can change (section 5), or use the MSI. |
+| `BruceEDR did not start: its config file could not be read` | `bruce.config.json` has a mistake in it. The message names the line and the reason; fix it, then run `BruceEDR.exe --selftest`. |
 | Double-clicking `BruceEDR.exe` opened the desktop app, not a console | By design since 3.2.0. The console agent needs `--console` (section 5). |
 | Nothing was suspended during the simulation | Monitor mode (the default) only reports. Look for `monitor mode, nothing done` in the log; switch to enforce to test containment. |
 | An app lost network access after a containment | BruceEDR's outbound blocks persist after it exits. Run `BruceEDR.exe --cleanup` as Administrator, or **Settings > Remove rules** in the app. |
+| A program stayed frozen after BruceEDR stopped | A process BruceEDR suspended stays suspended when the agent exits. Stop BruceEDR, then run `BruceEDR.exe --cleanup` as Administrator: it resumes every process BruceEDR itself suspended. |
 | Falls back to `WMI(process)` only | You're not elevated, or ETW is blocked; file/network correlation is limited until ETW works. |
 | Build error about platform / `AnyCPU` | Set the VS platform dropdown to **x64**. |
 | NuGet restore fails | Check the VM's internet/proxy; retry **Restore NuGet Packages**. |
