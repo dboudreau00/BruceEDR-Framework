@@ -289,6 +289,20 @@ public sealed class DefenderEventTests : IDisposable
     }
 
     [Fact]
+    public void A_detection_raised_by_BruceEDRs_own_scan_is_reported_but_not_scored_again()
+    {
+        var (monitor, source, sink, reported, _) = NewMonitor();
+        using var _m = monitor;
+        monitor.OwnProgramPath = Downloader.ToUpperInvariant();
+        monitor.Start();
+
+        source.Write(Raw(1116));
+
+        Assert.Single(sink.Events);
+        Assert.Empty(reported);
+    }
+
+    [Fact]
     public void The_action_Defender_took_is_an_event_too_and_scores_nothing_more()
     {
         var (monitor, source, sink, reported, _) = NewMonitor();

@@ -347,6 +347,9 @@ public sealed class DefenderEventMonitor : IDisposable, IMonitorHealth
 
         // Only the detection itself scores. Its action events describe the same detection.
         if (d.Kind != DefenderEventKind.Detected) return;
+        // A detection Defender raised while BruceEDR itself handed it the file (the antivirus second opinion, through
+        // AMSI) is the same finding the second opinion already scored. The event above still reaches every sink.
+        if (IsOwnProgram(d.ProcessPath)) return;
         int points;
         try { points = _score(); } catch { points = 0; }
         if (points <= 0) return;
@@ -363,6 +366,12 @@ public sealed class DefenderEventMonitor : IDisposable, IMonitorHealth
             TimeUtc = d.TimeUtc
         });
     }
+
+    /// <summary>Path of this program, so a detection raised by its own scan is not scored twice. Tests set it.</summary>
+    internal string OwnProgramPath { get; set; } = Environment.ProcessPath ?? "";
+
+    private bool IsOwnProgram(string path)
+        => path.Length > 0 && OwnProgramPath.Length > 0 && string.Equals(path, OwnProgramPath, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The event every sink receives for one Defender event.</summary>
     internal static BruceEvent ToEvent(DefenderDetection d)
