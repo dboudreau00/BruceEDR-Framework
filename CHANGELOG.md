@@ -2,6 +2,71 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.7.0] - 2026-12-12
+
+Works beside your antivirus and your SIEM, and says whether the PC is ready: BruceEDR now sees the security products on the machine, never contains them, reads Microsoft Defender's detections, asks the installed antivirus for a second opinion, ships SIEM content, and has a `--doctor`.
+
+### Read before upgrading
+
+- **The default enforce playbook no longer firewall-blocks a script host.** The rule `scripting-host-suspicious` now only logs. A firewall block is a rule on the program's path, which every PowerShell and cmd on the PC shares, so one verdict cut all of them off the network. If you rely on that block, order it in your own playbook file.
+- **The antivirus second opinion is on by default.** When a process reaches the warn score, its program file is handed to the antivirus already on the machine (through AMSI and Microsoft Defender's command line tool). Nothing leaves the PC, the file is never changed, and a clean answer never lowers a score. Switch: `integrations.scan.secondOpinion`.
+- **Microsoft Defender's detections are read by default** and add 40 points to a process they name. Switch: `integrations.defenderEvents.enabled`.
+- **The version inside CEF and OCSF events and the control API is now the BruceEDR release** (it was a fixed `2.0.0`). A SIEM search or rule that matched on `2.0.0` needs changing; the shipped SIEM content never did.
+- **`GET /api/v1/metrics` now answers as `text/plain; version=0.0.4; charset=utf-8`**, the Prometheus text content type (it was labelled `application/json`).
+- **Two config checks are new** and can raise an error on an old file: `telemetry.syslog.port` outside 1 to 65535 and a `telemetry.syslog.appName` with a space. A webhook header that looks like a credential is refused in `bruce.config.json`; use `secretHeader` with `secretFile` (`BruceEDR.exe --set-webhook-secret`).
+- **`--cleanup` and the Settings button now also resume processes** BruceEDR suspended (from 3.7.0 on). The Settings button "Remove rules" is now "Clean up".
+
+### Added
+
+- **BruceEDR knows which antivirus you have.** It asks Windows Security Center (and Defender's own status on Windows Server) and shows each product's name and state in the start-up log, the control API (`securityProducts`), the desktop app and `BruceEDR.exe --security-products`. It only reads.
+- **Containment never touches another security product.** A shipped, extensible vendor list (`integrations/security-vendors.json`, your additions in `security-vendors.local.json`) names the publishers of well-known antivirus and EDR products. A program with a valid signature from one of them, installed where only administrators can write, is never suspended, killed, firewall-blocked or quarantined, in enforce mode, by Scout or by hand. The verdict is still recorded and the log says why. Trade-off: a vendor's signed program abused for side-loading inside its own folder is reported, not contained.
+- **Microsoft Defender's detections arrive in BruceEDR's event stream.** The agent reads Defender's Operational event log and sends each detection and action to every sink with trigger `Microsoft Defender detection`, so a SIEM gets both products in one stream.
+- **Antivirus second opinion** with three kinds of scanner: AMSI (whichever product is registered answers), Microsoft Defender's command line tool, and your own command line scanners such as ClamAV (`integrations.scan.scanners`, empty by default). A detection adds `detectedScore` points (default 50) once. Also `BruceEDR.exe --scan <file>` and the playbook action `ScanWithAntivirus`. A scanner program is only started when nobody but administrators can change it, with no shell and a timeout.
+- **Syslog over TLS** (`telemetry.syslog.protocol: "tls"`, RFC 5425 framing, certificate checked by default, optional pin).
+- **Webhook headers, a secret header and a Splunk HEC envelope.** The secret is read from a file only SYSTEM and Administrators can read, or from an environment variable; it is never in the config, a log, an event or an error.
+- **`BruceEDR.exe --test-outputs`** sends one marked test event through every output that is on and says per output what happened and what to fix. **`BruceEDR.exe --set-webhook-secret`** stores the webhook's token.
+- **SIEM content** in `integrations/siem/`: Splunk, Elasticsearch, Microsoft Sentinel and Wazuh, plus a generic syslog note and generated sample events for every format. Written from the products' documentation and checked against what the code emits; not run against a live instance of any of them.
+- **`BruceEDR.exe --doctor`**, a read-only preflight with a fix under every finding: rights, Windows version, config, folders and their permissions, service and watchdog, event tracing, driver, outputs, control API, Scout, disk space, antivirus products, the vendor list, Defender's log, scanners and the webhook secret. Exit 0 ready, 1 warnings, 2 problems.
+- **An Integrations page in the desktop app** (Ctrl+Shift+I): security products, scanners with "Scan a file", and outputs with "Send test event". Settings gained everything the new syslog and webhook options need, including "Set secret".
+- **`--cleanup` resumes suspended processes**, exactly those BruceEDR recorded (process id and start time), never one something else froze, and none while an engine is monitoring.
+- The three shipped attack scenarios assert the rules that must score in them, so a shipped rule that stops matching fails `--selftest`.
+- Docs: `docs/INTEGRATIONS.md` (the map of every integration point, with "add your own" examples that a test loads), `docs/AV_COEXISTENCE.md`, `docs/AV_SCANNING.md`, `docs/SIEM.md`, `docs/CONTROL_API.md`; the README has a "Works with your antivirus and your SIEM" section and a Scout section.
+
+### Changed
+
+- The Dashboard, process map, incident triage and Live events show the score the verdict used (the counted score minus the trusted-signer discount) and say how it adds up.
+- In monitor mode a verdict that enforce would refuse or only log reads **Would not contain**, and is not counted under "Would contain".
+- The watchdog leaves the service alone while the desktop app or a console agent is monitoring, and starts it again when that engine stops.
+- The guides say that monitoring needs a folder only administrators can change (a zip unpacked in Downloads can replay but not monitor), and make `--doctor` step one.
+- A webhook that gets an answer other than 2xx reports the first line of what the server said. A TCP syslog server that does not answer is given up on after 10 seconds.
+- The Scout adapter picker marks an adapter that is disabled now.
+
+### Fixed
+
+- **A default enforce install could cut every PowerShell on the PC off the network** (the 3.5.0 known limit).
+- **The app said "Not monitoring. Nothing is being checked." while the service was monitoring** (#67).
+- **A click on a Scout schedule block did not give it the keyboard focus** (#66).
+- **The Scout adapter picker was empty while the adapters were disabled** (#68).
+- **Saving Settings turned syslog over TLS into plain UDP.**
+- **The watchdog restarted a refused service every few seconds** while the app was monitoring.
+- **`--cleanup` left suspended processes frozen** after BruceEDR stopped or crashed.
+- **A config that does not parse printed a .NET stack trace**; it now names the file, line and reason.
+- **Events and the control API named a release that never existed** (`2.0.0`).
+- **A rule's pattern could time out on a busy machine and silently not score.** The match is asked once more before the rule is skipped.
+- A Defender detection raised by BruceEDR's own scan is reported but not scored a second time.
+- Smaller app fixes: empty lists say why they are empty, a button that could not be pressed is hidden, tooltips show on greyed buttons, and the stop and crash messages name `--cleanup` instead of Resource Monitor.
+
+### Known limits
+
+- Only Microsoft Defender on Windows 11 was exercised live. Other antivirus products go through the same code (Security Center, AMSI, the vendor list) and were not each tested.
+- The SIEM recipes and the ClamAV example were written from product documentation and not run against a live instance.
+- A scan sees the program's file, not its memory, and AMSI providers differ in what they judge.
+- Syslog over TLS has no client certificate (mutual TLS) and no CA file setting; a private CA goes in the Windows trusted root store.
+- `--doctor` does not start an event tracing session, so it shows there is room for BruceEDR's sessions, not that each will start.
+- A process suspended by 3.6.0 or earlier is not in the new record, so `--cleanup` cannot resume it.
+- A watchlist `quarantine` entry still adds a firewall block for what it names; naming `powershell.exe` there blocks every PowerShell.
+- The Insights hover card and an exported events file still carry the counted score. On the Integrations page only the four second-opinion switches can be changed.
+
 ## [3.6.0] - 2026-12-09
 
 Scout: exact-name tripwires that run an ordered schedule of responses, with their own switch, so they can act while the detection engine stays in monitor mode.

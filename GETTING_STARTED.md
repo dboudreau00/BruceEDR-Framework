@@ -260,7 +260,7 @@ detection walkthrough below works with either front-end.
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 3,713 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 4,209 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -637,7 +637,7 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
 | `BruceEDR did not start: its config file could not be read` | `bruce.config.json` has a mistake in it. The message names the line and the reason; fix it, then run `BruceEDR.exe --selftest`. |
 | Double-clicking `BruceEDR.exe` opened the desktop app, not a console | By design since 3.2.0. The console agent needs `--console` (section 5). |
 | Nothing was suspended during the simulation | Monitor mode (the default) only reports. Look for `monitor mode, nothing done` in the log; switch to enforce to test containment. |
-| An app lost network access after a containment | BruceEDR's outbound blocks persist after it exits. Run `BruceEDR.exe --cleanup` as Administrator, or **Settings > Remove rules** in the app. |
+| An app lost network access after a containment | BruceEDR's outbound blocks persist after it exits. Run `BruceEDR.exe --cleanup` as Administrator, or **Settings > Clean up** in the app. |
 | A program stayed frozen after BruceEDR stopped | A process BruceEDR suspended stays suspended when the agent exits. Stop BruceEDR, then run `BruceEDR.exe --cleanup` as Administrator: it resumes every process BruceEDR itself suspended. |
 | Falls back to `WMI(process)` only | You're not elevated, or ETW is blocked; file/network correlation is limited until ETW works. |
 | Build error about platform / `AnyCPU` | Set the VS platform dropdown to **x64**. |
@@ -662,7 +662,7 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-What *is* verified on every build: the solution compiles with zero warnings, 3,713 unit
+What *is* verified on every build: the solution compiles with zero warnings, 4,209 unit
 tests pass, all 72 detection rules validate, and all four replay scenarios meet their
 expectations — including the benign one that must produce no verdicts at all.
 

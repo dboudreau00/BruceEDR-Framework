@@ -292,7 +292,7 @@ it, and resume every process BruceEDR suspended:
 BruceEDR.exe --cleanup      # as Administrator
 ```
 
-**Settings > Remove rules** in the app removes the firewall rules only. `--cleanup` resumes only
+**Settings > Clean up** in the app does the same two steps. `--cleanup` resumes only
 what BruceEDR recorded as suspended by itself (same process id and same start time), never a
 process something else froze, and it resumes nothing while a BruceEDR engine is still monitoring:
 release from the Dashboard then, or stop BruceEDR first. The uninstaller runs the same clean-up.
@@ -491,7 +491,7 @@ behavioural rules and does not replace them.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every
 detection scenario. As of this commit:
 
-- **3,713 tests passing**, 0 skipped
+- **4,209 tests passing**, 0 skipped
 - **0 build warnings**
 - 72 rules loading with 0 validation errors
 - 4/4 replay scenarios meeting their expectations
