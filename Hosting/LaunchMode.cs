@@ -27,6 +27,8 @@ public enum LaunchMode
     ScoutAckPowerOff,
     /// <summary>--scout-rearm &lt;rule-id&gt;: lift the boot loop breaker's hold on a rule's PowerOff.</summary>
     ScoutRearm,
+    /// <summary>--scan &lt;file&gt;: ask the installed antivirus about one file and print each scanner's answer. Starts no engine.</summary>
+    Scan,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -60,6 +62,7 @@ public static class LaunchModes
         if (Has(args, "--scout-ack-commands")) return LaunchMode.ScoutAckCommands;
         if (Has(args, "--scout-ack-poweroff")) return LaunchMode.ScoutAckPowerOff;
         if (Has(args, "--scout-rearm")) return LaunchMode.ScoutRearm;
+        if (Has(args, "--scan")) return LaunchMode.Scan;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
@@ -70,7 +73,7 @@ public static class LaunchModes
         "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff"
     };
     /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
-    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm" };
+    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan" };
     private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose" };
     private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios" };
 
@@ -97,7 +100,7 @@ public static class LaunchModes
             if (CommandsWithValue.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
             {
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                    return $"'{a}' needs a value after it, for example {a} <rule-id>";
+                    return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--scan", StringComparison.OrdinalIgnoreCase) ? "<file>" : "<rule-id>")}";
                 if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
                 i++;
                 continue;
