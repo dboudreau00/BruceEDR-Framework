@@ -82,7 +82,8 @@ public sealed class OneObservationTests
     [Fact]
     public void The_infostealer_replay_is_still_contained_on_its_first_command_line_counted_once()
     {
-        var scenario = TraceFormat.Load(Path.Combine(AppContext.BaseDirectory, "Replay", "scenarios", "infostealer-chain.jsonl"));
+        var scenario = TeachingFixtures.WithoutRuleExpectations(
+            TraceFormat.Load(Path.Combine(AppContext.BaseDirectory, "Replay", "scenarios", "infostealer-chain.jsonl")));
         var result = new TraceReplay(clock => new ScenarioEngine(clock)).Run(scenario);
 
         Assert.True(result.Success, string.Join("; ", result.UnmetExpectations));

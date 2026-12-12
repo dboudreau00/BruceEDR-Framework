@@ -1599,12 +1599,7 @@ public class ReplayScenarioFileTests
         // This engine runs without the JSON rule pack on purpose (see RealDetectionReplayEngine), so the rule: and
         // no-rule: expectations, which name pack rules, are not its to check: --selftest checks them with the pack
         // loaded, and ShippedRuleProofTests proves a dead rule fails there.
-        var scenario = Load(file, out _);
-        scenario = scenario with
-        {
-            Expect = scenario.Expect.Where(e => !e.StartsWith("rule:", StringComparison.OrdinalIgnoreCase) &&
-                                                !e.StartsWith("no-rule:", StringComparison.OrdinalIgnoreCase)).ToList()
-        };
+        var scenario = TeachingFixtures.WithoutRuleExpectations(Load(file, out _));
         Assert.NotEmpty(scenario.Expect);
         var result = RealReplay(scenario);
         Assert.True(result.Success, result.Summary);

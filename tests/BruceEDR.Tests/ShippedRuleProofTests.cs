@@ -10,6 +10,7 @@ namespace BruceEDR.Tests;
 /// never proved a single rule did its work. Each attack scenario now names, with <c>rule:&lt;id&gt;:pid=</c>, the rules
 /// that must score in it, so a dead shipped rule fails <c>--selftest</c> and the gate.
 /// </summary>
+[Collection(ReplayAloneCollection.Name)]
 public sealed class ShippedRuleProofTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "bruce-ruleproof-" + Guid.NewGuid().ToString("N"));

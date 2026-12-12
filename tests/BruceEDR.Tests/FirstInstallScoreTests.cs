@@ -609,7 +609,7 @@ public sealed class FirstInstallScoreTests
         var finals = new Dictionary<string, IReadOnlyDictionary<int, int>>();
         foreach (var file in Directory.GetFiles(dir, "*.jsonl"))
         {
-            var result = new TraceReplay(clock => new ScenarioEngine(clock)).Run(TraceFormat.Load(file));
+            var result = new TraceReplay(clock => new ScenarioEngine(clock)).Run(TeachingFixtures.WithoutRuleExpectations(TraceFormat.Load(file)));
             Assert.True(result.Success, Path.GetFileName(file) + ": " + string.Join("; ", result.UnmetExpectations));
             finals[Path.GetFileNameWithoutExtension(file)] = result.FinalScores;
         }
@@ -627,7 +627,7 @@ public sealed class FirstInstallScoreTests
         string dir = Path.Combine(AppContext.BaseDirectory, "Replay", "scenarios");
         foreach (var file in Directory.GetFiles(dir, "*.jsonl").OrderBy(f => f, StringComparer.Ordinal))
         {
-            var scenario = TraceFormat.Load(file);
+            var scenario = TeachingFixtures.WithoutRuleExpectations(TraceFormat.Load(file));
             var replay = new TraceReplay(clock => new ScenarioEngine(clock));
             var result = replay.Run(scenario);
             sb.AppendLine($"{Path.GetFileName(file)}: {(result.Success ? "PASS" : "FAIL " + string.Join("; ", result.UnmetExpectations))}");
@@ -658,6 +658,5 @@ public sealed class FirstInstallScoreTests
             }).ToList();
 
         public IReadOnlyDictionary<int, int> Scores() => _engine.AllScores();
-        public IReadOnlyList<ReplayFinding>? Findings() => BruceEDR.Hosting.SelfTest.FindingsOf(_engine);
     }
 }
