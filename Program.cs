@@ -102,6 +102,15 @@ if (mode == LaunchMode.Cleanup)
     return cleaned.Ok && resumed.Ok ? 0 : 1;
 }
 
+// The preflight. Read-only: it starts no monitor, session or service and changes nothing, so it needs no
+// administrator (it says which checks it could not make without one). 0 ready, 1 warnings, 2 problems.
+if (mode == LaunchMode.Doctor)
+{
+    int rc = Doctor.Run(configPath, Console.Out);
+    WaitForKeyIfOwnConsole();
+    return rc;
+}
+
 // Scout commands. None starts the engine; the dry run needs no administrator, the others say so when they do.
 if (mode == LaunchMode.ScoutTest)
     return ScoutCommandLine.Test(configPath, LaunchModes.Value(args, "--scout-test") ?? "", Console.Out);
@@ -407,6 +416,8 @@ static void PrintUsage()
         "  BruceEDR.exe --uninstall        stop + remove the service and watchdog task\n" +
         "  BruceEDR.exe --watchdog         run the heartbeat watchdog (used by the scheduled task)\n" +
         "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created and resume every process it suspended (admin)\n" +
+        "  BruceEDR.exe --doctor           check whether this PC is ready, with a fix per finding; starts and changes nothing\n" +
+        "                                  (exit code 0 ready, 1 warnings, 2 problems; run it as administrator to check everything)\n" +
         "  BruceEDR.exe --selftest         check the config, rule packs and safe-process lists, and replay the scenarios (no admin)\n" +
         "      --allow-empty                    pass even when a folder or file to check is missing\n" +
         "      --rules <dir>                    override the detection rule directory\n" +

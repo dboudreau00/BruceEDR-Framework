@@ -10,6 +10,8 @@ public enum LaunchMode
     Watchdog,
     /// <summary>Remove every firewall rule BruceEDR created and resume every process it suspended, then exit.</summary>
     Cleanup,
+    /// <summary>--doctor: a read-only preflight that says whether this PC is ready. Starts and changes nothing.</summary>
+    Doctor,
     Service,
     /// <summary>Open BruceEDR.Gui.exe and exit. Never monitors.</summary>
     DesktopApp,
@@ -54,6 +56,7 @@ public static class LaunchModes
         if (Has(args, "--uninstall")) return LaunchMode.Uninstall;
         if (Has(args, "--watchdog")) return LaunchMode.Watchdog;
         if (Has(args, "--cleanup")) return LaunchMode.Cleanup;
+        if (Has(args, "--doctor")) return LaunchMode.Doctor;
         if (Has(args, "--scout-test")) return LaunchMode.ScoutTest;
         if (Has(args, "--scout-set-password")) return LaunchMode.ScoutSetPassword;
         if (Has(args, "--scout-unlock")) return LaunchMode.ScoutUnlock;
@@ -66,7 +69,7 @@ public static class LaunchModes
 
     private static readonly string[] Commands =
     {
-        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup",
+        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor",
         "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff"
     };
     /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
