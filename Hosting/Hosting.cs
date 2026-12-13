@@ -33,7 +33,7 @@ public sealed class EngineStartRefusedException : InvalidOperationException
 /// Composition root: builds every component from a BruceConfig and wires hot
 /// reload. Used by both the interactive console mode and the Windows Service.
 /// </summary>
-public sealed class Composition : IDisposable
+public sealed partial class Composition : IDisposable
 {
     public BruceHost Host { get; }
     public Logger Log { get; }
@@ -187,6 +187,7 @@ public sealed class Composition : IDisposable
             // Only an engine that may start monitors asks the installed antivirus (integrations.scan). The config was
             // just checked, so its scanner entries are an administrator's.
             comp.StartAntivirusScanning(BruceEDR.Security.Scan.FileScanService.ForMachine(() => comp.Config.Integrations.Scan));
+            comp.StartSampleLookups();
             comp._engineGuard = guard;
             comp.Host.EngineGuard = guard;
             comp.ConfigTrustCheck = trustProblem;
@@ -1472,6 +1473,7 @@ public sealed class Composition : IDisposable
         try { ScoutEngine?.Dispose(); } catch { }
         try { SecurityProducts?.Dispose(); } catch { }
         try { _secondOpinion?.Dispose(); } catch { }
+        try { Samples?.Dispose(); } catch { }
         try { Host.Dispose(); } catch { }
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }

@@ -185,6 +185,7 @@ public static class Doctor
         new ScannersCheck(),
         new OutputsCheck(),
         new WebhookSecretCheck(),
+        new SamplesCheck(),
         new ControlApiCheck(),
         new ScoutCheck(),
         new DiskSpaceCheck(),

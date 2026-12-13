@@ -95,6 +95,7 @@ public sealed class BruceConfig
         Integrations = Section(Integrations, "integrations");
         Integrations.SettleSecurityProducts(Warn, Error);
         Integrations.SettleScan(issues);
+        Integrations.SettleSamples(issues);
         if (Watchlist.Entries is null)
         {
             Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
@@ -795,6 +796,7 @@ public static class ConfigLoader
     private static void Settle(BruceConfig cfg, string json)
     {
         var issues = new List<ConfigIssue>(ConfigKeyCheck.Inspect(json));
+        issues.AddRange(SampleSettings.InspectJson(json));
         cfg.ClampAndValidate(issues);
         cfg.Issues = issues;
     }

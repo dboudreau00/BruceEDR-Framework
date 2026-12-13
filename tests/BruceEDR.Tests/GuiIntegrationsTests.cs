@@ -593,7 +593,7 @@ public class GuiIntegrationsTests
         var known = new[]
         {
             typeof(IntegrationsViewModel), typeof(SecurityProductRow), typeof(ScannerRow), typeof(ScanAnswerRow),
-            typeof(OutputStateRow), typeof(OutputTestRow),
+            typeof(OutputStateRow), typeof(OutputTestRow), typeof(SampleServiceRow),
         }.SelectMany(t => t.GetProperties()).Select(p => p.Name).ToHashSet();
 
         var paths = BindingPaths(xaml).ToList();
@@ -618,6 +618,7 @@ public class GuiIntegrationsTests
         {
             ("Products", typeof(SecurityProductRow)), ("Scanners", typeof(ScannerRow)), ("ScanAnswers", typeof(ScanAnswerRow)),
             ("Outputs", typeof(OutputStateRow)), ("TestResults", typeof(OutputTestRow)),
+            ("SampleServiceRows", typeof(SampleServiceRow)),
         })
         {
             var items = doc.Descendants(Wpf + "ItemsControl").Single(e => (string?)e.Attribute("ItemsSource") == "{Binding " + list + "}");
