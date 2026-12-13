@@ -171,9 +171,17 @@ profiles change the next one's verdicts.
 An exception thrown by the engine is not caught. A crash inside detection is the most
 serious thing a replay can find and it should surface with its stack trace intact.
 
+## Windows event recordings
+
+The self-test, the console's `replay` command and the app also replay real Windows telemetry: a `.evtx` event log, a
+Sysmon `.xml` export, or a Security-Datasets `.json` or `.zip` export, mapped to the same signals as the live monitors.
+`BruceEDR.exe --convert-replay <recording> <scenario.jsonl>` turns one into a scenario in this format, ready for
+expectations. See [the detection lab guide](../../docs/DETECTION_LAB.md) for how to record, replay and convert, and what
+is skipped.
+
 ## Recording a real trace
 
-Nothing in the app or the console records a trace for you today: `TraceFormat.FromSignals(signals, name)`
+Nothing in the app or the console records a trace of BruceEDR's own monitors for you today: `TraceFormat.FromSignals(signals, name)`
 converts a captured `IEnumerable<Signal>` into a scenario, anchoring offset 0 at the first signal's
 timestamp, and `TraceFormat.Save` writes it out, but only your own code calls them. (A saved run,
 the kind the app writes when monitoring stops, is a different format and cannot be replayed through
