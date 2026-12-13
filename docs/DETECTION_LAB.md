@@ -103,13 +103,20 @@ Each line is one event exported by a log pipeline. BruceEDR knows three shapes a
 
 | Shape | Event id | Source | Event fields |
 | --- | --- | --- | --- |
-| Flat (NXLog style) | `EventID` | `SourceName`, `Channel` | beside the others at the top level |
+| Flat | `EventID` | `SourceName`, `Channel` | beside the others at the top level |
 | Winlogbeat 6 | `event_id` | `source_name`, `log_name` | in `event_data` |
 | Winlogbeat 7 | `winlog.event_id` | `winlog.provider_name`, `winlog.channel` | in `winlog.event_data` |
 
-The event time is Sysmon's own `UtcTime`; a Security event is timed by `@timestamp`. A line in any other shape is counted
-as skipped, never guessed at. In the flat shape, `ProcessID` and `ThreadID` belong to the service that wrote the event and
-are ignored; the event's own process is `ProcessId`. A `.zip` entry larger than 512 MB unpacked is refused. An `.evtx`
+The flat shape is what the dataset checked during development used: each line carries `@timestamp`, `TimeCreated`,
+`Level`, `Task`, `Keywords`, `Message` and `ProviderGuid` beside the event's own fields, and no record number. NXLog's
+flat export is read the same way; there, `ProcessID` and `ThreadID` belong to the service that wrote the event and are
+ignored, and the event's own process is `ProcessId`. A line in any other shape is counted as skipped, never guessed at.
+
+The event time is Sysmon's own `UtcTime`; a Security event is timed by `@timestamp` (or `TimeCreated`). In the dataset
+checked, those two were eight hours off `UtcTime` on the very same Sysmon events, which would have played every Security
+event eight hours away from the Sysmon events around it. Since every Sysmon event carries both clocks, BruceEDR measures
+the offset between them; when all Sysmon events agree on one of a minute or more, it moves the other events by it and
+says so in a note. A `.zip` entry larger than 512 MB unpacked is refused. An `.evtx`
 inside a `.zip` is reported, not read: Windows reads `.evtx` only from a file, so unzip it yourself.
 
 ## What becomes a signal
@@ -132,6 +139,11 @@ events are skipped on purpose, the same way the live monitors leave them out: an
 with rights BruceEDR does not score or a process opening itself, a DNS name such as `wpad` or the machine's own name, and
 a 4688 when the same recording has Sysmon process creation (the start would count twice).
 
+Sysmon 10 also logs the full-rights handles Windows hands out while it creates a process: to the parent (from
+CreateProcess, not an open the live monitor sees), to csrss and to the console host. Unskipped, they scored the parent,
+csrss and conhost for "injection-capable rights" on every process start in a real recording. A full-rights access within
+a second of a recorded start, from that start's parent or from `csrss.exe` or `conhost.exe` in System32, is skipped.
+
 ### Processes and pids
 
 Windows reuses pids. BruceEDR tells processes apart by pid and start time; Sysmon also gives each process a
@@ -150,12 +162,18 @@ Without it the two processes would be merged into one.
 - **Registry renames** (14) are replayed as `rename-key`; the live monitor never produces them, so a rule that only
   leaves out `create-key`, `delete-key` and `delete-value` may score one.
 - **No code signing or file hashing.** As for every replay, nothing is Authenticode-trusted and no image is hashed: the
-  files are on the recording machine, not this one.
+  files are on the recording machine, not this one. The live engine lets signed Windows components that open other
+  processes for a living off; replay cannot. In the dataset checked, a Windows service (svchost.exe running the theme
+  service) opened each new console program with write rights and was scored a warning in replay; on a live machine it
+  would be recognised as an installed Windows component.
 - **The order is time order.** Events are sorted by their own time, ties broken by record number, so a network event
   that Sysmon logged a moment late still plays when it happened.
 - **What was tested:** the XML, JSON and `.zip` paths, the mapping of every event above, skipped counts, pid reuse and
   the conversion round trip, with small synthetic Sysmon events written in the test suite, and a stealer-shaped and a
   benign recording through the real engine. The `.evtx` path is a thin adapter over the same parser; without
   administrator rights Windows offers no way to write Sysmon events into a test `.evtx`, so the tests only check that an
-  exported Application log is read event by event and every event is counted. Real Sysmon recordings from a lab VM
-  should be checked by hand.
+  exported Application log is read event by event and every event is counted. One small public Security-Datasets
+  recording (a flat JSON `.zip` of Sysmon and Security events) was read during development; the three differences it
+  showed (the field `EventType` in the flat shape, the eight-hour clock offset, the creation handles) are fixed and each
+  is covered by a test with invented events. The dataset is not part of BruceEDR. Real Sysmon recordings from a lab VM
+  should still be checked by hand.

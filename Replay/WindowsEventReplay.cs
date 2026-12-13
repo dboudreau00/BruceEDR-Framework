@@ -39,6 +39,15 @@ public sealed record WindowsEventImport
     /// </summary>
     public int InferredStops { get; init; }
 
+    /// <summary>
+    /// How far the export's own event times (TimeCreated, <c>@timestamp</c>) were found off Sysmon's UtcTime and taken off
+    /// the events timed only by them; zero when they agree. See <see cref="WindowsEventReplay"/>.
+    /// </summary>
+    public TimeSpan ClockCorrection { get; init; }
+
+    private static string Hours(TimeSpan t)
+        => (t < TimeSpan.Zero ? "-" : "+") + t.Duration().ToString(@"h\:mm\:ss", System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>Plain lines for a person: how many events were read, what became of them and why.</summary>
     public IReadOnlyList<string> Notes()
     {
@@ -51,6 +60,9 @@ public sealed record WindowsEventImport
         if (InferredStops > 0)
             lines.Add($"{InferredStops} process stop(s) inferred: a pid passed to another process (a new Sysmon ProcessGuid) " +
                       "and the recording has no stop for the first one");
+        if (ClockCorrection != TimeSpan.Zero)
+            lines.Add($"the export's event times are {Hours(ClockCorrection)} off Sysmon's UtcTime; events timed only by them " +
+                      "(such as Security events) were moved back by that much");
         return lines;
     }
 }
@@ -486,7 +498,7 @@ public static class WindowsEventReplay
     private static readonly HashSet<string> FlatSystemFields = new(StringComparer.Ordinal)
     {
         "ProcessID", "ThreadID", "EventID", "EventId", "RecordNumber", "Hostname", "SourceName", "Channel", "EventTime",
-        "EventReceivedTime", "@timestamp", "@version", "Message", "Keywords", "Severity", "SeverityValue", "EventType",
+        "EventReceivedTime", "@timestamp", "@version", "Message", "Keywords", "Severity", "SeverityValue",
         "Task", "Opcode", "OpcodeValue", "Category", "Version", "ProviderGuid", "SourceModuleName", "SourceModuleType"
     };
 
@@ -523,10 +535,12 @@ public static class WindowsEventReplay
         bool sysmonStarts = c.Events.Any(e => e.IsSysmon && e.Id == 1);
         int eventsRead = c.Count;   // before the mapper adds its own skips to the same count
 
+        TimeSpan skew = ExporterSkew(c.Events);
         var timed = new List<(DateTime At, WinEvent E)>(c.Events.Count);
         foreach (var e in c.Events)
         {
-            DateTime? t = e.IsSysmon ? ParseSysmonTime(e.Get("UtcTime")) ?? e.CreatedUtc : e.CreatedUtc;
+            DateTime? sysmonTime = e.IsSysmon ? ParseSysmonTime(e.Get("UtcTime")) : null;
+            DateTime? t = sysmonTime ?? (e.CreatedUtc is { } created ? created - skew : null);
             if (t is null) { c.Warn($"{e.Where} says no time it happened; skipped"); continue; }
             timed.Add((Millisecond(t.Value), e));
         }
@@ -538,7 +552,20 @@ public static class WindowsEventReplay
             return x != 0 ? x : a.E.Index.CompareTo(b.E.Index);
         });
 
-        var mapper = new Mapper(sysmonStarts, c.Skip, c.Warn);
+        // Every recorded start, looked up by Sysmon 10 in both directions of time: Sysmon can stamp the handles Windows hands
+        // out while it creates a process a few milliseconds before the process creation event itself.
+        var starts = new Dictionary<int, List<(DateTime At, int Parent)>>();
+        foreach (var (at, e) in timed)
+        {
+            bool sysmonStart = e.IsSysmon && e.Id == 1, securityStart = e.IsSecurity && e.Id == 4688;
+            if ((!sysmonStart && !securityStart) ||
+                !TryPid(e.Get(sysmonStart ? "ProcessId" : "NewProcessId"), out int child)) continue;
+            TryPid(e.Get(sysmonStart ? "ParentProcessId" : "ProcessId"), out int parent);
+            if (!starts.TryGetValue(child, out var list)) starts[child] = list = new List<(DateTime, int)>(1);
+            list.Add((at, parent));
+        }
+
+        var mapper = new Mapper(sysmonStarts, starts, c.Skip, c.Warn);
         var signals = new List<Signal>(timed.Count);
         foreach (var (at, e) in timed) mapper.Map(e, at, signals);
 
@@ -578,8 +605,31 @@ public static class WindowsEventReplay
             EventsRead = eventsRead,
             Skipped = new SortedDictionary<string, int>(c.Skipped, StringComparer.Ordinal),
             Warnings = c.AllWarnings(),
-            InferredStops = mapper.InferredStops
+            InferredStops = mapper.InferredStops,
+            ClockCorrection = skew
         };
+    }
+
+    /// <summary>
+    /// How far the export's own event times sit from Sysmon's <c>UtcTime</c>, when they disagree by a whole time zone or
+    /// more. A Sysmon event carries both clocks: <c>UtcTime</c>, written by Sysmon in UTC, and the event's TimeCreated (or a
+    /// pipeline's <c>@timestamp</c>). In a Security-Datasets export the second one was found eight hours off, so Security
+    /// events, which have only that one, would play hours away from the Sysmon events they go with. When every Sysmon event
+    /// agrees on one offset of a minute or more, that offset is taken off the other events' times; otherwise none is.
+    /// </summary>
+    private static TimeSpan ExporterSkew(IReadOnlyList<WinEvent> events)
+    {
+        var diffs = new List<long>();
+        foreach (var e in events)
+            if (e.IsSysmon && e.CreatedUtc is { } created && ParseSysmonTime(e.Get("UtcTime")) is { } utc)
+                diffs.Add((created - utc).Ticks);
+        if (diffs.Count == 0) return TimeSpan.Zero;
+        diffs.Sort();
+        var median = TimeSpan.FromTicks(diffs[diffs.Count / 2]);
+        if (median.Duration() < TimeSpan.FromMinutes(1)) return TimeSpan.Zero;
+        // Sysmon writes the event a moment after UtcTime; seconds of spread are delivery, not a different clock.
+        bool agree = diffs.All(d => (TimeSpan.FromTicks(d) - median).Duration() <= TimeSpan.FromSeconds(30));
+        return agree ? median : TimeSpan.Zero;
     }
 
     private static DateTime Millisecond(DateTime t)
@@ -649,6 +699,8 @@ public static class WindowsEventReplay
         private readonly Action<string> _warn;
         private readonly Dictionary<string, Proc> _procs = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<int, string> _owner = new();
+        // Every recorded start by pid: when, and its parent. For Sysmon 10's creation handles.
+        private readonly IReadOnlyDictionary<int, List<(DateTime At, int Parent)>> _starts;
         public int InferredStops;
 
         private sealed class Proc
@@ -657,9 +709,10 @@ public static class WindowsEventReplay
             public bool Stopped;
         }
 
-        public Mapper(bool sysmonStarts, Action<string> skip, Action<string> warn)
+        public Mapper(bool sysmonStarts, IReadOnlyDictionary<int, List<(DateTime At, int Parent)>> starts, Action<string> skip, Action<string> warn)
         {
             _sysmonStarts = sysmonStarts;
+            _starts = starts;
             _skip = skip;
             _warn = warn;
         }
@@ -759,6 +812,12 @@ public static class WindowsEventReplay
                     if (!TryPid(e.Get("TargetProcessId"), out int target)) { Missing(e, "TargetProcessId"); return; }
                     if (!TryUInt(e.Get("GrantedAccess"), out uint access)) { Missing(e, "GrantedAccess"); return; }
                     if (source == target) { _skip("Sysmon event 10: a process opening itself (the live monitor leaves these out too)"); return; }
+                    if (IsCreationHandle(source, e.Get("SourceImage"), target, access, at))
+                    {
+                        _skip("Sysmon event 10: the full-rights handle Windows gives the parent, csrss or conhost as it creates a process " +
+                              "(not an open the live monitor sees)");
+                        return;
+                    }
                     if (!MonitorSupport.IsSensitiveProcessAccess(access))
                     {
                         _skip("Sysmon event 10: access rights BruceEDR does not score (the live monitor leaves these out too)");
@@ -849,6 +908,28 @@ public static class WindowsEventReplay
                     _skip($"Sysmon event {e.Id}{(SysmonNames.TryGetValue(e.Id, out var n) ? " (" + n + ")" : "")}: BruceEDR has no signal for it");
                     return;
             }
+        }
+
+        private const uint ProcessAllAccess = 0x1FFFFF;
+        private static readonly TimeSpan CreationWindow = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// Sysmon logs every handle to a process, including the ones Windows hands out while it creates the process: the
+        /// parent's own (from CreateProcess, not an OpenProcess), and those of the Client/Server Runtime (csrss) and the
+        /// console host. A Security-Datasets recording showed all three, with full rights, a few milliseconds before or after
+        /// each process creation event.
+        /// The live monitor does not report the parent's, and lets the verified Windows components off, which replay cannot
+        /// verify; so these are skipped. Only full rights, only within a second of a start in the recording, and only from
+        /// the recorded parent or from csrss.exe or conhost.exe in System32.
+        /// </summary>
+        private bool IsCreationHandle(int source, string sourceImage, int target, uint access, DateTime at)
+        {
+            if (access != ProcessAllAccess || !_starts.TryGetValue(target, out var list)) return false;
+            bool plumbing = string.Equals(sourceImage, @"C:\Windows\System32\csrss.exe", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(sourceImage, @"C:\Windows\System32\conhost.exe", StringComparison.OrdinalIgnoreCase);
+            foreach (var (startAt, parent) in list)
+                if ((at - startAt).Duration() <= CreationWindow && (source == parent || plumbing)) return true;
+            return false;
         }
 
         /// <summary>The acting process of a Sysmon event: its pid, after the identity bookkeeping.</summary>

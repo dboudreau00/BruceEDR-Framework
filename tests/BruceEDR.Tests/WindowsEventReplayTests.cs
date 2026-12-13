@@ -551,6 +551,110 @@ public class WindowsEventReplayDatasetTests
     }
 }
 
+/// <summary>
+/// What a real Security-Datasets recording showed that the first version got wrong, reproduced with invented events in
+/// the same shape: a flat export carrying Level, Task, Keywords, Message and TimeCreated beside the event's own fields
+/// (no RecordNumber), whose TimeCreated and @timestamp were eight hours off Sysmon's UtcTime, and Sysmon 10 handles that
+/// Windows hands out while it creates a process.
+/// </summary>
+public class WindowsEventReplayRealShapeTests
+{
+    private static string Flat(int id, string source, string channel, string created, params (string Name, string Value)[] data)
+    {
+        var o = new Dictionary<string, object>
+        {
+            ["@timestamp"] = created, ["TimeCreated"] = created, ["EventID"] = id, ["SourceName"] = source, ["Channel"] = channel,
+            ["Hostname"] = "LAB-PC", ["Level"] = 4, ["Task"] = 13, ["Keywords"] = "0x8000000000000000",
+            ["ProviderGuid"] = "{5770385f-c22a-43e0-bf4c-06f5698ffbd9}", ["Message"] = "invented for a test"
+        };
+        foreach (var (n, v) in data) o[n] = v;
+        return System.Text.Json.JsonSerializer.Serialize(o);
+    }
+
+    private static string Sysmon(int id, string utc, string created, params (string, string)[] data)
+        => Flat(id, "Microsoft-Windows-Sysmon", "Microsoft-Windows-Sysmon/Operational", created,
+                new[] { ("RuleName", "-"), ("UtcTime", utc) }.Concat(data).ToArray());
+
+    private static WindowsEventImport Read(params string[] lines)
+        => WindowsEventReplay.ReadJson(new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\n", lines))), "real-shape");
+
+    [Fact]
+    public void A_Flat_Export_Keeps_Sysmons_Own_EventType()
+    {
+        var import = Read(
+            Sysmon(12, "2026-03-04 04:16:09.900", "2026-03-04T12:16:09.904Z", ("EventType", "CreateKey"), ("ProcessGuid", "{a}"),
+                ("ProcessId", "4100"), ("Image", @"C:\Windows\System32\netsh.exe"), ("TargetObject", @"HKLM\Software\Demo")),
+            Sysmon(13, "2026-03-04 04:16:09.950", "2026-03-04T12:16:09.951Z", ("EventType", "SetValue"), ("ProcessGuid", "{a}"),
+                ("ProcessId", "4100"), ("Image", @"C:\Windows\System32\netsh.exe"), ("TargetObject", @"HKLM\Software\Demo\Value"),
+                ("Details", "DWORD (0x00000001)")));
+
+        Assert.Empty(import.Warnings);
+        Assert.Equal(0, import.SkippedCount);
+        Assert.Equal(new[] { "create-key", "set-value" }, import.Scenario.Events.Select(e => e.Signal.Detail));
+    }
+
+    [Fact]
+    public void Security_Events_Are_Moved_By_The_Offset_The_Sysmon_Events_Show_Between_The_Two_Clocks()
+    {
+        // Sysmon's UtcTime says 04:16; the export's own times say 12:16. The 4688 has only the export's time.
+        var import = Read(
+            Sysmon(5, "2026-03-04 04:16:09.000", "2026-03-04T12:16:09.004Z", ("ProcessGuid", "{a}"), ("ProcessId", "4100"),
+                ("Image", @"C:\Windows\System32\netsh.exe")),
+            Flat(4688, "Microsoft-Windows-Security-Auditing", "Security", "2026-03-04T12:16:10.500Z",
+                ("NewProcessId", "0x1388"), ("NewProcessName", @"C:\Windows\System32\whoami.exe"), ("ProcessId", "0x2468")),
+            Sysmon(5, "2026-03-04 04:16:12.000", "2026-03-04T12:16:12.002Z", ("ProcessGuid", "{b}"), ("ProcessId", "4200"),
+                ("Image", @"C:\Windows\System32\whoami.exe")));
+
+        Assert.Empty(import.Warnings);
+        Assert.InRange(import.ClockCorrection, TimeSpan.FromHours(8), TimeSpan.FromHours(8).Add(TimeSpan.FromSeconds(1)));
+        var steps = import.Scenario.Events;
+        Assert.Equal(new[] { SignalKind.ProcessStop, SignalKind.ProcessStart, SignalKind.ProcessStop }, steps.Select(e => e.Signal.Kind));
+        Assert.InRange(steps[1].At.TotalMilliseconds, 1400, 1600);   // between the two Sysmon events, not eight hours later
+        Assert.Equal(TimeSpan.FromSeconds(3), import.Scenario.Duration);
+        Assert.Contains(import.Notes(), n => n.StartsWith("the export's event times are +8:00:00 off Sysmon's UtcTime"));
+    }
+
+    [Fact]
+    public void Clocks_A_Few_Milliseconds_Apart_Are_Not_Corrected()
+    {
+        // Windows writes TimeCreated a moment after Sysmon's UtcTime; that is delivery, not a second clock.
+        var import = SysmonFixture.Read(new[] { SysmonFixture.Start(0, 500, 400, @"C:\Tools\a.exe", "a.exe", 1) });
+        Assert.Equal(TimeSpan.Zero, import.ClockCorrection);
+    }
+
+    [Fact]
+    public void Handles_Windows_Gives_Out_While_Creating_A_Process_Are_Skipped_And_Real_Opens_Are_Not()
+    {
+        const string Ps = @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+        string Access(int ms, int source, string image, int target, string mask)
+            => SysmonFixture.Sysmon(10, ms, SysmonFixture.D("SourceProcessGUID", SysmonFixture.Guid(source)),
+                SysmonFixture.D("SourceProcessId", source.ToString()), SysmonFixture.D("SourceImage", image),
+                SysmonFixture.D("TargetProcessGUID", SysmonFixture.Guid(target)), SysmonFixture.D("TargetProcessId", target.ToString()),
+                SysmonFixture.D("TargetImage", @"C:\Windows\System32\netsh.exe"), SysmonFixture.D("GrantedAccess", mask));
+
+        var import = SysmonFixture.Read(new[]
+        {
+            SysmonFixture.Start(0, 9320, 1072, Ps, "powershell.exe", 9320),
+            // Sysmon stamped these a few milliseconds before the process creation event they belong to, as the real recording did.
+            Access(994, 9320, Ps, 4756, "0x1fffff"),
+            Access(994, 5672, @"C:\windows\system32\csrss.exe", 4756, "0x1fffff"),
+            Access(995, 4800, @"C:\windows\system32\conhost.exe", 4756, "0x1fffff"),
+            SysmonFixture.Start(1000, 4756, 9320, @"C:\Windows\System32\netsh.exe", "netsh.exe", 4756),
+            // Not creation handles: another program at the same moment, a csrss.exe outside System32, the parent much later,
+            // and the parent at the same moment with less than full rights.
+            Access(1001, 6000, @"C:\Users\student\AppData\Local\Temp\inject.exe", 4756, "0x1fffff"),
+            Access(1001, 6100, @"C:\Users\student\csrss.exe", 4756, "0x1fffff"),
+            Access(5000, 9320, Ps, 4756, "0x1fffff"),
+            Access(1002, 9320, Ps, 4756, "0x1478")
+        });
+
+        Assert.Empty(import.Warnings);
+        Assert.Equal(3, import.Skipped.Single(k => k.Key.Contains("as it creates a process")).Value);
+        var kept = import.Scenario.Events.Where(e => e.Signal.Kind == SignalKind.ProcessAccess).Select(e => e.Signal.Pid).ToList();
+        Assert.Equal(new[] { 6000, 6100, 9320, 9320 }, kept.OrderBy(p => p));
+    }
+}
+
 public class WindowsEventReplayEvtxTests
 {
     /// <summary>
