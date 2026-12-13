@@ -264,7 +264,7 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void The_shipped_list_has_each_check_once_and_is_one_line_per_check_in_the_source()
     {
-        Assert.Equal(17, Doctor.Checks.Count);
+        Assert.Equal(18, Doctor.Checks.Count);
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.GetType()).Distinct().Count());
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.Title).Distinct().Count());
 
