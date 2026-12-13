@@ -547,6 +547,8 @@ public static class SelfTest
             {
                 Clock = clock,
                 Tree = tree,
+                // A recorded pid can belong to an unrelated process on the replay machine.
+                ResolveProcessName = _ => null,
                 Beacons = new BeaconAnalyzer(clock),
                 Rules = rules is null ? null : new RuleEngine(rules)
             };
