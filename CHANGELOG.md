@@ -44,7 +44,7 @@ The detection lab: replay real Windows telemetry, bring Sigma rules, practise in
 - UnpacMe is not reached: its API and its terms on sharing and keeping samples could not be confirmed from its own documentation.
 - The lab VM could not reach the cloud metadata endpoint, so only two of the three example Sigma rules were observed live. Live VirusTotal lookup, upload and quota checks have not been run.
 - Seven short replays stopped in about 0.12 to 0.23 seconds in the lab VM. The reported slowdown was not reproduced. The app logs each step for further investigation.
-- Open issues: #79, #85 to #90, #92, #93, #94.
+- Open issues: #79, #85 to #90, #92, #93, #94, and from the live test of this release #95 (the replay list on the set-up page lacks the education incidents), #96 (the agent warns about the installer opening LSASS during an upgrade), #97 (stale text on the Detection lab page) and #98 (the Lab's Stop writes no timing line).
 
 ## [3.7.2] - 2026-12-12
 
