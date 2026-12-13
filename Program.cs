@@ -48,7 +48,12 @@ if (mode == LaunchMode.SelfTest)
     return BruceEDR.Hosting.SelfTest.Run(
         OptionValue(args, "--rules"),
         OptionValue(args, "--scenarios"),
-        configPath: OptionValue(args, "--config"));
+        configPath: OptionValue(args, "--config"),
+        sigmaPath: OptionValue(args, "--sigma"));
+
+// Each Sigma rule in a folder, loaded or left out and why. Reads files only: no engine, no monitor, no administrator.
+if (mode == LaunchMode.SigmaReport)
+    return SigmaCommandLine.Report(LaunchModes.Value(args, "--sigma-report") ?? "", Console.Out);
 
 // A config that does not parse: say which line and why, in every mode that cannot work without it. (The modes that
 // must run anyway, such as --uninstall, --watchdog and --cleanup, load it leniently; --selftest and --doctor report it
@@ -443,11 +448,14 @@ static void PrintUsage()
         "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created and resume every process it suspended (admin)\n" +
         "  BruceEDR.exe --doctor           check whether this PC is ready, with a fix per finding; starts and changes nothing\n" +
         "                                  (exit code 0 ready, 1 warnings, 2 problems; run it as administrator to check everything)\n" +
-        "  BruceEDR.exe --selftest         check the config, rule packs and safe-process lists, and replay the scenarios (no admin)\n" +
+        "  BruceEDR.exe --selftest         check the config, rule packs, Sigma rules and safe-process lists, and replay the scenarios (no admin)\n" +
         "      --allow-empty                    pass even when a folder or file to check is missing\n" +
         "      --rules <dir>                    override the detection rule directory\n" +
         "      --scenarios <dir>                override the replay scenario directory\n" +
+        "      --sigma <dir>                    override the Sigma rule directory (rules\\sigma)\n" +
         "      --verbose                        print each scenario's summary and the rule behind every reason\n" +
+        "  BruceEDR.exe --sigma-report <folder>      list each Sigma rule in a folder as loaded or left out, and why; starts nothing (no admin)\n" +
+        "                                  (exit code 1 only when a rule file cannot be read at all)\n" +
         "  BruceEDR.exe --scout-test <rule-id|name>   Scout dry run: the steps and times that would run; executes nothing (no admin)\n" +
         "  BruceEDR.exe --scout-set-password          set or replace the Scout unlock password at a prompt (admin)\n" +
         "  BruceEDR.exe --scout-unlock                lift a Scout lockdown with the unlock password, engine running or not (admin)\n" +

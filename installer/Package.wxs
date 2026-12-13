@@ -93,6 +93,7 @@
     <DirectoryRef Id="InstallDir">
       <Directory Id="ShippedRulesDir" Name="rules">
         <Directory Id="ShippedRulesDetectionDir" Name="detection" />
+        <Directory Id="ShippedRulesSigmaDir" Name="sigma" />
       </Directory>
       <Directory Id="ShippedSafeProcessesDir" Name="safe-processes" />
       <Directory Id="ShippedIntegrationsDir" Name="integrations" />
@@ -120,6 +121,10 @@
         <RemoveFile Id="StaleRule20" Directory="ShippedRulesDetectionDir" Name="20-persistence.json" On="install" />
         <RemoveFile Id="StaleRule30" Directory="ShippedRulesDetectionDir" Name="30-command-and-control.json" On="install" />
         <RemoveFile Id="StaleRule40" Directory="ShippedRulesDetectionDir" Name="40-exfiltration.json" On="install" />
+
+        <RemoveFile Id="StaleSigmaCloudMetadata" Directory="ShippedRulesSigmaDir" Name="bruce-example-cloud-metadata-connection.yml" On="install" />
+        <RemoveFile Id="StaleSigmaEventLogCleared" Directory="ShippedRulesSigmaDir" Name="bruce-example-event-log-cleared.yml" On="install" />
+        <RemoveFile Id="StaleSigmaPublicIpLookup" Directory="ShippedRulesSigmaDir" Name="bruce-example-public-ip-lookup.yml" On="install" />
 
         <RemoveFile Id="StaleYaraInfostealer" Directory="ShippedRulesDir" Name="infostealer.yar" On="install" />
         <RemoveFile Id="StaleYaraRat" Directory="ShippedRulesDir" Name="rat.yar" On="install" />

@@ -1,6 +1,7 @@
 using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Detection;
+using BruceEDR.Detection.Sigma;
 using BruceEDR.Replay;
 using BruceEDR.Response;
 
@@ -35,9 +36,10 @@ public static class SelfTest
     /// </param>
     /// <param name="configPath">The config file to check; null looks for bruce.config.json beside the exe.</param>
     /// <param name="safeProcessesPath">The safe-process list folder to check; null looks for safe-processes beside the exe.</param>
+    /// <param name="sigmaPath">The Sigma rule folder to check; null looks for rules/sigma beside the exe.</param>
     public static int Run(string? rulesPath = null, string? scenariosPath = null,
         TextWriter? outWriter = null, bool allowEmpty = false, bool verbose = false,
-        string? configPath = null, string? safeProcessesPath = null)
+        string? configPath = null, string? safeProcessesPath = null, string? sigmaPath = null)
     {
         var w = outWriter ?? Console.Out;
         int failures = 0;
@@ -59,11 +61,16 @@ public static class SelfTest
         failures += CheckRules(rulesDir, w, allow);
 
         w.WriteLine();
+        var sigmaDir = Resolve(sigmaPath, SigmaLoader.DefaultFolder);
+        var sigma = sigmaDir is null ? null : SigmaLoader.LoadDirectory(sigmaDir);
+        failures += CheckSigma(sigmaPath, sigmaDir, sigma, w, allow);
+
+        w.WriteLine();
         failures += CheckSafeProcesses(Resolve(safeProcessesPath, "safe-processes"), w, allow);
 
         w.WriteLine();
         var scenarioDir = Resolve(scenariosPath, "Replay/scenarios");
-        failures += CheckScenarios(scenarioDir, rulesDir, w, allow, talk);
+        failures += CheckScenarios(scenarioDir, rulesDir, sigma, w, allow, talk);
 
         w.WriteLine();
         w.WriteLine(failures == 0
@@ -273,6 +280,53 @@ public static class SelfTest
         return failures;
     }
 
+    // ------------------------------------------------------------- Sigma rules
+
+    /// <summary>
+    /// Loads the Sigma rules the way the agent does and lists each one left out, with the reason. A file that cannot be
+    /// read at all fails the check; a rule left out does not, because a community rule BruceEDR cannot match exactly is
+    /// expected, and the line says so. The administrator-only check on the folder is a run-time one, as for the
+    /// safe-process lists, and is not made here.
+    /// </summary>
+    private static int CheckSigma(string? explicitPath, string? dir, SigmaLoadResult? sigma, TextWriter w, bool allowEmpty)
+    {
+        w.WriteLine("[2b] Sigma rules");
+        if (dir is null || sigma is null)
+        {
+            if (explicitPath is not null)
+            {
+                w.WriteLine($"    FAIL: Sigma folder '{explicitPath}' not found, so no Sigma rule was checked.");
+                return 1;
+            }
+            if (allowEmpty)
+            {
+                w.WriteLine("    no rules/sigma directory found; skipped (--allow-empty)");
+                return 0;
+            }
+            w.WriteLine("    FAIL: no rules/sigma directory found, so no Sigma rule was checked.");
+            w.WriteLine("          Point --sigma at the directory, or pass --allow-empty to accept this.");
+            return 1;
+        }
+
+        w.WriteLine($"    directory : {dir}");
+        w.WriteLine($"    rules     : {sigma.LoadedCount} loaded, {sigma.LeftOutCount} left out");
+        foreach (var o in sigma.Outcomes.Where(o => !o.Loaded).Take(25))
+            w.WriteLine($"      - left out {o.File} '{o.Title}': {o.Reason}");
+        if (sigma.LeftOutCount > 25) w.WriteLine($"      ... and {sigma.LeftOutCount - 25} more (BruceEDR.exe --sigma-report lists them all)");
+        if (sigma.LeftOutCount > 0)
+            w.WriteLine("      (a rule left out is not a failure: BruceEDR runs only what it can match exactly)");
+
+        w.WriteLine($"    errors    : {(sigma.Unreadable.Count == 0 ? "none" : sigma.Unreadable.Count.ToString())}");
+        foreach (var p in sigma.Unreadable.Take(25))
+            w.WriteLine($"      - {p}");
+        if (sigma.Notes.Count > 0)
+        {
+            w.WriteLine($"    notes     : {sigma.Notes.Count}");
+            foreach (var e in sigma.Notes.Take(10)) w.WriteLine($"      - [{e.RuleId}] {e.Message}");
+        }
+        return sigma.Unreadable.Count;
+    }
+
     // ----------------------------------------------------------- safe processes
 
     /// <summary>
@@ -321,7 +375,7 @@ public static class SelfTest
 
     // --------------------------------------------------------------- scenarios
 
-    private static int CheckScenarios(string? dir, string? rulesDir, TextWriter w, bool allowEmpty, bool verbose)
+    private static int CheckScenarios(string? dir, string? rulesDir, SigmaLoadResult? sigma, TextWriter w, bool allowEmpty, bool verbose)
     {
         w.WriteLine("[4] replay scenarios");
         if (dir is null)
@@ -355,6 +409,8 @@ public static class SelfTest
         Array.Sort(files, StringComparer.OrdinalIgnoreCase);
 
         RuleSet? rules = rulesDir is null ? null : RuleEngine.LoadDirectory(rulesDir);
+        // The Sigma rules replay beside the packs, as the agent runs them, so a scenario can expect a rule:sigma-... id.
+        if (sigma is not null) rules = SigmaLoader.Merge(rules ?? RuleSet.Empty, sigma);
         int failures = 0;
 
         foreach (var file in files)
