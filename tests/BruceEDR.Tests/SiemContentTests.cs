@@ -503,7 +503,8 @@ public class SiemContentTests
     {
         string root = TeachingFixtures.RepoFile("integrations", "siem");
         var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
-            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "samples" + Path.DirectorySeparatorChar)).ToList();
+            // Judged on the path inside the folder: a checkout that itself sits in a folder named "samples" must not hide every file.
+            .Where(f => !(Path.DirectorySeparatorChar + Path.GetRelativePath(root, f)).Contains(Path.DirectorySeparatorChar + "samples" + Path.DirectorySeparatorChar)).ToList();
         Assert.True(files.Count >= 14);
         foreach (var file in files)
         {
