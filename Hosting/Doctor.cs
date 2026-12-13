@@ -1,4 +1,5 @@
 using BruceEDR.Api;
+using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Monitoring;
@@ -123,6 +124,9 @@ public interface IDoctorSystem
     /// be read or none is asked for. The secret itself never leaves this call.
     /// </summary>
     string? WebhookSecretProblem(WebhookConfig webhook);
+
+    /// <summary>What the status file of the companion <paramref name="name"/> says: fresh, stale, missing or damaged. Reads one small file.</summary>
+    CompanionStatusReading CompanionStatus(string name) => CompanionStatusFile.Read(name);
 
     /// <summary>The record of processes BruceEDR suspended: (records, waiting for a manual check), or null when it cannot be read from here.</summary>
     (int Records, int PendingReview)? SuspensionRecords();
@@ -730,9 +734,40 @@ internal sealed class OutputsCheck : IDoctorCheck
             else
                 yield return DoctorFinding.Ok($"The webhook is on and sends to {uri.Host}. The doctor sends nothing, so it does not know whether it answers.");
         }
+        // Since 3.9 the core sends nothing to a SIEM itself: the Forwarder companion does (BruceEDR.Forwarder.exe --doctor checks its side).
+        if (any)
+            foreach (var finding in ForwarderFindings(c.System.CompanionStatus(CompanionNames.Forwarder)))
+                yield return finding;
         if (!any)
             yield return DoctorFinding.Info("No SIEM output is on (syslog and webhook are off): events stay on this PC, in the incident log and the Windows event log.",
                 "To send them to a SIEM, see telemetry.syslog and telemetry.webhook in bruce.config.json.");
+    }
+
+    internal static IEnumerable<DoctorFinding> ForwarderFindings(CompanionStatusReading forwarder)
+    {
+        if (forwarder.Running && forwarder.Status is { } s)
+        {
+            if (s.State == CompanionStates.Degraded || !string.IsNullOrWhiteSpace(s.LastProblem))
+                yield return DoctorFinding.Warning($"The Forwarder is running but reports a problem: {s.LastProblem}",
+                    "BruceEDR.Forwarder.exe --doctor says what to fix; BruceEDR.exe --test-outputs sends a test event.");
+            else if (s.Hub != "connected")
+                yield return DoctorFinding.Warning("The Forwarder is running but is not connected to the core, so it receives no events to send.",
+                    "Start BruceEDR (the core): the Forwarder connects by itself within 30 seconds.");
+            else
+                yield return DoctorFinding.Ok($"The Forwarder (version {s.Version}) is running and connected to the core: it sends the events to the outputs above.");
+            yield break;
+        }
+        string state = forwarder.Freshness switch
+        {
+            CompanionFreshness.Missing => "is not installed, or it has never run",
+            CompanionFreshness.Stale => "is not running now",
+            CompanionFreshness.Unreadable => "has a status file this account cannot read (run the doctor as administrator to see it)",
+            _ => "has a damaged status file",
+        };
+        yield return forwarder.Freshness == CompanionFreshness.Unreadable
+            ? DoctorFinding.Info($"The Forwarder {state}.", "Run BruceEDR.exe --doctor from an administrator prompt.")
+            : DoctorFinding.Warning($"A SIEM output is on, but the Forwarder companion {state}. Since 3.9 the core does not send to syslog or a webhook itself, so nothing is being sent.",
+                "Add the Forwarder feature with the BruceEDR installer, or run BruceEDR.Forwarder.exe --install from an administrator prompt (docs/COMPANIONS.md).");
     }
 }
 

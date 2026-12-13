@@ -1,3 +1,4 @@
+using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Hosting;
@@ -80,6 +81,13 @@ public sealed class DoctorTests : IDisposable
             };
         }
         public string? WebhookSecretProblem(WebhookConfig webhook) { SecretReads++; return SecretProblem; }
+        /// <summary>The Forwarder's status file: a correct install that sends to a SIEM has it running and connected.</summary>
+        public CompanionStatusReading Forwarder { get; set; } = ForwarderReading(CompanionFreshness.Fresh);
+        public CompanionStatusReading CompanionStatus(string name) => name == CompanionNames.Forwarder ? Forwarder : new(CompanionFreshness.Missing, null, null);
+        public static CompanionStatusReading ForwarderReading(CompanionFreshness freshness, string hub = "connected", string state = "running", string? problem = null)
+            => freshness is CompanionFreshness.Fresh or CompanionFreshness.Stale
+                ? new(freshness, new CompanionStatus { Name = "forwarder", Version = "3.9.0", State = state, Hub = hub, LastProblem = problem, WrittenUtc = DateTime.UtcNow }, null)
+                : new(freshness, null, freshness == CompanionFreshness.Missing ? null : "x");
         public (int Records, int PendingReview)? Suspensions { get; set; } = (0, 0);
         public (int Records, int PendingReview)? SuspensionRecords() => Suspensions;
         /// <summary>The three example rules the release ships, all loaded.</summary>
@@ -605,6 +613,46 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains(both, f => f.Text.Contains("sends to siem.example", StringComparison.Ordinal));
         // Only the host is printed: a token carried in the address must not land in a pasted doctor report.
         Assert.DoesNotContain(both, f => f.Text.Contains("SECRET-IN-URL", StringComparison.Ordinal));
+    }
+
+    private const string SyslogOn = "{ \"telemetry\": { \"syslog\": { \"enabled\": true, \"host\": \"10.0.0.5\", \"port\": 514, \"protocol\": \"udp\" } } }";
+
+    [Fact]
+    public void A_SIEM_output_that_is_on_while_the_Forwarder_is_not_running_is_a_warning_with_the_fix()
+    {
+        foreach (var freshness in new[] { CompanionFreshness.Missing, CompanionFreshness.Stale, CompanionFreshness.Damaged })
+        {
+            var pc = new FakePc { Forwarder = FakePc.ForwarderReading(freshness) };
+            var finding = Assert.Single(Findings<OutputsCheck>(pc, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning);
+            Assert.Contains("Forwarder", finding.Text);
+            Assert.Contains("nothing is being sent", finding.Text);
+            Assert.Contains("BruceEDR.Forwarder.exe --install", finding.Fix);
+        }
+    }
+
+    [Fact]
+    public void A_running_Forwarder_is_ok_and_one_that_reports_a_problem_or_has_lost_the_core_is_a_warning()
+    {
+        var ok = Findings<OutputsCheck>(new FakePc(), Config(SyslogOn));
+        Assert.Contains(ok, f => f.Level == DoctorLevel.Ok && f.Text.StartsWith("The Forwarder (version 3.9.0) is running", StringComparison.Ordinal));
+        Assert.DoesNotContain(ok, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
+
+        var failing = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, state: "degraded", problem: "syslog udp 10.0.0.5:514 is failing") };
+        Assert.Contains(Findings<OutputsCheck>(failing, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning && f.Text.Contains("is failing", StringComparison.Ordinal));
+
+        var noCore = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, hub: "retrying") };
+        Assert.Contains(Findings<OutputsCheck>(noCore, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning && f.Text.Contains("not connected to the core", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_Forwarder_is_not_mentioned_while_no_SIEM_output_is_on_and_an_unreadable_status_is_only_information()
+    {
+        var off = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Missing) };
+        Assert.DoesNotContain(Findings<OutputsCheck>(off), f => f.Text.Contains("Forwarder", StringComparison.Ordinal));
+
+        var unreadable = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Unreadable) };
+        var finding = Assert.Single(Findings<OutputsCheck>(unreadable, Config(SyslogOn)), f => f.Text.Contains("Forwarder", StringComparison.Ordinal));
+        Assert.Equal(DoctorLevel.Info, finding.Level);
     }
 
     [Theory]
