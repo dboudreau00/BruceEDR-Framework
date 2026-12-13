@@ -106,7 +106,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         OpenLabCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = LabTabIndex; });
         OpenExercisesCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; });
 
-        Samples = new SampleActionsViewModel(new SampleSource(() => _composition));
+        Samples = new SampleActionsViewModel(new SampleSource(configPath, () => _composition));
         Samples.Changed += CommandManager.InvalidateRequerySuggested;
         WatchlistEditor = new WatchlistViewModel(configPath);
         Scout = new ScoutViewModel(configPath)
@@ -1492,7 +1492,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // empty incidents.jsonl or SIEM must be able to see why.
             foreach (var p in stats.SinkProblems) lines.Add("Events are being lost: " + p + ".");
             DashboardHealth = !IsReplay && IsLive && _composition is { } comp
-                ? new DashboardHealth(BruceEDR.Response.SuspendLedger.Health, comp.ScanQueue, comp.Config.Integrations.Scan.ScansOnVerdict)
+                ? new DashboardHealth(BruceEDR.Response.SuspendLedger.Health, BruceEDR.Security.AvBridgeNotice.Queue(), comp.Config.Integrations.Scan.ScansOnVerdict)
                 : null;
             if (DashboardHealth?.RecoveryWarning is { } warning) lines.Add(warning);
             if (_coverageGaps.Count > 0)

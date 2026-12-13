@@ -268,10 +268,10 @@ internal sealed class WindowsDefenderEventSource : IDefenderEventSource
 /// <summary>
 /// Turns Microsoft Defender's own detections into BruceEDR events. Defender writes each detection, and what it did
 /// about it, to its Operational log; this reads those as they are written and
-/// sends every one to every sink as a detection event, so a SIEM that already receives BruceEDR gets Defender's
-/// verdicts in the same stream, with the same host and time base;
-/// and hands every detection to the engine, which adds <c>integrations.defenderEvents.score</c> to a process BruceEDR
-/// follows when the detection is about it (<see cref="DetectionEngine.ApplyExternalDetection"/>).
+/// hands every one to the core as a detection event (which the core logs through every sink, so a SIEM that already receives
+/// BruceEDR gets Defender's verdicts in the same stream, with the same host and time base);
+/// and hands every detection on as an <see cref="ExternalDetection"/>, which the antivirus bridge turns into points for the
+/// processes it is about, with <c>integrations.defenderEvents.score</c>, through the core's ingest-detection.
 ///
 /// It reads and nothing else: no Defender setting, exclusion or quarantine item is touched. Where the log does not
 /// exist (Defender removed, a third-party antivirus in its place) the monitor says so once, quietly, and is not
@@ -286,7 +286,7 @@ public sealed class DefenderEventMonitor : IDisposable, IMonitorHealth
     internal const int MaxResubscribes = 3;
 
     private readonly Action<ExternalDetection> _report;
-    private readonly Logger _log;
+    private readonly DefenderEventOutput _log;
     private readonly IDefenderEventSource _source;
     private readonly Func<int> _score;
     private readonly SignalDeduplicator _dedupe;
@@ -297,10 +297,11 @@ public sealed class DefenderEventMonitor : IDisposable, IMonitorHealth
     private volatile MonitorHealth _health = new(HealthName, MonitorState.Running, "", null, false);
     private long _seen;
 
-    /// <param name="report">Hands a detection to the engine (the host queues it for the detection thread).</param>
+    /// <param name="report">Hands a detection on, to be scored for the processes it is about.</param>
+    /// <param name="log">Where the monitor's events and its own log lines go.</param>
     /// <param name="score">Points per process, read per event so a config reload applies.</param>
     /// <param name="source">Null reads the live event log.</param>
-    public DefenderEventMonitor(Action<ExternalDetection> report, Logger log, Func<int> score,
+    public DefenderEventMonitor(Action<ExternalDetection> report, DefenderEventOutput log, Func<int> score,
         IDefenderEventSource? source = null, IClock? clock = null)
     {
         _report = report;
@@ -343,7 +344,7 @@ public sealed class DefenderEventMonitor : IDisposable, IMonitorHealth
         lock (_gate)
             if (!_dedupe.ShouldEmit(key)) return;
 
-        _log.Finding(ToEvent(d), warning: d.Kind != DefenderEventKind.ActionTaken);
+        _log.Finding(ToEvent(d), d.Kind != DefenderEventKind.ActionTaken);
 
         // Only the detection itself scores. Its action events describe the same detection.
         if (d.Kind != DefenderEventKind.Detected) return;
@@ -433,7 +434,7 @@ public sealed class DefenderEventMonitor : IDisposable, IMonitorHealth
     private void Down(string problem)
     {
         _health = new MonitorHealth(HealthName, MonitorState.Down, problem, DateTime.UtcNow, false);
-        _log.Error(problem + ". Microsoft Defender's detections are not read until BruceEDR is stopped and started again.");
+        _log.Error(problem + ". Microsoft Defender's detections are not read until the antivirus bridge opens the log again.");
     }
 
     public void Dispose()
@@ -445,4 +446,20 @@ public sealed class DefenderEventMonitor : IDisposable, IMonitorHealth
             _subscription = null;
         }
     }
+}
+
+/// <summary>
+/// What <see cref="DefenderEventMonitor"/> says and where: a finding is an event for the core to log through every sink, the rest are
+/// lines of the bridge's own log. Plain delegates, so a test collects them and the bridge sends them over the hub.
+/// </summary>
+public sealed class DefenderEventOutput
+{
+    /// <summary>A detection event; <c>warning</c> is false for a follow-up that needs no one's attention (Defender removed the threat).</summary>
+    public required Action<BruceEvent, bool> Finding { get; init; }
+    public Action<string> Info { get; init; } = _ => { };
+    public Action<string> Warn { get; init; } = _ => { };
+    public Action<string> ErrorLine { get; init; } = _ => { };
+
+    public void Error(string message) => ErrorLine(message);
+    public void Error(string context, Exception ex) => ErrorLine($"{context}: {ex.GetType().Name}: {ex.Message}");
 }

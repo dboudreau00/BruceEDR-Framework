@@ -196,10 +196,10 @@ public sealed partial class ScoutViewModel
     /// <summary>The account named in full, for the custom commands modal.</summary>
     public string AccountLong => Host switch
     {
-        HostKind.Service => @"NT AUTHORITY\SYSTEM, because the BruceEDR service runs Scout",
+        HostKind.Service => @"NT AUTHORITY\SYSTEM, because the BruceEDRScout service runs Scout",
         HostKind.App => $"{CurrentAccountName}, the signed-in administrator, because this app runs Scout",
         HostKind.Console => "the administrator who started BruceEDR.exe --console, because that console runs Scout",
-        _ => $@"NT AUTHORITY\SYSTEM if the BruceEDR service runs Scout, or {CurrentAccountName}, the signed-in administrator, if this app runs it. "
+        _ => $@"NT AUTHORITY\SYSTEM if the BruceEDRScout service runs Scout, or {CurrentAccountName}, the signed-in administrator, if this app runs it. "
              + (string.IsNullOrEmpty(_status.EngineHost) ? "No engine is running yet" : $"The engine reports itself as '{_status.EngineHost}', which this app does not know"),
     };
 
@@ -212,13 +212,13 @@ public sealed partial class ScoutViewModel
             if (!_status.Watching)
             {
                 string reason = string.IsNullOrWhiteSpace(_status.NotWatchingReason) ? "no engine is running" : _status.NotWatchingReason.TrimEnd('.');
-                return $"NOT watching: {reason}." + (reason.Equals("no engine is running", StringComparison.OrdinalIgnoreCase) ? " Start monitoring or install the service." : "");
+                return $"NOT watching: {reason}." + (reason.Equals("no engine is running", StringComparison.OrdinalIgnoreCase) ? " Start the Scout companion or add Scout in the installer." : "");
             }
             return Host switch
             {
-                HostKind.Service => "Scout runs in the BruceEDR service.",
+                HostKind.Service => "Scout runs in the BruceEDRScout service.",
                 HostKind.App => "Scout runs in this app.",
-                HostKind.Console => "Scout runs in a BruceEDR console (BruceEDR.exe --console).",
+                HostKind.Console => "Scout runs in a companion console (BruceEDR.Scout.exe --console).",
                 _ => "Scout runs in " + (_status.EngineHost.Length > 0 ? _status.EngineHost : "an engine on this PC") + ".",
             };
         }
@@ -228,7 +228,7 @@ public sealed partial class ScoutViewModel
 
     /// <summary>What Scout does not do, said where the rules are, so a first-time reader does not think a rule is a guarantee.</summary>
     public string HonestyText
-        => "Scout answers a process start; it is not prevention. It watches only while an engine runs: install the service to keep it watching when this app is closed.";
+        => "Scout responds after a process starts. It is not prevention. To watch independently of the core, install the service for the Scout companion. Some actions need the core engine.";
 
     /// <summary>The rest of what Scout does not catch, one click away under <see cref="HonestyText"/>.</summary>
     public string HonestyMore

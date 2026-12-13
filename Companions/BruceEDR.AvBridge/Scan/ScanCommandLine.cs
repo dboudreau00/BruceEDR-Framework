@@ -14,11 +14,11 @@ public static class ScanCommandLine
     public const int ExitDetected = 3;
 
     /// <summary>The command as BruceEDR.exe runs it: the machine's scanners, set up from the config at <paramref name="configPath"/>.</summary>
-    public static int Run(string configPath, string file, TextWriter output)
+    public static int Run(string configPath, string file, TextWriter output, bool json = false, bool describe = false)
     {
         // Not strict: a config that does not parse still leaves AMSI and Defender to ask, and the reason is printed.
         var cfg = ConfigLoader.Load(configPath, strict: false);
-        foreach (var issue in cfg.Issues.Where(i => i.IsError || i.Message.Contains("integrations.scan", StringComparison.OrdinalIgnoreCase)))
+        if (!json) foreach (var issue in cfg.Issues.Where(i => i.IsError || i.Message.Contains("integrations.scan", StringComparison.OrdinalIgnoreCase)))
             output.WriteLine("config: " + issue.Message);
 
         // The config names programs and their arguments. One a standard user can change must not get a program started
@@ -30,6 +30,13 @@ public static class ScanCommandLine
 
         string full = file;
         try { full = Path.GetFullPath(file); } catch { /* reported by the scan as a bad path */ }
+        if (json)
+        {
+            if (describe) { output.WriteLine(System.Text.Json.JsonSerializer.Serialize(service.Describe())); return 0; }
+            var report = service.Scan(full);
+            output.WriteLine(System.Text.Json.JsonSerializer.Serialize(report));
+            return report.Overall switch { ScanOutcome.Clean => ExitClean, ScanOutcome.Detected => ExitDetected, _ => ExitError };
+        }
         return Run(full, service, output);
     }
 

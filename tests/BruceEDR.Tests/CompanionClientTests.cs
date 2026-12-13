@@ -32,13 +32,14 @@ public sealed class CompanionClientTests : IDisposable
         {
             Name = name, Version = "3.9.0-test", PipeName = pipe, Subscribe = subscribe, Cursor = cursor,
             VerifyServer = _ => null,                             // the test's own pipe is not made by an installed BruceEDR
-            BackoffMin = b.BackoffMin, BackoffMax = b.BackoffMax, PingInterval = b.PingInterval, PongTimeout = b.PongTimeout,
+            ReconnectDelay = b.ReconnectDelay, BackoffMin = b.BackoffMin, BackoffMax = b.BackoffMax, PingInterval = b.PingInterval, PongTimeout = b.PongTimeout,
             ActTimeout = b.ActTimeout, Connect = b.Connect, Log = m => { lock (Lines) Lines.Add(m); }
         }));
     }
 
     public sealed class CompanionClientOptionsBuilder
     {
+        public Func<TimeSpan, CancellationToken, Task> ReconnectDelay { get; set; } = Task.Delay;
         public TimeSpan BackoffMin { get; set; } = TimeSpan.FromMilliseconds(50);
         public TimeSpan BackoffMax { get; set; } = TimeSpan.FromMilliseconds(200);
         public TimeSpan PingInterval { get; set; } = TimeSpan.FromSeconds(10);
@@ -99,26 +100,22 @@ public sealed class CompanionClientTests : IDisposable
     [Fact]
     public async Task It_reconnects_when_the_core_restarts_and_the_backoff_grows_to_its_limit_and_no_further()
     {
-        // The factory fails: the gaps between the tries double from the minimum to the maximum and stay there.
-        var times = new List<DateTime>();
+        // Capture the requested delays directly. Scheduler latency is not part of the backoff policy.
+        var waits = new System.Collections.Concurrent.ConcurrentQueue<double>();
         var client = NewClient("unused", tune: b =>
         {
             b.BackoffMin = TimeSpan.FromMilliseconds(40);
             b.BackoffMax = TimeSpan.FromMilliseconds(160);
-            b.Connect = _ => { lock (times) times.Add(DateTime.UtcNow); throw new IOException("no core"); };
+            b.Connect = _ => throw new IOException("no core");
+            b.ReconnectDelay = (delay, token) =>
+            {
+                waits.Enqueue(delay.TotalMilliseconds);
+                return waits.Count < 6 ? Task.CompletedTask : Task.Delay(Timeout.Infinite, token);
+            };
         });
         client.Start();
-        Assert.True(await WaitAsync(() => { lock (times) return times.Count >= 7; }, 8000));
-
-        DateTime[] t; lock (times) t = times.ToArray();
-        var gaps = t.Zip(t.Skip(1), (a, b) => (b - a).TotalMilliseconds).ToArray();
-        Assert.True(gaps[0] < 120, $"first wait {gaps[0]} ms");
-        Assert.True(gaps[1] >= 60, $"second wait {gaps[1]} ms");
-        // 160 ms once capped, never 320 ms or more. The middle value, not every gap: one late wake-up on a busy machine
-        // must not fail the test, while a backoff that kept doubling would move every later gap up.
-        var capped = gaps.Skip(3).OrderBy(g => g).ToArray();
-        Assert.All(capped, g => Assert.True(g >= 120, $"a capped wait of {g} ms"));
-        Assert.InRange(capped[capped.Length / 2], 120, 300);
+        Assert.True(await WaitAsync(() => waits.Count == 6, 8000));
+        Assert.Equal(new double[] { 40, 80, 160, 160, 160, 160 }, waits.ToArray());
     }
 
     [Fact]

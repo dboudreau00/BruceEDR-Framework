@@ -234,8 +234,8 @@ public sealed class SampleSettingsTests : IDisposable
         var config = new BruceConfig();
         config.ClampAndValidate();
         config.Integrations.Samples = samples;
-        var context = new DoctorContext { ConfigPath = "x", InstallDirectory = "y", Config = config, System = null! };
-        return new SamplesCheck((_, _) => key).Run(context).ToList();
+        var context = new BruceEDR.AvBridgeExe.AvBridgeDoctorContext { ConfigPath = "x", Config = config, System = null! };
+        return new BruceEDR.AvBridgeExe.SamplesCheck((_, _) => key).Run(context).ToList();
     }
 
     [Fact]

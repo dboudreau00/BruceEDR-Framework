@@ -15,7 +15,7 @@ your machine actually talks to.**
 [![License: MIT](https://img.shields.io/badge/License-MIT-3FA9B8.svg)](LICENSE)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0E1621.svg)](#)
-[![Tests](https://img.shields.io/badge/tests-4597%20passing-3FA9B8.svg)](#verifying-a-build)
+[![Tests](https://img.shields.io/badge/tests-4794%20passing-3FA9B8.svg)](#verifying-a-build)
 
 
 Integrate it into whatever you want, partially or in full, credit or none, as long as it ruins a TA's day.
@@ -164,6 +164,23 @@ tool that overstates itself is worse than one that admits its edges.
 | **Network map** | Plots every observed destination on a world map, grouped by country, hover-linked to the endpoint list, with **plaintext HTTP called out**. Geolocation is **fully offline** — an EDR that asked a third party where an address is would tell them what you are investigating. |
 | **Front-ends** | Console analyst REPL, and a WPF GUI with **incident triage**, **process map**, **file map**, dashboard, live event feed, **insights**, **API surface**, **network map**, **watchlist**, **ATT&CK coverage**, a **detection lab**, timed **exercises** and settings — plus tray monitoring, CSV/JSON export and one-click incident reports. |
 
+## Core and optional services in 3.9
+
+The core runs monitoring, detection, response and replay. The desktop app works without any companions.
+
+| Feature | Windows service | What it adds |
+| --- | --- | --- |
+| Scout | `BruceEDRScout` | Watches process starts independently. Some actions need the core. Unlock Scout before removing it. |
+| Forwarder | `BruceEDRForwarder` | Sends syslog and webhook events, including Splunk HEC. |
+| AvBridge | `BruceEDRAvBridge` | Antivirus scans, Defender events and optional VirusTotal access. |
+
+Companions use the local named pipe `\\.\pipe\BruceEDR.Companions`. The optional control API can stay off.
+Keep the existing sections in `bruce.config.json`. No migration is needed. The Forwarder reloads a new secret
+within a few seconds after `--set-webhook-secret` without a restart.
+
+The installer defaults to Core on new PCs and selects all three companions on upgrade from 3.8.
+The ZIP keeps a shared runtime in `companions\`. See [companion installation](docs/COMPANIONS.md).
+
 ## Quick start
 
 ### Install
@@ -171,7 +188,7 @@ tool that overstates itself is worse than one that admits its edges.
 Grab `BruceEDR-v<version>-win-x64.msi` from the
 [latest release](https://github.com/dboudreau00/BruceEDR-Framework/releases/latest) and run it.
 It installs to `C:\Program Files\BruceEDR` and adds a **BruceEDR** shortcut to the Start Menu
-and the desktop. A fresh install starts nothing. The app opens on a **set-up screen** (response mode,
+and the desktop. A core-only install starts no monitoring service. Selected companions install as services. The app opens on a **set-up screen** (response mode,
 trusted publishers, a monitoring profile and its scores) and only goes live when you press **Start monitoring**; **Stop
 monitoring** in the status bar takes it back to set-up, and offers to resume anything BruceEDR
 suspended. **Replay a recorded attack** on the same screen runs a shipped trace through the real
@@ -185,8 +202,7 @@ engine with no monitors and every action off, which is the safe way to see the a
 
 It checks the PC without starting or changing anything: administrator rights, Windows version, the
 config and who can change it, folders, the service and its watchdog, room for the event tracing
-sessions, the optional driver, the antivirus Windows reports, the security vendor list, Microsoft
-Defender's event log, the file scanners, where events go and the webhook's secret, the control API,
+sessions, the optional driver, the antivirus Windows reports, the security vendor list, companion status, the control API,
 Scout and disk space. Every finding comes with its fix. Exit code 0 is ready, 1 is ready with
 warnings, 2 is not ready.
 
@@ -501,7 +517,7 @@ behavioural rules and does not replace them.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every
 detection scenario. As of this commit:
 
-- **4,597 tests passing**, 0 skipped
+- **4,794 tests passing**, 0 skipped
 - **0 build warnings**
 - 72 pack rules and 3 example Sigma rules loaded
 - 14/14 replay scenarios passing, including 10 education incidents

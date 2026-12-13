@@ -56,7 +56,7 @@
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="InstallDir" Name="BruceEDR" />
+      <Directory Id="InstallDir" Name="BruceEDR"><Directory Id="CompanionDir" Name="companions" /></Directory>
     </StandardDirectory>
 
     <!-- Did the agent's own install command create the service? Read during AppSearch, which runs before
@@ -68,10 +68,11 @@
                       Key="SYSTEM\CurrentControlSet\Services\BruceEDR" Name="ImagePath" Type="raw" />
     </Property>
 
-    <Feature Id="Main" Title="BruceEDR" Level="1" AllowAbsent="no"
+    <Feature Id="Core" Display="hidden" Title="BruceEDR" Level="1" AllowAbsent="no"
              Description="The desktop app, the agent, detection rules and documentation.">
       <Files Include="!(bindpath.stage)\**" Directory="InstallDir">
         <Exclude Files="!(bindpath.stage)\bruce.config.json" />
+        <Exclude Files="!(bindpath.stage)\companions\**" />
       </Files>
       <ComponentRef Id="Config" />
       <ComponentRef Id="ReplaceShippedContent" />
@@ -79,6 +80,71 @@
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
     </Feature>
+    <Feature Id="Companions" Title="Companions" Level="1" Display="expand" Description="Choose optional services. All share one runtime.">
+        <Feature Id="Scout" Title="Scout" Level="2" Description="Watch process starts independently. Required to unlock Scout.">
+          <Level Value="1" Condition="WIX_UPGRADE_DETECTED" />
+          <ComponentGroupRef Id="SharedRuntime" />
+          <ComponentRef Id="Scout_exe" />
+          <ComponentRef Id="Scout_dll" />
+          <ComponentRef Id="Scout_deps_json" />
+          <ComponentRef Id="Scout_runtimeconfig_json" />
+        </Feature>
+        <Feature Id="Forwarder" Title="Forwarder" Level="2" Description="Send events to syslog and webhook destinations.">
+          <Level Value="1" Condition="WIX_UPGRADE_DETECTED" />
+          <ComponentGroupRef Id="SharedRuntime" />
+          <ComponentRef Id="Forwarder_exe" />
+          <ComponentRef Id="Forwarder_dll" />
+          <ComponentRef Id="Forwarder_deps_json" />
+          <ComponentRef Id="Forwarder_runtimeconfig_json" />
+        </Feature>
+        <Feature Id="AvBridge" Title="AvBridge" Level="2" Description="Check files with antivirus and receive Defender detections.">
+          <Level Value="1" Condition="WIX_UPGRADE_DETECTED" />
+          <ComponentGroupRef Id="SharedRuntime" />
+          <ComponentRef Id="AvBridge_exe" />
+          <ComponentRef Id="AvBridge_dll" />
+          <ComponentRef Id="AvBridge_deps_json" />
+          <ComponentRef Id="AvBridge_runtimeconfig_json" />
+        </Feature>
+    </Feature>
+
+    <DirectoryRef Id="CompanionDir">
+      <Component Id="Scout_exe" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.Scout.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="Scout_dll" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.Scout.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="Scout_deps_json" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.Scout.deps.json" KeyPath="yes" />
+      </Component>
+      <Component Id="Scout_runtimeconfig_json" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.Scout.runtimeconfig.json" KeyPath="yes" />
+      </Component>
+      <Component Id="Forwarder_exe" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.Forwarder.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="Forwarder_dll" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.Forwarder.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="Forwarder_deps_json" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.Forwarder.deps.json" KeyPath="yes" />
+      </Component>
+      <Component Id="Forwarder_runtimeconfig_json" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.Forwarder.runtimeconfig.json" KeyPath="yes" />
+      </Component>
+      <Component Id="AvBridge_exe" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.AvBridge.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="AvBridge_dll" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.AvBridge.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="AvBridge_deps_json" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.AvBridge.deps.json" KeyPath="yes" />
+      </Component>
+      <Component Id="AvBridge_runtimeconfig_json" Guid="*">
+        <File Source="!(bindpath.stage)\companions\BruceEDR.AvBridge.runtimeconfig.json" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
 
     <DirectoryRef Id="InstallDir">
       <!-- The operator's policy. Permanent + NeverOverwrite: an upgrade removes the old
@@ -196,7 +262,7 @@
     <!-- Wizard: welcome with the licence, then install. No folder page (see the top). The
          finish page offers to open the app, which opens on its set-up screen; it does not
          start monitoring. -->
-    <ui:WixUI Id="WixUI_Minimal" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
     <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)License.rtf" />
     <!-- The installer's own look: the side panel of the Welcome and Finish dialogs (493 x 312 at 1x) and the banner
          across the top of the others (493 x 58), drawn at 2x so they stay sharp on high-DPI screens. Windows draws the
@@ -250,7 +316,48 @@
     <CustomAction Id="StopBruceForRepair" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <SetProperty Id="CheckScoutRemoval" Value="&quot;[CompanionDir]BruceEDR.Scout.exe&quot; --lockdown-active" Before="CheckScoutRemoval" Sequence="execute" Condition="!Scout=3 AND &amp;Scout=2" />
+    <CustomAction Id="CheckScoutRemoval" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="RemoveScoutService" Value="&quot;[CompanionDir]BruceEDR.Scout.exe&quot; --uninstall" Before="RemoveScoutService" Sequence="execute" Condition="!Scout=3 AND &amp;Scout=2" />
+    <CustomAction Id="RemoveScoutService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="PauseScoutService" Value="&quot;[CompanionDir]BruceEDR.Scout.exe&quot; --pause-for-repair" Before="PauseScoutService" Sequence="execute" Condition="!Scout=3 AND NOT (&amp;Scout=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Scout&quot; OR &amp;Scout=3)" />
+    <CustomAction Id="PauseScoutService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="ResumeScoutService" Value="&quot;[CompanionDir]BruceEDR.Scout.exe&quot; --resume-after-repair" Before="ResumeScoutService" Sequence="execute" Condition="!Scout=3 AND NOT (&amp;Scout=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Scout&quot; OR &amp;Scout=3)" />
+    <CustomAction Id="ResumeScoutService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="InstallScoutService" Value="&quot;[CompanionDir]BruceEDR.Scout.exe&quot; --install" Before="InstallScoutService" Sequence="execute" Condition="NOT (!Scout=3) AND &amp;Scout=3" />
+    <CustomAction Id="InstallScoutService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="RemoveForwarderService" Value="&quot;[CompanionDir]BruceEDR.Forwarder.exe&quot; --uninstall" Before="RemoveForwarderService" Sequence="execute" Condition="!Forwarder=3 AND &amp;Forwarder=2" />
+    <CustomAction Id="RemoveForwarderService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="PauseForwarderService" Value="&quot;[CompanionDir]BruceEDR.Forwarder.exe&quot; --pause-for-repair" Before="PauseForwarderService" Sequence="execute" Condition="!Forwarder=3 AND NOT (&amp;Forwarder=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Forwarder&quot; OR &amp;Forwarder=3)" />
+    <CustomAction Id="PauseForwarderService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="ResumeForwarderService" Value="&quot;[CompanionDir]BruceEDR.Forwarder.exe&quot; --resume-after-repair" Before="ResumeForwarderService" Sequence="execute" Condition="!Forwarder=3 AND NOT (&amp;Forwarder=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Forwarder&quot; OR &amp;Forwarder=3)" />
+    <CustomAction Id="ResumeForwarderService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="InstallForwarderService" Value="&quot;[CompanionDir]BruceEDR.Forwarder.exe&quot; --install" Before="InstallForwarderService" Sequence="execute" Condition="NOT (!Forwarder=3) AND &amp;Forwarder=3" />
+    <CustomAction Id="InstallForwarderService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="RemoveAvBridgeService" Value="&quot;[CompanionDir]BruceEDR.AvBridge.exe&quot; --uninstall" Before="RemoveAvBridgeService" Sequence="execute" Condition="!AvBridge=3 AND &amp;AvBridge=2" />
+    <CustomAction Id="RemoveAvBridgeService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="PauseAvBridgeService" Value="&quot;[CompanionDir]BruceEDR.AvBridge.exe&quot; --pause-for-repair" Before="PauseAvBridgeService" Sequence="execute" Condition="!AvBridge=3 AND NOT (&amp;AvBridge=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;AvBridge&quot; OR &amp;AvBridge=3)" />
+    <CustomAction Id="PauseAvBridgeService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="ResumeAvBridgeService" Value="&quot;[CompanionDir]BruceEDR.AvBridge.exe&quot; --resume-after-repair" Before="ResumeAvBridgeService" Sequence="execute" Condition="!AvBridge=3 AND NOT (&amp;AvBridge=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;AvBridge&quot; OR &amp;AvBridge=3)" />
+    <CustomAction Id="ResumeAvBridgeService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="InstallAvBridgeService" Value="&quot;[CompanionDir]BruceEDR.AvBridge.exe&quot; --install" Before="InstallAvBridgeService" Sequence="execute" Condition="NOT (!AvBridge=3) AND &amp;AvBridge=3" />
+    <CustomAction Id="InstallAvBridgeService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+
     <InstallExecuteSequence>
+      <Custom Action="CheckScoutRemoval" Before="RemoveScoutService" Condition="!Scout=3 AND &amp;Scout=2" />
+      <Custom Action="RemoveScoutService" Before="RemoveFiles" Condition="!Scout=3 AND &amp;Scout=2" />
+      <Custom Action="PauseScoutService" Before="RemoveFiles" Condition="!Scout=3 AND NOT (&amp;Scout=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Scout&quot; OR &amp;Scout=3)" />
+      <Custom Action="ResumeScoutService" After="InstallFiles" Condition="!Scout=3 AND NOT (&amp;Scout=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Scout&quot; OR &amp;Scout=3)" />
+      <Custom Action="InstallScoutService" After="InstallFiles" Condition="NOT (!Scout=3) AND &amp;Scout=3" />
+      <Custom Action="RemoveForwarderService" Before="RemoveFiles" Condition="!Forwarder=3 AND &amp;Forwarder=2" />
+      <Custom Action="PauseForwarderService" Before="RemoveFiles" Condition="!Forwarder=3 AND NOT (&amp;Forwarder=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Forwarder&quot; OR &amp;Forwarder=3)" />
+      <Custom Action="ResumeForwarderService" After="InstallFiles" Condition="!Forwarder=3 AND NOT (&amp;Forwarder=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Forwarder&quot; OR &amp;Forwarder=3)" />
+      <Custom Action="InstallForwarderService" After="InstallFiles" Condition="NOT (!Forwarder=3) AND &amp;Forwarder=3" />
+      <Custom Action="RemoveAvBridgeService" Before="RemoveFiles" Condition="!AvBridge=3 AND &amp;AvBridge=2" />
+      <Custom Action="PauseAvBridgeService" Before="RemoveFiles" Condition="!AvBridge=3 AND NOT (&amp;AvBridge=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;AvBridge&quot; OR &amp;AvBridge=3)" />
+      <Custom Action="ResumeAvBridgeService" After="InstallFiles" Condition="!AvBridge=3 AND NOT (&amp;AvBridge=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;AvBridge&quot; OR &amp;AvBridge=3)" />
+      <Custom Action="InstallAvBridgeService" After="InstallFiles" Condition="NOT (!AvBridge=3) AND &amp;AvBridge=3" />
+
       <Custom Action="StopBruceForRepair" Before="RemoveFiles"
               Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RestoreBruceService" After="InstallFiles"
@@ -262,4 +369,13 @@
     </InstallExecuteSequence>
 
   </Package>
+  <Fragment>
+    <ComponentGroup Id="SharedRuntime">
+      <Files Include="!(bindpath.stage)\companions\**" Directory="CompanionDir">
+        <Exclude Files="!(bindpath.stage)\companions\BruceEDR.Scout.*" />
+        <Exclude Files="!(bindpath.stage)\companions\BruceEDR.Forwarder.*" />
+        <Exclude Files="!(bindpath.stage)\companions\BruceEDR.AvBridge.*" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
 </Wix>

@@ -253,7 +253,33 @@ public sealed class ScoutCompanion : ICompanion
         => Task.FromResult(ScoutDoctor.Run(output, context.ConfigPath, _parts.Paths, _parts.CoreReachable));
 
     public Task<int?> RunCommandAsync(string[] args, TextWriter output, TextReader input, CompanionContext context)
-        => Task.FromResult(ScoutCommandDispatch.Run(args, output, input, context.ConfigPath));
+    {
+        if (args.Contains("--lockdown-active", StringComparer.OrdinalIgnoreCase))
+            return Task.FromResult<int?>(CheckRemoval(ScoutPaths.Machine, output));
+        return Task.FromResult(ScoutCommandDispatch.Run(args, output, input, context.ConfigPath));
+    }
+
+    internal static int CheckRemoval(ScoutPaths paths, TextWriter output)
+    {
+        try
+        {
+            if (paths.FolderProblem() is { } problem) throw new IOException(problem);
+            var store = new ScoutLockdownStore(paths);
+            return store.WithLock(() =>
+            {
+                // File.Exists also returns false for access errors. Only a missing file is safe.
+                try { _ = File.GetAttributes(paths.State); }
+                catch (FileNotFoundException) { return 0; }
+                output.WriteLine("Scout has unfinished lockdown state. Run BruceEDR.Scout.exe --scout-unlock before removing Scout.");
+                return 1;
+            });
+        }
+        catch (Exception ex)
+        {
+            output.WriteLine($"Cannot verify Scout lockdown state ({ex.Message}). Resolve the error before removing Scout.");
+            return 2;
+        }
+    }
 
     public string CommandHelp() => ScoutCommandDispatch.Help;
 

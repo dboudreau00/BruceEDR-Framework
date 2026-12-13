@@ -2,6 +2,13 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.9.0] - Unreleased
+
+- Scout, SIEM forwarding and antivirus integrations now run in separate optional Windows services. The MSI defaults to core only on new installs and selects all three companions on upgrade from 3.8.0.
+- The services share one runtime and use the existing configuration. Forwarder picks up webhook secret changes without a restart.
+- Scout unlock requires the Scout executable, even when services are stopped. Unlock before removing Scout.
+- The desktop app uses the antivirus bridge for scans, hash lookups and confirmed submissions. Sample submission stays off by default. UnpacMe remains disabled.
+
 ## [3.8.0] - 2026-12-13
 
 The detection lab: replay real Windows telemetry, bring Sigma rules, practise incident response against ten timed incidents with a graded report, and look samples up at VirusTotal when you choose to.

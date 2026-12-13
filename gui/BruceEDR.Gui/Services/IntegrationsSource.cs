@@ -74,20 +74,16 @@ internal sealed class IntegrationsSource : IIntegrationsSource
             Integrations = config.Integrations,
             Telemetry = config.Telemetry,
             Products = products,
-            DefenderEventsLive = engine?.Host.DefenderEvents ?? "",
+            DefenderEventsLive = AvBridgeNotice.DefenderEvents(config.Integrations.DefenderEvents.Enabled),
             VendorCount = vendorCount,
             VendorProblems = vendorProblems,
-            Scanners = Scanners(engine, config).Describe(),
+            Scanners = Scanners(),
             EventLogPath = Resolve(config.Telemetry.JsonlPath),
             AuditLogPath = Resolve(config.Telemetry.AuditPath),
             Samples = SampleFacts(engine, config),
         };
     }
 
-    /// <summary>
-    /// Each sample service's state. Reading the key only proves it can be read: the key itself goes no further than
-    /// <see cref="SampleSubmission.StateOf"/>. Today's use is the running engine's count, so there is none without one.
-    /// </summary>
     private static IReadOnlyList<SampleServiceFacts> SampleFacts(Composition? engine, BruceConfig config)
     {
         var list = new List<SampleServiceFacts>();
@@ -95,10 +91,12 @@ internal sealed class IntegrationsSource : IIntegrationsSource
         {
             try
             {
-                var (state, problem) = engine?.Samples is { } running
-                    ? running.State(service)
-                    : SampleSubmission.StateOf(service, config.Integrations.Samples);
-                list.Add(new SampleServiceFacts(service, state, problem, engine?.Samples?.UsedToday(service)));
+                var cfg = config.Integrations.Samples;
+                string? problem = null;
+                var state = !SampleServices.Enabled(cfg, service) ? SampleServiceState.Off
+                    : !SampleServices.Available(service) ? SampleServiceState.NotAvailable
+                    : SampleKeys.Read(service, cfg, out problem) is null ? SampleServiceState.NoKey : SampleServiceState.Ready;
+                list.Add(new SampleServiceFacts(service, state, problem ?? "", null));
             }
             catch (Exception ex)
             {
@@ -108,25 +106,17 @@ internal sealed class IntegrationsSource : IIntegrationsSource
         return list;
     }
 
-    /// <summary>
-    /// The engine's scanners while one runs. Otherwise the machine's, set up from the config on disk; the config names
-    /// programs and their arguments, so when a standard user could change that file its external scanners are not started
-    /// (the built-in ones do not depend on it). The same rule as <c>BruceEDR.exe --scan</c>.
-    /// </summary>
-    private FileScanService Scanners(Composition? engine, BruceConfig config)
+    private IReadOnlyList<ScannerInfo> Scanners()
     {
-        if (engine?.Scans is { } running) return running;
-        string? trust = ConfigLoader.TrustProblem(_configPath);
-        string? refusal = trust is null ? null
-            : $"the config that names this scanner is not protected ({trust}), so no program it names is started";
-        return FileScanService.ForMachine(() => config.Integrations.Scan, () => refusal);
+        if (!BridgeCommand.Installed) return Array.Empty<ScannerInfo>();
+        try { return BridgeCommand.Run<ScannerInfo[]>(_configPath, "--scan", "--describe"); }
+        catch (InvalidOperationException) { return Array.Empty<ScannerInfo>(); }
     }
 
     public FileScanReport Scan(string filePath, CancellationToken cancel)
     {
-        var engine = _engine();
-        BruceConfig config = engine?.Config ?? ConfigLoader.Load(_configPath, strict: false);
-        return Scanners(engine, config).Scan(filePath, cancel);
+        cancel.ThrowIfCancellationRequested();
+        return BridgeCommand.Run<FileScanReport>(_configPath, "--scan", filePath);
     }
 
     /// <summary>

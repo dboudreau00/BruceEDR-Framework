@@ -109,6 +109,25 @@ public sealed class CompanionServiceInstaller
         return running ? 0 : start != 0 ? start : 1;
     }
 
+    // Repair replaces the binaries, but the existing service registration stays.
+    // Remember only a running service so a deliberately stopped one stays stopped.
+    public int Repair(CompanionDescriptor d, bool resume)
+    {
+        using var state = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\BruceEDR\Repair");
+        if (resume)
+        {
+            if (state.GetValue(d.ServiceName) is not 1) return 0;
+            int result = StartService(d.ServiceName);
+            if (result == 0) state.DeleteValue(d.ServiceName, false);
+            return result;
+        }
+        state.DeleteValue(d.ServiceName, false);
+        if (QueryState(d.ServiceName) != StateRunning) return 0;
+        state.SetValue(d.ServiceName, 1);
+        _run("sc", new[] { "stop", d.ServiceName });
+        return WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20)) ? 0 : 1;
+    }
+
     public int Uninstall(CompanionDescriptor d)
     {
         if (QueryState(d.ServiceName) == StateRunning)

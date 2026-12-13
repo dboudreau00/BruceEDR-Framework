@@ -368,12 +368,14 @@ public sealed class IntegrationsViewModel : ScoutObservable
         string live = f.DefenderEventsLive.Trim();
         if (!d.Enabled)
             (DefenderEvents, DefenderEventsLevel) = ("Not read: integrations.defenderEvents.enabled is false in the config.", "info");
-        else if (!f.EngineRunning)
+        else if (!f.EngineRunning && live.Length == 0)
             (DefenderEvents, DefenderEventsLevel) = ("Switched on. The log is read while BruceEDR monitors, and no engine runs in this app right now. " +
                 $"A detection that names a running process then adds {d.Score} points to it.", "info");
         else if (string.Equals(live, "reading", StringComparison.OrdinalIgnoreCase))
             (DefenderEvents, DefenderEventsLevel) = ($"Reading. A Defender detection that names a running process adds {d.Score} points to it, and " +
                 "every detection is passed on to the outputs below.", "safe");
+        else if (live.StartsWith("not available: the antivirus bridge", StringComparison.OrdinalIgnoreCase))
+            (DefenderEvents, DefenderEventsLevel) = (Sentence(live), "info");
         else if (live.StartsWith("not available", StringComparison.OrdinalIgnoreCase))
             (DefenderEvents, DefenderEventsLevel) = (Sentence(live) + " That is expected when Microsoft Defender is removed or another antivirus has replaced it.", "info");
         else

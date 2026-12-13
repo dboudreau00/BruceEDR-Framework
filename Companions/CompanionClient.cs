@@ -75,6 +75,7 @@ public sealed class CompanionClientOptions
     /// Returns why not, or null. Used only with the real pipe.
     /// </summary>
     public Func<NamedPipeClientStream, string?>? VerifyServer { get; init; }
+    internal Func<TimeSpan, CancellationToken, Task> ReconnectDelay { get; init; } = Task.Delay;
     public TimeSpan BackoffMin { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan BackoffMax { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(10);
@@ -198,7 +199,7 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
             if (ct.IsCancellationRequested) break;
             if (welcomed) backoff = _o.BackoffMin;
             Interlocked.Increment(ref _reconnects);
-            try { await Task.Delay(backoff, ct).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
+            try { await _o.ReconnectDelay(backoff, ct).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
             backoff = TimeSpan.FromMilliseconds(Math.Min(_o.BackoffMax.TotalMilliseconds, backoff.TotalMilliseconds * 2));
         }
         FlushCursor(force: true);

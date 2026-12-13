@@ -81,7 +81,7 @@ public class ScoutIntegrationTests
         var vm = seam.View(seam.Offline);
 
         Assert.Equal("SCOUT: dry run (1 rule)", vm.StatusBarText);
-        Assert.Equal("Scout runs in the BruceEDR service.", vm.HeaderText);
+        Assert.Equal("Scout runs in the BruceEDRScout service.", vm.HeaderText);
     }
 
     [Fact]
@@ -139,9 +139,9 @@ public class ScoutIntegrationTests
 
     // -------------------------------------------------------------- item 8: where the engine runs, and as whom
     [Theory]
-    [InlineData(ScoutEngineHosts.Service, "Scout runs in the BruceEDR service.", "SYSTEM", "SYSTEM", "SYSTEM")]
+    [InlineData(ScoutEngineHosts.Service, "Scout runs in the BruceEDRScout service.", "SYSTEM", "SYSTEM", "SYSTEM")]
     [InlineData(ScoutEngineHosts.App, "Scout runs in this app.", "ADMINISTRATOR", "the signed-in administrator", "the signed-in administrator")]
-    [InlineData(ScoutEngineHosts.Console, "Scout runs in a BruceEDR console (BruceEDR.exe --console).", "ADMINISTRATOR",
+    [InlineData(ScoutEngineHosts.Console, "Scout runs in a companion console (BruceEDR.Scout.exe --console).", "ADMINISTRATOR",
         "the administrator who started the console", "the administrator who started the console")]
     public void Each_Engine_Host_Is_Named_Exactly_And_So_Is_The_Account_Its_Commands_Run_As(string host, string header, string chip, string phrase, string engineAccount)
     {

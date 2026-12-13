@@ -3,11 +3,11 @@
 BruceEDR 3.9 keeps its core small. The parts that talk to other products, or that act on the PC by their own rules, run
 as separate programs next to the core. They are called **companions**:
 
-| Companion | Program | Windows service | What it will carry |
+| Companion | Program | Windows service | What it handles |
 | --- | --- | --- | --- |
 | Scout | `BruceEDR.Scout.exe` | `BruceEDRScout` | Scout's exact-name tripwires (`docs/SCOUT.md`) |
 | Forwarder | `BruceEDR.Forwarder.exe` | `BruceEDRForwarder` | the syslog and webhook outputs for a SIEM |
-| Antivirus bridge | `BruceEDR.AvBridge.exe` | `BruceEDRAvBridge` | the antivirus second opinion, the Microsoft Defender events, VirusTotal and UnpacMe |
+| Antivirus bridge | `BruceEDR.AvBridge.exe` | `BruceEDRAvBridge` | the antivirus second opinion, the Microsoft Defender events, VirusTotal (UnpacMe remains disabled) |
 
 The core never needs a companion. With none installed it runs exactly as before, without the parts above. Nothing is
 configured in a second place either: a companion reads its own section of the same `bruce.config.json`, and the desktop
@@ -15,6 +15,14 @@ app edits that file whether a companion is installed or not.
 
 This page says how the core and a companion talk to each other, where their files are, and how to write a companion of
 your own. Read it next to `docs/ARCHITECTURE.md`.
+
+## Choose features
+
+A new MSI install defaults to core only. Upgrading from 3.8.0 selects all three companions so existing integrations remain available. The configuration needs no migration. Selecting a feature installs its service without enabling any disabled rules or outputs.
+
+In the feature tree select the services you need. For a silent install with Scout alone, pass `ADDLOCAL=Core,Scout`. The other feature names are `Forwarder` and `AvBridge`. To remove only Scout, run the MSI in maintenance mode with `REMOVE=Scout`. First run `BruceEDR.exe --scout-unlock` if a lockdown is active. Keep the Scout executable installed until unlock succeeds. All services can be stopped during unlock.
+
+The companions share one runtime in the companions directory. Removing the last companion removes that runtime. Forwarder reloads the webhook secret after `--set-webhook-secret` without a restart.
 
 ## The door: a local pipe
 

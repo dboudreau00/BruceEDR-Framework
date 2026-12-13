@@ -9,7 +9,6 @@ using BruceEDR.Driver;
 using BruceEDR.Monitoring;
 using BruceEDR.Scout;
 using BruceEDR.Security;
-using BruceEDR.Security.Scan;
 using BruceEDR.Telemetry;
 using Microsoft.Diagnostics.Tracing.Session;
 using Microsoft.Win32;
@@ -235,38 +234,6 @@ public sealed class WindowsDoctorSystem : IDoctorSystem
         {
             notes.Add($"{Path.GetFileName(file)} not loaded: {ex.GetType().Name}: {ex.Message}");
             return new DoctorVendorList(0, notes);
-        }
-    }
-
-    /// <summary>
-    /// Asks the event log service about the log BruceEDR subscribes to while it monitors: whether it exists, whether
-    /// it is switched on, and whether this account may read its properties. No event is read.
-    /// </summary>
-    public DoctorDefenderLog DefenderEventLog()
-    {
-        const string log = DefenderEventParser.LogName;
-        try
-        {
-            using (var configuration = new EventLogConfiguration(log))
-                if (!configuration.IsEnabled) return new DoctorDefenderLog(DoctorLogState.Disabled);
-            _ = EventLogSession.GlobalSession.GetLogInformation(log, PathType.LogName);
-            return new DoctorDefenderLog(DoctorLogState.Readable);
-        }
-        catch (EventLogNotFoundException) { return new DoctorDefenderLog(DoctorLogState.NotFound); }
-        catch (UnauthorizedAccessException) { return new DoctorDefenderLog(DoctorLogState.Denied); }
-        catch (Exception ex) { return new DoctorDefenderLog(DoctorLogState.Unknown, $"{ex.GetType().Name}: {ex.Message}"); }
-    }
-
-    /// <summary>
-    /// The scanners as the agent builds them, asked only to describe themselves: AMSI lists the registered providers,
-    /// the others check that their program exists and who can change it. Nothing is scanned.
-    /// </summary>
-    public IReadOnlyList<ScannerInfo> Scanners(ScanConfig scan, string? externalRefusal)
-    {
-        try { return FileScanService.ForMachine(() => scan, () => externalRefusal).Describe(); }
-        catch (Exception ex)
-        {
-            return new[] { new ScannerInfo { Name = "File scanners", Detail = $"Their state could not be read ({ex.GetType().Name}: {ex.Message})." } };
         }
     }
 

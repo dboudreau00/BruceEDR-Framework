@@ -165,6 +165,11 @@ public static class CompanionRunner
             using var hub = new CompanionClient(new CompanionClientOptions { Name = d.Name, Version = version, Subscribe = false });
             return await companion.DoctorAsync(env.Out, Context(CancellationToken.None, hub)).ConfigureAwait(false);
         }
+        if (Has("--pause-for-repair") || Has("--resume-after-repair"))
+        {
+            if (!env.IsElevated()) return 1;
+            return new CompanionServiceInstaller(env.Out, env.Error, env.ServiceTool).Repair(d, Has("--resume-after-repair"));
+        }
         if (Has("--install"))
         {
             if (!env.IsElevated()) { env.Error.WriteLine("Run as Administrator (creating a service needs it)."); return 1; }
