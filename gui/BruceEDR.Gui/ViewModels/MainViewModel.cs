@@ -100,6 +100,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Settings = new SettingsViewModel(configPath);
         // Built here, filled when its tab is first opened: a look asks Windows (WMI) and must not slow the window down.
         Integrations = new IntegrationsViewModel(new IntegrationsSource(configPath, () => _composition));
+        // The LEARN pages are replays: they run their own engine on a manual clock and never touch the one this app monitors with.
+        Lab = new LabViewModel(new LabSource(configPath), a => _dispatcher.BeginInvoke(a));
+        Exercises = new ExercisesViewModel(new ExerciseSource(), a => _dispatcher.BeginInvoke(a));
+        OpenLabCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = LabTabIndex; });
+        OpenExercisesCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; });
         WatchlistEditor = new WatchlistViewModel(configPath);
         Scout = new ScoutViewModel(configPath)
         {
@@ -887,6 +892,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         try { _composition?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose", ex); }
         try { _replay?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose replay", ex); }
         try { Triage.CancelAll(); } catch (Exception ex) { AppLog.Error("triage shutdown", ex); }
+        try { Lab.Dispose(); Exercises.Dispose(); } catch (Exception ex) { AppLog.Error("learn pages shutdown", ex); }
     }
 
     // -------------------------------------------------------------- commands
@@ -1899,10 +1905,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public const int DashboardTabIndex = 3;
     public const int EventsTabIndex = 4;
     public const int InsightsTabIndex = 5;
-    public const int ScoutTabIndex = 9;
-    public const int IntegrationsTabIndex = 11;
-    public const int SettingsTabIndex = 12;
-    public const int TabLayoutVersion = 4;
+    public const int LabTabIndex = 8;
+    public const int ExercisesTabIndex = 9;
+    public const int ScoutTabIndex = 11;
+    public const int IntegrationsTabIndex = 13;
+    public const int SettingsTabIndex = 14;
+    public const int TabLayoutVersion = 5;
 
     private static bool IsActivityTab(int i) => i is ProcessMapTabIndex or FileMapTabIndex or InsightsTabIndex;
 
@@ -2260,7 +2268,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool HasHoveredMarker => _hoveredMarker is not null;
 
     /// <summary>Number of nav items, so shortcut clamping and saved state agree with the XAML.</summary>
-    public const int TabCount = 13;
+    public const int TabCount = 15;
 
     private int _selectedTabIndex;
     public int SelectedTabIndex
@@ -2272,8 +2280,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (value == EventsTabIndex) { UnreadAlerts = 0; UnreadLevel = "watch"; }
             if (IsActivityTab(value)) _ = Activity.RefreshAsync(true);
             if (value == IntegrationsTabIndex) { _integrationsSawEngine = _composition is not null; _ = Integrations.RefreshAsync(); }
+            if (value == LabTabIndex) _ = Lab.EnsureRulesAsync();
+            if (value == ExercisesTabIndex) _ = Exercises.EnsureLoadedAsync();
         }
     }
+
+    // -------------------------------------------------------------- the LEARN pages
+    /// <summary>Replay a recording or a scenario against the chosen rules. Reads and replays off the UI thread; see the class.</summary>
+    public LabViewModel Lab { get; }
+
+    /// <summary>Timed incident response practice with an end report, a grade and a certificate; see the class.</summary>
+    public ExercisesViewModel Exercises { get; }
+
+    public ICommand OpenLabCommand { get; }
+    public ICommand OpenExercisesCommand { get; }
 
     // -------------------------------------------------------------- the Integrations page
     /// <summary>The antivirus beside BruceEDR, the scanners it can ask, and the outputs. Reads off the UI thread; see the class.</summary>

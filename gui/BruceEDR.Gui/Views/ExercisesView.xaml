@@ -1,0 +1,406 @@
+<UserControl x:Class="BruceEDR.Gui.Views.ExercisesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Style="{StaticResource View.Root}">
+    <UserControl.RenderTransform>
+        <TranslateTransform/>
+    </UserControl.RenderTransform>
+    <UserControl.Resources>
+        <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Faint}"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+            <Setter Property="MaxWidth" Value="760"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style x:Key="Para" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="MaxWidth" Value="820"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+            <Setter Property="Margin" Value="0,14,0,6"/>
+        </Style>
+        <Style x:Key="SectionCard" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Margin" Value="0,0,0,14"/>
+        </Style>
+        <Style x:Key="RowBox" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="14,11"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
+        </Style>
+        <Style x:Key="ActButton" TargetType="Button" BasedOn="{StaticResource Btn.Subtle}">
+            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Margin" Value="0,0,8,6"/>
+        </Style>
+        <Style x:Key="Mono" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+    </UserControl.Resources>
+
+    <!-- DataContext is MainViewModel.Exercises (ExercisesViewModel, ViewModels/Learn/ExercisesViewModel.cs), set where MainWindow.xaml places this view. -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,20,22,16">
+        <StackPanel MaxWidth="980" HorizontalAlignment="Left">
+
+            <Grid Margin="0,0,0,6">
+                <TextBlock Text="Exercises" Style="{StaticResource Text.Display}"/>
+                <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OpenConsole_Click"
+                        ToolTip="A separate window that streams every event, rule hit, score change and verdict as the exercise plays."
+                        AutomationProperties.Name="Open the live console">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE756;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                        <TextBlock Text="Open the live console"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+            <TextBlock Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,14"
+                       Text="Timed incident response practice. Demo incidents play one after another on a clock, through BruceEDR's real engine. Watch the live console, then acknowledge, triage, contain and recover each attack, or mark it as a false positive when it is not one. At the end a report measures how fast and how well you responded, and grades it. It is a replay: nothing on this PC is monitored, ended or changed."/>
+
+            <!-- ============================ choose ============================ -->
+            <Border Style="{StaticResource SectionCard}" Visibility="{Binding IsChoosing, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="{Binding LoadLine}" Style="{StaticResource Para}" Foreground="{Binding LoadLevel, Converter={StaticResource LevelBrush}}"/>
+                    <ItemsControl ItemsSource="{Binding LoadProblems}" Focusable="False" Margin="0,4,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Watch}"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <TextBlock Text="WHAT TO PLAY" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" HorizontalAlignment="Left" MinWidth="420"
+                              ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice, Mode=TwoWay}" DisplayMemberPath="Label"
+                              AutomationProperties.Name="The whole set or one incident"/>
+                    <TextBlock Text="{Binding ChoiceDetail}" Style="{StaticResource Caption}"/>
+
+                    <TextBlock Text="SPEED OF THE EXERCISE CLOCK" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" HorizontalAlignment="Left" MinWidth="220"
+                              ItemsSource="{Binding Speeds}" SelectedItem="{Binding SelectedSpeed, Mode=TwoWay}" DisplayMemberPath="Label"
+                              AutomationProperties.Name="Speed of the exercise clock"/>
+                    <TextBlock Text="{Binding SpeedHint}" Style="{StaticResource Caption}"/>
+
+                    <TextBlock Text="HOW IT WORKS" Style="{StaticResource FieldLabel}"/>
+                    <TextBlock Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}" FontSize="12"
+                               Text="1. Each incident starts quietly; the live console shows every event, the rules that score and the verdicts. 2. When an alert comes, Acknowledge it: you have seen it. 3. Triage: look at what happened and decide what it is. 4. Contain the attack with the action that stops it; three of the six act on one process, which you pick. 5. Recover, to bring the machine back. One incident is not an attack: mark it as a false positive instead of containing it. The clock decides the grade, so act quickly, but act right."/>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <Button Style="{StaticResource Btn.Primary}" Command="{Binding StartCommand}" Click="OpenConsole_Click" Padding="20,8"
+                                AutomationProperties.Name="Start the exercise">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,8,0" Foreground="{StaticResource Brush.OnAccent}"/>
+                                <TextBlock Text="Start the exercise"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Subtle}" Margin="8,0,0,0" Click="OpenGuide_Click" Tag="docs/EDUCATION.md"
+                                ToolTip="Shows docs/EDUCATION.md in File Explorer: what each incident teaches, every measure, the rubric and the certificate."
+                                AutomationProperties.Name="Open the education guide">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                                <TextBlock Text="Guide: docs/EDUCATION.md"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- ============================ play ============================ -->
+            <StackPanel Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}">
+                <Border Style="{StaticResource SectionCard}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,20,0">
+                            <TextBlock Text="EXERCISE CLOCK" Style="{StaticResource Text.Label}"/>
+                            <TextBlock Text="{Binding SetClock}" FontFamily="{StaticResource Font.Data}" FontSize="28" FontWeight="SemiBold"
+                                       Foreground="{StaticResource Brush.Paper}" AutomationProperties.Name="Exercise clock"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SetLine}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}"/>
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button Style="{StaticResource ActButton}" Command="{Binding PauseCommand}" AutomationProperties.Name="Pause or resume the exercise clock">
+                                    <TextBlock Text="{Binding PauseLabel}"/>
+                                </Button>
+                                <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" MinWidth="170" Margin="0,0,8,6"
+                                          ItemsSource="{Binding Speeds}" SelectedItem="{Binding SelectedSpeed, Mode=TwoWay}" DisplayMemberPath="Label"
+                                          AutomationProperties.Name="Speed of the exercise clock"/>
+                                <Button Style="{StaticResource ActButton}" Click="OpenConsole_Click" AutomationProperties.Name="Open the live console window">
+                                    <TextBlock Text="Live console"/>
+                                </Button>
+                                <Button Style="{StaticResource ActButton}" Command="{Binding FinishCommand}"
+                                        ToolTip="Ends now. What was still to come plays at once, so the report shows what an incident left alone would have done."
+                                        AutomationProperties.Name="End the exercise now">
+                                    <TextBlock Text="End the exercise now"/>
+                                </Button>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <TextBlock Text="{Binding ActionLine}" Style="{StaticResource Para}" Margin="2,0,0,10" FontWeight="SemiBold"
+                           Foreground="{Binding ActionLevel, Converter={StaticResource LevelBrush}}"
+                           Visibility="{Binding ActionLine, Converter={StaticResource NonEmptyToVis}}"/>
+
+                <ItemsControl ItemsSource="{Binding Incidents}" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource RowBox}">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Heading}" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                                            <Border Style="{StaticResource Pill}" Margin="12,0,0,0" Padding="8,1"
+                                                    Background="{Binding StatusLevel, Converter={StaticResource LevelDim}}">
+                                                <TextBlock Text="{Binding Status}" Style="{StaticResource Pill.Text}"
+                                                           Foreground="{Binding StatusLevel, Converter={StaticResource LevelBrush}}"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding Timer}" Style="{StaticResource Mono}" FontSize="12"
+                                                   Foreground="{Binding StatusLevel, Converter={StaticResource LevelBrush}}" VerticalAlignment="Center"
+                                                   AutomationProperties.Name="Incident timer"/>
+                                    </Grid>
+                                    <TextBlock Text="{Binding AlertLine}" Style="{StaticResource Caption}" Margin="0,6,0,0"
+                                               Visibility="{Binding AlertLine, Converter={StaticResource NonEmptyToVis}}"/>
+
+                                    <StackPanel Margin="0,10,0,0" Visibility="{Binding CanAct, Converter={StaticResource BoolToVis}}">
+                                        <WrapPanel>
+                                            <Button Style="{StaticResource ActButton}" Command="{Binding AcknowledgeCommand}" AutomationProperties.Name="Acknowledge the alert"
+                                                    ToolTip="I have seen this alert and I am on it.">
+                                                <TextBlock Text="Acknowledge"/>
+                                            </Button>
+                                            <Button Style="{StaticResource ActButton}" Command="{Binding TriageCommand}" AutomationProperties.Name="Triage the incident"
+                                                    ToolTip="I have looked at what happened and decided what it is.">
+                                                <TextBlock Text="Triage"/>
+                                            </Button>
+                                            <Button Style="{StaticResource ActButton}" Command="{Binding FalsePositiveCommand}" AutomationProperties.Name="Mark as a false positive"
+                                                    ToolTip="Close it: this is not an attack.">
+                                                <TextBlock Text="Mark as a false positive"/>
+                                            </Button>
+                                            <Button Style="{StaticResource ActButton}" Command="{Binding RecoverCommand}" AutomationProperties.Name="Start recovery"
+                                                    ToolTip="Bring the machine back into service. Contain it first.">
+                                                <TextBlock Text="Recover"/>
+                                            </Button>
+                                        </WrapPanel>
+                                        <TextBlock Text="CONTAIN" Style="{StaticResource Text.Label}" Margin="0,6,0,6"/>
+                                        <WrapPanel>
+                                            <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" MinWidth="260" Margin="0,0,8,6"
+                                                      ItemsSource="{Binding ContainOptions}" SelectedItem="{Binding SelectedContain, Mode=TwoWay}" DisplayMemberPath="Label"
+                                                      AutomationProperties.Name="How to contain it"/>
+                                            <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" MinWidth="230" Margin="0,0,8,6"
+                                                      ItemsSource="{Binding Processes}" SelectedItem="{Binding SelectedProcess, Mode=TwoWay}" DisplayMemberPath="Label"
+                                                      AutomationProperties.Name="Which process to act on"/>
+                                            <Button Style="{StaticResource Btn.Danger}" Padding="14,5" FontSize="11.5" Margin="0,0,8,6" Command="{Binding ContainCommand}"
+                                                    AutomationProperties.Name="Contain the incident">
+                                                <TextBlock Text="Contain"/>
+                                            </Button>
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding ContainHint}" Style="{StaticResource Caption}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- ============================ report ============================ -->
+            <StackPanel Visibility="{Binding IsReport, Converter={StaticResource BoolToVis}}">
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="74" Height="74" CornerRadius="37" Margin="0,0,18,0" BorderThickness="2"
+                                    Background="{Binding GradeLevel, Converter={StaticResource LevelDim}}"
+                                    BorderBrush="{Binding GradeLevel, Converter={StaticResource LevelBrush}}">
+                                <TextBlock Text="{Binding Grade}" FontSize="36" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{Binding GradeLevel, Converter={StaticResource LevelBrush}}" AutomationProperties.Name="Grade"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Your grade" Style="{StaticResource Text.Title}"/>
+                                <TextBlock Text="{Binding GradeLine}" Style="{StaticResource Para}" Margin="0,4,0,0"/>
+                                <TextBlock Text="{Binding ReportHeadline}" Style="{StaticResource Caption}"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding Honesty}" Style="{StaticResource Caption}" Margin="0,12,0,0"/>
+                        <WrapPanel Margin="0,14,0,0">
+                            <Button Style="{StaticResource Btn.Primary}" Click="SaveReport_Click" Margin="0,0,8,6" AutomationProperties.Name="Save the report as Markdown">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" Foreground="{StaticResource Brush.OnAccent}"/>
+                                    <TextBlock Text="Save the report (Markdown)..."/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Btn.Subtle}" Click="SaveCertificate_Click" IsEnabled="{Binding CanSaveCertificate}" Margin="0,0,8,6"
+                                    BorderBrush="{StaticResource Brush.AccentLine}" AutomationProperties.Name="Save the PDF certificate">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE7BE;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                                    <TextBlock Text="Save the certificate (PDF)..."/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Btn.Subtle}" Command="{Binding NewExerciseCommand}" Margin="0,0,8,6" AutomationProperties.Name="Start another exercise">
+                                <TextBlock Text="Another exercise"/>
+                            </Button>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding SaveLine}" Style="{StaticResource Para}" Margin="0,4,0,0"
+                                   Foreground="{Binding SaveLevel, Converter={StaticResource LevelBrush}}"
+                                   Visibility="{Binding SaveLine, Converter={StaticResource NonEmptyToVis}}"/>
+                        <TextBlock Text="{Binding CertificateLine}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                        <TextBlock Text="{Binding MachineLine}" Style="{StaticResource Caption}" AutomationProperties.Name="Machine ID"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="The grade, part by part" Style="{StaticResource Text.Title}"/>
+                        <TextBlock Style="{StaticResource Caption}" Text="Seven parts worth 100 points, each scored per incident and averaged. A part no incident is scored on is left out, and the percentage is taken over the rest."/>
+                        <ItemsControl ItemsSource="{Binding GradeParts}" Focusable="False" Margin="0,10,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource RowBox}" Padding="12,8">
+                                        <StackPanel>
+                                            <Grid>
+                                                <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding Score}" Style="{StaticResource Mono}" FontSize="12" HorizontalAlignment="Right" Foreground="#56D4DD"/>
+                                            </Grid>
+                                            <TextBlock Text="{Binding HowScored}" Style="{StaticResource Caption}"/>
+                                            <TextBlock Text="{Binding Notes}" Style="{StaticResource Mono}" Foreground="{StaticResource Brush.Mist}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                                       Visibility="{Binding Notes, Converter={StaticResource NonEmptyToVis}}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="GRADE BANDS" Style="{StaticResource FieldLabel}"/>
+                        <ItemsControl ItemsSource="{Binding Bands}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" Style="{StaticResource Para}" FontSize="11.5" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,2"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="Across the set" Style="{StaticResource Text.Title}" Margin="0,0,0,10"/>
+                        <ItemsControl ItemsSource="{Binding SetMetrics}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="360"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Value}" Style="{StaticResource Mono}" FontSize="12"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="Incident by incident" Style="{StaticResource Text.Title}" Margin="0,0,0,10"/>
+                        <ItemsControl ItemsSource="{Binding IncidentReports}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource RowBox}">
+                                        <Expander Foreground="{StaticResource Brush.Paper}">
+                                            <Expander.Header>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
+                                                    <TextBlock Text="{Binding Outcome}" Style="{StaticResource Text.Body}" Margin="12,0,0,0"
+                                                               Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                                </StackPanel>
+                                            </Expander.Header>
+                                            <StackPanel Margin="0,10,0,0">
+                                                <TextBlock Text="{Binding Summary}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}"/>
+                                                <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Margin="0,10,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid Margin="0,0,0,3">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="200"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontSize="11.5" Foreground="{StaticResource Brush.Mist}"/>
+                                                                <TextBlock Grid.Column="1" Text="{Binding Value}" Style="{StaticResource Mono}" TextWrapping="Wrap"/>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <TextBlock Text="{Binding Targets}" Style="{StaticResource Caption}" Margin="0,8,0,0"
+                                                           Visibility="{Binding Targets, Converter={StaticResource NonEmptyToVis}}"/>
+                                                <TextBlock Text="WALKTHROUGH" Style="{StaticResource FieldLabel}"/>
+                                                <ItemsControl ItemsSource="{Binding Walkthrough}" Focusable="False">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid Margin="0,0,0,4">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="92"/>
+                                                                    <ColumnDefinition Width="170"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="80"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="{Binding Time}" Style="{StaticResource Mono}" Foreground="{StaticResource Brush.Faint}"/>
+                                                                <TextBlock Grid.Column="1" Text="{Binding Who}" Style="{StaticResource Mono}" Foreground="#7DD3FC" TextTrimming="CharacterEllipsis"/>
+                                                                <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                                                                    <TextBlock Text="{Binding Text}" Style="{StaticResource Text.Body}" FontSize="11.5" TextWrapping="Wrap"
+                                                                               Foreground="{Binding Tone, Converter={StaticResource LevelBrush}}"/>
+                                                                    <TextBlock Text="{Binding Rules}" Style="{StaticResource Mono}" FontSize="10.5" Foreground="#E5C07B" TextWrapping="Wrap"
+                                                                               Visibility="{Binding Rules, Converter={StaticResource NonEmptyToVis}}"/>
+                                                                </StackPanel>
+                                                                <TextBlock Grid.Column="3" Text="{Binding Verdict}" Style="{StaticResource Mono}" FontWeight="Bold" Foreground="{StaticResource Brush.Threat}"/>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <TextBlock Text="THE RIGHT CONTAINMENT" Style="{StaticResource FieldLabel}"/>
+                                                <TextBlock Text="{Binding BestContainment}" Style="{StaticResource Para}"/>
+                                                <TextBlock Text="WHAT A SECURITY TEAM WOULD HAVE DONE" Style="{StaticResource FieldLabel}"/>
+                                                <TextBlock Text="{Binding SocResponse}" Style="{StaticResource Para}"/>
+                                            </StackPanel>
+                                        </Expander>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="What the measures mean" Style="{StaticResource Text.Title}" Margin="0,0,0,10"/>
+                        <ItemsControl ItemsSource="{Binding Explanations}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,8">
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Explanation}" Style="{StaticResource Para}" FontSize="12" Foreground="{StaticResource Brush.Mist}"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
