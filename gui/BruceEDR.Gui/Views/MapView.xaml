@@ -66,12 +66,12 @@
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Border Style="{StaticResource Pill}" Margin="0,0,6,0">
                     <TextBlock Style="{StaticResource Pill.Text}">
-                        <Run Text="{Binding MappedCount, Mode=OneWay}"/><Run Text=" countries"/>
+                        <Run Text="Countries "/><Run Text="{Binding MappedCount, Mode=OneWay}"/>
                     </TextBlock>
                 </Border>
                 <Border Style="{StaticResource Pill}" Margin="0,0,6,0">
                     <TextBlock Style="{StaticResource Pill.Text}">
-                        <Run Text="{Binding TotalEndpointCount, Mode=OneWay}"/><Run Text=" endpoints"/>
+                        <Run Text="Endpoints "/><Run Text="{Binding TotalEndpointCount, Mode=OneWay}"/>
                     </TextBlock>
                 </Border>
                 <Border Style="{StaticResource Pill}" Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D">
@@ -102,8 +102,10 @@
                             <Ellipse Style="{StaticResource LegendDot}" Stroke="{StaticResource Brush.Watch}" StrokeThickness="1"
                                      StrokeDashArray="2 2" Fill="Transparent"/>
                             <TextBlock Text="plaintext http" Style="{StaticResource LegendText}"/>
-                            <Ellipse Style="{StaticResource LegendDot}" Fill="{StaticResource Brush.Accent}"/>
-                            <TextBlock Text="arcs start at the region setting" Style="{StaticResource LegendText}"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Style="{StaticResource LegendDot}" Fill="{StaticResource Brush.Accent}"/>
+                                <TextBlock Text="arcs start at the region setting" Style="{StaticResource LegendText}"/>
+                            </StackPanel>
                         </WrapPanel>
                     </Border>
 
@@ -122,7 +124,17 @@
                         <v:WorldMapCanvas x:Name="Map" Margin="6"
                                           World="{Binding World}"
                                           Markers="{Binding Markers}"
-                                          Home="{Binding Home}"/>
+                                          Home="{Binding Home}">
+                            <v:WorldMapCanvas.Style>
+                                <Style TargetType="v:WorldMapCanvas">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Markers.Count}" Value="0">
+                                            <Setter Property="Opacity" Value="0.18"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </v:WorldMapCanvas.Style>
+                        </v:WorldMapCanvas>
 
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360" IsHitTestVisible="False">
                             <StackPanel.Style>
@@ -188,9 +200,24 @@
                         </StackPanel>
                     </Border>
 
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding Markers}" Margin="0,4">
-                            <ItemsControl.ItemTemplate>
+                    <ListBox ItemsSource="{Binding Markers}" Margin="0,4" Background="Transparent" BorderThickness="0"
+                             AutomationProperties.Name="Destinations. Use arrow keys to explore endpoints."
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Tooltip}"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <ContentPresenter/>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                                <EventSetter Event="GotKeyboardFocus" Handler="DestinationFocused"/>
+                                <EventSetter Event="LostKeyboardFocus" Handler="DestinationBlurred"/>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Border x:Name="row" Padding="12,9" Margin="6,2" CornerRadius="6"
                                             BorderThickness="1" BorderBrush="Transparent" Background="Transparent"
@@ -223,7 +250,7 @@
                                                            Foreground="{StaticResource Brush.Mist}"/>
                                             </Grid>
 
-                                            <ItemsControl ItemsSource="{Binding Endpoints}" Margin="13,8,0,0"
+                                            <ItemsControl Focusable="False" ItemsSource="{Binding Endpoints}" Margin="13,8,0,0"
                                                           Visibility="{Binding IsHighlighted, Converter={StaticResource BoolToVis}}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
@@ -261,9 +288,8 @@
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                 </DockPanel>
             </Border>
         </Grid>

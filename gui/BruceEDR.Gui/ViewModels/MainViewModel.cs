@@ -237,10 +237,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     // Why a per-user folder was refused this run (SafePaths says what to do), or null. The
     // fallback folder is new on every launch, so without this the saved key and the incident
     // library just vanished at each restart with nothing said.
-    private static string? _keyStoreProblem;
-    private static string? _triageStoreProblem;
+    private string? _keyStoreProblem;
+    private string? _triageStoreProblem;
 
-    private static ApiKeyStore CreateKeyStore()
+    private ApiKeyStore CreateKeyStore()
     {
         try { return new ApiKeyStore(AppPaths.KeyRoot); }
         catch (Exception ex)
@@ -251,7 +251,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private static TriageStore CreateTriageStore()
+    private TriageStore CreateTriageStore()
     {
         try { return new TriageStore(AppPaths.TriageRoot); }
         catch (Exception ex)
@@ -272,8 +272,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         if (_keyStoreProblem is not null) lost.Add("assistant keys");
         if (_triageStoreProblem is not null) lost.Add("incident history");
         if (lost.Count > 0)
+        {
+            var guidance = OperatingSystem.IsWindows() && !BruceEDR.Security.SafePaths.ProcessIsAdministrative
+                ? "Open the installed BruceEDR desktop app as administrator."
+                : "See the app log in Settings.";
             Setup.Message = "BruceEDR could not open storage for " + string.Join(" and ", lost) +
-                            ". Temporary storage is active. Nothing saved there survives a restart. See the app log in Settings.";
+                            ". Temporary storage is active. Nothing saved there survives a restart. " + guidance;
+        }
     }
 
     /// <summary>Every flagged profile becomes (or refreshes) a library entry the analyst can replay later.</summary>

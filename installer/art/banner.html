@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- The banner across the top of the installer's License, Progress and other dialogs (WixUIBannerBmp), 493 x 58.
+     Windows draws a bold black title at x = 15 and a subtitle under it, so x 0 to 330 stays light.
+     Render with: python installer/art/render.py -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 493px; height: 58px; overflow: hidden; background: #FBFCFE; }
+  body { font-family: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif; -webkit-font-smoothing: antialiased; position: relative; }
+  .abs { position: absolute; }
+  #block { top: 0; bottom: 0; right: 0; left: 338px; background: #070910; overflow: hidden;
+           clip-path: polygon(22px 0, 100% 0, 100% 100%, 0 100%); }
+  #grid { inset: 0; opacity: 0.07; background-image: linear-gradient(to right, #3FA9B8 1px, transparent 1px), linear-gradient(to bottom, #3FA9B8 1px, transparent 1px); background-size: 10px 10px; }
+  #rain { inset: 0; opacity: 0.45; }
+  #halo { top: -21px; left: 6px; width: 100px; height: 100px; border-radius: 50%;
+          background: radial-gradient(circle, rgba(63,169,184,0.3) 0%, rgba(63,169,184,0.08) 40%, transparent 68%); }
+  #brand { top: 0; bottom: 0; left: 27px; right: 8px; display: flex; align-items: center; gap: 7px; padding-bottom: 2px; }
+  #brand img { height: 36px; filter: drop-shadow(0 0 4px rgba(63,169,184,0.45)); }
+  .mark { font-size: 15px; line-height: 1; font-weight: 600; letter-spacing: -0.01em; color: #E8ECF5; white-space: nowrap; }
+  .mark span { color: #5CC8D6; }
+  #edge { inset: 0; }
+  #base { left: 0; right: 0; bottom: 0; height: 2px; background: #3FA9B8; }
+  #glow { right: 0; bottom: 2px; left: 339px; height: 1px; background: rgba(92,200,214,0.4); }
+</style>
+</head>
+<body>
+  <div id="block" class="abs">
+    <div id="grid" class="abs"></div>
+    <div id="rain" class="abs"><svg id="rainsvg"></svg></div>
+    <div id="halo" class="abs"></div>
+    <div id="brand" class="abs"><img src="shield.png" alt=""><div class="mark">Bruce<span>EDR</span></div></div>
+  </div>
+  <svg id="edge" class="abs" width="493" height="58" viewBox="0 0 493 58">
+    <line x1="360.5" y1="0" x2="338.5" y2="58" stroke="#3FA9B8" stroke-width="1.25"/>
+    <line x1="362" y1="0" x2="340" y2="58" stroke="#5CC8D6" stroke-width="0.75" opacity="0.4"/>
+  </svg>
+  <div id="base" class="abs"></div>
+  <div id="glow" class="abs"></div>
+  <script src="art.js"></script>
+  <script>
+    glyphRain(document.getElementById('rainsvg'), { width: 155, height: 58, step: 10, rowHeight: 10, fontSize: 7, violetAt: 3, seed: 5 });
+  </script>
+</body>
+</html>

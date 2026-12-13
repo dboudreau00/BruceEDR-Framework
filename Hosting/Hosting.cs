@@ -158,6 +158,8 @@ public sealed class Composition : IDisposable
         // From here on every suspend is written to disk, so --cleanup can resume exactly what this engine froze
         // after it has stopped or crashed. Only the real engine does this; the test seam below records nothing.
         SuspendLedger.UseMachineFile();
+        var log = comp.Log;
+        SuspendLedger.ProblemReported = note => log.Warn("suspended processes: " + note);
         // A crash leaves the processes it froze suspended, and Windows restarts the service within seconds: say so where
         // the operator and the SIEM look, because nothing else on screen points at them.
         if (SuspendLedger.Health is { } h && (h.Records > 0 || h.Problem is not null))
@@ -794,6 +796,11 @@ public sealed class Composition : IDisposable
     {
         var c = cfg.Api.Control;
         if (!c.Enabled) return;
+        if (ControlServer.InlineTokenProblem(c.Token) is { } inline)
+        {
+            Log.Error("control server not started: " + inline);
+            return;
+        }
         try
         {
             var backend = new ControlBackend(this);

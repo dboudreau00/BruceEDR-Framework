@@ -306,7 +306,9 @@ public sealed class DetectionEngine
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
             return results;
 
-        if (s.Kind is SignalKind.FileCreate && IsOwnFile(s.FilePath)) return results;
+        // Only BruceEDR's own writes are excused there: an unattributed watcher event (pid 0, the session save) or a
+        // write by this process. Another process writing into BruceEDR's folders is still seen and scored.
+        if (s.Kind is SignalKind.FileCreate && (s.Pid == 0 || s.Pid == OwnPid) && IsOwnFile(s.FilePath)) return results;
 
         if (s.Kind == SignalKind.FileCreate && s.Pid == 0)
         {
@@ -1375,9 +1377,13 @@ public sealed class DetectionEngine
               Tech("T1071", "T1008"), whenUtc);
     }
 
+    private static readonly int OwnPid = Environment.ProcessId;
+
     private bool IsOwnFile(string? path)
     {
         if (string.IsNullOrEmpty(path) || _opt.OwnFolders.Count == 0) return false;
+        // "..\" segments must not walk a path into, or out of, one of the folders by its spelling.
+        try { path = Path.GetFullPath(path); } catch { return false; }
         foreach (var folder in _opt.OwnFolders)
         {
             string f = folder.EndsWith('\\') ? folder : folder + "\\";

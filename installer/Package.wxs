@@ -49,6 +49,11 @@
     <Property Id="ARPPRODUCTICON" Value="BruceIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/dboudreau00/BruceEDR-Framework" />
     <Property Id="ARPHELPLINK" Value="https://github.com/dboudreau00/BruceEDR-Framework/issues" />
+    <!-- The BruceEDR service holds its files while it runs, and Restart Manager reported that as files only a reboot
+         could replace ("a reboot will be required"), twice on an interactive upgrade, although the package stops the
+         service itself (RemoveBruceService) before any file is replaced and no reboot was ever needed. Without Restart
+         Manager, Windows Installer uses the classic files-in-use dialog, which still names an open BruceEDR window. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="InstallDir" Name="BruceEDR" />
@@ -175,6 +180,11 @@
          start monitoring. -->
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)License.rtf" />
+    <!-- The installer's own look: the side panel of the Welcome and Finish dialogs (493 x 312 at 1x) and the banner
+         across the top of the others (493 x 58), drawn at 2x so they stay sharp on high-DPI screens. Windows draws the
+         dialog text in black over their light areas. Sources and the script that renders them: installer/art. -->
+    <WixVariable Id="WixUIDialogBmp" Value="$(sys.SOURCEFILEDIR)art\dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(sys.SOURCEFILEDIR)art\banner.bmp" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open BruceEDR to set it up (the app monitors nothing until you press Start)" />
     <!-- An upgrade over an install that had the service: that service is put back and keeps monitoring this PC. -->
     <SetProperty Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Sequence="ui" After="AppSearch" Condition="BRUCE_SERVICE_PATH"
@@ -209,13 +219,24 @@
          is what an upgrade used to leave behind every time. -->
     <SetProperty Id="RestoreBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --install --no-pause"
                  Before="RestoreBruceService" Sequence="execute"
-                 Condition="BRUCE_SERVICE_PATH AND NOT Installed" />
+                 Condition="BRUCE_SERVICE_PATH AND (NOT Installed OR (REINSTALL AND NOT REMOVE~=&quot;ALL&quot;))" />
     <CustomAction Id="RestoreBruceService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <!-- A repair replaces the running service's files too. Without this the service held them, Windows Installer
+         replaced them in use and asked for a restart at the end. Stop and remove the service and its watchdog first,
+         as a removal does, and put them back from the repaired files with RestoreBruceService. -->
+    <SetProperty Id="StopBruceForRepair" Value="&quot;[InstallDir]BruceEDR.exe&quot; --uninstall --no-pause"
+                 Before="StopBruceForRepair" Sequence="execute"
+                 Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
+    <CustomAction Id="StopBruceForRepair" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
     <InstallExecuteSequence>
+      <Custom Action="StopBruceForRepair" Before="RemoveFiles"
+              Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RestoreBruceService" After="InstallFiles"
-              Condition="BRUCE_SERVICE_PATH AND NOT Installed" />
+              Condition="BRUCE_SERVICE_PATH AND (NOT Installed OR (REINSTALL AND NOT REMOVE~=&quot;ALL&quot;))" />
       <Custom Action="RemoveBruceService" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveBruceFirewallRules" After="RemoveBruceService"

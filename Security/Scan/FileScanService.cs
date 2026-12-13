@@ -23,14 +23,16 @@ public sealed class FileScanService
     /// file itself cannot be trusted: its scanner entries name programs and arguments.
     /// </param>
     /// <param name="locateDefender">Test seam for finding MpCmdRun.exe.</param>
-    public FileScanService(Func<ScanConfig> config, ScanPrograms programs, IAmsiApi amsi, Func<string?>? externalRefusal = null, Func<string?>? locateDefender = null)
+    /// <param name="defenderRunning">Test seam for whether the Defender service runs (null: cannot be told).</param>
+    public FileScanService(Func<ScanConfig> config, ScanPrograms programs, IAmsiApi amsi, Func<string?>? externalRefusal = null,
+        Func<string?>? locateDefender = null, Func<bool?>? defenderRunning = null)
     {
         _config = config;
         _programs = programs;
         ExternalRefusal = externalRefusal ?? (() => null);
         _externalAllowed = () => ExternalRefusal() is null;
         _amsi = new AmsiFileScanner(amsi, () => _config().UseAmsi, () => _config().MaxFileBytes, () => TimeSpan.FromSeconds(_config().TimeoutSeconds));
-        _defender = new DefenderCommandLineScanner(programs, () => _config().UseDefender, () => _config().MaxFileBytes, () => _config().TimeoutSeconds, locateDefender);
+        _defender = new DefenderCommandLineScanner(programs, () => _config().UseDefender, () => _config().MaxFileBytes, () => _config().TimeoutSeconds, locateDefender, defenderRunning);
     }
 
     /// <summary>The scanners for this machine: real AMSI, real process launches.</summary>

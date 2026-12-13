@@ -11,6 +11,19 @@ namespace BruceEDR.Tests;
 /// </summary>
 public class ScoutGuiViewModelTests
 {
+    [Fact]
+    public void Save_action_reflects_current_scout_mode()
+    {
+        using var env = new Env();
+        var vm = env.Vm;
+        vm.SetGlobalMode(ScoutModes.Off);
+        Assert.Equal("Save settings", vm.SaveLabel);
+        vm.SetGlobalMode(ScoutModes.DryRun);
+        Assert.Equal("Save dry run", vm.SaveLabel);
+        vm.SetGlobalMode(ScoutModes.Armed);
+        Assert.Equal("Save and arm", vm.SaveLabel);
+    }
+
     // -------------------------------------------------------------- helpers
     private static ScoutStepConfig Step(string id, string action, int after = 0) => new() { Id = id, Action = action, AfterSeconds = after };
 

@@ -259,6 +259,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
 
     /// <summary>The global mode as the file spells it: off, dryrun or armed. It caps every rule.</summary>
     public string GlobalMode => _globalMode;
+    public string SaveLabel => IsGlobalArmed ? "Save and arm" : IsGlobalDryRun ? "Save dry run" : "Save settings";
     public bool IsGlobalOff => _globalMode == ScoutModes.Off;
     public bool IsGlobalDryRun => _globalMode == ScoutModes.DryRun;
     public bool IsGlobalArmed => _globalMode == ScoutModes.Armed;
@@ -311,6 +312,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
         OnPropertyChanged(nameof(GlobalMode));
         OnPropertyChanged(nameof(IsGlobalOff));
         OnPropertyChanged(nameof(IsGlobalDryRun));
+        OnPropertyChanged(nameof(SaveLabel));
         OnPropertyChanged(nameof(IsGlobalArmed));
         OnPropertyChanged(nameof(GlobalModeSentence));
     }

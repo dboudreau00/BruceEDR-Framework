@@ -9,7 +9,7 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <ItemsControl ItemsSource="{Binding Items, ElementName=Self}" VerticalAlignment="Center">
+            <ItemsControl Focusable="False" ItemsSource="{Binding Items, ElementName=Self}" VerticalAlignment="Center">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
@@ -22,9 +22,19 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBlock Grid.Column="1" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Faint}" FontSize="11"
+            <TextBlock Grid.Column="1" MaxWidth="160" Foreground="{StaticResource Brush.Faint}" FontSize="11"
                        TextAlignment="Right" VerticalAlignment="Center" Margin="18,0,0,0"
-                       Text="Scroll to zoom, drag to move&#10;Double-click folds, F shows it all"/>
+                       Text="Scroll to zoom, drag to move&#10;Double-click folds, F shows it all">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ActualWidth, ElementName=Self, Converter={StaticResource LessThan}, ConverterParameter=530}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
         </Grid>
     </Border>
 </UserControl>

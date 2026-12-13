@@ -11,7 +11,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <ToggleButton x:Name="Picker" Grid.Column="0" Style="{StaticResource Chip.Toggle}" Padding="12,6"
+            <ToggleButton x:Name="Picker" AutomationProperties.Name="{Binding SourceTitle, StringFormat='Choose session. Showing {0}'}" Grid.Column="0" Style="{StaticResource Chip.Toggle}" Padding="12,6"
                           ToolTip="Look at this session, a saved one, or a trace file">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE81C;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,9,0" Foreground="{StaticResource Brush.Accent}"/>

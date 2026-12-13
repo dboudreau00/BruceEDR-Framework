@@ -12,6 +12,7 @@ namespace BruceEDR.Tests;
 /// The rule validator refuses a rule that would fire on everything, or that holds a number or a switch it cannot read,
 /// and says which file, which rule and why. A rule nobody can read is not guessed at: it is dropped, and counted.
 /// </summary>
+[Collection("Rule timeout measurements")]
 public sealed class StrictRuleInputTests : IDisposable
 {
     private readonly List<string> _tempDirs = new();
@@ -309,3 +310,8 @@ public sealed class StrictRuleInputTests : IDisposable
         Assert.Contains(set.BlockingErrors, e => e.Message.Contains("00-a.json") && e.Message.Contains("10-b.json"));
     }
 }
+
+// This suite includes a wall-clock assertion with a 120 ms budget. Keep the budget intact
+// and isolate it from unrelated CPU-heavy replays and map stress tests.
+[CollectionDefinition("Rule timeout measurements", DisableParallelization = true)]
+public sealed class RuleTimeoutMeasurements { }

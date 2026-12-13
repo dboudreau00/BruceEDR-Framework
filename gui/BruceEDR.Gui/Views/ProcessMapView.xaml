@@ -87,7 +87,6 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Orientation="Horizontal">
                 <TextBlock Text="SHOW" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -101,7 +100,8 @@
                 <Button Content="Radial" Tag="radial" Style="{StaticResource LayoutChip}" ToolTip="A mind map, with this computer in the middle. Drawn as an outline above 300 nodes."/>
             </StackPanel>
 
-            <TextBox Grid.Column="2" Style="{StaticResource Input.Search}" Width="250" Height="30" HorizontalAlignment="Right"
+            <TextBox Grid.Column="1" Style="{StaticResource Input.Search}" MaxWidth="250" Height="30"
+                     AutomationProperties.Name="Search processes by name, command line, path or ID"
                      Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
                      ToolTip="A name, part of a command line or path, or a pid"/>
         </Grid>
@@ -116,32 +116,34 @@
             <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
                 <Grid>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <Grid Grid.Row="0">
-                    <v:MapCanvas x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
-                                 SelectedKey="{Binding SelectedKey, Mode=TwoWay}"
-                                 Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"/>
-
-                    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="12">
+                    <StackPanel Grid.Row="0" HorizontalAlignment="Right" Orientation="Horizontal" Margin="8,5" Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
                         <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Command="{Binding FitCommand}"
                                 ToolTip="Show the whole map (F). Scroll to zoom, drag to move, double-click a process to fold it." Margin="0,0,6,0"/>
                         <Button Content="Unfold all" Style="{StaticResource Btn.Subtle}" Command="{Binding ExpandAllCommand}" Margin="0,0,6,0"/>
                         <Button Content="Fold all" Style="{StaticResource Btn.Subtle}" Command="{Binding CollapseAllCommand}"/>
                     </StackPanel>
 
-                    <!-- The right margin keeps a long note (the cap, Radial turned off) clear of the Fit and Fold buttons; it wraps instead. -->
-                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12,330,0" Padding="12,7" CornerRadius="8"
+                    <Border Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,0,8,4" Padding="12,7" CornerRadius="8"
                             Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D" BorderThickness="1"
                             Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding Note}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Watch}" FontSize="11.5"
                                    TextWrapping="Wrap"/>
                     </Border>
 
+                    <v:MapCanvas Grid.Row="2" x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
+                                 AutomationProperties.Name="Process tree" AutomationProperties.LiveSetting="Polite"
+                                 AutomationProperties.HelpText="Use arrow keys to select a process, Enter to fold, F to fit, plus or minus to zoom."
+                                 SelectedKey="{Binding SelectedKey, Mode=TwoWay}"
+                                 Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"/>
+
                     <!-- Nothing yet -->
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440"
+                    <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440"
                                 Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
                         <Border Width="64" Height="64" CornerRadius="32" Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1" HorizontalAlignment="Center">
                             <TextBlock Text="&#xE8CE;" Style="{StaticResource Icon}" FontSize="26" Foreground="{StaticResource Brush.Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -156,12 +158,11 @@
                                     Visibility="{Binding DataContext.ShowStartPrompt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                     </StackPanel>
-                </Grid>
 
-                    <v:MapKey Grid.Row="1" Items="{Binding Legend}"/>
+                    <v:MapKey Grid.Row="3" Items="{Binding Legend}"/>
 
                     <!-- Time scrubber: its own row under the map, so it never covers the nodes -->
-                    <Border Grid.Row="2" Padding="16,9" Background="#F00B0E18" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0"
+                    <Border Grid.Row="4" Padding="16,9" Background="#F00B0E18" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0"
                             Visibility="{Binding CanScrub, Converter={StaticResource BoolToVis}}">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -171,7 +172,7 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <Button Grid.Column="0" Style="{StaticResource Btn.Icon}" Command="{Binding PlayCommand}" Width="32" Height="28" Margin="0,0,10,0"
-                                    ToolTip="Watch the tree grow, from the start to now">
+                                    AutomationProperties.Name="Play or pause process timeline" ToolTip="Watch the tree grow, from the start to now">
                                 <TextBlock FontSize="11">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
@@ -185,7 +186,7 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </Button>
-                            <Slider Grid.Column="1" Style="{StaticResource Scrub}" Minimum="0" Maximum="1000" Value="{Binding ScrubValue, Mode=TwoWay}"
+                            <Slider Grid.Column="1" AutomationProperties.Name="Process timeline" Style="{StaticResource Scrub}" Minimum="0" Maximum="1000" Value="{Binding ScrubValue, Mode=TwoWay}"
                                     ToolTip="Move through time to see the tree as it was"/>
                             <TextBlock Grid.Column="2" Text="{Binding ScrubLabel}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Mist}"
                                        VerticalAlignment="Center" Margin="14,0,0,0" MinWidth="130" TextAlignment="Right"/>

@@ -288,7 +288,9 @@ public sealed class AvScanTests : IDisposable
         var second = scanner.Scan(path, default);
         Assert.Equal(ScanOutcome.NotScanned, second.Outcome);
         Assert.Contains("earlier AMSI scan has still not come back", second.Reason);
-        Assert.Equal(1, api.Calls);
+        // Timing out includes time waiting to be scheduled. Wait for the fake to actually enter.
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref api.Calls) > 0, TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, Volatile.Read(ref api.Calls));
 
         block.Set();
         Assert.True(SpinWait.SpinUntil(() => scanner.Scan(path, default).Outcome == ScanOutcome.Clean, TimeSpan.FromSeconds(10)),
@@ -342,8 +344,25 @@ public sealed class AvScanTests : IDisposable
     private const string FakeMpCmdRun = @"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.1-0\MpCmdRun.exe";
 
     private static DefenderCommandLineScanner Defender(FakeLauncher launcher, string? exe = FakeMpCmdRun,
-        string? fileProblem = null, string? openProblem = null, bool enabled = true)
-        => new(Programs(launcher, fileProblem, openProblem), () => enabled, () => 1 << 20, () => 20, () => exe);
+        string? fileProblem = null, string? openProblem = null, bool enabled = true, bool? serviceRunning = true)
+        => new(Programs(launcher, fileProblem, openProblem), () => enabled, () => 1 << 20, () => 20, () => exe, () => serviceRunning);
+
+    [Fact]
+    public void Defender_Is_Not_Offered_Or_Started_While_Its_Service_Is_Stopped()
+    {
+        // Beside another antivirus (ESET, for one) the Defender service is stopped and MpCmdRun can only say 0x800106BA.
+        var launcher = new FakeLauncher();
+        var stopped = Defender(launcher, serviceRunning: false);
+        var info = stopped.Describe();
+        Assert.False(info.Available);
+        Assert.Contains("not running", info.Detail);
+        var r = stopped.Scan(HarmlessFile(), default);
+        Assert.Equal(ScanOutcome.NotScanned, r.Outcome);
+        Assert.Empty(launcher.Plans);   // no MpCmdRun started for nothing
+
+        // When the service state cannot be read, the scanner is still tried, as before.
+        Assert.True(Defender(launcher, serviceRunning: null).Describe().Available);
+    }
 
     [Fact]
     public void Defender_Runs_A_Custom_Scan_Of_The_One_File_With_Remediation_Disabled()
@@ -535,7 +554,7 @@ public sealed class AvScanTests : IDisposable
     // ----------------------------------------------------------------- service
 
     private static FileScanService Service(ScanConfig cfg, FakeAmsi amsi, FakeLauncher launcher, string? defenderExe = null, string? externalRefusal = null)
-        => new(() => cfg, Programs(launcher), amsi, () => externalRefusal, () => defenderExe);
+        => new(() => cfg, Programs(launcher), amsi, () => externalRefusal, () => defenderExe, () => true);
 
     [Fact]
     public void The_Service_Asks_Amsi_Then_Defender_Then_The_Configured_Scanners_And_Leaves_Out_What_Is_Off()

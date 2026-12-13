@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!-- The side panel of the installer's Welcome and Finish dialogs (WixUIDialogBmp), 493 x 312. Windows draws the
+     dialog's black text from x = 180 to the right, so everything right of the brand panel stays light.
+     Render with: python installer/art/render.py -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 493px; height: 312px; overflow: hidden; background: #FBFCFE; }
+  body { font-family: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif; -webkit-font-smoothing: antialiased; position: relative; }
+  .abs { position: absolute; }
+  #panel { left: 0; top: 0; bottom: 0; width: 164px; overflow: hidden; background: #070910; }
+  #grid { inset: 0; opacity: 0.07; background-image: linear-gradient(to right, #3FA9B8 1px, transparent 1px), linear-gradient(to bottom, #3FA9B8 1px, transparent 1px); background-size: 12px 12px; background-position: -1px -1px; }
+  #rain { inset: 0; opacity: 0.8;
+          -webkit-mask-image: radial-gradient(ellipse 78px 120px at 82px 140px, transparent 55%, black 100%);
+                  mask-image: radial-gradient(ellipse 78px 120px at 82px 140px, transparent 55%, black 100%); }
+  #halo { left: 2px; top: 22px; width: 160px; height: 160px; border-radius: 50%;
+          background: radial-gradient(circle, rgba(63,169,184,0.26) 0%, rgba(63,169,184,0.08) 42%, transparent 70%); }
+  #shield { left: 0; top: 44px; width: 164px; display: flex; justify-content: center; }
+  #shield img { height: 116px; filter: drop-shadow(0 0 7px rgba(63,169,184,0.45)); }
+  #words { left: 0; top: 178px; width: 164px; text-align: center; }
+  .mark { font-size: 23px; line-height: 1; font-weight: 600; letter-spacing: -0.01em; color: #E8ECF5; }
+  .mark span { color: #5CC8D6; }
+  .rule { margin: 9px auto 0; height: 1px; width: 28px; background: rgba(63,169,184,0.6); }
+  .tag { margin: 8px 0 0; font-size: 10.5px; line-height: 14px; color: #99A2B8; }
+  #foot { left: 0; bottom: 14px; width: 164px; display: flex; align-items: center; justify-content: center; gap: 6px;
+          font-family: 'Cascadia Code', Consolas, monospace; font-size: 8px; letter-spacing: 0.08em; color: rgba(153,162,184,0.7); }
+  #foot i { width: 4px; height: 4px; border-radius: 50%; background: #7C6CFF; display: inline-block; }
+  #rim { top: 0; bottom: 0; right: 0; width: 1px; background: #3FA9B8;
+         box-shadow: -1px 0 0 rgba(92,200,214,0.35), -4px 0 10px rgba(63,169,184,0.45); }
+  #seam { top: 0; bottom: 0; left: 164px; width: 1px; background: #D9E3EC; }
+</style>
+</head>
+<body>
+  <div id="panel" class="abs">
+    <div id="grid" class="abs"></div>
+    <div id="rain" class="abs"><svg id="rainsvg"></svg></div>
+    <div id="halo" class="abs"></div>
+    <div id="shield" class="abs"><img src="shield.png" alt=""></div>
+    <div id="words" class="abs">
+      <div class="mark">Bruce<span>EDR</span></div>
+      <div class="rule"></div>
+      <p class="tag">Endpoint detection,<br>explained.</p>
+    </div>
+    <div id="foot" class="abs"><i></i>OPEN SOURCE &#183; WINDOWS</div>
+    <div id="rim" class="abs"></div>
+  </div>
+  <div id="seam" class="abs"></div>
+  <script src="art.js"></script>
+  <script>
+    glyphRain(document.getElementById('rainsvg'), { width: 164, height: 312, step: 12, rowHeight: 12, fontSize: 8, violetAt: 9, seed: 3 });
+  </script>
+</body>
+</html>

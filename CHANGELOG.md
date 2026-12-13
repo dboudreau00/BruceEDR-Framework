@@ -2,6 +2,45 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.7.2] - 2026-12-12
+
+A styled installer, the desktop app reachable from the keyboard and a screen reader, and the fixes from a review of the release candidate.
+
+### Read before upgrading
+
+- **A control API token written in `bruce.config.json` is refused**, and the API does not start until it is removed. That file can be read by every user of the PC. Leave `api.control.token` empty: a new token is written at each start to `C:\ProgramData\BruceEDR\control.token`, readable by SYSTEM and Administrators only. The API also refuses to start when it cannot make that file private.
+
+### Added
+
+- **A styled installer.** The Welcome and Finish dialogs carry a BruceEDR side panel with the shield, the wordmark and the line "Endpoint detection, explained.", and the other dialogs a banner with the shield, in the app's own colours. Both are drawn at twice the size Windows Installer expects, so they stay sharp on high-DPI screens. The licence page has a heading. The artwork is HTML in `installer/art`, rendered to the bitmaps with `python installer/art/render.py`.
+- **Keyboard and screen reader access on the maps.** The process and file maps can be walked with the arrow keys, Home and End (Enter folds or unfolds a node), and a screen reader hears each node with its position ("3 of 12"); network map destinations take the keyboard focus and say what they are.
+
+### Changed
+
+- Incident triage playback controls are named for a screen reader, and long titles show in full as tooltips.
+- The tab order through the window is fixed, and a screen reader reaches the controls of the page on show.
+- The maps keep a readable margin in a small window, and their search and toolbar wrap instead of being cut off.
+- Scout's save button says what it does: "Save and arm", "Save dry run" or "Save settings".
+- A standard user whose assistant key or incident library folder was refused is told to open the installed app as administrator.
+
+### Fixed
+
+- **Another program's files in BruceEDR's own folders were not looked at.** The 3.7.1 fix that stopped BruceEDR's saved session from being scored skipped every file created in its folders, whoever wrote it. Only BruceEDR's own writes (and the unattributed watcher event of its session save) are skipped now, and a path is resolved before it is compared, so a `..` spelling changes nothing.
+- **Microsoft Defender was asked for a second opinion while its service was stopped.** Beside another antivirus, every verdict started MpCmdRun only to hear that Defender is not running, and `--doctor` counted Defender as a scanner that can answer. Both now check that the Defender service runs.
+- **A damaged record of suspended processes stopped all later recording.** A file that was read but is not a record (cut short, edited by hand) is now set aside as `suspended.json.corrupt-<time>` (at start-up, or the moment it is found while monitoring), a warning names the set-aside file, and recording carries on in a new file. A file that only could not be opened at that moment is left alone, and `--cleanup` still never acts on a record it cannot trust.
+- **An interactive upgrade asked twice for a reboot it did not need.** Restart Manager counted the running service's files as files only a reboot could replace, although the installer stops the service before replacing them. The package now uses the classic files-in-use check, which still names an open BruceEDR window. Upgrading interactively from 3.7.1 or earlier still shows the box once, because Windows removes the old version with the old version's own installer; press OK, no restart is needed (or stop the service first, or install silently). Upgrades from 3.7.2 on do not show it.
+- **A repair while the service ran ended in a restart request.** The repair replaced the service's files in use. It now stops the service and its watchdog first and puts them back from the repaired files, as an upgrade does.
+- **`--doctor` contradicted itself** about a folder a standard user can change: it now says monitoring from there is refused, as the config check does.
+- `--doctor` reports processes the monitoring engine holds suspended as information, and warns only when no engine is holding them, so ordinary containment in enforce mode no longer makes it exit 1.
+- **`--doctor` reported a loaded kernel driver as fine for every mode.** The driver accepts connections from SYSTEM only; when the service is not running, the doctor now says that the desktop app and `--console` cannot use it.
+- Tests that wait on loopback servers, fake scanners or a wall-clock budget no longer fail at random when many run at once; their checks are unchanged.
+
+### Known limits
+
+- Spoken output from Narrator was not checked (the test machine had no audio), and the app was checked live at 100% display scaling only.
+- Windows Installer's own progress line can briefly show unfilled placeholders ("File: [1], Directory: [9]") while it copies files; that text is not BruceEDR's.
+- Open issues: #79 and #85 to #90 as in 3.7.1, and #92 (in a small window the File map's search box and last filter run under the edge, and the Process map does not re-fit until Fit is pressed).
+
 ## [3.7.1] - 2026-12-12
 
 Safer clean-up and release, recovery that survives a crash, and the Dashboard says when something needs attention.

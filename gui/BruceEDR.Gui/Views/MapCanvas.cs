@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Media;
 using BruceEDR.Activity;
 
@@ -279,7 +281,8 @@ public sealed class MapCanvas : FrameworkElement
 
     /// <summary>Below this the labels are too small to read, so the automatic framing stops shrinking.</summary>
     private const double ReadableScale = 0.72;
-    private const double FitMargin = 56;
+    // A fixed 56 px on each edge can consume most of the canvas in a compact window.
+    private double FitMargin => Math.Min(56, Math.Min(ActualWidth, ActualHeight) * 0.1);
 
     /// <summary>Show the whole map, however small that makes it: the overview the Fit button asks for. It stays that way as the map changes.</summary>
     public void FitToView(bool animate = true)
@@ -510,8 +513,60 @@ public sealed class MapCanvas : FrameworkElement
         Redraw();
     }
 
+    protected override AutomationPeer OnCreateAutomationPeer() => new MapPeer(this);
+
+    private sealed class MapPeer(MapCanvas map) : FrameworkElementAutomationPeer(map)
+    {
+        protected override string GetNameCore()
+        {
+            // Mouse selection, filtering and folding can all change the current position.
+            var name = base.GetNameCore();
+            int index = map._nodes.FindIndex(n => n.Key == map.SelectedKey);
+            if (index < 0) return name;
+            var node = map._nodes[index];
+            return $"{name}. {index + 1} of {map._nodes.Count}. {node.Label}. {node.Sub}. {node.Level}";
+        }
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        base.OnKeyDown(e);
+        if (e.Handled || Keyboard.Modifiers is not (ModifierKeys.None or ModifierKeys.Shift)) return;
+        if (_nodes.Count != 0 && e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End or Key.Enter)
+        {
+            int index = _nodes.FindIndex(n => n.Key == SelectedKey);
+            if (e.Key == Key.Enter)
+            {
+                if (index >= 0)
+                {
+                    NodeActivated?.Invoke(this, _nodes[index]);
+                    UIElementAutomationPeer.FromElement(this)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+                }
+                e.Handled = true;
+                return;
+            }
+            int next = e.Key switch
+            {
+                Key.Home => 0,
+                Key.End => _nodes.Count - 1,
+                Key.Up or Key.Left => Math.Max(0, index - 1),
+                _ => Math.Min(index + 1, _nodes.Count - 1)
+            };
+            var node = _nodes[next];
+            // Keep a keyboard selection visible even on a long, zoomed-in tree.
+            var rect = _visuals[node].Rect;
+            _cameraMoving = false;
+            _userMoved = true;
+            if (rect.Left * _scale + _tx < 0 || rect.Right * _scale + _tx > ActualWidth)
+                _tx = ActualWidth / 2 - node.X * _scale;
+            if (rect.Top * _scale + _ty < 0 || rect.Bottom * _scale + _ty > ActualHeight)
+                _ty = ActualHeight / 2 - node.Y * _scale;
+            SetCurrentValue(SelectedKeyProperty, node.Key);
+            Redraw();
+            UIElementAutomationPeer.FromElement(this)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.F: FitToView(); e.Handled = true; break;

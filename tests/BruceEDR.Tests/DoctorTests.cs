@@ -380,6 +380,10 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains("--cleanup", w.Fix);
 
         Assert.DoesNotContain(Findings<FoldersCheck>(new FakePc()), f => f.Text.Contains("record of"));
+
+        // Held by the engine that is monitoring now, they are containment working: information, not a warning.
+        var held = Findings<FoldersCheck>(new FakePc { Suspensions = (1, 0), EngineHolder = EngineHolder.Service });
+        Assert.Equal(DoctorLevel.Info, Assert.Single(held, f => f.Text.Contains("suspended by the BruceEDR engine")).Level);
         Assert.Contains(Findings<FoldersCheck>(new FakePc { IsElevated = false, Suspensions = null }),
             f => f.Text.StartsWith("Not checked: the record of processes BruceEDR suspended"));
     }
@@ -557,6 +561,10 @@ public sealed class DoctorTests : IDisposable
 
         var loaded = new FakePc();
         loaded.Services[DriverCheck.DriverService] = DoctorServiceState.Running;
+        var withoutService = Findings<DriverCheck>(loaded);
+        Assert.Equal(DoctorLevel.Ok, withoutService[0].Level);
+        Assert.Contains(withoutService, f => f.Level == DoctorLevel.Warning && f.Text.Contains("SYSTEM only"));
+        loaded.Services["BruceEDR"] = DoctorServiceState.Running;
         Assert.Equal(DoctorLevel.Ok, Assert.Single(Findings<DriverCheck>(loaded)).Level);
     }
 
@@ -606,10 +614,15 @@ public sealed class DoctorTests : IDisposable
     public void A_control_API_that_may_act_is_a_warning_and_the_token_is_never_printed()
     {
         var findings = Findings<ControlApiCheck>(new FakePc(),
-            Config("{ \"api\": { \"control\": { \"enabled\": true, \"allowActions\": true, \"token\": \"TOKEN-VALUE-123\" } } }"));
+            Config("{ \"api\": { \"control\": { \"enabled\": true, \"allowActions\": true } } }"));
         Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text.Contains("http://127.0.0.1:8787/", StringComparison.Ordinal));
         Assert.Contains(findings, f => f.Level == DoctorLevel.Warning && f.Text.Contains("allowActions", StringComparison.Ordinal));
-        Assert.DoesNotContain(findings, f => (f.Text + f.Fix).Contains("TOKEN-VALUE-123", StringComparison.Ordinal));
+
+        // A token typed into the config, which every user can read, is refused, and still never printed.
+        var inline = Findings<ControlApiCheck>(new FakePc(),
+            Config("{ \"api\": { \"control\": { \"enabled\": true, \"token\": \"TOKEN-VALUE-123\" } } }"));
+        Assert.Equal(DoctorLevel.Problem, Assert.Single(inline).Level);
+        Assert.DoesNotContain(inline, f => (f.Text + f.Fix).Contains("TOKEN-VALUE-123", StringComparison.Ordinal));
     }
 
     // ------------------------------------------------------------------ Scout

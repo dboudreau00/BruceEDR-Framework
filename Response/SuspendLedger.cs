@@ -81,9 +81,14 @@ public static class SuspendLedger
                 if (!Exists(path)) return;
                 if (_folderProblem(Path.GetDirectoryName(Path.GetFullPath(path))!) is { } problem)
                     LastProblem = problem;
-                else if (SafePaths.FindLink(path) is not null || Read(path) is not { } records)
+                else if (SafePaths.FindLink(path) is not null)
+                    LastProblem = "The suspension record cannot be verified (it is reached through a link).";
+                else if (Read(path) is { } records)
+                    Publish(records);
+                else if (!Parses(path, out bool opened) && opened && SetAside(path) is { } aside)
+                    LastProblem = SetAsideNote(path, aside);
+                else
                     LastProblem = "The suspension record cannot be verified.";
-                else Publish(records);
             }
             catch (Exception ex) { LastProblem = ex.Message; }
         }
@@ -164,17 +169,34 @@ public static class SuspendLedger
                 }
                 if (SafePaths.FindLink(path) is { } link)
                     throw new IOException($"The suspension record is reached through a link ({link}).");
+                string? note = null;
                 var list = Exists(path) ? Read(path) : new List<SuspendRecord>();
                 if (list is null)
                 {
-                    LastProblem = $"Could not read {path}. The existing suspension record was preserved.";
-                    return;
+                    // A file that cannot be opened right now (a lock, a permission) is left alone. A file that was read
+                    // but is not a record (truncated, hand-edited) would otherwise stop every later suspend from being
+                    // recorded: it is set aside, kept for a person to look at, and recording starts a new file.
+                    if (!Parses(path, out bool opened) && opened && SetAside(path) is { } aside)
+                    {
+                        note = SetAsideNote(path, aside);
+                        list = new List<SuspendRecord>();
+                    }
+                    else
+                    {
+                        LastProblem = $"Could not read {path}. The existing suspension record was preserved.";
+                        return;
+                    }
                 }
                 int before = list.Count;
                 edit(list);
                 if (list.Count != 0 || before != 0 || Exists(path))
                     SafePaths.ReplacePrivateFile(path, JsonSerializer.SerializeToUtf8Bytes(list, Json));
                 Publish(list);
+                if (note is not null)
+                {
+                    LastProblem = note;
+                    try { ProblemReported?.Invoke(note); } catch { }
+                }
             }
             catch (Exception ex)
             {
@@ -205,6 +227,41 @@ public static class SuspendLedger
     }
 
     /// <summary>The records in <paramref name="path"/>; null when the file cannot be read as a record.</summary>
+    /// <summary>Whether <paramref name="path"/> reads as a record; <paramref name="opened"/> says whether its bytes could be read at all.</summary>
+    private static bool Parses(string path, out bool opened)
+    {
+        opened = false;
+        byte[] bytes;
+        try { bytes = File.ReadAllBytes(path); opened = true; }
+        catch { return false; }
+        try
+        {
+            var list = JsonSerializer.Deserialize<List<SuspendRecord>>(bytes, Json);
+            var seen = new HashSet<int>();
+            return list is not null && list.All(r => r is not null && r.Pid > 4 && r.Created > 0 && r.Count > 0 && seen.Add(r.Pid));
+        }
+        catch { return false; }
+    }
+
+    private static string SetAsideNote(string path, string aside)
+        => $"{path} was damaged and was set aside as {aside}; suspensions are recorded in a new file from now on. " +
+           "Check the set-aside file for processes that may still be suspended.";
+
+    /// <summary>Told when the record had to be set aside while an engine runs, so the operator hears it then. The host logs it.</summary>
+    public static Action<string>? ProblemReported { get; set; }
+
+    /// <summary>Moves a damaged record beside itself as suspended.json.corrupt-yyyyMMddHHmmss; null when it could not.</summary>
+    private static string? SetAside(string path)
+    {
+        try
+        {
+            string aside = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            File.Move(path, aside);
+            return aside;
+        }
+        catch { return null; }
+    }
+
     internal static List<SuspendRecord>? Read(string path)
     {
         try
