@@ -144,6 +144,12 @@ if (mode == LaunchMode.Scan)
 // test event to each output the config switches on.
 if (mode == LaunchMode.TestOutputs) { int rc = OutputsCommandLine.Test(configPath, Console.Out); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.SetWebhookSecret) { int rc = OutputsCommandLine.SetWebhookSecret(); WaitForKeyIfOwnConsole(); return rc; }
+// Turn a Windows event recording into a replay scenario. Reads one file and writes one new file; starts no engine.
+if (mode == LaunchMode.ConvertReplay)
+{
+    var (recording, scenarioOut) = LaunchModes.TwoValues(args, "--convert-replay");
+    return ReplayConvert.Run(recording, scenarioOut, Console.Out);
+}
 
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
@@ -448,6 +454,9 @@ static void PrintUsage()
         "      --rules <dir>                    override the detection rule directory\n" +
         "      --scenarios <dir>                override the replay scenario directory\n" +
         "      --verbose                        print each scenario's summary and the rule behind every reason\n" +
+        "                                  (a scenario is a .jsonl file, or a recording: .evtx, Sysmon .xml, or a .json or .zip event export)\n" +
+        "  BruceEDR.exe --convert-replay <recording> <scenario.jsonl>   turn a .evtx, Sysmon .xml or .json/.zip event export\n" +
+        "                                  into a replay scenario; starts no engine, never overwrites a file (no admin)\n" +
         "  BruceEDR.exe --scout-test <rule-id|name>   Scout dry run: the steps and times that would run; executes nothing (no admin)\n" +
         "  BruceEDR.exe --scout-set-password          set or replace the Scout unlock password at a prompt (admin)\n" +
         "  BruceEDR.exe --scout-unlock                lift a Scout lockdown with the unlock password, engine running or not (admin)\n" +
