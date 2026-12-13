@@ -241,10 +241,15 @@ public static class SessionStore
         SafePaths.DeleteFile(path + MetaExtension);
     }
 
-    /// <summary>Replays a trace file into a fresh model and freezes it: every signal in the file, in order.</summary>
+    /// <summary>
+    /// Replays a trace file into a fresh model and freezes it: every signal in the file, in order. A Windows event recording
+    /// (.evtx, Sysmon .xml, a .json or .zip event export) is read the same way the replay reads it (<see cref="ReplayLoader"/>).
+    /// </summary>
     public static ActivitySnapshot FromTrace(string path, ActivityModelOptions? options = null)
     {
-        var scenario = TraceFormat.Load(path, out var warnings);
+        var loaded = ReplayLoader.Load(path);
+        var scenario = loaded.Scenario;
+        var warnings = loaded.Warnings;
         // A trace the parser could not read a single line of opened as an empty view with nothing said.
         if (scenario.Events.Count == 0 && warnings.Count > 0)
             throw new InvalidDataException("the file has no usable lines: " + string.Join("; ", warnings.Take(3)) +
