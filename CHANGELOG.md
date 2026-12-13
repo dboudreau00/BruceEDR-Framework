@@ -13,7 +13,7 @@ A styled installer, the desktop app reachable from the keyboard and a screen rea
 ### Added
 
 - **A styled installer.** The Welcome and Finish dialogs carry a BruceEDR side panel with the shield, the wordmark and the line "Endpoint detection, explained.", and the other dialogs a banner with the shield, in the app's own colours. Both are drawn at twice the size Windows Installer expects, so they stay sharp on high-DPI screens. The licence page has a heading. The artwork is HTML in `installer/art`, rendered to the bitmaps with `python installer/art/render.py`.
-- **Keyboard and screen reader access on the maps.** The process and file maps can be walked with the arrow keys, Home, End and Enter, and a screen reader hears each node with its position ("3 of 12"); network map destinations take the keyboard focus and say what they are.
+- **Keyboard and screen reader access on the maps.** The process and file maps can be walked with the arrow keys, Home and End (Enter folds or unfolds a node), and a screen reader hears each node with its position ("3 of 12"); network map destinations take the keyboard focus and say what they are.
 
 ### Changed
 
@@ -27,15 +27,18 @@ A styled installer, the desktop app reachable from the keyboard and a screen rea
 
 - **Another program's files in BruceEDR's own folders were not looked at.** The 3.7.1 fix that stopped BruceEDR's saved session from being scored skipped every file created in its folders, whoever wrote it. Only BruceEDR's own writes (and the unattributed watcher event of its session save) are skipped now, and a path is resolved before it is compared, so a `..` spelling changes nothing.
 - **Microsoft Defender was asked for a second opinion while its service was stopped.** Beside another antivirus, every verdict started MpCmdRun only to hear that Defender is not running, and `--doctor` counted Defender as a scanner that can answer. Both now check that the Defender service runs.
-- **A damaged record of suspended processes stopped all later recording.** A file that was read but is not a record (cut short, edited by hand) is now set aside as `suspended.json.corrupt-<time>`, kept for a person to look at, and recording carries on in a new file. A file that only could not be opened at that moment is left alone, and `--cleanup` still never acts on a record it cannot trust.
+- **A damaged record of suspended processes stopped all later recording.** A file that was read but is not a record (cut short, edited by hand) is now set aside as `suspended.json.corrupt-<time>` (at start-up, or the moment it is found while monitoring), a warning names the set-aside file, and recording carries on in a new file. A file that only could not be opened at that moment is left alone, and `--cleanup` still never acts on a record it cannot trust.
+- **An interactive upgrade asked twice for a reboot it did not need.** Restart Manager counted the running service's files as files only a reboot could replace, although the installer stops the service before replacing them. The package now uses the classic files-in-use check, which still names an open BruceEDR window.
 - **`--doctor` contradicted itself** about a folder a standard user can change: it now says monitoring from there is refused, as the config check does.
+- `--doctor` reports processes the monitoring engine holds suspended as information, and warns only when no engine is holding them, so ordinary containment in enforce mode no longer makes it exit 1.
 - **`--doctor` reported a loaded kernel driver as fine for every mode.** The driver accepts connections from SYSTEM only; when the service is not running, the doctor now says that the desktop app and `--console` cannot use it.
 - Tests that wait on loopback servers, fake scanners or a wall-clock budget no longer fail at random when many run at once; their checks are unchanged.
 
 ### Known limits
 
 - Spoken output from Narrator was not checked (the test machine had no audio), and native Windows scaling at 200% was not checked; WPF rendering at 100%, 150% and 200% was.
-- Open issues are as in 3.7.1: #79 and #85 to #90.
+- Windows Installer's own progress line can briefly show unfilled placeholders ("File: [1], Directory: [9]") while it copies files; that text is not BruceEDR's.
+- Open issues: #79 and #85 to #90 as in 3.7.1, and #92 (in a small window the File map's search box and last filter run under the edge, and the Process map does not re-fit until Fit is pressed).
 
 ## [3.7.1] - 2026-12-12
 

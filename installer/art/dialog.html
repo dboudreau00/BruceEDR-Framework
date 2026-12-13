@@ -9,7 +9,6 @@
   html, body { margin: 0; width: 493px; height: 312px; overflow: hidden; background: #FBFCFE; }
   body { font-family: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif; -webkit-font-smoothing: antialiased; position: relative; }
   .abs { position: absolute; }
-  #hex { right: 0; bottom: 0; }
   #panel { left: 0; top: 0; bottom: 0; width: 164px; overflow: hidden; background: #070910; }
   #grid { inset: 0; opacity: 0.07; background-image: linear-gradient(to right, #3FA9B8 1px, transparent 1px), linear-gradient(to bottom, #3FA9B8 1px, transparent 1px); background-size: 12px 12px; background-position: -1px -1px; }
   #rain { inset: 0; opacity: 0.8;
@@ -33,7 +32,6 @@
 </style>
 </head>
 <body>
-  <svg id="hex" class="abs" width="150" height="96" viewBox="0 0 150 96"></svg>
   <div id="panel" class="abs">
     <div id="grid" class="abs"></div>
     <div id="rain" class="abs"><svg id="rainsvg"></svg></div>
@@ -51,7 +49,6 @@
   <script src="art.js"></script>
   <script>
     glyphRain(document.getElementById('rainsvg'), { width: 164, height: 312, step: 12, rowHeight: 12, fontSize: 8, violetAt: 9, seed: 3 });
-    honeycomb(document.getElementById('hex'));
   </script>
 </body>
 </html>

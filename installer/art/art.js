@@ -1,5 +1,5 @@
-// Shared drawing for the installer artwork (dialog.html, banner.html): the glyph rain inside the BruceEDR shield and
-// a faint honeycomb, both deterministic so the bitmaps come out the same on every render.
+// Shared drawing for the installer artwork (dialog.html, banner.html): the glyph rain inside the BruceEDR shield,
+// deterministic so the bitmaps come out the same on every render.
 const BRAND = { teal: '#3FA9B8', tealGlow: '#5CC8D6', accent: '#7C6CFF' };
 const GLYPHS = '01AF1D0アカ1E0F1サ0A11B7Cタ9ナ';
 const NS = 'http://www.w3.org/2000/svg';
@@ -34,17 +34,4 @@ function glyphRain(svg, { width, height, step = 12, rowHeight = 11, fontSize = 8
       t.textContent = GLYPHS[(c * 3 + r * 7 + seed) % GLYPHS.length];
     }
   }
-}
-
-function honeycomb(svg) {
-  for (let r = 0; r < 5; r++)
-    for (let c = 0; c < r + 2; c++) {
-      const cx = 150 - c * 22.52 - (r % 2) * 11.26, cy = 16 + r * 19.5;
-      const o = Math.max(0.03, Math.min(0.13, 0.035 + 0.03 * (r - c + 1)));
-      const pts = Array.from({ length: 6 }, (_, i) => {
-        const a = (Math.PI / 3) * i + Math.PI / 6;
-        return `${(cx + 13 * Math.cos(a)).toFixed(2)},${(cy + 13 * Math.sin(a)).toFixed(2)}`;
-      }).join(' ');
-      el('polygon', { points: pts, fill: 'none', stroke: BRAND.teal, 'stroke-width': 1, opacity: o }, svg);
-    }
 }

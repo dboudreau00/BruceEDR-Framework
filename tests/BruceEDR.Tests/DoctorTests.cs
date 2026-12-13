@@ -380,6 +380,10 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains("--cleanup", w.Fix);
 
         Assert.DoesNotContain(Findings<FoldersCheck>(new FakePc()), f => f.Text.Contains("record of"));
+
+        // Held by the engine that is monitoring now, they are containment working: information, not a warning.
+        var held = Findings<FoldersCheck>(new FakePc { Suspensions = (1, 0), EngineHolder = EngineHolder.Service });
+        Assert.Equal(DoctorLevel.Info, Assert.Single(held, f => f.Text.Contains("suspended by the BruceEDR engine")).Level);
         Assert.Contains(Findings<FoldersCheck>(new FakePc { IsElevated = false, Suspensions = null }),
             f => f.Text.StartsWith("Not checked: the record of processes BruceEDR suspended"));
     }

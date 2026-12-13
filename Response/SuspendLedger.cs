@@ -81,9 +81,14 @@ public static class SuspendLedger
                 if (!Exists(path)) return;
                 if (_folderProblem(Path.GetDirectoryName(Path.GetFullPath(path))!) is { } problem)
                     LastProblem = problem;
-                else if (SafePaths.FindLink(path) is not null || Read(path) is not { } records)
+                else if (SafePaths.FindLink(path) is not null)
+                    LastProblem = "The suspension record cannot be verified (it is reached through a link).";
+                else if (Read(path) is { } records)
+                    Publish(records);
+                else if (!Parses(path, out bool opened) && opened && SetAside(path) is { } aside)
+                    LastProblem = SetAsideNote(path, aside);
+                else
                     LastProblem = "The suspension record cannot be verified.";
-                else Publish(records);
             }
             catch (Exception ex) { LastProblem = ex.Message; }
         }
@@ -173,8 +178,7 @@ public static class SuspendLedger
                     // recorded: it is set aside, kept for a person to look at, and recording starts a new file.
                     if (!Parses(path, out bool opened) && opened && SetAside(path) is { } aside)
                     {
-                        note = $"{path} was damaged and was set aside as {aside}; suspensions are recorded in a new " +
-                               "file from now on. Check the set-aside file for processes that may still be suspended.";
+                        note = SetAsideNote(path, aside);
                         list = new List<SuspendRecord>();
                     }
                     else
@@ -188,7 +192,11 @@ public static class SuspendLedger
                 if (list.Count != 0 || before != 0 || Exists(path))
                     SafePaths.ReplacePrivateFile(path, JsonSerializer.SerializeToUtf8Bytes(list, Json));
                 Publish(list);
-                if (note is not null) LastProblem = note;
+                if (note is not null)
+                {
+                    LastProblem = note;
+                    try { ProblemReported?.Invoke(note); } catch { }
+                }
             }
             catch (Exception ex)
             {
@@ -234,6 +242,13 @@ public static class SuspendLedger
         }
         catch { return false; }
     }
+
+    private static string SetAsideNote(string path, string aside)
+        => $"{path} was damaged and was set aside as {aside}; suspensions are recorded in a new file from now on. " +
+           "Check the set-aside file for processes that may still be suspended.";
+
+    /// <summary>Told when the record had to be set aside while an engine runs, so the operator hears it then. The host logs it.</summary>
+    public static Action<string>? ProblemReported { get; set; }
 
     /// <summary>Moves a damaged record beside itself as suspended.json.corrupt-yyyyMMddHHmmss; null when it could not.</summary>
     private static string? SetAside(string path)

@@ -49,6 +49,11 @@
     <Property Id="ARPPRODUCTICON" Value="BruceIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/dboudreau00/BruceEDR-Framework" />
     <Property Id="ARPHELPLINK" Value="https://github.com/dboudreau00/BruceEDR-Framework/issues" />
+    <!-- The BruceEDR service holds its files while it runs, and Restart Manager reported that as files only a reboot
+         could replace ("a reboot will be required"), twice on an interactive upgrade, although the package stops the
+         service itself (RemoveBruceService) before any file is replaced and no reboot was ever needed. Without Restart
+         Manager, Windows Installer uses the classic files-in-use dialog, which still names an open BruceEDR window. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="InstallDir" Name="BruceEDR" />

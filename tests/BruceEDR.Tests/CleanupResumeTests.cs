@@ -325,15 +325,30 @@ public sealed class CleanupResumeTests : IDisposable
     [Fact]
     public void A_damaged_record_is_set_aside_and_recording_carries_on()
     {
-        File.WriteAllText(File_, "[{\"pid\": 9301, \"creat");   // truncated mid-write
+        // Damaged while the engine runs: set aside at the next write, and reported then.
         SuspendLedger.Use(File_, Trusted);
+        var reported = new List<string>();
+        SuspendLedger.ProblemReported = reported.Add;
+        File.WriteAllText(File_, "[{\"pid\": 9301, \"creat");   // truncated mid-write
         SuspendLedger.Record(930201, 555, "next.exe", DateTime.UtcNow);
+        SuspendLedger.ProblemReported = null;
+        Assert.Contains(reported, r => r.Contains("set aside as"));
 
         var records = SuspendLedger.ReadSettled(File_)!;
         Assert.Equal(930201, Assert.Single(records).Pid);   // the new suspend was recorded
         var aside = Assert.Single(Directory.GetFiles(_dir, "suspended.json.corrupt-*"));
         Assert.Contains("creat", File.ReadAllText(aside));   // the damaged file is kept for a person to read
         Assert.Contains("set aside", SuspendLedger.LastProblem);
+    }
+
+    [Fact]
+    public void A_record_damaged_before_the_engine_starts_is_set_aside_at_once_and_named()
+    {
+        File.WriteAllText(File_, "not a record");
+        SuspendLedger.Use(File_, Trusted);
+        Assert.Contains("set aside as", SuspendLedger.LastProblem);           // the start-up warning can name the file
+        Assert.Single(Directory.GetFiles(_dir, "suspended.json.corrupt-*"));
+        Assert.False(File.Exists(File_));
     }
 
     [Fact]

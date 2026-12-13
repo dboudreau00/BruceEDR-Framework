@@ -435,6 +435,11 @@ internal sealed class FoldersCheck : IDoctorCheck
                     ? "The record of processes BruceEDR suspended could not be read."
                     : "Not checked: the record of processes BruceEDR suspended can only be read as administrator.");
                 break;
+            case { Records: > 0 } r when sys.EngineRunning && r.PendingReview == 0:
+                // An engine that is monitoring holds what it suspended on purpose: that is containment working.
+                yield return DoctorFinding.Info(
+                    $"{r.Records} process(es) are suspended by the BruceEDR engine that is monitoring now. Release them on its Dashboard when you are done with them.");
+                break;
             case { Records: > 0 } r:
                 yield return DoctorFinding.Warning(
                     $"{r.Records} process(es) are on the record of what BruceEDR suspended" +
