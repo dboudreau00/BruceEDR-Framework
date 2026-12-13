@@ -82,6 +82,23 @@ public sealed class DoctorTests : IDisposable
         public string? WebhookSecretProblem(WebhookConfig webhook) { SecretReads++; return SecretProblem; }
         public (int Records, int PendingReview)? Suspensions { get; set; } = (0, 0);
         public (int Records, int PendingReview)? SuspensionRecords() => Suspensions;
+        /// <summary>The three example rules the release ships, all loaded.</summary>
+        public BruceEDR.Detection.Sigma.SigmaLoadResult Sigma { get; set; } = SigmaOf(loaded: 3);
+        public string? SigmaAskedFor { get; private set; }
+        public BruceEDR.Detection.Sigma.SigmaLoadResult SigmaRules(string folder) { SigmaAskedFor = folder; return Sigma; }
+
+        public static BruceEDR.Detection.Sigma.SigmaLoadResult SigmaOf(int loaded, int leftOut = 0, int untrusted = 0, int unreadable = 0)
+        {
+            var rule = new BruceEDR.Detection.DetectionRule { Id = "sigma-x", Title = "x" };
+            return new BruceEDR.Detection.Sigma.SigmaLoadResult
+            {
+                Outcomes = Enumerable.Range(0, loaded).Select(i => new BruceEDR.Detection.Sigma.SigmaOutcome { File = $"ok{i}.yml", Rule = rule with { Id = "sigma-" + i } })
+                    .Concat(Enumerable.Range(0, leftOut).Select(i => new BruceEDR.Detection.Sigma.SigmaOutcome { File = $"out{i}.yml", Title = "t", Reason = "it uses the base64offset modifier" }))
+                    .ToList(),
+                Untrusted = Enumerable.Range(0, untrusted).Select(i => new BruceEDR.Detection.Sigma.SigmaFileProblem($"mine{i}.yml", "it can be changed by BUILTIN\\Users")).ToList(),
+                Unreadable = Enumerable.Range(0, unreadable).Select(i => new BruceEDR.Detection.Sigma.SigmaFileProblem($"bad{i}.yml", "it is not valid YAML")).ToList(),
+            };
+        }
     }
 
     private string Config(string json = "{ \"response\": { \"mode\": \"monitor\" } }")
@@ -121,7 +138,7 @@ public sealed class DoctorTests : IDisposable
                      "Administrator rights", "Windows version", "Configuration", "Folders and permissions", "Service, watchdog and engine",
                      "Event tracing (ETW)", "Kernel driver (optional)", "Outputs (where events go)", "Control API", "Scout (exact-name tripwires)", "Disk space",
                      "Security products (antivirus)", "Security vendor list (programs containment leaves alone)",
-                     "Microsoft Defender detections (event log)", "Antivirus second opinion (file scanners)"
+                     "Microsoft Defender detections (event log)", "Antivirus second opinion (file scanners)", "Sigma rules"
                  })
             Assert.Contains(heading, output);
         // The webhook is off in a fresh install, so there is no secret to speak of.
@@ -182,6 +199,9 @@ public sealed class DoctorTests : IDisposable
         states[3].DefenderLog = new(DoctorLogState.Denied, "access is denied");
         states[4].DefenderLog = new(DoctorLogState.Unknown, "EventLogException: the service is not running");
         states[4].Vendors = new(3, Enumerable.Range(0, 14).Select(i => $"security-vendors.mine.json: entry {i} has no \"publisher\"; ignored").ToArray());
+        // The Sigma rules folder: missing, and present with every kind of trouble.
+        states[1].MissingFolders.Add(Path.Combine(_dir, "rules", "sigma"));
+        states[2].Sigma = FakePc.SigmaOf(loaded: 0, leftOut: 4, untrusted: 2, unreadable: 1);
 
         int seen = 0;
         foreach (var pc in states)
@@ -244,7 +264,7 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void The_shipped_list_has_each_check_once_and_is_one_line_per_check_in_the_source()
     {
-        Assert.Equal(16, Doctor.Checks.Count);
+        Assert.Equal(17, Doctor.Checks.Count);
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.GetType()).Distinct().Count());
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.Title).Distinct().Count());
 
@@ -985,6 +1005,61 @@ public sealed class DoctorTests : IDisposable
         var allowed = Findings<WebhookSecretCheck>(new FakePc(), Config(http.Replace("ALLOW", ", \"allowSecretOverHttp\": true")));
         Assert.DoesNotContain(allowed, f => f.Level == DoctorLevel.Problem);
         Assert.Contains(allowed, f => f.Level == DoctorLevel.Warning && f.Text.Contains("over plain http", StringComparison.Ordinal));
+    }
+
+    // ------------------------------------------------------------------ Sigma rules
+
+    [Fact]
+    public void The_sigma_check_reads_the_configured_folder_and_counts_what_loads()
+    {
+        var pc = new FakePc();
+        var ok = Assert.Single(Findings<SigmaRulesCheck>(pc));
+        Assert.Equal(DoctorLevel.Ok, ok.Level);
+        Assert.Contains("3 Sigma rule(s) load from", ok.Text);
+        Assert.Equal(Path.GetFullPath(Path.Combine(_dir, "rules", "sigma")), pc.SigmaAskedFor);
+    }
+
+    [Fact]
+    public void Rules_left_out_are_a_note_but_refused_or_unreadable_files_are_warnings_with_a_fix()
+    {
+        var pc = new FakePc { Sigma = FakePc.SigmaOf(loaded: 2, leftOut: 5, untrusted: 1, unreadable: 1) };
+        var findings = Findings<SigmaRulesCheck>(pc);
+
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text.StartsWith("2 Sigma rule(s) load", StringComparison.Ordinal));
+        var leftOut = Assert.Single(findings, f => f.Text.Contains("left out", StringComparison.Ordinal));
+        Assert.Equal(DoctorLevel.Info, leftOut.Level);
+        Assert.Contains("out0.yml: it uses the base64offset modifier", leftOut.Text);
+        Assert.Contains("--sigma-report", leftOut.Fix);
+        var untrusted = Assert.Single(findings, f => f.Text.Contains("a standard user can change them", StringComparison.Ordinal));
+        Assert.Equal(DoctorLevel.Warning, untrusted.Level);
+        Assert.Contains("mine0.yml", untrusted.Text);
+        Assert.Contains("Program Files", untrusted.Fix);
+        var unreadable = Assert.Single(findings, f => f.Text.Contains("could not be read", StringComparison.Ordinal));
+        Assert.Equal(DoctorLevel.Warning, unreadable.Level);
+
+        Assert.Equal(Doctor.ExitWarnings, Run(pc).Exit);
+    }
+
+    [Fact]
+    public void A_missing_sigma_folder_warns_and_a_blank_path_or_a_rule_engine_that_is_off_is_only_said()
+    {
+        var pc = new FakePc();
+        pc.MissingFolders.Add(Path.Combine(_dir, "rules", "sigma"));
+        var missing = Assert.Single(Findings<SigmaRulesCheck>(pc));
+        Assert.Equal(DoctorLevel.Warning, missing.Level);
+        Assert.Contains("is missing", missing.Text);
+        Assert.Null(pc.SigmaAskedFor);
+
+        var off = Assert.Single(Findings<SigmaRulesCheck>(new FakePc(), Config("{ \"detection\": { \"sigmaRulesPath\": \"\" } }")));
+        Assert.Equal(DoctorLevel.Info, off.Level);
+        Assert.Contains("turned off", off.Text);
+
+        var engineOff = Assert.Single(Findings<SigmaRulesCheck>(new FakePc(), Config("{ \"detection\": { \"enableRuleEngine\": false } }")));
+        Assert.Equal(DoctorLevel.Info, engineOff.Level);
+
+        var none = Assert.Single(Findings<SigmaRulesCheck>(new FakePc { Sigma = FakePc.SigmaOf(loaded: 0) }));
+        Assert.Equal(DoctorLevel.Info, none.Level);
+        Assert.Contains("No Sigma rule loads", none.Text);
     }
 
     // ------------------------------------------------------------------ the command line

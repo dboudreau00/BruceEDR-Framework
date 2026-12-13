@@ -220,6 +220,9 @@ public sealed class WindowsDoctorSystem : IDoctorSystem
     }
 
     /// <summary>Loads the list with the loader and the permission check the agent uses, and keeps every note it makes.</summary>
+    public BruceEDR.Detection.Sigma.SigmaLoadResult SigmaRules(string folder)
+        => BruceEDR.Detection.Sigma.SigmaLoader.LoadDirectory(folder, KernelPolicy.WriteRisk);
+
     public DoctorVendorList SecurityVendors(string file)
     {
         var notes = new List<string>();
