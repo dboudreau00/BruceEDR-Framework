@@ -28,7 +28,7 @@ public sealed class SystemAdapterSource : IScoutAdapterSource
         if (_last is not null && DateTime.UtcNow - _lastUtc < Fresh) return _last;
         try
         {
-            _last = ScoutAdapterPicker.Choices(WindowsScoutActuators.ListAdapters(pnpIds: false), PnpAdapters());
+            _last = ScoutAdapterPicker.Choices(ScoutAdapterList.Read(pnpIds: false), PnpAdapters());
             _lastUtc = DateTime.UtcNow;
             return _last;
         }

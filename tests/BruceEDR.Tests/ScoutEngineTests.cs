@@ -424,7 +424,7 @@ public class ScoutEngineTests
 
     [Fact]
     public void The_privilege_struct_has_the_layout_Windows_expects()
-        => Assert.Equal(16, System.Runtime.InteropServices.Marshal.SizeOf<BruceEDR.Native.ScoutNative.TOKEN_PRIVILEGES>());
+        => Assert.Equal(16, System.Runtime.InteropServices.Marshal.SizeOf<BruceEDR.Native.ScoutHostNative.TOKEN_PRIVILEGES>());
 
     [Fact]
     public void PowerOff_records_itself_before_the_actuator_and_the_loop_breaker_holds_only_PowerOff()
@@ -470,7 +470,7 @@ public class ScoutEngineTests
         Assert.Equal(ScoutStepOutcome.Done, rig.StepOf(held, "s2").Outcome);
         Assert.Equal(before, rig.Act.Calls.Count(c => c.StartsWith("PowerOff")));
 
-        Assert.True(ScoutService.ForEngine(rig.Engine, "test").RearmPowerOff("r1").Ok);
+        Assert.True(ScoutEngineService.For(rig.Engine, "test").RearmPowerOff("r1").Ok);
         Assert.False(loop.IsHeld("r1"));
     }
 

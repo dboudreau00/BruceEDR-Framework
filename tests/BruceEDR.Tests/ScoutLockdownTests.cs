@@ -67,7 +67,7 @@ public class ScoutLockdownTests
         store.AddIntent("r1", "run", LockdownKinds.Adapter, "11111111-1111-1111-1111-111111111111", "enabled",
             "network adapter 'Ethernet0' disabled | alias=Ethernet0", DateTime.UtcNow);
         Assert.Contains("may or may not have been made", rig.Engine.Status().Lockdown!.Changes.Single());
-        var r = ScoutService.ForEngine(rig.Engine, "test").Unlock(ScoutRigSecrets.Password);
+        var r = ScoutEngineService.For(rig.Engine, "test").Unlock(ScoutRigSecrets.Password);
         Assert.True(r.Ok, r.Message);
         Assert.True(rig.Act.Called("EnableAdapter Ethernet0"));
         Assert.False(File.Exists(rig.Paths.State));
@@ -84,7 +84,7 @@ public class ScoutLockdownTests
         var order = new List<string>();
         rig.Act.OnCall = c => order.Add(c);
         rig.Act.Answer = c => c.StartsWith("EnableAdapter") ? ScoutActResult.Failed("the driver refused") : ScoutActResult.Done("ok");
-        var svc = ScoutService.ForEngine(rig.Engine, "test");
+        var svc = ScoutEngineService.For(rig.Engine, "test");
         var partly = svc.Unlock(ScoutRigSecrets.Password);
         Assert.False(partly.Ok);
         Assert.Contains("Partly unlocked", partly.Message);
@@ -129,7 +129,7 @@ public class ScoutLockdownTests
             Assert.True(factor.Set(null, ScoutRigSecrets.Password, DateTime.UtcNow).Ok);
             new ScoutLockdownStore(paths).AddIntent("r1", "run", LockdownKinds.UsbService, "USBSTOR", "3", "USB storage driver USBSTOR set not to load", DateTime.UtcNow);
             act.Services["USBSTOR"] = 4;
-            var svc = ScoutService.Offline(Path.Combine(dir, "missing.json"), paths, act, factor, "BruceEDR.exe --scout-unlock");
+            var svc = ScoutService.Offline(Path.Combine(dir, "missing.json"), paths, ScoutUnlockCommand.Handler(act), factor, "BruceEDR.exe --scout-unlock");
             Assert.NotNull(svc.Status().Lockdown);
             Assert.False(svc.Status().Watching);
             Assert.True(svc.Unlock(ScoutRigSecrets.Password).Ok);
@@ -150,7 +150,7 @@ public class ScoutLockdownTests
         using var rig = new ScoutRig(Armed());
         rig.Reader.List.Add(new ScoutRunningProcess(5, "mimikatz.exe", @"C:\x\mimikatz.exe", DateTime.UtcNow));
         rig.Reader.List.Add(new ScoutRunningProcess(6, "notepad.exe", @"C:\Windows\notepad.exe", DateTime.UtcNow));
-        var svc = ScoutService.Offline("x", rig.Paths, rig.Act, rig.Password, "test");
+        var svc = ScoutService.Offline("x", rig.Paths, ScoutUnlockCommand.Handler(rig.Act), rig.Password, "test");
         var hits = svc.RunningMatches(Rule("r1", new[] { "MIMIKATZ.EXE" }), rig.Reader);
         Assert.Equal(5, Assert.Single(hits).Pid);
         Assert.Empty(rig.Act.Calls);
@@ -160,7 +160,7 @@ public class ScoutLockdownTests
     public void Running_matches_say_so_when_the_process_list_cannot_be_read_instead_of_saying_none()
     {
         using var rig = new ScoutRig(Armed());
-        var svc = ScoutService.Offline("x", rig.Paths, rig.Act, rig.Password, "test");
+        var svc = ScoutService.Offline("x", rig.Paths, ScoutUnlockCommand.Handler(rig.Act), rig.Password, "test");
         var ex = Assert.Throws<InvalidOperationException>(() => svc.RunningMatches(Rule("r1", new[] { "mimikatz.exe" }), new ThrowingReader()));
         Assert.Contains("access denied", ex.Message);
         Assert.Empty(rig.Act.Calls);
@@ -204,7 +204,7 @@ public class ScoutLockdownTests
             Assert.False(File.Exists(paths.State));
 
             var factor = new PasswordUnlockFactor(paths, 1000);
-            var svc = ScoutService.Offline(Path.Combine(dir, "none.json"), paths, act, factor, "test");
+            var svc = ScoutService.Offline(Path.Combine(dir, "none.json"), paths, ScoutUnlockCommand.Handler(act), factor, "test");
             Assert.Contains(svc.Status().Problems, p => p.Contains(name) && p.Contains("squatted"));
             Assert.False(svc.Unlock(ScoutRigSecrets.Password).Ok);
         }
@@ -247,8 +247,8 @@ public class ScoutLockdownTests
             Thread.Sleep(100);
             Interlocked.Decrement(ref inside);
         };
-        var a = ScoutService.Offline("x", rig.Paths, rig.Act, new PasswordUnlockFactor(rig.Paths, 1000), "one");
-        var b = ScoutService.Offline("x", rig.Paths, rig.Act, new PasswordUnlockFactor(rig.Paths, 1000), "two");
+        var a = ScoutService.Offline("x", rig.Paths, ScoutUnlockCommand.Handler(rig.Act), new PasswordUnlockFactor(rig.Paths, 1000), "one");
+        var b = ScoutService.Offline("x", rig.Paths, ScoutUnlockCommand.Handler(rig.Act), new PasswordUnlockFactor(rig.Paths, 1000), "two");
         ScoutResult? r1 = null, r2 = null;
         var t1 = new Thread(() => r1 = a.Unlock(ScoutRigSecrets.Password));
         var t2 = new Thread(() => r2 = b.Unlock(ScoutRigSecrets.Password));
@@ -325,7 +325,7 @@ public class ScoutLockdownTests
         using var rig = new ScoutRig(Armed(Rule("r1", new[] { "a.exe" }, Step("s1", "NetworkCut"))));
         rig.Start(1, "a.exe", Created);
         rig.WaitRuns(1);
-        Assert.True(ScoutService.ForEngine(rig.Engine, "test").Unlock(ScoutRigSecrets.Password).Ok);
+        Assert.True(ScoutEngineService.For(rig.Engine, "test").Unlock(ScoutRigSecrets.Password).Ok);
         int before = rig.Act.Calls.Count(c => c.StartsWith("DisableAdapter"));
         rig.Engine.Lockdown.CheckDrift(reapply: true);
         Assert.Equal(before, rig.Act.Calls.Count(c => c.StartsWith("DisableAdapter")));
@@ -396,7 +396,7 @@ public class ScoutLockdownTests
         using var rig = new ScoutRig(Armed(Rule("r1", new[] { "a.exe" }, Step("s1", "RequireUnlock"))));
         rig.Start(1, "a.exe", Created);
         rig.WaitRuns(1);
-        var svc = ScoutService.ForEngine(rig.Engine, "test");
+        var svc = ScoutEngineService.For(rig.Engine, "test");
         var wrong = svc.Unlock(ScoutRigSecrets.Password + "x");
         Assert.DoesNotContain(ScoutRigSecrets.Password, wrong.Message);
         Thread.Sleep(1100);
@@ -587,7 +587,7 @@ public class ScoutLockdownTests
         rule.Mode = ScoutModes.Armed;
         var cfg = Armed(rule);
         cfg.AllowCustomCommands = true;
-        var plan = ScoutService.ForEngine(rig.Engine, "test").Test(rule, cfg, "a.exe");
+        var plan = ScoutEngineService.For(rig.Engine, "test").Test(rule, cfg, "a.exe");
         Assert.Equal("", plan.Blocked);
         Assert.All(plan.Steps, s => Assert.Equal(ScoutStepOutcome.WouldRun, s.Outcome));
         Assert.Contains("-NoProfile", plan.Steps[0].Message);
@@ -595,6 +595,6 @@ public class ScoutLockdownTests
         Assert.Contains("as SYSTEM", plan.Steps[0].Message);
         Assert.Empty(rig.Act.Calls);
         Assert.Empty(rig.Act.FakeLaunch.Plans);
-        Assert.Contains("no name of this rule", ScoutService.ForEngine(rig.Engine, "test").Test(rule, cfg, "b.exe").Blocked);
+        Assert.Contains("no name of this rule", ScoutEngineService.For(rig.Engine, "test").Test(rule, cfg, "b.exe").Blocked);
     }
 }

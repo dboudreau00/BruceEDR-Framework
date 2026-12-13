@@ -73,10 +73,13 @@ public sealed partial class Composition : IDisposable
     /// <summary>Safety policy governing every outbound API Studio request.</summary>
     public ApiSafetyPolicy ApiPolicy { get; private set; }
 
-    /// <summary>Scout, this engine's exact-name tripwires (docs/SCOUT.md). What the desktop app, the console and the control API ask.</summary>
+    /// <summary>
+    /// Scout (docs/SCOUT.md), as the core sees it: what the desktop app, the console and the control API ask. The tripwire engine is not
+    /// in this process: it runs in the Scout companion (<c>BruceEDR.Scout.exe</c>), and this reads the files it leaves (its status, its
+    /// run history, the lockdown) and the config. The core builds no Scout engine and acts on nothing for Scout except what the
+    /// companion asks through the hub.
+    /// </summary>
     public IScoutService Scout { get; private set; } = null!;
-    /// <summary>The engine behind <see cref="Scout"/>.</summary>
-    internal ScoutEngine ScoutEngine { get; private set; } = null!;
 
     /// <summary>
     /// The antivirus products on this PC as this engine last saw them (<c>Latest</c>), refreshed in the background
@@ -351,32 +354,16 @@ public sealed partial class Composition : IDisposable
             ProcessCreated = ContainmentGuard.CreatedUtc
         });
 
-        // Scout is built before the host because it is part of the observer chain; the host is handed to it after.
-        BruceHost? hostRef = null;
+        // Scout's engine is the Scout companion (docs/COMPANIONS.md). What stays here are the steps it asks the hub for that must
+        // keep the engine's own records: the memory dump, the firewall block and the vault.
         Composition? compRef = null;
         var scoutPaths = ScoutPaths.Machine;
-        bool inApp = InDesktopApp();
-        string engineHost = ScoutEngineHost(inApp);
-        var scoutBridge = new ScoutHostBridge
+        var scoutActions = new ScoutProcessActions(new ScoutHostBridge
         {
-            HostAct = (kind, pid, identity, runId) => hostRef?.ScoutAct(kind, pid, identity, runId) ?? ActionResult.Fail("the engine is not running"),
             RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
-            CollectTriage = m => compRef?.ScoutTriage(m) ?? ActionResult.Fail("the engine is not running"),
-            Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp, EngineHost = engineHost
-        };
-        var scoutActuators = new WindowsScoutActuators(scoutBridge);
-        var scout = new ScoutEngine(new ScoutEngineOptions
-        {
-            Actuators = scoutActuators,
-            Paths = scoutPaths,
-            Emit = e => EmitScout(log, e),
-            Processes = new WindowsProcessReader(),
-            CommandFiles = new WindowsCommandFiles(),
-            EngineHost = engineHost,
-            EngineInDesktopApp = inApp,
-            NotWatchingReason = () => hostRef is null ? "no engine is running" : !hostRef.EngineAlive ? "the engine stopped"
-                : hostRef.NotMonitoringReason() is { } why ? "the process monitors are not running: " + why : null
-        }, cfg.Scout, cfg.Response);
+            Vault = vault, Verifier = verifier, Paths = scoutPaths
+        });
+        var scoutService = ScoutService.Offline(configPath, "the core engine");
 
         var hostOptions = new BruceHostOptions
         {
@@ -388,7 +375,7 @@ public sealed partial class Composition : IDisposable
             Playbook = playbook,
             Metrics = new BruceMetrics(clock),
             RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
-            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe),
+            SignalObserver = ObserverChain(log, activity.Observe),
             // Read through the composition so a config reload changes the score; whether the log is read at all is
             // decided at start, like every other monitor.
             DefenderEventScore = cfg.Integrations.DefenderEvents.Enabled
@@ -396,19 +383,14 @@ public sealed partial class Composition : IDisposable
                 : null
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
-        hostRef = host;
-        host.ScoutStatus = scout.Status;
+        host.ScoutStatus = scoutService.Status;
         // The look at the installed antivirus runs with the monitors, in the background: a composition built for a
         // test or a replay never asks Windows anything.
         var securityProducts = cfg.Integrations.SecurityProducts.Detect
             ? new SecurityProductWatch(SecurityProductProbe.ForMachine(), log.Info, log.Warn)
             : null;
         if (securityProducts is not null) host.SecurityProducts = () => securityProducts.Latest;
-        host.MonitorsStarted = () =>
-        {
-            scout.StartWatching();
-            securityProducts?.Start();
-        };
+        host.MonitorsStarted = () => securityProducts?.Start();
 
         var apiPolicy = BuildApiPolicy(cfg.Api.Studio);
 
@@ -423,10 +405,9 @@ public sealed partial class Composition : IDisposable
 
         compRef = comp;
         comp.CompanionHub = companionHub;
-        comp.HostActuators = scoutActuators;
+        comp.HostActuators = scoutActions;
         comp.SecurityProducts = securityProducts;
-        comp.ScoutEngine = scout;
-        comp.Scout = ScoutService.ForEngine(scout, inApp ? "the desktop app" : "the console or service");
+        comp.Scout = scoutService;
         host.ExtendedAction = comp.RunExtendedAction;
         host.ImageAnalyzer = deps.AnalyzeImage;
         host.SinkProblems = comp.SinkProblems;
@@ -465,29 +446,6 @@ public sealed partial class Composition : IDisposable
                 }
             }
         };
-    }
-
-    private static void EmitScout(Logger log, BruceEvent e)
-    {
-        switch (e.Level)
-        {
-            case "ERROR": log.Error(e.Message); break;
-            case "WARN": log.Warn(e.Message); break;
-            case "INFO": log.Info(e.Message); break;
-            default: log.Action(e); break;
-        }
-    }
-
-    /// <summary>True when the engine runs inside BruceEDR.Gui.exe.</summary>
-    private static bool InDesktopApp()
-        => string.Equals(System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name, "BruceEDR.Gui", StringComparison.OrdinalIgnoreCase);
-
-    private static string ScoutEngineHost(bool inApp)
-    {
-        bool system;
-        try { using var id = System.Security.Principal.WindowsIdentity.GetCurrent(); system = id.IsSystem; }
-        catch { system = false; }
-        return system ? ScoutEngineHosts.Service : inApp ? ScoutEngineHosts.App : ScoutEngineHosts.Console;
     }
 
     /// <summary>Scout's CollectTriage step: the forensic package of the matched process, exactly as the playbook action writes it.</summary>
@@ -1131,9 +1089,6 @@ public sealed partial class Composition : IDisposable
             // throws, the agent must not be left enforcing, isolating or kernel-blocking on a
             // setting the file no longer has.
             Host.SetMonitorOnly(!next.Response.IsEnforcing);
-            // Scout's switches are safety switches too: a disarm must never wait behind a failed rules reload.
-            try { ScoutEngine.Apply(next.Scout, next.Response); }
-            catch (Exception ex) { Log.Error("scout reload", ex); }
             if (next.Response.AllowPlaybookIsolation != _allowPlaybookIsolation)
                 Log.Info(next.Response.AllowPlaybookIsolation
                     ? "response.allowPlaybookIsolation ENABLED live: playbook IsolateHost actions will now run"
@@ -1491,7 +1446,6 @@ public sealed partial class Composition : IDisposable
             if (held > 0) Log.Info($"kernel: {held} refusal(s) after the last one logged were not logged one by one");
         }
         catch { }
-        try { ScoutEngine?.Dispose(); } catch { }
         try { SecurityProducts?.Dispose(); } catch { }
         try { _secondOpinion?.Dispose(); } catch { }
         try { Samples?.Dispose(); } catch { }

@@ -79,6 +79,11 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>BruceEDR.Tests</_Parameter1>
     </AssemblyAttribute>
+    <!-- The Scout companion is the other half of what used to be one program (its engine, its lockdown and its actuators use the
+         core's file stores, JSON shape and private-file helpers). Only this companion; the others are built without it. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>BruceEDR.Scout</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>

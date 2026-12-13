@@ -18,8 +18,11 @@ namespace BruceEDR.Monitoring;
 /// </summary>
 public sealed class EtwMonitor : IDisposable, IMonitorHealth
 {
-    private const string SessionName = "BruceEDR-Kernel";
+    /// <summary>The session name of the engine's own monitor.</summary>
+    public const string DefaultSessionName = "BruceEDR-Kernel";
 
+    private readonly string SessionName;
+    private readonly bool _processOnly;
     private readonly Action<Signal> _emit;
     private readonly Logger _log;
     private TraceEventSession? _session;
@@ -28,11 +31,22 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
     private readonly EtwPump _pumpState;
     private readonly FileNameCache _fileNames = new();
 
-    public EtwMonitor(Action<Signal> emit, Logger log)
+    public EtwMonitor(Action<Signal> emit, Logger log) : this(emit, log, DefaultSessionName, processOnly: false) { }
+
+    /// <summary>
+    /// A monitor with its own session name, for a program that is not the engine (the Scout companion's process-start watcher uses
+    /// <c>BruceEDR-Scout</c> and <paramref name="processOnly"/>, so it neither shares nor competes with the engine's session). With
+    /// <paramref name="processOnly"/> only process starts, their rundown at start and stops are asked of the kernel.
+    /// </summary>
+    public EtwMonitor(Action<Signal> emit, Logger log, string sessionName, bool processOnly)
     {
         _emit = emit;
         _log = log;
-        _pumpState = new EtwPump($"Kernel event session '{SessionName}' (process, image, file, network)", log, core: true);
+        SessionName = sessionName;
+        _processOnly = processOnly;
+        _pumpState = new EtwPump(processOnly
+            ? $"Kernel event session '{SessionName}' (process starts)"
+            : $"Kernel event session '{SessionName}' (process, image, file, network)", log, core: true);
     }
 
     public MonitorHealth Health => _pumpState.Health;
@@ -45,11 +59,12 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
         try
         {
             session = new TraceEventSession(SessionName) { StopOnDispose = true };
-            session.EnableKernelProvider(
-                KernelTraceEventParser.Keywords.Process |
-                KernelTraceEventParser.Keywords.ImageLoad |
-                KernelTraceEventParser.Keywords.FileIOInit |
-                KernelTraceEventParser.Keywords.NetworkTCPIP);
+            session.EnableKernelProvider(_processOnly
+                ? KernelTraceEventParser.Keywords.Process
+                : KernelTraceEventParser.Keywords.Process |
+                  KernelTraceEventParser.Keywords.ImageLoad |
+                  KernelTraceEventParser.Keywords.FileIOInit |
+                  KernelTraceEventParser.Keywords.NetworkTCPIP);
 
             var k = session.Source.Kernel;
 

@@ -11,8 +11,8 @@ public sealed partial class Composition
     /// </summary>
     public CompanionHub? CompanionHub { get; private set; }
 
-    /// <summary>The code that dumps memory, blocks a program at the firewall and vaults a program file. The hub's actions reuse it.</summary>
-    internal WindowsScoutActuators? HostActuators { get; private set; }
+    /// <summary>The code that dumps memory, blocks a program at the firewall and vaults a program file. The hub's actions run it for the Scout companion.</summary>
+    internal ScoutProcessActions? HostActuators { get; private set; }
 
     /// <summary>
     /// Connects the hub to this engine and opens its pipe. False when the hub is off or could not open (the hub logs why, and the
