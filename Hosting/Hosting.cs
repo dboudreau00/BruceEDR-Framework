@@ -383,7 +383,7 @@ public sealed partial class Composition : IDisposable
                 : null
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
-        host.ScoutStatus = scoutService.Status;
+        host.ScoutStatus = CachedScoutStatus(scoutService.Status, TimeSpan.FromSeconds(5));
         // The look at the installed antivirus runs with the monitors, in the background: a composition built for a
         // test or a replay never asks Windows anything.
         var securityProducts = cfg.Integrations.SecurityProducts.Detect
@@ -444,6 +444,29 @@ public sealed partial class Composition : IDisposable
                     failed[i] = true;
                     log.Error($"signal observer {i + 1} failed; it keeps being called, and further failures are not logged", ex);
                 }
+            }
+        };
+    }
+
+    /// <summary>
+    /// The host's stats are read on a timer and must answer quickly, and Scout's state now comes from files (its status file, the run
+    /// history, the lockdown record and the config) instead of from an engine in this process. So the answer is kept for
+    /// <paramref name="ttl"/>; a failure is not kept.
+    /// </summary>
+    internal static Func<ScoutStatus> CachedScoutStatus(Func<ScoutStatus> read, TimeSpan ttl, Func<long>? millis = null)
+    {
+        millis ??= () => Environment.TickCount64;
+        var gate = new object();
+        ScoutStatus? last = null;
+        long at = 0;
+        return () =>
+        {
+            lock (gate)
+            {
+                if (last is not null && millis() - at < ttl.TotalMilliseconds) return last;
+                last = read();
+                at = millis();
+                return last;
             }
         };
     }
