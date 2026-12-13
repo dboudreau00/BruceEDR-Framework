@@ -194,6 +194,21 @@ public sealed class GuiExercisesTests
     }
 
     [Fact]
+    public async Task An_exercise_that_fails_returns_to_the_choice_and_says_it_was_not_graded()
+    {
+        var (vm, _, _) = Page(_ => throw new InvalidOperationException("the clock broke"));
+        await vm.EnsureLoadedAsync();
+        vm.SelectedChoice = vm.Choices.Single(c => c.Incident == 2);
+        await vm.StartAsync();
+
+        Assert.True(vm.IsChoosing);
+        Assert.Empty(vm.Incidents);
+        Assert.Equal("The exercise stopped with an error, so it was not graded: the clock broke", vm.LoadLine);
+        Assert.Equal("threat", vm.LoadLevel);
+        Assert.True(vm.CanStart);
+    }
+
+    [Fact]
     public void The_six_containments_are_in_plain_words_and_the_three_that_act_on_one_process_say_so()
     {
         Assert.Equal(Enum.GetValues<ContainmentAction>(), ExercisesViewModel.ContainOptions.Select(o => o.Action));

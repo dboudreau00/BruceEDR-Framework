@@ -412,8 +412,14 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         try { await Task.Run(() => player.RunAsync(ct)); }
         catch (Exception ex)
         {
-            ActionLine = "The exercise stopped with an error: " + ex.Message;
-            ActionLevel = "threat";
+            // Not left on a running page with a clock that no longer moves: back to the choice, saying why.
+            _player = null;
+            _session = null;
+            Incidents.Clear();
+            Stage = ExerciseStage.Choosing;
+            LoadLine = "The exercise stopped with an error, so it was not graded: " + ex.Message;
+            LoadLevel = "threat";
+            return;
         }
         _player = null;
         if (ct.IsCancellationRequested || session.State != ExerciseState.Finished) return;
