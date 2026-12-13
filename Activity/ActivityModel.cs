@@ -305,7 +305,12 @@ public sealed class ActivityModel
         if (p is null && _live.TryGetValue(s.Pid, out var newest))
         {
             if (s.TimestampUtc >= newest.Start)
-                p = newest;   // after the newest one ended: its next process's start was missed, as before
+            {
+                // Stamped after the newest one ended (NodeAt allows a second for late events): its next process's start
+                // was missed, and that process gets a node of its own below rather than reviving the one that ended. A
+                // Sysmon recording whose config leaves out process creation hands pids on this way.
+                if (newest.Exit is null) p = newest;
+            }
             else
             {
                 // Before the process holding the pid now started, and in no known process's life: an earlier one the

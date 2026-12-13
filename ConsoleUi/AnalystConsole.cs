@@ -390,7 +390,7 @@ public sealed class AnalystConsole : IDisposable
     {
         if (string.IsNullOrWhiteSpace(arg))
         {
-            _log.Raw("  usage: replay <scenario.jsonl>   (see Replay/scenarios/)");
+            _log.Raw("  usage: replay <scenario.jsonl | recording.evtx | sysmon.xml | events.json | events.zip>   (see Replay/scenarios/)");
             return;
         }
         string path = Path.GetFullPath(arg.Trim().Trim('"'));
@@ -400,7 +400,10 @@ public sealed class AnalystConsole : IDisposable
         // live agent's state, so it is safe to run mid-incident.
         try
         {
-            var scenario = TraceFormat.Load(path);
+            var loaded = ReplayLoader.Load(path);
+            foreach (var note in loaded.Notes) _log.Raw("  " + note);
+            foreach (var warning in loaded.Warnings.Take(10)) _log.Raw("  warning: " + warning);
+            var scenario = loaded.Scenario;
             var rules = _composition?.Rules;
             var replay = new TraceReplay(clock => new ConsoleReplayEngine(clock, rules));
             var result = replay.Run(scenario);

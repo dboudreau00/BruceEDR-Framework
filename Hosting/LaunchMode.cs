@@ -37,6 +37,8 @@ public enum LaunchMode
     TestOutputs,
     /// <summary>--set-webhook-secret: store the webhook's secret where only SYSTEM and Administrators can read it.</summary>
     SetWebhookSecret,
+    /// <summary>--convert-replay &lt;in&gt; &lt;out.jsonl&gt;: turn a Windows event recording into a replay scenario. Starts no engine.</summary>
+    ConvertReplay,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -75,6 +77,7 @@ public static class LaunchModes
         if (Has(args, "--scan")) return LaunchMode.Scan;
         if (Has(args, "--test-outputs")) return LaunchMode.TestOutputs;
         if (Has(args, "--set-webhook-secret")) return LaunchMode.SetWebhookSecret;
+        if (Has(args, "--convert-replay")) return LaunchMode.ConvertReplay;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
@@ -88,6 +91,8 @@ public static class LaunchModes
     };
     /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
     private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan" };
+    /// <summary>Commands that take two values: an input and an output.</summary>
+    private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
     private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose" };
     private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios" };
 
@@ -97,7 +102,7 @@ public static class LaunchModes
     /// </summary>
     public static string? Problem(IReadOnlyList<string> args)
     {
-        var all = Commands.Concat(CommandsWithValue).Concat(Switches).Concat(OptionsWithValue).ToArray();
+        var all = Commands.Concat(CommandsWithValue).Concat(CommandsWithTwoValues).Concat(Switches).Concat(OptionsWithValue).ToArray();
         var commands = new List<string>();
         for (int i = 0; i < args.Count; i++)
         {
@@ -117,6 +122,14 @@ public static class LaunchModes
                     return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--scan", StringComparison.OrdinalIgnoreCase) ? "<file>" : "<rule-id>")}";
                 if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
                 i++;
+                continue;
+            }
+            if (CommandsWithTwoValues.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (i + 2 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal) || args[i + 2].StartsWith("--", StringComparison.Ordinal))
+                    return $"'{a}' needs two values after it, for example {a} <recording.evtx> <scenario.jsonl>";
+                if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
+                i += 2;
                 continue;
             }
             if (Commands.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
@@ -142,6 +155,15 @@ public static class LaunchModes
         for (int i = 0; i + 1 < args.Count; i++)
             if (string.Equals(args[i], option, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
         return null;
+    }
+
+    /// <summary>The two words after <paramref name="option"/>, each null when absent.</summary>
+    public static (string? First, string? Second) TwoValues(IReadOnlyList<string> args, string option)
+    {
+        for (int i = 0; i < args.Count; i++)
+            if (string.Equals(args[i], option, StringComparison.OrdinalIgnoreCase))
+                return (i + 1 < args.Count ? args[i + 1] : null, i + 2 < args.Count ? args[i + 2] : null);
+        return (null, null);
     }
 
     private static bool Has(IReadOnlyList<string> args, string flag)

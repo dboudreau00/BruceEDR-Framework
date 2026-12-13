@@ -336,23 +336,23 @@ public static class SelfTest
             return 1;
         }
 
+        // A scenario is a .jsonl file, or a Windows event recording (.evtx, Sysmon .xml, a .json or .zip event export)
+        // that ReplayLoader reads into the same shape.
         string[] files;
-        try { files = Directory.GetFiles(dir, "*.jsonl", SearchOption.AllDirectories); }
+        try { files = ReplayLoader.FindIn(dir, SearchOption.AllDirectories); }
         catch (Exception ex) { w.WriteLine("    FAIL: " + ex.Message); return 1; }
 
         if (files.Length == 0)
         {
             if (allowEmpty)
             {
-                w.WriteLine($"    {dir} contains no .jsonl scenarios; skipped (--allow-empty)");
+                w.WriteLine($"    {dir} contains no scenarios (.jsonl) or recordings (.evtx, .xml, .json, .zip); skipped (--allow-empty)");
                 return 0;
             }
-            w.WriteLine($"    FAIL: {dir} contains no .jsonl scenarios, so no detection was exercised.");
+            w.WriteLine($"    FAIL: {dir} contains no scenarios (.jsonl) or recordings (.evtx, .xml, .json, .zip), so no detection was exercised.");
             w.WriteLine("          Pass --allow-empty to accept this.");
             return 1;
         }
-
-        Array.Sort(files, StringComparer.OrdinalIgnoreCase);
 
         RuleSet? rules = rulesDir is null ? null : RuleEngine.LoadDirectory(rulesDir);
         int failures = 0;
@@ -361,7 +361,15 @@ public static class SelfTest
         {
             TraceScenario scenario;
             IReadOnlyList<string> warnings;
-            try { scenario = TraceFormat.Load(file, out warnings); }
+            try
+            {
+                var loaded = ReplayLoader.Load(file);
+                scenario = loaded.Scenario;
+                warnings = loaded.Warnings;
+                // What a recording held that BruceEDR has no signal for: said, not counted as a failure.
+                foreach (var note in loaded.Notes.Take(12))
+                    w.WriteLine($"    {Path.GetFileName(file),-32} note: {note}");
+            }
             catch (Exception ex)
             {
                 w.WriteLine($"    {Path.GetFileName(file),-32} PARSE FAILED: {ex.Message}");

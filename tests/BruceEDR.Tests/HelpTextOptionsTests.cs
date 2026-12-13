@@ -20,16 +20,16 @@ public class HelpTextOptionsTests
         int end = program.IndexOf("static class NativeConsole", start, StringComparison.Ordinal);
         string usage = program[start..end];
 
-        // "--rules <dir>" takes a value; "--verbose" does not.
-        var documented = Regex.Matches(usage, @"(?<![\w-])(--[a-z][a-z-]*)( <[^>]+>)?")
-            .Select(m => (Option: m.Groups[1].Value, TakesValue: m.Groups[2].Success))
+        // "--rules <dir>" takes a value; "--verbose" does not; "--convert-replay <recording> <scenario.jsonl>" takes two.
+        var documented = Regex.Matches(usage, @"(?<![\w-])(--[a-z][a-z-]*)((?: <[^>]+>)*)")
+            .Select(m => (Option: m.Groups[1].Value, Values: Regex.Matches(m.Groups[2].Value, "<").Count))
             .DistinctBy(o => o.Option)
             .ToList();
         Assert.True(documented.Count >= 8, "the help text should document the commands and options");
 
-        foreach (var (option, takesValue) in documented)
+        foreach (var (option, values) in documented)
         {
-            var args = takesValue ? new[] { option, "value" } : new[] { option };
+            var args = new[] { option }.Concat(Enumerable.Repeat("value", values)).ToArray();
             Assert.True(LaunchModes.Problem(args) is null, $"the help text documents {option}, but the command line refuses it");
         }
     }

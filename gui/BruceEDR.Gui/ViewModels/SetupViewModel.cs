@@ -640,11 +640,12 @@ public sealed class SetupViewModel : ViewModelBase
         {
             string dir = Path.Combine(AppContext.BaseDirectory, "Replay", "scenarios");
             if (Directory.Exists(dir))
-                foreach (var file in Directory.GetFiles(dir, "*.jsonl").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                // .jsonl scenarios, and Windows event recordings (.evtx, Sysmon .xml, .json or .zip exports) put beside them.
+                foreach (var file in ReplayLoader.FindIn(dir))
                 {
                     try
                     {
-                        var t = TraceFormat.Load(file);
+                        var t = ReplayLoader.LoadScenario(file);
                         if (t.Events.Count > 0) found.Add(new ScenarioInfo(file, t.Name, t.Description, t.Events.Count, t.Duration));
                     }
                     catch { }
