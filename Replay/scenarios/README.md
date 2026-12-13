@@ -20,6 +20,12 @@ The three attack scenarios also name the rules that must score in them (`rule:<i
 shipped rule that stops matching fails `--selftest` and the gate even when another rule still pushes
 the process over the line. When you change a rule one of them names, run the self-test.
 
+`education/` holds the ten demo incidents of the education module (`BruceEDR.exe --exercise`, see
+[docs/EDUCATION.md](../../docs/EDUCATION.md)). Each is an ordinary scenario in this format, with its own
+expectations and `rule:` lines, so `--selftest` replays and checks them with the others. Each also carries one
+`{"#":"exercise","exercise":{...}}` line with the teaching metadata; since any object with a `"#"` property is a
+comment here, the replay ignores it and the scenario format is unchanged.
+
 ## What replay does and does not prove
 
 It proves that detection logic reaches the stated verdicts for a given signal sequence,
