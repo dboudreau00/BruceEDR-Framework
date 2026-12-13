@@ -31,13 +31,16 @@ public static class ForwarderNotice
                $"so nothing is being sent there. {Fix}";
     }
 
+    /// <summary>Test seam: how the Forwarder's status file is read. Null reads this PC's.</summary>
+    internal static Func<CompanionStatusReading>? StatusReader { get; set; }
+
     /// <summary>Logs <see cref="Message"/> as one Info event. Reads only the Forwarder's status file, and only when an output is on.</summary>
     public static void Log(TelemetryConfig t, Action<string> info, Func<CompanionStatusReading>? read = null)
     {
         if (!OutputsWanted(t)) return;
         try
         {
-            if (Message(t, (read ?? (() => CompanionStatusFile.Read(CompanionNames.Forwarder)))()) is { } message) info(message);
+            if (Message(t, (read ?? StatusReader ?? (() => CompanionStatusFile.Read(CompanionNames.Forwarder)))()) is { } message) info(message);
         }
         catch { /* a notice must never stop the engine from starting */ }
     }
