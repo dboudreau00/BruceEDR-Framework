@@ -100,6 +100,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Settings = new SettingsViewModel(configPath);
         // Built here, filled when its tab is first opened: a look asks Windows (WMI) and must not slow the window down.
         Integrations = new IntegrationsViewModel(new IntegrationsSource(configPath, () => _composition));
+        Samples = new SampleActionsViewModel(new SampleSource(() => _composition));
+        Samples.Changed += CommandManager.InvalidateRequerySuggested;
         WatchlistEditor = new WatchlistViewModel(configPath);
         Scout = new ScoutViewModel(configPath)
         {
@@ -167,6 +169,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             () => HasSelection && !string.IsNullOrEmpty(SelectedThreat?.ImagePath));
         ExplainThreatCommand = new RelayCommand(ExplainSelectedInTriage, () => HasSelection);
         ShowThreatOnMapCommand = new RelayCommand(() => _ = ShowSelectedOnMapAsync(), () => HasSelection);
+        LookUpHashCommand = new RelayCommand(() => { if (SelectedSampleTarget is { } t) _ = Samples.LookUpAsync(t); },
+            () => HasSelection && !IsReplay && Samples.CanLookUp(SelectedSampleTarget));
+        SubmitSampleCommand = new RelayCommand(SubmitSelectedSample, () => HasSelection && !IsReplay && Samples.CanSubmit(SelectedSampleTarget));
         ShowProcessCommand = new RelayCommandP(p => ShowProcessOnDashboard(p switch { int pid => pid, EventRow row => row.LinkedPid, _ => 0 }),
             p => p switch { int pid => pid > 0, EventRow row => row.HasLink, _ => false });
         ClearThreatSearchCommand = new RelayCommand(() => ThreatSearch = "", () => ThreatSearch.Length > 0);
@@ -1798,7 +1803,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ThreatRow? SelectedThreat
     {
         get => _selected;
-        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); CommandManager.InvalidateRequerySuggested(); } }
+        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); Samples?.Select(SelectedSampleTarget); CommandManager.InvalidateRequerySuggested(); } }
     }
     public bool HasSelection => _selected is not null;
 
@@ -2258,6 +2263,33 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (IsActivityTab(value)) _ = Activity.RefreshAsync(true);
             if (value == IntegrationsTabIndex) { _integrationsSawEngine = _composition is not null; _ = Integrations.RefreshAsync(); }
         }
+    }
+
+    // -------------------------------------------------------------- sample lookup and submission
+    /// <summary>"Look up hash" and "Submit sample..." on the selected dashboard row. The behaviour is in the view model (tested).</summary>
+    public SampleActionsViewModel Samples { get; }
+    public ICommand LookUpHashCommand { get; }
+    public ICommand SubmitSampleCommand { get; }
+
+    private SampleTarget? SelectedSampleTarget
+        => _selected is { } r ? new SampleTarget(r.Pid, r.Generation, r.Name, r.ImagePath, r.IncidentId, r.Score) : null;
+
+    /// <summary>Reads the file, shows the confirmation, and uploads only when the person presses Submit.</summary>
+    private async void SubmitSelectedSample()
+    {
+        if (SelectedSampleTarget is not { } target) return;
+        try
+        {
+            var prompt = await Samples.PrepareSubmitAsync(target);
+            if (prompt is null) return;
+            if (!Views.SubmitSampleDialog.Confirm(Application.Current?.MainWindow, prompt.Title, prompt.Text))
+            {
+                Samples.Cancelled(prompt);
+                return;
+            }
+            await Samples.SubmitAsync(prompt);
+        }
+        catch (Exception ex) { AppLog.Error("submit sample", ex); }
     }
 
     // -------------------------------------------------------------- the Integrations page

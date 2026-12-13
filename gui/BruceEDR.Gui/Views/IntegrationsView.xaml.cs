@@ -29,6 +29,24 @@ public partial class IntegrationsView : UserControl
         _ = vm.ScanFileAsync(dialog.FileName);
     }
 
+    /// <summary>
+    /// "Set key" on a sample service row. The PasswordBox beside the button is read here so the key never sits in a
+    /// bindable string; it goes straight to the view model's writer and the box is cleared at once.
+    /// </summary>
+    private async void SetSampleKey_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not IntegrationsViewModel vm) return;
+        if (sender is not FrameworkElement { DataContext: SampleServiceRow row, Parent: Panel panel }) return;
+        if (panel.Children.OfType<PasswordBox>().FirstOrDefault() is not { } box) return;
+        string key = box.Password;
+        box.Clear();
+        try
+        {
+            if (await vm.SetSampleKeyAsync(row.Service, key)) AppLog.Info($"sample service key: {row.Name} key written to the protected file");
+        }
+        catch (Exception ex) { AppLog.Error("set sample key", ex); }
+    }
+
     /// <summary>Shows a guide that ships beside the app (the button's Tag, for example docs/SIEM.md) in File Explorer.</summary>
     private void OpenGuide_Click(object sender, RoutedEventArgs e)
     {

@@ -4,6 +4,7 @@ using BruceEDR.Driver;
 using BruceEDR.Gui.ViewModels;
 using BruceEDR.Hosting;
 using BruceEDR.Security;
+using BruceEDR.Security.Samples;
 using BruceEDR.Security.Scan;
 using BruceEDR.Telemetry;
 
@@ -79,7 +80,32 @@ internal sealed class IntegrationsSource : IIntegrationsSource
             Scanners = Scanners(engine, config).Describe(),
             EventLogPath = Resolve(config.Telemetry.JsonlPath),
             AuditLogPath = Resolve(config.Telemetry.AuditPath),
+            Samples = SampleFacts(engine, config),
         };
+    }
+
+    /// <summary>
+    /// Each sample service's state. Reading the key only proves it can be read: the key itself goes no further than
+    /// <see cref="SampleSubmission.StateOf"/>. Today's use is the running engine's count, so there is none without one.
+    /// </summary>
+    private static IReadOnlyList<SampleServiceFacts> SampleFacts(Composition? engine, BruceConfig config)
+    {
+        var list = new List<SampleServiceFacts>();
+        foreach (var service in SampleServices.All)
+        {
+            try
+            {
+                var (state, problem) = engine?.Samples is { } running
+                    ? running.State(service)
+                    : SampleSubmission.StateOf(service, config.Integrations.Samples);
+                list.Add(new SampleServiceFacts(service, state, problem, engine?.Samples?.UsedToday(service)));
+            }
+            catch (Exception ex)
+            {
+                list.Add(new SampleServiceFacts(service, SampleServiceState.NoKey, $"its state could not be read ({ex.GetType().Name})", null));
+            }
+        }
+        return list;
     }
 
     /// <summary>

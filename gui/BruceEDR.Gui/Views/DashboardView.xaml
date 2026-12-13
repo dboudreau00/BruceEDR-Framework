@@ -586,6 +586,15 @@
                                     <MenuItem Header="Open file location" Command="{Binding OpenLocationCommand}">
                                         <MenuItem.Icon><TextBlock Text="&#xE838;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                     </MenuItem>
+                                    <Separator/>
+                                    <MenuItem Header="Look up hash" Command="{Binding LookUpHashCommand}" ToolTip="{Binding Samples.Hint}"
+                                              ToolTipService.ShowOnDisabled="True">
+                                        <MenuItem.Icon><TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="Submit sample..." Command="{Binding SubmitSampleCommand}" ToolTip="{Binding Samples.Hint}"
+                                              ToolTipService.ShowOnDisabled="True">
+                                        <MenuItem.Icon><TextBlock Text="&#xE898;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                    </MenuItem>
                                 </ContextMenu>
                             </DataGrid.ContextMenu>
                             <DataGrid.Columns>
@@ -868,6 +877,19 @@
                                                               Command="{Binding PlacementTarget.Tag.OpenLocationCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
                                                         <MenuItem.Icon><TextBlock Text="&#xE838;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                                     </MenuItem>
+                                                    <Separator/>
+                                                    <MenuItem Header="Look up hash"
+                                                              ToolTip="{Binding PlacementTarget.Tag.Samples.Hint, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                              ToolTipService.ShowOnDisabled="True"
+                                                              Command="{Binding PlacementTarget.Tag.LookUpHashCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                                        <MenuItem.Icon><TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="Submit sample..."
+                                                              ToolTip="{Binding PlacementTarget.Tag.Samples.Hint, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                              ToolTipService.ShowOnDisabled="True"
+                                                              Command="{Binding PlacementTarget.Tag.SubmitSampleCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                                        <MenuItem.Icon><TextBlock Text="&#xE898;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                                    </MenuItem>
                                                 </ContextMenu>
                                             </Button.ContextMenu>
                                         </Button>
@@ -881,6 +903,15 @@
                             <StackPanel>
                                 <ContentControl ContentTemplate="{StaticResource ActionNoticeLine}" Focusable="False" IsTabStop="False"
                                                 Content="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                <!-- Sample lookup: what is happening now, and the last answer for this row (the incident has it too). -->
+                                <TextBlock Text="{Binding DataContext.Samples.Progress, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                           FontSize="11.5" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap" Margin="0,0,0,6"
+                                           Visibility="{Binding DataContext.Samples.Progress, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource NonEmptyToVis}}"/>
+                                <TextBox Text="{Binding DataContext.Samples.SelectedResult, Mode=OneWay, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                         Style="{StaticResource SelectableText}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"
+                                         AutomationProperties.Name="Sample lookup result"
+                                         Foreground="{Binding DataContext.Samples.SelectedResultLevel, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource LevelBrush}}"
+                                         Visibility="{Binding DataContext.Samples.HasSelectedResult, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8"
                                             Visibility="{Binding DataContext.IsReplay, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="11"

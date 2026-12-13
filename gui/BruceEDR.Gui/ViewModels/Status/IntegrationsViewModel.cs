@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows.Input;
 using BruceEDR.Configuration;
 using BruceEDR.Security;
+using BruceEDR.Security.Samples;
 using BruceEDR.Security.Scan;
 using BruceEDR.Telemetry;
 
@@ -32,7 +33,12 @@ public sealed record IntegrationsFacts
     /// <summary>The full paths of the event log and the audit log.</summary>
     public string EventLogPath { get; init; } = "";
     public string AuditLogPath { get; init; } = "";
+    /// <summary>Sample lookup and submission (integrations.samples), one entry per service. Never a key.</summary>
+    public IReadOnlyList<SampleServiceFacts> Samples { get; init; } = Array.Empty<SampleServiceFacts>();
 }
+
+/// <summary>One sample service as the page shows it. <paramref name="UsedToday"/> is null when no engine runs in this app to count.</summary>
+public sealed record SampleServiceFacts(SampleService Service, SampleServiceState State, string Problem, int? UsedToday);
 
 /// <summary>The four switches of <c>integrations.scan</c> the page edits.</summary>
 public sealed record ScanSwitches(bool OnVerdict, bool UseAmsi, bool UseDefender, int DetectedScore);
@@ -214,10 +220,11 @@ public sealed class IntegrationsViewModel : ScoutObservable
     private bool _applying;
     private bool _isSaving;
 
-    public IntegrationsViewModel(IIntegrationsSource source, Func<DateTime>? now = null)
+    public IntegrationsViewModel(IIntegrationsSource source, Func<DateTime>? now = null, Func<SampleService, string, string?>? writeSampleKey = null)
     {
         _source = source;
         _now = now ?? (() => DateTime.UtcNow);
+        _writeSampleKey = writeSampleKey ?? ((service, key) => SampleKeys.Write(service, key));
         RefreshCommand = new ScoutCommand(() => _ = RefreshAsync(), () => !IsReading);
         SaveScanCommand = new ScoutCommand(() => _ = SaveScanAsync(), () => CanSaveScan);
         SendTestEventCommand = new ScoutCommand(() => _ = SendTestEventAsync(), () => CanSendTestEvent);
@@ -289,6 +296,7 @@ public sealed class IntegrationsViewModel : ScoutObservable
         ApplyProducts(f);
         ApplyScanners(f);
         ApplyOutputs(f);
+        ApplySamples(f);
     }
 
     // -------------------------------------------------------------- security products
@@ -635,6 +643,57 @@ public sealed class IntegrationsViewModel : ScoutObservable
             TestSummary = "The test could not be run: " + ex.Message;
         }
         finally { IsTesting = false; }
+    }
+
+    // -------------------------------------------------------------- sample lookup and submission
+    private readonly Func<SampleService, string, string?> _writeSampleKey;
+
+    /// <summary>VirusTotal and UnpacMe: state, today's use against the limits, and whether uploads are allowed.</summary>
+    public ObservableCollection<SampleServiceRow> SampleServiceRows { get; } = new();
+
+    public const string SamplesDoc = "docs/SAMPLE_SUBMISSION.md";
+
+    private string _sampleKeyMessage = "";
+    /// <summary>What the last "Set key" did; never the key.</summary>
+    public string SampleKeyMessage { get => _sampleKeyMessage; private set => Set(ref _sampleKeyMessage, value); }
+
+    private bool _sampleKeyFailed;
+    public bool SampleKeyFailed { get => _sampleKeyFailed; private set => Set(ref _sampleKeyFailed, value); }
+
+    private void ApplySamples(IntegrationsFacts f)
+    {
+        SampleServiceRows.Clear();
+        foreach (var s in f.Samples) SampleServiceRows.Add(new SampleServiceRow(s, f.Integrations.Samples));
+    }
+
+    /// <summary>
+    /// "Set key": writes the key to the service's protected file (SYSTEM and Administrators only; this app runs elevated).
+    /// The key goes straight to the writer and is not kept here; the config only ever names the file, and an empty
+    /// <c>keyFile</c> already means that file. Looks again afterwards so the state shows the new key.
+    /// </summary>
+    public async Task<bool> SetSampleKeyAsync(SampleService service, string? key)
+    {
+        string name = SampleServices.Name(service);
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            SampleKeyFailed = true;
+            SampleKeyMessage = $"Paste the {name} API key first.";
+            return false;
+        }
+        string? problem;
+        try { problem = await Task.Run(() => _writeSampleKey(service, key)); }
+        catch (Exception ex) { problem = ex.Message; }
+        if (problem is not null)
+        {
+            SampleKeyFailed = true;
+            SampleKeyMessage = $"The {name} key was not saved: " + SampleKeys.Scrub(problem, key);
+            return false;
+        }
+        SampleKeyFailed = false;
+        SampleKeyMessage = $"Saved to {SampleServices.DefaultKeyFile(service)}, which only SYSTEM and Administrators can read. " +
+                           $"Leave {SampleServices.Section(service)}.keyFile empty to use it.";
+        await RefreshAsync();
+        return true;
     }
 
     /// <summary>First letter capital, one full stop at the end: the probe and the loaders write fragments for a log line.</summary>
