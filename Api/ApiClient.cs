@@ -716,6 +716,27 @@ public sealed class ApiClient : IApiClient
                       .Append(SanitizeMultipartName(f.Name)).Append("\"\r\n\r\n");
                     sb.Append(f.Value ?? "").Append("\r\n");
                 }
+                if (body.FilePart is { } file)
+                {
+                    // A file part carries bytes, not text, so it is written as bytes between two text halves.
+                    if (file.Content.LongLength > MaxRequestFileBytes)
+                    {
+                        error = $"request file part is too large ({file.Content.LongLength} bytes, limit {MaxRequestFileBytes})";
+                        return false;
+                    }
+                    sb.Append("--").Append(boundary).Append("\r\n");
+                    sb.Append("Content-Disposition: form-data; name=\"").Append(SanitizeMultipartName(file.FieldName))
+                      .Append("\"; filename=\"").Append(SanitizeMultipartName(file.FileName)).Append("\"\r\n");
+                    sb.Append("Content-Type: ").Append(SanitizeMultipartName(file.ContentType)).Append("\r\n\r\n");
+                    byte[] head = Encoding.UTF8.GetBytes(sb.ToString());
+                    byte[] tail = Encoding.UTF8.GetBytes("\r\n--" + boundary + "--\r\n");
+                    payload = new byte[head.Length + file.Content.Length + tail.Length];
+                    Buffer.BlockCopy(head, 0, payload, 0, head.Length);
+                    Buffer.BlockCopy(file.Content, 0, payload, head.Length, file.Content.Length);
+                    Buffer.BlockCopy(tail, 0, payload, head.Length + file.Content.Length, tail.Length);
+                    contentType = MultipartContentType(body, boundary);
+                    return true;
+                }
                 sb.Append("--").Append(boundary).Append("--\r\n");
                 payload = Encoding.UTF8.GetBytes(sb.ToString());
                 contentType = MultipartContentType(body, boundary);

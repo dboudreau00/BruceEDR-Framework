@@ -111,6 +111,11 @@ public sealed record ApiBody
     public string FilePath { get; init; } = "";
     /// <summary>Explicit content type. Empty means "derive from Kind".</summary>
     public string ContentType { get; init; } = "";
+    /// <summary>
+    /// For <see cref="ApiBodyKind.Multipart"/> only: one file part sent after the form fields, from bytes the caller has
+    /// already read (a sample upload). Never exported or imported; at most <see cref="ApiClient.MaxRequestFileBytes"/>.
+    /// </summary>
+    public ApiFilePart? FilePart { get; init; }
 
     public string EffectiveContentType() => !string.IsNullOrWhiteSpace(ContentType) ? ContentType : Kind switch
     {
@@ -124,6 +129,9 @@ public sealed record ApiBody
 
     public static ApiBody Json(string json) => new() { Kind = ApiBodyKind.Json, Text = json };
 }
+
+/// <summary>One file in a multipart body: the form field it is sent under, the file name the receiver sees, and its bytes.</summary>
+public sealed record ApiFilePart(string FieldName, string FileName, byte[] Content, string ContentType = "application/octet-stream");
 
 // ---------------------------------------------------------------- assertions
 
