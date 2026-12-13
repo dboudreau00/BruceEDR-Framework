@@ -1,0 +1,33 @@
+# An example Sigma rule written for BruceEDR (not copied from SigmaHQ). It shows:
+#   - Image|endswith with a file name, which BruceEDR matches on the process's file name
+#   - contains with a list of values (any one of them)
+#   - 'all of selection_*', joining every selection whose name starts with selection_
+title: Windows event log cleared with wevtutil
+id: 5c969133-370b-4a7a-a6cd-9d101bcc8118
+status: experimental
+description: >-
+  wevtutil.exe was started to clear an event log. Clearing the Security or System log removes the record of what
+  happened, so intruders do it on the way out. Check who ran it and what ran just before it.
+references:
+  - https://learn.microsoft.com/windows-server/administration/windows-commands/wevtutil
+author: BruceEDR project
+date: 2026-12-12
+tags:
+  - attack.defense-evasion
+  - attack.t1070
+  - attack.t1070.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_image:
+    Image|endswith: '\wevtutil.exe'
+  selection_clear:
+    CommandLine|contains:
+      - ' cl '
+      - ' clear-log '
+  condition: all of selection_*
+falsepositives:
+  - An administrator resetting a log on a test machine
+  - A lab build script that empties the logs before a recording
+level: high

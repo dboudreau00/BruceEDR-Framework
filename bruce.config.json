@@ -126,6 +126,21 @@
       "timeoutSeconds": 20,
       "detectedScore": 50,
       "scanners": []
+    },
+    "samples": {
+      "virusTotal": {
+        "enabled": false,
+        "keyFile": "",
+        "keyEnv": "",
+        "lookupOnVerdict": false,
+        "allowUpload": false,
+        "detectedMinEngines": 3,
+        "detectedScore": 40,
+        "maxUploadBytes": 33554432,
+        "minutelyLimit": 4,
+        "dailyLimit": 500
+      },
+      "unpacMe": { "enabled": false, "keyFile": "", "keyEnv": "", "allowUpload": false, "maxUploadBytes": 33554432 }
     }
   },
   "service": {

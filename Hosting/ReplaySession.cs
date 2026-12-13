@@ -65,9 +65,12 @@ public sealed class ReplaySession : IDisposable
         Completion = Task.Run(PlayAsync);
     }
 
-    /// <summary>Loads the operator's config and plays <paramref name="scenarioPath"/> through it.</summary>
+    /// <summary>
+    /// Loads the operator's config and plays <paramref name="scenarioPath"/> through it: a <c>.jsonl</c> scenario or a Windows
+    /// event recording (see <see cref="ReplayLoader"/>).
+    /// </summary>
     public static ReplaySession Start(string configPath, string scenarioPath, IEventSink sink)
-        => Start(ConfigLoader.Load(configPath), TraceFormat.Load(scenarioPath), sink);
+        => Start(ConfigLoader.Load(configPath), ReplayLoader.LoadScenario(scenarioPath), sink);
 
     /// <param name="clock">Engine clock; tests pass a manual one.</param>
     /// <param name="delay">Waits out a compressed gap; tests advance their clock instead of sleeping.</param>

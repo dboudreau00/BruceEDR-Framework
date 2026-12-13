@@ -126,6 +126,12 @@ public interface IDoctorSystem
 
     /// <summary>The record of processes BruceEDR suspended: (records, waiting for a manual check), or null when it cannot be read from here.</summary>
     (int Records, int PendingReview)? SuspensionRecords();
+
+    /// <summary>
+    /// The Sigma rules in <paramref name="folder"/> as the agent would load them, its check that only administrators can
+    /// change a file included: loaded, left out and why, refused, unreadable. Reads the files; runs no rule.
+    /// </summary>
+    BruceEDR.Detection.Sigma.SigmaLoadResult SigmaRules(string folder);
 }
 
 /// <summary>What loading the security vendor list gave.</summary>
@@ -169,6 +175,7 @@ public static class Doctor
         new WindowsVersionCheck(),
         new ConfigCheck(),
         new FoldersCheck(),
+        new SigmaRulesCheck(),
         new ServiceCheck(),
         new EtwCheck(),
         new DriverCheck(),
@@ -178,6 +185,7 @@ public static class Doctor
         new ScannersCheck(),
         new OutputsCheck(),
         new WebhookSecretCheck(),
+        new SamplesCheck(),
         new ControlApiCheck(),
         new ScoutCheck(),
         new DiskSpaceCheck(),
@@ -448,6 +456,61 @@ internal sealed class FoldersCheck : IDoctorCheck
                     "Release them on the Dashboard of the engine that suspended them, or stop BruceEDR and run BruceEDR.exe --cleanup as administrator.");
                 break;
         }
+    }
+}
+
+/// <summary>
+/// The Sigma rules folder (detection.sigmaRulesPath): how many rules load, how many are left out because BruceEDR cannot
+/// match them exactly, and which files are refused because a standard user can change them or cannot be read at all.
+/// </summary>
+internal sealed class SigmaRulesCheck : IDoctorCheck
+{
+    public string Title => "Sigma rules";
+
+    public IEnumerable<DoctorFinding> Run(DoctorContext c)
+    {
+        var d = c.Config.Detection;
+        if (!d.EnableRuleEngine)
+        {
+            yield return DoctorFinding.Info("Not checked: the rule engine is off (detection.enableRuleEngine), so no Sigma rule is loaded.");
+            yield break;
+        }
+        if (string.IsNullOrWhiteSpace(d.SigmaRulesPath))
+        {
+            yield return DoctorFinding.Info("Sigma rules are turned off: detection.sigmaRulesPath is empty.",
+                "Set it to rules/sigma to run the Sigma rules beside the rule packs (docs/DETECTION_LAB.md).");
+            yield break;
+        }
+
+        string folder = c.Resolve(d.SigmaRulesPath);
+        if (!c.System.DirectoryExists(folder))
+        {
+            yield return DoctorFinding.Warning($"The Sigma rules folder {folder} is missing, so no Sigma rule runs.",
+                "Restore rules\\sigma from the release, or set detection.sigmaRulesPath to empty to turn Sigma rules off.");
+            yield break;
+        }
+
+        var sigma = c.System.SigmaRules(folder);
+        yield return sigma.LoadedCount > 0
+            ? DoctorFinding.Ok($"{sigma.LoadedCount} Sigma rule(s) load from {folder} and run beside the rule packs.")
+            : DoctorFinding.Info($"No Sigma rule loads from {folder}.",
+                "Add Sigma rules (.yml) there to run them beside the rule packs; docs/DETECTION_LAB.md says which ones BruceEDR can match.");
+
+        if (sigma.LeftOutCount > 0)
+        {
+            var first = sigma.Outcomes.First(o => !o.Loaded);
+            yield return DoctorFinding.Info(
+                $"{sigma.LeftOutCount} Sigma rule(s) are left out because BruceEDR cannot match them exactly (for example {first.File}: {first.Reason}). That is expected of a community rule set.",
+                $"BruceEDR.exe --sigma-report \"{folder}\" lists every rule and why.");
+        }
+        if (sigma.Untrusted.Count > 0)
+            yield return DoctorFinding.Warning(
+                $"{sigma.Untrusted.Count} Sigma rule file(s) are not loaded because a standard user can change them (for example {sigma.Untrusted[0]}). A rule anyone can edit could make BruceEDR score, and in enforce mode contain, any program.",
+                @"Keep Sigma rules where only administrators can write: the rules\sigma folder of a BruceEDR installed under C:\Program Files (the MSI puts it there).");
+        if (sigma.Unreadable.Count > 0)
+            yield return DoctorFinding.Warning(
+                $"{sigma.Unreadable.Count} Sigma rule file(s) could not be read (for example {sigma.Unreadable[0]}), so their rules do not run.",
+                $"Correct or remove them; BruceEDR.exe --sigma-report \"{folder}\" names the problem in each.");
     }
 }
 

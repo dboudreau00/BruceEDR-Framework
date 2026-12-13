@@ -489,6 +489,30 @@
                                     <TextBlock Text="Guides: a first hour with these replays"/>
                                 </StackPanel>
                             </Button>
+                            <!-- The LEARN pages need nothing running: open them straight from here. -->
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Stretch" Command="{Binding OpenLabCommand}"
+                                        AutomationProperties.Name="Open the Detection lab"
+                                        ToolTip="Replay a Sysmon or Windows event recording, or a scenario, against the rule packs and Sigma rules, and see what fired and what was missed.">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE943;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" Foreground="{StaticResource Brush.Accent}"/>
+                                        <TextBlock Text="Detection lab"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2" Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Stretch" Command="{Binding OpenExercisesCommand}"
+                                        AutomationProperties.Name="Open the Exercises"
+                                        ToolTip="Timed incident response practice on ten demo incidents, with a report, a grade and a certificate.">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE7BE;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" Foreground="{StaticResource Brush.Accent}"/>
+                                        <TextBlock Text="Exercises"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
                         </StackPanel>
                     </Border>
 

@@ -708,6 +708,18 @@ public sealed class DetectionEngine
         return d;
     }
 
+    /// <summary>
+    /// Every tracked pid mapped to how many reasons it has been scored for so far. A replay that shows each reason as it
+    /// is added compares this before and after a signal and snapshots only the processes that changed, instead of every
+    /// process on every signal, which a recording with thousands of events and hundreds of processes cannot afford.
+    /// </summary>
+    public IReadOnlyDictionary<int, int> ReasonCounts()
+    {
+        var d = new Dictionary<int, int>(_profiles.Count);
+        foreach (var kv in _profiles) d[kv.Key] = kv.Value.ReasonLog.Count;
+        return d;
+    }
+
     /// <summary>Distinct ATT&amp;CK technique ids seen across every tracked process.</summary>
     public IReadOnlyDictionary<string, int> ObservedTechniques()
     {

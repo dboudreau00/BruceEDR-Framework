@@ -33,7 +33,7 @@ public sealed class EngineStartRefusedException : InvalidOperationException
 /// Composition root: builds every component from a BruceConfig and wires hot
 /// reload. Used by both the interactive console mode and the Windows Service.
 /// </summary>
-public sealed class Composition : IDisposable
+public sealed partial class Composition : IDisposable
 {
     public BruceHost Host { get; }
     public Logger Log { get; }
@@ -187,6 +187,7 @@ public sealed class Composition : IDisposable
             // Only an engine that may start monitors asks the installed antivirus (integrations.scan). The config was
             // just checked, so its scanner entries are an administrator's.
             comp.StartAntivirusScanning(BruceEDR.Security.Scan.FileScanService.ForMachine(() => comp.Config.Integrations.Scan));
+            comp.StartSampleLookups();
             comp._engineGuard = guard;
             comp.Host.EngineGuard = guard;
             comp.ConfigTrustCheck = trustProblem;
@@ -257,7 +258,7 @@ public sealed class Composition : IDisposable
 
         // --- optional analytics -------------------------------------------------
         var ruleHolder = new RuleEngineHolder();
-        var ruleSet = LoadRules(cfg.Detection, log);
+        var ruleSet = LoadRules(cfg.Detection, log, out var packs);
         ruleHolder.BudgetExhaustedAlert = msg => log.Info("WARNING: " + msg);
         ruleHolder.Set(ruleSet);
 
@@ -418,8 +419,8 @@ public sealed class Composition : IDisposable
         comp.ConnectMinifilter(cfg);
         comp.StartControlServer(cfg);
 
-        string ruleLine = $"detection rules: {DescribeRules(ruleSet)}";
-        if (cfg.Detection.EnableRuleEngine && (ruleSet.Rules.Count == 0 || ruleSet.Errors.Any(e => e.IsBlocking)))
+        string ruleLine = $"detection rules: {DescribeRules(packs)}";
+        if (cfg.Detection.EnableRuleEngine && (packs.Rules.Count == 0 || packs.Errors.Any(e => e.IsBlocking)))
             log.Warn(ruleLine);
         else
             log.Info(ruleLine);
@@ -541,7 +542,47 @@ public sealed class Composition : IDisposable
         return list;
     }
 
-    internal static RuleSet LoadRules(DetectionConfig d, Logger log)
+    /// <summary>The JSON packs and the Sigma rules (see <see cref="LoadSigma"/>), as the one set the engine runs.</summary>
+    internal static RuleSet LoadRules(DetectionConfig d, Logger log) => LoadRules(d, log, out _);
+
+    /// <param name="packs">The JSON packs alone: the "detection rules:" line describes them, the Sigma line the rest.</param>
+    /// <param name="writeRisk">The Sigma folder trust check; null is the real one (tests pass their own).</param>
+    internal static RuleSet LoadRules(DetectionConfig d, Logger log, out RuleSet packs, Func<string, string?>? writeRisk = null)
+    {
+        packs = LoadPacks(d, log);
+        if (!d.EnableRuleEngine) return packs;
+        return BruceEDR.Detection.Sigma.SigmaLoader.Merge(packs, LoadSigma(d, log, writeRisk));
+    }
+
+    /// <summary>
+    /// The Sigma rules in detection.sigmaRulesPath (rules/sigma beside the agent by default), found the way the JSON
+    /// packs are (a relative path that leaves the agent folder is refused). A file a standard user can change is not
+    /// loaded. One line says how many loaded and how many were left out; --sigma-report says why for each.
+    /// </summary>
+    internal static BruceEDR.Detection.Sigma.SigmaLoadResult LoadSigma(DetectionConfig d, Logger log, Func<string, string?>? writeRisk = null)
+    {
+        var none = BruceEDR.Detection.Sigma.SigmaLoadResult.Empty;
+        if (!d.EnableRuleEngine || string.IsNullOrWhiteSpace(d.SigmaRulesPath)) return none;
+        var dir = ResolveContentDir(d.SigmaRulesPath, "sigma rules", log, problemsAreWarnings: true);
+        if (dir is null) return none;
+
+        var sigma = BruceEDR.Detection.Sigma.SigmaLoader.LoadDirectory(dir, writeRisk ?? KernelPolicy.WriteRisk);
+        // A file that was refused or could not be read is a rule the operator thinks is running: a warning. A rule left
+        // out because it does not translate exactly is expected of a community set, so it is an Info line.
+        foreach (var p in sigma.Untrusted.Take(20))
+            log.Warn($"sigma rules: {p.File} not loaded: a standard user can change it ({p.Reason}); only files administrators alone can change are loaded");
+        foreach (var p in sigma.Unreadable.Take(20))
+            log.Warn($"sigma rules: {p.File} not loaded: {p.Reason}");
+        foreach (var o in sigma.Outcomes.Where(o => !o.Loaded).Take(20))
+            log.Info($"sigma rules: left out {o.File} '{o.Title}': {o.Reason}");
+        string line = $"sigma rules: {sigma.Describe()}" +
+                      (sigma.LeftOutCount > 0 ? $". BruceEDR.exe --sigma-report \"{dir}\" lists every rule and why" : "");
+        if (sigma.Untrusted.Count > 0 || sigma.Unreadable.Count > 0) log.Warn(line);
+        else log.Info(line);
+        return sigma;
+    }
+
+    private static RuleSet LoadPacks(DetectionConfig d, Logger log)
     {
         if (!d.EnableRuleEngine) return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
         var dir = ResolveContentDir(d.RulesPath, "rules", log, problemsAreWarnings: true);
@@ -1107,12 +1148,12 @@ public sealed class Composition : IDisposable
             // The swap is unconditional: setting enableRuleEngine:false must actually DISARM
             // the loaded packs. Keeping the previous set when the new one is empty would make
             // "turn the rule engine off" a silent no-op with the old rules still firing.
-            var rules = LoadRules(next.Detection, Log);
+            var rules = LoadRules(next.Detection, Log, out var packs);
             _ruleHolder.BudgetExhaustedAlert = msg => Log.Info("WARNING: " + msg);
             _ruleHolder.Set(rules);
             Rules = rules;
             Log.Info(next.Detection.EnableRuleEngine
-                ? $"rules reloaded: {DescribeRules(rules)}"
+                ? $"rules reloaded: {DescribeRules(packs)}"
                 : "rules disarmed: enableRuleEngine is off, builtin detections only");
 
             var feed = LoadIntel(next.Intel, Log);
@@ -1432,6 +1473,7 @@ public sealed class Composition : IDisposable
         try { ScoutEngine?.Dispose(); } catch { }
         try { SecurityProducts?.Dispose(); } catch { }
         try { _secondOpinion?.Dispose(); } catch { }
+        try { Samples?.Dispose(); } catch { }
         try { Host.Dispose(); } catch { }
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }

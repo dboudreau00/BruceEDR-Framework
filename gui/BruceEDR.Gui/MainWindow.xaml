@@ -11,7 +11,7 @@
         TextOptions.TextFormattingMode="Ideal"
         UseLayoutRounding="True">
 
-    <!-- F5 refresh, Ctrl+1..9 and Ctrl+0 jump to a view in sidebar order, Ctrl+, opens Settings -->
+    <!-- F5 refresh, Ctrl+1..9 and Ctrl+0 jump to the views they always reached (the LEARN pages have their own keys), Ctrl+, opens Settings -->
     <Window.InputBindings>
         <KeyBinding Key="F5" Command="{Binding RefreshCommand}"/>
         <KeyBinding Key="D1" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="0"/>
@@ -22,11 +22,13 @@
         <KeyBinding Key="D6" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="5"/>
         <KeyBinding Key="D7" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="6"/>
         <KeyBinding Key="D8" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="7"/>
-        <KeyBinding Key="D9" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="8"/>
-        <KeyBinding Key="D0" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="10"/>
-        <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="9"/>
-        <KeyBinding Key="I" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="11"/>
-        <KeyBinding Key="OemComma" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="12"/>
+        <KeyBinding Key="L" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="8"/>
+        <KeyBinding Key="E" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="9"/>
+        <KeyBinding Key="D9" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="10"/>
+        <KeyBinding Key="D0" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="12"/>
+        <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="11"/>
+        <KeyBinding Key="I" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="13"/>
+        <KeyBinding Key="OemComma" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="14"/>
     </Window.InputBindings>
 
     <Window.Resources>
@@ -255,6 +257,16 @@
             <TabItem Header="Network map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+8"
                      v:Nav.Icon="&#xE909;">
                 <v:MapView/>
+            </TabItem>
+
+            <!-- LEARN: replay real recordings against rules, and practise incident response on a clock -->
+            <TabItem Header="Detection lab" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+L"
+                     v:Nav.Section="LEARN" v:Nav.Icon="&#xE943;">
+                <v:LabView DataContext="{Binding Lab}"/>
+            </TabItem>
+            <TabItem Header="Exercises" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+E"
+                     v:Nav.Icon="&#xE7BE;">
+                <v:ExercisesView DataContext="{Binding Exercises}"/>
             </TabItem>
 
             <!-- CONFIGURE -->

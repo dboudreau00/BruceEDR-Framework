@@ -37,6 +37,22 @@ public enum LaunchMode
     TestOutputs,
     /// <summary>--set-webhook-secret: store the webhook's secret where only SYSTEM and Administrators can read it.</summary>
     SetWebhookSecret,
+    /// <summary>--convert-replay &lt;in&gt; &lt;out.jsonl&gt;: turn a Windows event recording into a replay scenario. Starts no engine.</summary>
+    ConvertReplay,
+    /// <summary>--sigma-report &lt;folder&gt;: each Sigma rule in a folder, loaded or left out and why. Reads files only, starts no engine.</summary>
+    SigmaReport,
+    /// <summary>--exercise [&lt;incident&gt;]: play the education incidents as a timed exercise in the console. A replay: starts no monitor, changes nothing.</summary>
+    Exercise,
+    /// <summary>--verify-certificate &lt;file&gt;: check an exercise certificate against its verification code.</summary>
+    VerifyCertificate,
+    /// <summary>--set-virustotal-key: store the VirusTotal API key where only SYSTEM and Administrators can read it.</summary>
+    SetVirusTotalKey,
+    /// <summary>--set-unpacme-key: store the UnpacMe API key where only SYSTEM and Administrators can read it.</summary>
+    SetUnpacMeKey,
+    /// <summary>--lookup &lt;file|sha256&gt;: look one SHA-256 up at VirusTotal. Sends the hash only. Starts no engine.</summary>
+    Lookup,
+    /// <summary>--submit &lt;file&gt; --service &lt;name&gt;: upload one file after a confirmation, when allowUpload is on. Starts no engine.</summary>
+    Submit,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -75,6 +91,14 @@ public static class LaunchModes
         if (Has(args, "--scan")) return LaunchMode.Scan;
         if (Has(args, "--test-outputs")) return LaunchMode.TestOutputs;
         if (Has(args, "--set-webhook-secret")) return LaunchMode.SetWebhookSecret;
+        if (Has(args, "--convert-replay")) return LaunchMode.ConvertReplay;
+        if (Has(args, "--sigma-report")) return LaunchMode.SigmaReport;
+        if (Has(args, "--exercise")) return LaunchMode.Exercise;
+        if (Has(args, "--verify-certificate")) return LaunchMode.VerifyCertificate;
+        if (Has(args, "--set-virustotal-key")) return LaunchMode.SetVirusTotalKey;
+        if (Has(args, "--set-unpacme-key")) return LaunchMode.SetUnpacMeKey;
+        if (Has(args, "--lookup")) return LaunchMode.Lookup;
+        if (Has(args, "--submit")) return LaunchMode.Submit;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
@@ -84,12 +108,17 @@ public static class LaunchModes
         "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor",
         "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff",
         "--security-products",
-        "--test-outputs", "--set-webhook-secret"
+        "--test-outputs", "--set-webhook-secret",
+        "--set-virustotal-key", "--set-unpacme-key"
     };
     /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
-    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose" };
-    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios" };
+    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan", "--sigma-report", "--verify-certificate", "--lookup", "--submit" };
+    /// <summary>Commands that take two values: an input and an output.</summary>
+    private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
+    /// <summary>Commands whose value may be left out: --exercise alone plays the whole set, --exercise 3 one incident.</summary>
+    private static readonly string[] CommandsWithOptionalValue = { "--exercise" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes" };
+    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service" };
 
     /// <summary>
     /// What is wrong with <paramref name="args"/>, in a sentence for the person who typed them, or null when every
@@ -97,7 +126,7 @@ public static class LaunchModes
     /// </summary>
     public static string? Problem(IReadOnlyList<string> args)
     {
-        var all = Commands.Concat(CommandsWithValue).Concat(Switches).Concat(OptionsWithValue).ToArray();
+        var all = Commands.Concat(CommandsWithValue).Concat(CommandsWithTwoValues).Concat(CommandsWithOptionalValue).Concat(Switches).Concat(OptionsWithValue).ToArray();
         var commands = new List<string>();
         for (int i = 0; i < args.Count; i++)
         {
@@ -107,16 +136,30 @@ public static class LaunchModes
                 // The next word is this option's value unless it is another option, so "--rules --scenarios x" is a
                 // missing value rather than a rules folder called "--scenarios".
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                    return $"'{a}' needs a value after it, for example {a} <path>";
+                    return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--speed", StringComparison.OrdinalIgnoreCase) ? "<n>" : "<path>")}";
                 i++;
+                continue;
+            }
+            if (CommandsWithOptionalValue.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
+                if (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) i++;
                 continue;
             }
             if (CommandsWithValue.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
             {
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                    return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--scan", StringComparison.OrdinalIgnoreCase) ? "<file>" : "<rule-id>")}";
+                    return $"'{a}' needs a value after it, for example {a} {(a.ToLowerInvariant() is "--scan" or "--submit" or "--verify-certificate" ? "<file>" : a.ToLowerInvariant() == "--lookup" ? "<file|sha256>" : a.ToLowerInvariant() == "--sigma-report" ? "<folder>" : "<rule-id>")}";
                 if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
                 i++;
+                continue;
+            }
+            if (CommandsWithTwoValues.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (i + 2 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal) || args[i + 2].StartsWith("--", StringComparison.Ordinal))
+                    return $"'{a}' needs two values after it, for example {a} <recording.evtx> <scenario.jsonl>";
+                if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
+                i += 2;
                 continue;
             }
             if (Commands.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
@@ -142,6 +185,15 @@ public static class LaunchModes
         for (int i = 0; i + 1 < args.Count; i++)
             if (string.Equals(args[i], option, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
         return null;
+    }
+
+    /// <summary>The two words after <paramref name="option"/>, each null when absent.</summary>
+    public static (string? First, string? Second) TwoValues(IReadOnlyList<string> args, string option)
+    {
+        for (int i = 0; i < args.Count; i++)
+            if (string.Equals(args[i], option, StringComparison.OrdinalIgnoreCase))
+                return (i + 1 < args.Count ? args[i + 1] : null, i + 2 < args.Count ? args[i + 2] : null);
+        return (null, null);
     }
 
     private static bool Has(IReadOnlyList<string> args, string flag)

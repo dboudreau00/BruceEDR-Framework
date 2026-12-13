@@ -26,6 +26,8 @@
     <!-- The same for what the window says about itself: which service state reads as "monitoring", and the word a verdict gets.
          Plain C#, no WPF types, so the wording is tested by running it and not only by reading the XAML. -->
     <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Status\*.cs" LinkBase="GuiStatus" />
+    <!-- The Lab page, the Exercises page and the console window's buffer: plain C#, run against fakes and a manual clock. -->
+    <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Learn\*.cs" LinkBase="GuiLearn" />
   </ItemGroup>
 
   <ItemGroup>

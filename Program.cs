@@ -48,7 +48,19 @@ if (mode == LaunchMode.SelfTest)
     return BruceEDR.Hosting.SelfTest.Run(
         OptionValue(args, "--rules"),
         OptionValue(args, "--scenarios"),
-        configPath: OptionValue(args, "--config"));
+        configPath: OptionValue(args, "--config"),
+        sigmaPath: OptionValue(args, "--sigma"));
+
+// Each Sigma rule in a folder, loaded or left out and why. Reads files only: no engine, no monitor, no administrator.
+if (mode == LaunchMode.SigmaReport)
+    return SigmaCommandLine.Report(LaunchModes.Value(args, "--sigma-report") ?? "", Console.Out);
+
+// The education exercise: a replay of the shipped incidents through the engine in this console. Starts no monitor,
+// needs no administrator and no config, changes nothing on this PC; it writes only the report and the certificate.
+if (mode == LaunchMode.Exercise)
+    return ExerciseCommandLine.Run(args, Console.In, Console.Out);
+if (mode == LaunchMode.VerifyCertificate)
+    return ExerciseCommandLine.Verify(LaunchModes.Value(args, "--verify-certificate") ?? "", Console.Out);
 
 // A config that does not parse: say which line and why, in every mode that cannot work without it. (The modes that
 // must run anyway, such as --uninstall, --watchdog and --cleanup, load it leniently; --selftest and --doctor report it
@@ -144,6 +156,21 @@ if (mode == LaunchMode.Scan)
 // test event to each output the config switches on.
 if (mode == LaunchMode.TestOutputs) { int rc = OutputsCommandLine.Test(configPath, Console.Out); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.SetWebhookSecret) { int rc = OutputsCommandLine.SetWebhookSecret(); WaitForKeyIfOwnConsole(); return rc; }
+// Turn a Windows event recording into a replay scenario. Reads one file and writes one new file; starts no engine.
+if (mode == LaunchMode.ConvertReplay)
+{
+    var (recording, scenarioOut) = LaunchModes.TwoValues(args, "--convert-replay");
+    return ReplayConvert.Run(recording, scenarioOut, Console.Out);
+}
+// Sample commands (integrations.samples). None starts the engine. --lookup sends a SHA-256 only; --submit sends one file after
+// a confirmation, and only when allowUpload is on.
+if (mode == LaunchMode.SetVirusTotalKey) { int rc = SamplesCommandLine.SetKey(BruceEDR.Security.Samples.SampleService.VirusTotal); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.SetUnpacMeKey) { int rc = SamplesCommandLine.SetKey(BruceEDR.Security.Samples.SampleService.UnpacMe); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.Lookup)
+    return SamplesCommandLine.Lookup(configPath, LaunchModes.Value(args, "--lookup") ?? "", LaunchModes.Value(args, "--service"), Console.Out);
+if (mode == LaunchMode.Submit)
+    return SamplesCommandLine.Submit(configPath, LaunchModes.Value(args, "--submit") ?? "", LaunchModes.Value(args, "--service"),
+        args.Any(a => string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase)), Console.Out, Console.In);
 
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
@@ -443,11 +470,17 @@ static void PrintUsage()
         "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created and resume every process it suspended (admin)\n" +
         "  BruceEDR.exe --doctor           check whether this PC is ready, with a fix per finding; starts and changes nothing\n" +
         "                                  (exit code 0 ready, 1 warnings, 2 problems; run it as administrator to check everything)\n" +
-        "  BruceEDR.exe --selftest         check the config, rule packs and safe-process lists, and replay the scenarios (no admin)\n" +
+        "  BruceEDR.exe --selftest         check the config, rule packs, Sigma rules and safe-process lists, and replay the scenarios (no admin)\n" +
         "      --allow-empty                    pass even when a folder or file to check is missing\n" +
         "      --rules <dir>                    override the detection rule directory\n" +
         "      --scenarios <dir>                override the replay scenario directory\n" +
+        "      --sigma <dir>                    override the Sigma rule directory (rules\\sigma)\n" +
         "      --verbose                        print each scenario's summary and the rule behind every reason\n" +
+        "                                  (a scenario is a .jsonl file, or a recording: .evtx, Sysmon .xml, or a .json or .zip event export)\n" +
+        "  BruceEDR.exe --convert-replay <recording> <scenario.jsonl>   turn a .evtx, Sysmon .xml or .json/.zip event export\n" +
+        "                                  into a replay scenario; starts no engine, never overwrites a file (no admin)\n" +
+        "  BruceEDR.exe --sigma-report <folder>      list each Sigma rule in a folder as loaded or left out, and why; starts nothing (no admin)\n" +
+        "                                  (exit code 1 only when a rule file cannot be read at all)\n" +
         "  BruceEDR.exe --scout-test <rule-id|name>   Scout dry run: the steps and times that would run; executes nothing (no admin)\n" +
         "  BruceEDR.exe --scout-set-password          set or replace the Scout unlock password at a prompt (admin)\n" +
         "  BruceEDR.exe --scout-unlock                lift a Scout lockdown with the unlock password, engine running or not (admin)\n" +
@@ -459,6 +492,19 @@ static void PrintUsage()
         "                                  changes nothing; exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed\n" +
         "  BruceEDR.exe --test-outputs     send one marked test event to every output that is on (event log, syslog, webhook) and say what happened\n" +
         "  BruceEDR.exe --set-webhook-secret   store the webhook's token where only SYSTEM and Administrators can read it (admin)\n" +
+        "  BruceEDR.exe --exercise [<incident>]   play the ten education incidents (or one) as a timed exercise here, then write\n" +
+        "                                  a report, and a certificate for the whole set; a replay: starts no monitor, changes nothing (no admin)\n" +
+        "      --speed <n>                      run the exercise clock n times faster than real time (1 to 100)\n" +
+        "      --learner <file>                 play a scripted learner (a JSON script, or model-answer) instead of typing\n" +
+        "      --out <dir>                      where to write the report and the certificate\n" +
+        "  BruceEDR.exe --verify-certificate <file>   check that an exercise certificate was not edited\n" +
+        "  BruceEDR.exe --set-virustotal-key   store the VirusTotal API key where only SYSTEM and Administrators can read it (admin)\n" +
+        "  BruceEDR.exe --set-unpacme-key      store the UnpacMe API key the same way (admin; UnpacMe is not reached in this version)\n" +
+        "  BruceEDR.exe --lookup <file|sha256>  look one SHA-256 up at VirusTotal; sends the hash only, never the file\n" +
+        "                                  (exit code 0 not flagged or unknown, 3 detected, 2 not sent or failed)\n" +
+        "  BruceEDR.exe --submit <file>    upload one file after a confirmation; needs allowUpload in integrations.samples\n" +
+        "      --service <virustotal|unpacme>   where the file goes (required for --submit)\n" +
+        "      --yes                            skip the confirmation question (scripts)\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");

@@ -1,0 +1,399 @@
+<UserControl x:Class="BruceEDR.Gui.Views.LabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Style="{StaticResource View.Root}">
+    <UserControl.RenderTransform>
+        <TranslateTransform/>
+    </UserControl.RenderTransform>
+    <UserControl.Resources>
+        <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Faint}"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+            <Setter Property="MaxWidth" Value="760"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style x:Key="Para" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="MaxWidth" Value="820"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+            <Setter Property="Margin" Value="0,14,0,6"/>
+        </Style>
+        <Style x:Key="SectionCard" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Margin" Value="0,0,0,14"/>
+        </Style>
+        <Style x:Key="StepNumber" TargetType="Border">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Margin" Value="0,0,10,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style x:Key="StepText" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Cell" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="Margin" Value="0,0,10,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="DataCell" TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+        <!-- A long result list: virtualized and bounded in height, so a recording with thousands of steps stays quick. -->
+        <Style x:Key="ResultList" TargetType="ListBox">
+            <Setter Property="MaxHeight" Value="300"/>
+            <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+            <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        </Style>
+    </UserControl.Resources>
+
+    <!-- DataContext is MainViewModel.Lab (LabViewModel, ViewModels/Learn/LabViewModel.cs), set where MainWindow.xaml places this view. -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,20,22,16">
+        <StackPanel MaxWidth="980" HorizontalAlignment="Left">
+
+            <Grid Margin="0,0,0,6">
+                <TextBlock Text="Detection lab" Style="{StaticResource Text.Display}"/>
+                <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OpenConsole_Click"
+                        ToolTip="A separate window that shows every event of the replay as it plays: time, process, what happened, the rules that scored, the score and the verdict."
+                        AutomationProperties.Name="Open the live console">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE756;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                        <TextBlock Text="Open the live console"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+            <TextBlock Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,14"
+                       Text="Replay a recorded attack or a scenario through BruceEDR's real engine, with the rules you choose, and see which rules fired on which process, which steps scored and what was missed. Then save the run as a scenario, so the detection becomes a test. Nothing runs on this PC: it is a replay, and no pid in the file is looked up here."/>
+
+            <!-- 1. the file -->
+            <Border Style="{StaticResource SectionCard}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Style="{StaticResource StepNumber}"><TextBlock Text="1" Style="{StaticResource StepText}"/></Border>
+                        <TextBlock Text="The recording" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Style="{StaticResource Btn.Primary}" Click="PickFile_Click" IsEnabled="{Binding CanPickFile}"
+                                AutomationProperties.Name="Choose a recording or a scenario">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8E5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" Foreground="{StaticResource Brush.OnAccent}"/>
+                                <TextBlock Text="Choose a file..."/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Subtle}" Margin="8,0,0,0" Click="OpenGuide_Click" Tag="docs/DETECTION_LAB.md"
+                                ToolTip="Shows docs/DETECTION_LAB.md in File Explorer: recording Sysmon in a test VM, public datasets, Sigma rules, what is skipped."
+                                AutomationProperties.Name="Open the detection lab guide">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                                <TextBlock Text="Guide: docs/DETECTION_LAB.md"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <TextBlock Text="{Binding FileLine}" Style="{StaticResource Para}" Margin="0,10,0,0"
+                               Foreground="{Binding FileLevel, Converter={StaticResource LevelBrush}}"/>
+                    <TextBlock Text="{Binding FileDescription}" Style="{StaticResource Caption}"
+                               Visibility="{Binding FileDescription, Converter={StaticResource NonEmptyToVis}}"/>
+
+                    <StackPanel Visibility="{Binding HasFile, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="WHAT THE FILE HELD" Style="{StaticResource FieldLabel}"/>
+                        <ItemsControl ItemsSource="{Binding FileNotes}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" Style="{StaticResource Para}" FontSize="11.5" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,3"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding FileWarningsLine}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Watch}" Margin="0,8,0,4"
+                                   Visibility="{Binding FileWarningsLine, Converter={StaticResource NonEmptyToVis}}"/>
+                        <ListBox ItemsSource="{Binding FileWarnings}" Style="{StaticResource ResultList}" MaxHeight="160"
+                                 Visibility="{Binding FileWarningsLine, Converter={StaticResource NonEmptyToVis}}"
+                                 AutomationProperties.Name="Lines of the file that could not be used">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" Style="{StaticResource Cell}" Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap" TextTrimming="None"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 2. the rules -->
+            <Border Style="{StaticResource SectionCard}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Style="{StaticResource StepNumber}"><TextBlock Text="2" Style="{StaticResource StepText}"/></Border>
+                        <TextBlock Text="The rules" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" HorizontalAlignment="Left" MinWidth="320"
+                              ItemsSource="{Binding RuleChoices}" SelectedItem="{Binding SelectedRuleChoice, Mode=TwoWay}" DisplayMemberPath="Label"
+                              IsEnabled="{Binding CanPickFile}" AutomationProperties.Name="Which rules the replay runs"/>
+                    <TextBlock Text="{Binding RuleChoiceHint}" Style="{StaticResource Caption}"/>
+                    <TextBlock Text="{Binding RulesLine}" Style="{StaticResource Para}" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                    <TextBlock Text="{Binding PacksLine}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}" Margin="0,6,0,0"/>
+                    <TextBlock Text="{Binding SigmaFolderLine}" Style="{StaticResource Caption}" Margin="0,6,0,0"
+                               Visibility="{Binding SigmaFolderLine, Converter={StaticResource NonEmptyToVis}}"/>
+                    <TextBlock Text="{Binding SigmaLine}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}" Margin="0,4,0,0"/>
+                    <ItemsControl ItemsSource="{Binding SigmaProblems}" Focusable="False" Margin="0,4,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" Style="{StaticResource Para}" FontSize="11.5" Foreground="{StaticResource Brush.Watch}" Margin="0,0,0,3"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button Style="{StaticResource Btn.Subtle}" Click="PickSigma_Click" IsEnabled="{Binding CanPickFile}" Margin="0,0,8,6"
+                                ToolTip="Try Sigma rules from another folder (a SigmaHQ download, your own). They score only this replay; the agent reads only its own folder."
+                                AutomationProperties.Name="Use Sigma rules from another folder">
+                            <TextBlock Text="Use another Sigma folder..."/>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Subtle}" Command="{Binding UseConfiguredSigmaCommand}" Margin="0,0,8,6"
+                                AutomationProperties.Name="Go back to the Sigma folder the config names">
+                            <TextBlock Text="Back to the config's Sigma folder"/>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Subtle}" Command="{Binding ReloadRulesCommand}" Margin="0,0,8,6"
+                                ToolTip="Read the rule packs and the Sigma rules again, after you changed a rule."
+                                AutomationProperties.Name="Read the rules again">
+                            <TextBlock Text="Read the rules again"/>
+                        </Button>
+                    </WrapPanel>
+                    <Expander Header="Every Sigma rule: loaded, or left out and why" Foreground="{StaticResource Brush.Mist}" FontSize="11.5" Margin="0,6,0,0">
+                        <ListBox ItemsSource="{Binding SigmaRules}" Style="{StaticResource ResultList}" Margin="0,6,0,0"
+                                 AutomationProperties.Name="Sigma rules loaded or left out">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="70"/>
+                                            <ColumnDefinition Width="220"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding State}" FontWeight="SemiBold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Loaded}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}" Style="{StaticResource Cell}" ToolTip="{Binding File}"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Reason}" Style="{StaticResource Cell}" Foreground="{StaticResource Brush.Mist}"
+                                                   TextWrapping="Wrap" TextTrimming="None"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Expander>
+                </StackPanel>
+            </Border>
+
+            <!-- 3. replay -->
+            <Border Style="{StaticResource SectionCard}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Style="{StaticResource StepNumber}"><TextBlock Text="3" Style="{StaticResource StepText}"/></Border>
+                        <TextBlock Text="Replay" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <WrapPanel>
+                        <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" MinWidth="220" Margin="0,0,10,6"
+                                  ItemsSource="{Binding Paces}" SelectedItem="{Binding SelectedPace, Mode=TwoWay}" DisplayMemberPath="Label"
+                                  IsEnabled="{Binding CanPickFile}" AutomationProperties.Name="How fast the replay plays"/>
+                        <Button Style="{StaticResource Btn.Primary}" Command="{Binding RunCommand}" Margin="0,0,8,6" Padding="18,7"
+                                AutomationProperties.Name="Replay the file">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" Foreground="{StaticResource Brush.OnAccent}"/>
+                                <TextBlock Text="Replay"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Subtle}" Command="{Binding StopCommand}" Margin="0,0,8,6" AutomationProperties.Name="Stop the replay">
+                            <TextBlock Text="Stop"/>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Subtle}" Click="OpenConsole_Click" Margin="0,0,8,6" AutomationProperties.Name="Open the live console window">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE756;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                                <TextBlock Text="Live console"/>
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+                    <ProgressBar Style="{StaticResource Meter}" Maximum="1" Value="{Binding Progress, Mode=OneWay}" Margin="0,6,0,0" MaxWidth="520" HorizontalAlignment="Stretch"/>
+                    <TextBlock Text="{Binding RunLine}" Style="{StaticResource Para}" Margin="0,6,0,0"/>
+                    <TextBlock Style="{StaticResource Caption}"
+                               Text="The Lab scores as the self-test does: a warning from 40 points, a contain verdict from 70, nothing trusted. At the recorded speed you can watch the attack unfold in the live console; as fast as it goes gives the answer at once."/>
+                </StackPanel>
+            </Border>
+
+            <!-- 4. results -->
+            <Border Style="{StaticResource SectionCard}" Visibility="{Binding HasResult, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Style="{StaticResource StepNumber}"><TextBlock Text="4" Style="{StaticResource StepText}"/></Border>
+                        <TextBlock Text="What the replay found" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding ResultHeadline}" Style="{StaticResource Para}" FontWeight="SemiBold"
+                               Foreground="{Binding ResultLevel, Converter={StaticResource LevelBrush}}"/>
+
+                    <TextBlock Text="RULES THAT FIRED, ON WHICH PROCESS" Style="{StaticResource FieldLabel}"/>
+                    <TextBlock Text="{Binding RulesFiredLine}" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                    <ListBox ItemsSource="{Binding RulesFired}" Style="{StaticResource ResultList}" AutomationProperties.Name="Rules that fired">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="92"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="100"/>
+                                        <ColumnDefinition Width="200"/>
+                                        <ColumnDefinition Width="70"/>
+                                        <ColumnDefinition Width="50"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding FirstAt}" Style="{StaticResource DataCell}" Foreground="{StaticResource Brush.Faint}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding RuleId}" Style="{StaticResource DataCell}" Foreground="#E5C07B" ToolTip="{Binding RuleId}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Source}" Style="{StaticResource Cell}" Foreground="{StaticResource Brush.Mist}"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding Process}" Style="{StaticResource DataCell}" ToolTip="{Binding Process}"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding Times}" Style="{StaticResource Cell}" Foreground="{StaticResource Brush.Mist}"/>
+                                    <TextBlock Grid.Column="5" Text="{Binding Points}" Style="{StaticResource DataCell}" Foreground="#56D4DD"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Text="STEPS THAT SCORED" Style="{StaticResource FieldLabel}"/>
+                    <TextBlock Text="{Binding ScoredStepsLine}" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                    <ListBox ItemsSource="{Binding ScoredSteps}" Style="{StaticResource ResultList}" AutomationProperties.Name="Steps that scored">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="92"/>
+                                        <ColumnDefinition Width="170"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="80"/>
+                                        <ColumnDefinition Width="80"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Time}" Style="{StaticResource DataCell}" Foreground="{StaticResource Brush.Faint}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Process}" Style="{StaticResource DataCell}" ToolTip="{Binding Process}"/>
+                                    <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                                        <TextBlock Text="{Binding Event}" Style="{StaticResource Cell}" ToolTip="{Binding Event}"/>
+                                        <TextBlock Text="{Binding Rules}" Style="{StaticResource DataCell}" FontSize="10.5" Foreground="#E5C07B" ToolTip="{Binding Rules}"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="3" Text="{Binding Score}" Style="{StaticResource DataCell}" Foreground="#56D4DD"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding Verdict}" Style="{StaticResource DataCell}" FontWeight="Bold" Foreground="{StaticResource Brush.Threat}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Text="VERDICTS" Style="{StaticResource FieldLabel}"/>
+                    <TextBlock Text="{Binding VerdictsLine}" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                    <ListBox ItemsSource="{Binding Verdicts}" Style="{StaticResource ResultList}" MaxHeight="200" AutomationProperties.Name="Verdicts">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="92"/>
+                                        <ColumnDefinition Width="200"/>
+                                        <ColumnDefinition Width="80"/>
+                                        <ColumnDefinition Width="60"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Time}" Style="{StaticResource DataCell}" Foreground="{StaticResource Brush.Faint}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Process}" Style="{StaticResource DataCell}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Verdict}" Style="{StaticResource Cell}" FontWeight="SemiBold"
+                                               Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding Score}" Style="{StaticResource DataCell}" Foreground="#56D4DD"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding Techniques}" Style="{StaticResource DataCell}" Foreground="{StaticResource Brush.Mist}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Text="WHAT WAS MISSED" Style="{StaticResource FieldLabel}"/>
+                    <TextBlock Text="{Binding ExpectationsLine}" Style="{StaticResource Para}" Margin="0,0,0,6"/>
+                    <ItemsControl ItemsSource="{Binding Expectations}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="280"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Expectation}" Style="{StaticResource DataCell}" ToolTip="{Binding Expectation}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Result}" TextWrapping="Wrap">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                                <Setter Property="TextTrimming" Value="None"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Met}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding QuietLine}" Style="{StaticResource Para}" Margin="0,8,0,4"/>
+                    <ItemsControl ItemsSource="{Binding Quiet}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" Style="{StaticResource DataCell}" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,2"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding QuietSigmaLine}" Style="{StaticResource Para}" Margin="0,8,0,4"
+                               Visibility="{Binding QuietSigmaLine, Converter={StaticResource NonEmptyToVis}}"/>
+                    <ListBox ItemsSource="{Binding QuietSigma}" Style="{StaticResource ResultList}" MaxHeight="160"
+                             Visibility="{Binding QuietSigmaLine, Converter={StaticResource NonEmptyToVis}}"
+                             AutomationProperties.Name="Sigma rules that never fired">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" Style="{StaticResource DataCell}" Foreground="{StaticResource Brush.Mist}"/>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Text="MAKE IT A REGRESSION TEST" Style="{StaticResource FieldLabel}"/>
+                    <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,8"
+                               Text="Saves this file as a BruceEDR scenario (.jsonl) whose expectations are the rules that fired here, one rule: line per rule and process. The self-test then fails the day one of them stops firing. Never overwrites a file."/>
+                    <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Left" Click="Export_Click" IsEnabled="{Binding CanExport}"
+                            BorderBrush="{StaticResource Brush.AccentLine}" AutomationProperties.Name="Save the run as a regression scenario">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                            <TextBlock Text="Save as a regression scenario..."/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="{Binding ExportLine}" Style="{StaticResource Para}" Margin="0,8,0,0"
+                               Foreground="{Binding ExportLevel, Converter={StaticResource LevelBrush}}"
+                               Visibility="{Binding ExportLine, Converter={StaticResource NonEmptyToVis}}"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

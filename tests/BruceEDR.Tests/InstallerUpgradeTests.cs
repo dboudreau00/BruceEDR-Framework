@@ -134,6 +134,7 @@ public class InstallerUpgradeTests
         // The test is the drift guard: a new pack that is not on the list would be kept stale by an install over a zip copy.
         Assert.Equal(Shipped("rules/detection", "*.json"), Removed(doc, "ShippedRulesDetectionDir"));
         Assert.Equal(Shipped("rules", "*.yar"), Removed(doc, "ShippedRulesDir"));
+        Assert.Equal(Shipped("rules/sigma", "*.yml"), Removed(doc, "ShippedRulesSigmaDir"));
         Assert.Equal(Shipped("safe-processes", "*.json"), Removed(doc, "ShippedSafeProcessesDir"));
         Assert.Equal(Shipped("scout", "*.json"), Removed(doc, "ShippedScoutDir"));
         Assert.Equal(Shipped("Replay/scenarios", "*.jsonl"), Removed(doc, "ShippedScenariosDir"));
@@ -175,6 +176,8 @@ public class InstallerUpgradeTests
         Assert.Equal("rules", Attr(Dir("ShippedRulesDir"), "Name"));
         Assert.Equal("detection", Attr(Dir("ShippedRulesDetectionDir"), "Name"));
         Assert.Equal("ShippedRulesDir", Attr(Dir("ShippedRulesDetectionDir").Parent!, "Id"));
+        Assert.Equal("sigma", Attr(Dir("ShippedRulesSigmaDir"), "Name"));
+        Assert.Equal("ShippedRulesDir", Attr(Dir("ShippedRulesSigmaDir").Parent!, "Id"));
         Assert.Equal("safe-processes", Attr(Dir("ShippedSafeProcessesDir"), "Name"));
         Assert.Equal("Replay", Attr(Dir("ShippedReplayDir"), "Name"));
         Assert.Equal("scenarios", Attr(Dir("ShippedScenariosDir"), "Name"));

@@ -100,6 +100,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Settings = new SettingsViewModel(configPath);
         // Built here, filled when its tab is first opened: a look asks Windows (WMI) and must not slow the window down.
         Integrations = new IntegrationsViewModel(new IntegrationsSource(configPath, () => _composition));
+        // The LEARN pages are replays: they run their own engine on a manual clock and never touch the one this app monitors with.
+        Lab = new LabViewModel(new LabSource(configPath), a => _dispatcher.BeginInvoke(a));
+        Exercises = new ExercisesViewModel(new ExerciseSource(), a => _dispatcher.BeginInvoke(a));
+        OpenLabCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = LabTabIndex; });
+        OpenExercisesCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; });
+
+        Samples = new SampleActionsViewModel(new SampleSource(() => _composition));
+        Samples.Changed += CommandManager.InvalidateRequerySuggested;
         WatchlistEditor = new WatchlistViewModel(configPath);
         Scout = new ScoutViewModel(configPath)
         {
@@ -167,6 +175,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             () => HasSelection && !string.IsNullOrEmpty(SelectedThreat?.ImagePath));
         ExplainThreatCommand = new RelayCommand(ExplainSelectedInTriage, () => HasSelection);
         ShowThreatOnMapCommand = new RelayCommand(() => _ = ShowSelectedOnMapAsync(), () => HasSelection);
+        LookUpHashCommand = new RelayCommand(() => { if (SelectedSampleTarget is { } t) _ = Samples.LookUpAsync(t); },
+            () => HasSelection && !IsReplay && Samples.CanLookUp(SelectedSampleTarget));
+        SubmitSampleCommand = new RelayCommand(SubmitSelectedSample, () => HasSelection && !IsReplay && Samples.CanSubmit(SelectedSampleTarget));
         ShowProcessCommand = new RelayCommandP(p => ShowProcessOnDashboard(p switch { int pid => pid, EventRow row => row.LinkedPid, _ => 0 }),
             p => p switch { int pid => pid > 0, EventRow row => row.HasLink, _ => false });
         ClearThreatSearchCommand = new RelayCommand(() => ThreatSearch = "", () => ThreatSearch.Length > 0);
@@ -784,9 +795,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         bool wasReplay = IsReplay;
         if (!wasReplay && !ConfirmLeavingFrozen("Stop monitoring")) return;
         _stopping = true;
+        // Where the time goes when Stop or End replay feels slow: one line in the app log per stop, step by step.
+        var stopClock = System.Diagnostics.Stopwatch.StartNew();
+        var stopSteps = new List<string>();
+        void Step(string name) { stopSteps.Add($"{name} {stopClock.ElapsedMilliseconds} ms"); stopClock.Restart(); }
         try { _timer?.Stop(); } catch (Exception ex) { AppLog.Error("timer stop", ex); }
         _timer = null;
         Activity.Freeze();   // the run's picture stays on the maps and charts until the next one starts
+        Step("freeze");
         _composition = null;
         _replay = null;
         _host = null;
@@ -797,22 +813,30 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Monitors = "not started";
         Settings.KernelConnected = null;
         AttachScout(ScoutWiring.Offline(_configPath));
+        Step("scout");
         _coverageGaps = Array.Empty<string>();
         ClearProblem();
         StatusLevel = "off";
         StatusText = _serviceWatch.Short;
         ResetLiveViews();
+        Step("reset views");
         Setup.Load();
+        Step("set-up");
         ApplyRuleCoverage(Setup.Rules, 0);
         MergeTechniques(null);
+        Step("coverage");
         Setup.Message = wasReplay ? "Ending the replay..." : "Stopping...";
         IsSetupOpen = true;
         Triage.FlushSaves();
+        Step("triage saves");
+        var uiDone = System.Diagnostics.Stopwatch.StartNew();
 
         _stopTask = Task.Run(() =>
         {
+            var disposeClock = System.Diagnostics.Stopwatch.StartNew();
             try { comp.Dispose(); }
             catch (Exception ex) { AppLog.Error("engine stop", ex); }
+            long disposeMs = disposeClock.ElapsedMilliseconds;
             _dispatcher.BeginInvoke(() =>
             {
                 _stopping = false;
@@ -830,6 +854,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                         AppLog.Info(warning);
                     }
                 AppLog.Info(wasReplay ? "Replay ended by the operator." : "Engine stopped by the operator.");
+                // The screen's own share shows as the gap between the last step and "back on screen".
+                AppLog.Info($"stop timings: {string.Join(", ", stopSteps)}, engine stop {disposeMs} ms, back on screen after {uiDone.ElapsedMilliseconds} ms");
                 CommandManager.InvalidateRequerySuggested();
             });
         });
@@ -872,6 +898,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         try { _composition?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose", ex); }
         try { _replay?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose replay", ex); }
         try { Triage.CancelAll(); } catch (Exception ex) { AppLog.Error("triage shutdown", ex); }
+        try { Lab.Dispose(); Exercises.Dispose(); } catch (Exception ex) { AppLog.Error("learn pages shutdown", ex); }
     }
 
     // -------------------------------------------------------------- commands
@@ -1798,7 +1825,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ThreatRow? SelectedThreat
     {
         get => _selected;
-        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); CommandManager.InvalidateRequerySuggested(); } }
+        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); Samples?.Select(SelectedSampleTarget); CommandManager.InvalidateRequerySuggested(); } }
     }
     public bool HasSelection => _selected is not null;
 
@@ -1884,10 +1911,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public const int DashboardTabIndex = 3;
     public const int EventsTabIndex = 4;
     public const int InsightsTabIndex = 5;
-    public const int ScoutTabIndex = 9;
-    public const int IntegrationsTabIndex = 11;
-    public const int SettingsTabIndex = 12;
-    public const int TabLayoutVersion = 4;
+    public const int LabTabIndex = 8;
+    public const int ExercisesTabIndex = 9;
+    public const int ScoutTabIndex = 11;
+    public const int IntegrationsTabIndex = 13;
+    public const int SettingsTabIndex = 14;
+    public const int TabLayoutVersion = 5;
 
     private static bool IsActivityTab(int i) => i is ProcessMapTabIndex or FileMapTabIndex or InsightsTabIndex;
 
@@ -2245,7 +2274,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool HasHoveredMarker => _hoveredMarker is not null;
 
     /// <summary>Number of nav items, so shortcut clamping and saved state agree with the XAML.</summary>
-    public const int TabCount = 13;
+    public const int TabCount = 15;
 
     private int _selectedTabIndex;
     public int SelectedTabIndex
@@ -2257,7 +2286,46 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (value == EventsTabIndex) { UnreadAlerts = 0; UnreadLevel = "watch"; }
             if (IsActivityTab(value)) _ = Activity.RefreshAsync(true);
             if (value == IntegrationsTabIndex) { _integrationsSawEngine = _composition is not null; _ = Integrations.RefreshAsync(); }
+            if (value == LabTabIndex) _ = Lab.EnsureRulesAsync();
+            if (value == ExercisesTabIndex) _ = Exercises.EnsureLoadedAsync();
         }
+    }
+
+    // -------------------------------------------------------------- the LEARN pages
+    /// <summary>Replay a recording or a scenario against the chosen rules. Reads and replays off the UI thread; see the class.</summary>
+    public LabViewModel Lab { get; }
+
+    /// <summary>Timed incident response practice with an end report, a grade and a certificate; see the class.</summary>
+    public ExercisesViewModel Exercises { get; }
+
+    public ICommand OpenLabCommand { get; }
+    public ICommand OpenExercisesCommand { get; }
+
+    // -------------------------------------------------------------- sample lookup and submission
+    /// <summary>"Look up hash" and "Submit sample..." on the selected dashboard row. The behaviour is in the view model (tested).</summary>
+    public SampleActionsViewModel Samples { get; }
+    public ICommand LookUpHashCommand { get; }
+    public ICommand SubmitSampleCommand { get; }
+
+    private SampleTarget? SelectedSampleTarget
+        => _selected is { } r ? new SampleTarget(r.Pid, r.Generation, r.Name, r.ImagePath, r.IncidentId, r.Score) : null;
+
+    /// <summary>Reads the file, shows the confirmation, and uploads only when the person presses Submit.</summary>
+    private async void SubmitSelectedSample()
+    {
+        if (SelectedSampleTarget is not { } target) return;
+        try
+        {
+            var prompt = await Samples.PrepareSubmitAsync(target);
+            if (prompt is null) return;
+            if (!Views.SubmitSampleDialog.Confirm(Application.Current?.MainWindow, prompt.Title, prompt.Text))
+            {
+                Samples.Cancelled(prompt);
+                return;
+            }
+            await Samples.SubmitAsync(prompt);
+        }
+        catch (Exception ex) { AppLog.Error("submit sample", ex); }
     }
 
     // -------------------------------------------------------------- the Integrations page

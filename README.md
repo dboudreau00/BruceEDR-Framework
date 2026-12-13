@@ -15,7 +15,7 @@ your machine actually talks to.**
 [![License: MIT](https://img.shields.io/badge/License-MIT-3FA9B8.svg)](LICENSE)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0E1621.svg)](#)
-[![Tests](https://img.shields.io/badge/tests-4240%20passing-3FA9B8.svg)](#verifying-a-build)
+[![Tests](https://img.shields.io/badge/tests-4597%20passing-3FA9B8.svg)](#verifying-a-build)
 
 
 Integrate it into whatever you want, partially or in full, credit or none, as long as it ruins a TA's day.
@@ -41,6 +41,11 @@ reports.
 each one what the attacker does, which signal fires and why, what an analyst would check next and what
 a false positive of the same signal looks like. (The app's set-up screen has a button that opens the
 same guides.)
+
+**Then practise.** [`docs/EDUCATION.md`](docs/EDUCATION.md): ten demo incidents played on a clock (the
+app's Exercises page, or `BruceEDR.exe --exercise`), with a report, a grade and a certificate.
+[`docs/DETECTION_LAB.md`](docs/DETECTION_LAB.md): replay real Sysmon and Windows event recordings
+against the rule packs and Sigma rules (the app's Detection lab page), and turn a detection into a test.
 
 A few everyday words (contain, quarantine, trusted, triage, profile, covered) have exactly one meaning
 here, and [`docs/GLOSSARY.md`](docs/GLOSSARY.md) says which. How a single event becomes a score, a
@@ -152,12 +157,12 @@ tool that overstates itself is worse than one that admits its edges.
 | **Telemetry** | JSONL, syslog (RFC 5424) and HTTP webhook sinks in **native, Elastic Common Schema, OCSF 1.1 or CEF** — so an existing SIEM ingests it without a custom parser. Plus a **keyed (HMAC-SHA256) hash-chained audit log** with a head-anchor and verifier, and **Prometheus metrics**. |
 | **API Studio** | Import Postman v2.1 / OpenAPI 3 / Swagger 2 / HAR / curl, or generate a collection from the endpoints this host was **observed** using. Send, assert, chain captures, and grade responses for TLS, security headers, CORS, cookie flags, leaked secrets and PII. Export to Postman / OpenAPI / `.http` / curl / Markdown; report to JSON / JUnit / HTML. |
 | **Control plane** | Localhost-only REST API (`/status`, `/profiles`, `/surface`, `/metrics`, `/rules`, `/attack`, `/events`) with bearer auth, off by default, read-only by default. With `allowActions`, `POST /actions/{suspend,resume,kill}/{pid}?generation=N` acts on a process; pass the `generation` that `/profiles` gave, and the action is refused if that pid now belongs to another process. |
-| **Replay** | Hand-write a JSON-Lines signal trace (or capture one with your own collector, see the [scenario guide](Replay/scenarios/README.md)) and replay it through a real engine on a simulated clock: deterministic detection tests in milliseconds, no malware required. |
+| **Replay** | Hand-write a JSON-Lines signal trace (or capture one with your own collector, see the [scenario guide](Replay/scenarios/README.md)) and replay it through a real engine on a simulated clock: deterministic detection tests in milliseconds, no malware required. Sysmon, Windows event log and Security-Datasets recordings replay the same way, with Sigma rules beside the packs: see [`docs/DETECTION_LAB.md`](docs/DETECTION_LAB.md). |
 | **Incident triage** | Every detection is kept in a library and can be played back as a scene on a mind map, step by step, with each step explained in plain English for the reader you pick (Teacher, SOC analyst, Network security engineer, Executive, Mom). The library, the playback and a built-in explainer (fixed text templates, no model and no key) work offline. For a model-written explanation, add a Claude, Gemini, Grok or OpenAI key at the bottom of Settings; answers are cached per detection and reader. |
 | **Process map and file map** | Two mind maps of a run. The process map shows who started what, with anything flagged lit up and a time slider that grows the tree back from the start. The file map shows what was made, run, renamed and deleted, and finds the programs that **delete themselves after they run** (a melt) and shows them dripping. Both lay out as an outline, a left-to-right flow or a radial map; click a node for its command line, its history and who touched it. |
 | **Insights and earlier runs** | Activity over time, a heatmap, process lifetimes, top processes, what became of the files and where connections went. Every run is saved when monitoring stops, and every screen can switch to a saved run, a recorded scenario or a file from another machine. |
 | **Network map** | Plots every observed destination on a world map, grouped by country, hover-linked to the endpoint list, with **plaintext HTTP called out**. Geolocation is **fully offline** — an EDR that asked a third party where an address is would tell them what you are investigating. |
-| **Front-ends** | Console analyst REPL, and a WPF GUI with **incident triage**, **process map**, **file map**, dashboard, live event feed, **insights**, **API surface**, **network map**, **watchlist**, **ATT&CK coverage** and settings — plus tray monitoring, CSV/JSON export and one-click incident reports. |
+| **Front-ends** | Console analyst REPL, and a WPF GUI with **incident triage**, **process map**, **file map**, dashboard, live event feed, **insights**, **API surface**, **network map**, **watchlist**, **ATT&CK coverage**, a **detection lab**, timed **exercises** and settings — plus tray monitoring, CSV/JSON export and one-click incident reports. |
 
 ## Quick start
 
@@ -496,10 +501,10 @@ behavioural rules and does not replace them.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every
 detection scenario. As of this commit:
 
-- **4,240 tests passing**, 0 skipped
+- **4,597 tests passing**, 0 skipped
 - **0 build warnings**
-- 72 rules loading with 0 validation errors
-- 4/4 replay scenarios meeting their expectations
+- 72 pack rules and 3 example Sigma rules loaded
+- 14/14 replay scenarios passing, including 10 education incidents
 
 The suite is hermetic: no network, no admin, no real malware. API Studio's HTTP path is proven
 end-to-end against a loopback socket server (query encoding, auth, redirect chains, body

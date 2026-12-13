@@ -622,6 +622,20 @@ public sealed class SetupViewModel : ViewModelBase
                     ? $"{rules} detection rules in {packs} pack{(packs == 1 ? "" : "s")}." + refused
                     : $"{packs} detection rule pack{(packs == 1 ? "" : "s")} found, but no rule in them could be loaded." +
                       (rejected > 0 ? refused : " Run BruceEDR.exe --selftest to see why.");
+
+        // The Sigma rules run beside the packs, read the way the agent reads them (a file a standard user can change is not loaded).
+        bool sigmaOff = string.IsNullOrWhiteSpace(d.SigmaRulesPath);
+        string sigmaDir = sigmaOff ? "" : Path.IsPathRooted(d.SigmaRulesPath) ? d.SigmaRulesPath : Path.Combine(AppContext.BaseDirectory, d.SigmaRulesPath);
+        BruceEDR.Detection.Sigma.SigmaLoadResult? sigma = null;
+        if (!sigmaOff && Directory.Exists(sigmaDir))
+        {
+            try { sigma = BruceEDR.Detection.Sigma.SigmaLoader.LoadDirectory(sigmaDir, BruceEDR.Driver.KernelPolicy.WriteRisk); }
+            catch (Exception ex) { AppLog.Error("read sigma rules", ex); }
+        }
+        var (sigmaText, sigmaCaution) = RuleSummary.Sigma(sigma, sigmaDir, sigmaOff);
+        RulesSummary += sigmaText;
+        if (sigmaCaution) RulesMissing = true;
+        if (sigma is { LoadedCount: > 0 }) Rules = BruceEDR.Detection.Sigma.SigmaLoader.Merge(Rules ?? RuleSet.Empty, sigma);
     }
 
     /// <summary>Rules as the engine would load them, for the coverage view before going live.</summary>
@@ -640,11 +654,12 @@ public sealed class SetupViewModel : ViewModelBase
         {
             string dir = Path.Combine(AppContext.BaseDirectory, "Replay", "scenarios");
             if (Directory.Exists(dir))
-                foreach (var file in Directory.GetFiles(dir, "*.jsonl").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                // .jsonl scenarios, and Windows event recordings (.evtx, Sysmon .xml, .json or .zip exports) put beside them.
+                foreach (var file in ReplayLoader.FindIn(dir))
                 {
                     try
                     {
-                        var t = TraceFormat.Load(file);
+                        var t = ReplayLoader.LoadScenario(file);
                         if (t.Events.Count > 0) found.Add(new ScenarioInfo(file, t.Name, t.Description, t.Events.Count, t.Duration));
                     }
                     catch { }

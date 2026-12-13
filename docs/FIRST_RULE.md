@@ -236,6 +236,12 @@ its own.
   `Monitoring/EtwMonitor.cs`: the kernel's rename event carries only the **old** name, so on a live
   machine that rule would not fire. Replay tests the rule's logic, not what the monitors report,
   and finding that gap is as valuable as writing the rule.
+- **A rule someone already wrote, in Sigma.** BruceEDR also reads Sigma rules, the YAML format
+  detection engineers share, from `rules\sigma`. Each is translated into a rule like the one you
+  wrote, or left out with the reason when it cannot be matched exactly.
+  `BruceEDR.exe --sigma-report <folder>` shows which would load; the
+  [Sigma rules section of DETECTION_LAB.md](DETECTION_LAB.md#sigma-rules) lists the fields, the
+  modifiers and the level-to-score table.
 - **A program containment should leave alone.** A safe-process list is a JSON file in
   `safe-processes\` naming a program by full path; see
   [`safe-processes/README.md`](../safe-processes/README.md). After you edit one, stop monitoring and

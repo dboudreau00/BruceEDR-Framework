@@ -171,8 +171,10 @@ public sealed class ActivityHub : ViewModelBase
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Open a saved session or a trace",
-            Filter = "Sessions and traces (*.gz;*.jsonl)|*.gz;*.jsonl|Saved sessions (*.gz)|*.gz|Traces (*.jsonl)|*.jsonl|All files|*.*",
+            Title = "Open a saved session, a trace or a Windows event recording",
+            Filter = "Sessions, traces and recordings (*.gz;*.jsonl;*.evtx;*.xml;*.json;*.zip)|*.gz;*.jsonl;*.evtx;*.xml;*.json;*.zip|" +
+                     "Saved sessions (*.gz)|*.gz|Traces (*.jsonl)|*.jsonl|" +
+                     "Windows event recordings (*.evtx;*.xml;*.json;*.zip)|*.evtx;*.xml;*.json;*.zip|All files|*.*",
             InitialDirectory = Directory.Exists(AppPaths.SessionRoot) ? AppPaths.SessionRoot : null
         };
         if (dialog.ShowDialog() != true) return;
@@ -183,7 +185,8 @@ public sealed class ActivityHub : ViewModelBase
     {
         try
         {
-            var snap = path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) ? SessionStore.FromTrace(path) : SessionStore.Load(path);
+            // A trace or a Windows event recording is replayed into the maps; anything else is a saved session.
+            var snap = BruceEDR.Replay.ReplayLoader.IsReplayFile(path) ? SessionStore.FromTrace(path) : SessionStore.Load(path);
             View(snap);
         }
         catch (Exception ex)

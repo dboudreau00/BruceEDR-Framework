@@ -95,6 +95,7 @@ public sealed class BruceConfig
         Integrations = Section(Integrations, "integrations");
         Integrations.SettleSecurityProducts(Warn, Error);
         Integrations.SettleScan(issues);
+        Integrations.SettleSamples(issues);
         if (Watchlist.Entries is null)
         {
             Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
@@ -359,6 +360,11 @@ public sealed class DetectionConfig
 
     /// <summary>Directory of declarative JSON detection rules, hot-reloaded with the config.</summary>
     public string RulesPath { get; set; } = "rules/detection";
+    /// <summary>
+    /// Directory of Sigma rules (YAML), translated and loaded beside the JSON packs and reloaded with them. Blank turns
+    /// Sigma rules off. A file a standard user can change is not loaded. See docs/DETECTION_LAB.md.
+    /// </summary>
+    public string SigmaRulesPath { get; set; } = "rules/sigma";
     /// <summary>Load the JSON rule packs at all. Off means builtin C# rules only.</summary>
     public bool EnableRuleEngine { get; set; } = true;
     /// <summary>
@@ -790,6 +796,7 @@ public static class ConfigLoader
     private static void Settle(BruceConfig cfg, string json)
     {
         var issues = new List<ConfigIssue>(ConfigKeyCheck.Inspect(json));
+        issues.AddRange(SampleSettings.InspectJson(json));
         cfg.ClampAndValidate(issues);
         cfg.Issues = issues;
     }

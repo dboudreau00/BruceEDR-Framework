@@ -307,6 +307,76 @@
                 </StackPanel>
             </Border>
 
+            <!-- Sample lookup and submission (integrations.samples) -->
+            <Border Style="{StaticResource SectionCard}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                        <Border Style="{StaticResource SectionIcon}">
+                            <TextBlock Text="&#xE898;" Style="{StaticResource SectionGlyph}"/>
+                        </Border>
+                        <TextBlock Text="Sample lookup and submission" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Para}" Margin="0,0,0,12"
+                               Text="Off by default. A hash lookup sends only a file's SHA-256: the service learns that someone has that file. An upload sends the file itself, is never automatic, and is asked for one file at a time with a confirmation. Look up hash and Submit sample... are on a dashboard row's menu."/>
+
+                    <ItemsControl ItemsSource="{Binding SampleServiceRows}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource RowBox}">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
+                                            <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="7,1"
+                                                    Background="{Binding Level, Converter={StaticResource LevelDim}}">
+                                                <TextBlock Text="{Binding State}" Style="{StaticResource Pill.Text}"
+                                                           Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Para}" Margin="0,5,0,0" Foreground="{StaticResource Brush.Mist}"/>
+                                        <TextBlock Text="{Binding Usage}" Style="{StaticResource Caption}"
+                                                   Visibility="{Binding HasUsage, Converter={StaticResource BoolToVis}}"/>
+                                        <TextBlock Text="{Binding Uploads}" Style="{StaticResource Caption}"
+                                                   Foreground="{Binding UploadsLevel, Converter={StaticResource LevelBrush}}"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                            <PasswordBox Width="300" Style="{StaticResource Input.Password}"
+                                                         AutomationProperties.Name="API key, not shown"/>
+                                            <Button Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Click="SetSampleKey_Click"
+                                                    ToolTip="Writes the key to a file only SYSTEM and Administrators can read. It never goes into bruce.config.json, a log or an event.">
+                                                <TextBlock Text="Set key"/>
+                                            </Button>
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource Caption}">
+                                            <Run Text="Or from an administrator prompt: BruceEDR.exe"/>
+                                            <Run Text="{Binding KeyCommand, Mode=OneWay}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding SampleKeyMessage}" TextWrapping="Wrap" MaxWidth="700" HorizontalAlignment="Left"
+                               Visibility="{Binding SampleKeyMessage, Converter={StaticResource NonEmptyToVis}}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SampleKeyFailed}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0"
+                               Text="Never upload documents, mail, or anything that may hold personal or company data. An uploaded file is shared under the service's terms and cannot be taken back. Turning a service on, lookups on a verdict and uploads are set in bruce.config.json under integrations.samples."/>
+                    <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Left" Margin="0,12,0,0"
+                            Click="OpenGuide_Click" Tag="docs/SAMPLE_SUBMISSION.md"
+                            ToolTip="Shows docs/SAMPLE_SUBMISSION.md in File Explorer: what each service is, the privacy warnings, the keys and the limits">
+                        <TextBlock Text="Open the sample submission guide"/>
+                    </Button>
+                </StackPanel>
+            </Border>
+
             <!-- Outputs -->
             <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
