@@ -222,6 +222,23 @@ public sealed class SelfTestFeedbackTests : IDisposable
     }
 
     [Fact]
+    public void A_Partial_Xml_Recording_Fails_The_File_And_Verbose_Summary()
+    {
+        var valid = SysmonFixture.Start(0, 500, 400, @"C:\Tools\a.exe", "a.exe", 1);
+        var s = Scratch(false, "<Events>" + valid + "<Event>", "partial.xml");
+        var (exit, output) = RunSelfTest(s.Rules, s.Scenarios, verbose: true);
+        Assert.NotEqual(0, exit);
+        Assert.Contains("FAIL (1 signals", output);
+        Assert.Contains("RESULT: FAIL", output);
+        Assert.DoesNotContain("RESULT: PASS", output);
+
+        File.WriteAllText(Path.Combine(s.Scenarios, "partial.xml"), "<Events>");
+        var empty = RunSelfTest(s.Rules, s.Scenarios);
+        Assert.NotEqual(0, empty.Exit);
+        Assert.DoesNotContain("backslash", empty.Output);
+    }
+
+    [Fact]
     public void A_Warning_Is_Printed_Even_When_The_Scenario_Still_Passes()
     {
         string text = "{\"meta\":{\"name\":\"w\",\"expect\":[\"verdicts<=5\"]}}\n" +

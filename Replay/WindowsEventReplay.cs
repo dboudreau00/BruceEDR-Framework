@@ -45,6 +45,8 @@ public sealed record WindowsEventImport
     /// </summary>
     public TimeSpan ClockCorrection { get; init; }
 
+    internal bool UsedWindows1252 { get; init; }
+
     private static string Hours(TimeSpan t)
         => (t < TimeSpan.Zero ? "-" : "+") + t.Duration().ToString(@"h\:mm\:ss", System.Globalization.CultureInfo.InvariantCulture);
 
@@ -63,6 +65,8 @@ public sealed record WindowsEventImport
         if (ClockCorrection != TimeSpan.Zero)
             lines.Add($"the export's event times are {Hours(ClockCorrection)} off Sysmon's UtcTime; events timed only by them " +
                       "(such as Security events) were moved back by that much");
+        if (UsedWindows1252)
+            lines.Add("Undeclared event XML contained invalid UTF-8 and was read as Windows-1252. Check names and paths against the source or use the original .evtx.");
         return lines;
     }
 }
@@ -202,15 +206,44 @@ public static class WindowsEventReplay
     {
         ArgumentNullException.ThrowIfNull(xml);
         var c = new Collector();
-        ReadXmlInto(xml, c);
+        bool legacy = false;
+        if (xml.CanSeek)
+        {
+            long start = xml.Position;
+            try { legacy = IsLegacyEventXml(xml); }
+            finally { xml.Position = start; }
+        }
+        ReadXmlInto(xml, c, legacy);
         return Build(c, name, "a Windows event XML export");
     }
 
-    private static void ReadXmlInto(Stream xml, Collector c)
+    // Redirected wevtutil output on Western Windows can be ANSI. Only probe bare Event(s)
+    // exports. Leave BOMs, XML declarations and other XML to XmlReader's own detection.
+    // Validate across buffer boundaries: the first non-ASCII field can be many events in.
+    private static bool IsLegacyEventXml(Stream xml)
+    {
+        Span<byte> prefix = stackalloc byte[6];
+        if (xml.ReadAtLeast(prefix, prefix.Length, throwOnEndOfStream: false) != prefix.Length ||
+            !prefix.SequenceEqual("<Event"u8)) return false;
+        using var text = new StreamReader(xml, new UTF8Encoding(false, true),
+            detectEncodingFromByteOrderMarks: false, bufferSize: 8192, leaveOpen: true);
+        Span<char> buffer = stackalloc char[2048];
+        try
+        {
+            while (text.Read(buffer) != 0) { }
+            return false;
+        }
+        catch (DecoderFallbackException) { return true; }
+    }
+
+    private static void ReadXmlInto(Stream xml, Collector c, bool legacy)
     {
         try
         {
-            using var reader = XmlReader.Create(xml, XmlSettings);
+            c.UsedWindows1252 |= legacy;
+            using var text = legacy ? new StreamReader(xml, CodePagesEncodingProvider.Instance.GetEncoding(1252)!,
+                detectEncodingFromByteOrderMarks: false, leaveOpen: true) : null;
+            using var reader = text is null ? XmlReader.Create(xml, XmlSettings) : XmlReader.Create(text, XmlSettings);
             reader.MoveToContent();
             while (!reader.EOF && c.Room())
             {
@@ -321,8 +354,15 @@ public static class WindowsEventReplay
                     any = true;
                     try
                     {
+                        // ZIP streams cannot rewind. Keep the same decompression limit on both passes.
+                        bool legacy = false;
+                        if (ext == ".xml")
+                        {
+                            using var probe = new BoundedStream(entry.Open(), MaxZipEntryBytes);
+                            legacy = IsLegacyEventXml(probe);
+                        }
                         using var inner = new BoundedStream(entry.Open(), MaxZipEntryBytes);
-                        if (ext == ".xml") ReadXmlInto(inner, c);
+                        if (ext == ".xml") ReadXmlInto(inner, c, legacy);
                         else ReadJsonInto(inner, c, entry.FullName + ": ");
                     }
                     catch (InvalidDataException ex) { c.Warn($"'{entry.FullName}' in the .zip could not be read ({ex.Message.Trim()})"); }
@@ -392,6 +432,7 @@ public static class WindowsEventReplay
         public readonly List<WinEvent> Events = new();
         public readonly Dictionary<string, int> Skipped = new(StringComparer.Ordinal);
         public readonly List<string> Warnings = new();
+        public bool UsedWindows1252;
         private int _moreWarnings;
         private bool _full;
 
@@ -606,7 +647,8 @@ public static class WindowsEventReplay
             Skipped = new SortedDictionary<string, int>(c.Skipped, StringComparer.Ordinal),
             Warnings = c.AllWarnings(),
             InferredStops = mapper.InferredStops,
-            ClockCorrection = skew
+            ClockCorrection = skew,
+            UsedWindows1252 = c.UsedWindows1252
         };
     }
 

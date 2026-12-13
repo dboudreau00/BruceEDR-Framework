@@ -305,6 +305,58 @@ public class WindowsEventReplayMappingTests
     }
 
     [Fact]
+    public void An_Undeclared_Windows_Xml_Export_Replays_Every_Event_Even_With_Late_Ansi_Text()
+    {
+        // Match the VM recording: the first non-UTF-8 text is well beyond the XML reader buffer.
+        var events = Enumerable.Range(0, 818).Select(i =>
+            SysmonFixture.Start(i, i + 500, 400, @"C:\Tools\a.exe",
+                i == 110 ? "a.exe Microsoft® Windows® \u2013 test" : "a.exe", i + 1)).ToArray();
+        var bytes = CodePagesEncodingProvider.Instance.GetEncoding(1252)!.GetBytes(SysmonFixture.Wrap(events));
+        var actual = WindowsEventReplay.ReadXml(new MemoryStream(bytes), "fixture");
+        var expected = SysmonFixture.Read(events);
+        Assert.Empty(actual.Warnings);
+        Assert.Equal(818, actual.EventsRead);
+        Assert.Contains(actual.Notes(), n => n.Contains("1252"));
+        Assert.Equal(TraceFormat.Write(expected.Scenario), TraceFormat.Write(actual.Scenario));
+    }
+
+    [Fact]
+    public void Xml_With_A_Bom_Or_Encoding_Declaration_Must_Not_Fall_Back_To_Ansi()
+    {
+        string xml = SysmonFixture.Start(0, 500, 400, @"C:\Tools\a.exe", "a.exe ®", 1);
+        foreach (string prefix in new[] { "\uFEFF", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" })
+        {
+            byte[] invalid = Encoding.UTF8.GetBytes(prefix).Concat(Encoding.Latin1.GetBytes(xml)).ToArray();
+            var result = WindowsEventReplay.ReadXml(new MemoryStream(invalid), "bad");
+            Assert.NotEmpty(result.Warnings);
+            Assert.DoesNotContain(result.Notes(), n => n.Contains("1252"));
+        }
+        var unicode = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(xml)).ToArray();
+        Assert.Empty(WindowsEventReplay.ReadXml(new MemoryStream(unicode), "unicode").Warnings);
+    }
+
+    [Fact]
+    public void A_Zip_Can_Mix_Ansi_And_Utf8_Windows_Xml_Without_Changing_The_Text()
+    {
+        string a = SysmonFixture.Start(0, 500, 400, @"C:\Tools\a.exe", "a.exe ®", 1);
+        string b = SysmonFixture.Start(1, 501, 400, @"C:\Tools\b.exe", "b.exe 例", 2);
+        string path = Path.Combine(Path.GetTempPath(), $"bruce-{System.Guid.NewGuid()}.zip");
+        try
+        {
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                using (var entry = zip.CreateEntry("a.xml").Open()) entry.Write(Encoding.Latin1.GetBytes(a));
+                using (var entry = zip.CreateEntry("b.xml").Open()) entry.Write(Encoding.UTF8.GetBytes(b));
+            }
+            var result = ReplayLoader.Load(path);
+            Assert.Empty(result.Warnings);
+            Assert.Equal(SysmonFixture.Read(new[] { a, b }).Scenario.Events.Select(e => e.Signal.CommandLine),
+                         result.Scenario.Events.Select(e => e.Signal.CommandLine));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void A_Hostile_Xml_File_Gives_A_Warning_And_Never_Resolves_An_Entity()
     {
         string xml = "<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY e SYSTEM \"http://198.51.100.1/x\">]><Events>&e;</Events>";

@@ -446,7 +446,8 @@ public static class SelfTest
             // Nothing fed means nothing was tested, however the expectations came out. A file whose every line failed
             // to parse replays nothing and meets no expectation; the warnings printed above say which line and why.
             bool nothingFed = result.SignalsFed == 0;
-            bool ok = result.Success && !nothingFed;
+            bool replayOk = result.Success && !nothingFed;
+            bool ok = replayOk && warnings.Count == 0;
 
             w.WriteLine($"    {Path.GetFileName(file),-32} {(ok ? "PASS" : "FAIL")} " +
                         $"({result.SignalsFed} signals, {result.Verdicts.Count} verdict(s))");
@@ -454,14 +455,17 @@ public static class SelfTest
             {
                 w.WriteLine("        unmet: the scenario fed no signal to the engine, so it tested nothing");
                 if (scenario.Events.Count == 0)
-                    w.WriteLine("        no signal was read from this file, so nothing was replayed. Read the warnings above: " +
-                                "a backslash in a JSON string must be doubled (\"C:\\\\Windows\\\\cmd.exe\").");
+                {
+                    w.WriteLine("        no signal was read from this file, so nothing was replayed. Check the recording and any warnings above.");
+                    if (Path.GetExtension(file).Equals(".jsonl", StringComparison.OrdinalIgnoreCase))
+                        w.WriteLine("        a backslash in a JSON string must be doubled (\"C:\\\\Windows\\\\cmd.exe\").");
+                }
             }
 
             // Nothing was replayed, so a summary would only say "0 signals" again, and might say PASS beside a FAIL.
-            if (verbose && !nothingFed) WriteVerbose(w, result);
+            if (verbose && !nothingFed) WriteVerbose(w, result, warnings.Count);
 
-            if (ok) continue;
+            if (replayOk) continue; // Import warnings were counted individually above.
 
             failures++;
             foreach (var unmet in result.UnmetExpectations)
@@ -478,10 +482,15 @@ public static class SelfTest
     /// each reason with its points and the id of the rule or heuristic that scored it. Two shipped rules can already
     /// push a process over the line before the rule you wrote adds anything, and only this shows it.
     /// </summary>
-    private static void WriteVerbose(TextWriter w, ReplayResult result)
+    private static void WriteVerbose(TextWriter w, ReplayResult result, int importWarnings)
     {
         foreach (var line in result.Summary.TrimEnd().Split('\n'))
-            w.WriteLine("        | " + line.TrimEnd());
+        {
+            if (importWarnings > 0 && line.Trim() == "RESULT: PASS")
+                w.WriteLine($"        |   RESULT: FAIL ({importWarnings} import warning(s))");
+            else
+                w.WriteLine("        | " + line.TrimEnd());
+        }
 
         var findings = result.Findings;
         if (findings is null || findings.Count == 0)

@@ -256,5 +256,6 @@ public sealed class SampleSettingsTests : IDisposable
 
         var unpac = Doctor(new SamplesConfig { UnpacMe = new UnpacMeConfig { Enabled = true } }, (Key, null));
         Assert.Contains(unpac, f => f.Level == DoctorLevel.Info && f.Text.Contains("UnpacMe is switched on, but this version does not reach it"));
+        Assert.Contains(unpac, f => f.Fix?.Contains("clear the configuration warning") == true);
     }
 }

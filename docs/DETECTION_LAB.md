@@ -42,12 +42,16 @@ Record only in a disposable virtual machine with a snapshot, never on a computer
    or as XML:
 
    ```
-   wevtutil qe Microsoft-Windows-Sysmon/Operational /f:xml /e:Events > C:\lab\run.xml
+   Get-WinEvent -LogName Microsoft-Windows-Sysmon/Operational |
+     ForEach-Object { $_.ToXml() } |
+     Set-Content -LiteralPath C:\lab\run.xml -Encoding UTF8
    ```
 
-   `/q:` takes an XPath filter if you want only part of the log. With PowerShell,
-   `Get-WinEvent -LogName Microsoft-Windows-Sysmon/Operational | ForEach-Object { $_.ToXml() }` gives the same XML,
-   newest event first; BruceEDR puts the events back in time order.
+   This PowerShell command writes the newest event first. BruceEDR restores time order.
+   Redirecting `wevtutil qe` output can produce XML in a local code page without an encoding declaration.
+   For a bare `<Event>` or `<Events>` export with invalid UTF-8, BruceEDR tries Windows-1252 and reports
+   that choice in a note. Check non-ASCII names and paths against the source. For other code pages,
+   prefer the original `.evtx` or export again as UTF-8.
 4. Copy the file out of the VM.
 
 A harmless way to try this: run `tools\simulate-benign-stealer.ps1` in the VM while Sysmon records. It writes a dummy
@@ -55,8 +59,9 @@ file named like a browser store under `%TEMP%`, zips it, and opens one connectio
 
 ## 2. Replay it
 
-- **Self-test:** put the file in a folder and run `BruceEDR.exe --selftest --verbose --scenarios <folder>`. Every
-  `.jsonl`, `.evtx`, `.xml`, `.json` and `.zip` in the folder is replayed. For a recording, the self-test prints a
+- **Self-test:** put only recordings and scenarios in a dedicated folder and run `BruceEDR.exe --selftest --verbose --scenarios <folder>`.
+  The search includes all subfolders and tries every `.jsonl`, `.evtx`, `.xml`, `.json` and `.zip`. Keep configuration
+  files, schemas and unrelated archives elsewhere. For a recording, the self-test prints a
   `note:` line saying how many events were read and how many were skipped, and why. Skipped events do not fail the
   check; an event that could not be read, or lacks a field it needs, prints a `warning:` line and does. A recording with
   no expectations passes when at least one event became a signal; `--verbose` shows which rules scored which process.
@@ -180,8 +185,8 @@ Without it the two processes would be merged into one.
   exported Application log is read event by event and every event is counted. One small public Security-Datasets
   recording (a flat JSON `.zip` of Sysmon and Security events) was read during development; the three differences it
   showed (the field `EventType` in the flat shape, the eight-hour clock offset, the creation handles) are fixed and each
-  is covered by a test with invented events. The dataset is not part of BruceEDR. Real Sysmon recordings from a lab VM
-  should still be checked by hand.
+  is covered by a test with invented events. The dataset is not part of BruceEDR. In a Windows 11 VM, a Sysmon
+  recording produced 818 signals and five verdicts from both the EVTX file and the UTF-8 XML export.
 
 ## Sigma rules
 

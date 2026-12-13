@@ -32,7 +32,7 @@ internal sealed class SamplesCheck : IDoctorCheck
                     continue;
                 case SampleServiceState.NotAvailable:
                     yield return DoctorFinding.Info($"{name} is switched on, but this version does not reach it: {problem}",
-                        $"Set {section}.enabled back to false, or leave it; nothing is sent either way.");
+                        $"Set {section}.enabled back to false to clear the configuration warning. Nothing was sent.");
                     continue;
                 case SampleServiceState.NoKey when (problem ?? "").Contains("cannot be read by this account", StringComparison.Ordinal) && !c.System.IsElevated:
                     // A key file that is private, as it must be, cannot be opened from here. That is not a fault.

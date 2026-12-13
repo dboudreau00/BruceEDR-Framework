@@ -34,6 +34,7 @@ The detection lab: replay real Windows telemetry, bring Sigma rules, practise in
 
 ### Fixed
 
+- Replay recognizes bare Windows-1252 event XML from redirected Windows exports and reports the encoding used. A file with import warnings now fails visibly in the self-test summary.
 - The process map no longer gives a process's events to an earlier process of the same pid that had already ended.
 
 ### Known limits
@@ -41,7 +42,8 @@ The detection lab: replay real Windows telemetry, bring Sigma rules, practise in
 - The education incidents are synthesised, not captured: they prove the rules fire on the stated signals. BruceEDR has no rule for mass file renames or shadow copy deletion (#93); the ransomware incident teaches that gap openly.
 - Sysmon field names were checked against one public recording and Microsoft's published parsers; a live Sysmon recording is checked in the lab VM. Fields BruceEDR does not carry yet (OriginalFileName, Hashes, registry value data and others) leave the Sigma rules that need them out, with the reason.
 - UnpacMe is not reached: its API and its terms on sharing and keeping samples could not be confirmed from its own documentation.
-- Ending a replay can still feel slow; this release logs the time of each step so the next one can fix the slow part.
+- The lab VM could not reach the cloud metadata endpoint, so only two of the three example Sigma rules were observed live. Live VirusTotal lookup, upload and quota checks have not been run.
+- Seven short replays stopped in about 0.12 to 0.23 seconds in the lab VM. The reported slowdown was not reproduced. The app logs each step for further investigation.
 - Open issues: #79, #85 to #90, #92, #93, #94.
 
 ## [3.7.2] - 2026-12-12
