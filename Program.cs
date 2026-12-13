@@ -144,6 +144,15 @@ if (mode == LaunchMode.Scan)
 // test event to each output the config switches on.
 if (mode == LaunchMode.TestOutputs) { int rc = OutputsCommandLine.Test(configPath, Console.Out); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.SetWebhookSecret) { int rc = OutputsCommandLine.SetWebhookSecret(); WaitForKeyIfOwnConsole(); return rc; }
+// Sample commands (integrations.samples). None starts the engine. --lookup sends a SHA-256 only; --submit sends one file after
+// a confirmation, and only when allowUpload is on.
+if (mode == LaunchMode.SetVirusTotalKey) { int rc = SamplesCommandLine.SetKey(BruceEDR.Security.Samples.SampleService.VirusTotal); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.SetUnpacMeKey) { int rc = SamplesCommandLine.SetKey(BruceEDR.Security.Samples.SampleService.UnpacMe); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.Lookup)
+    return SamplesCommandLine.Lookup(configPath, LaunchModes.Value(args, "--lookup") ?? "", LaunchModes.Value(args, "--service"), Console.Out);
+if (mode == LaunchMode.Submit)
+    return SamplesCommandLine.Submit(configPath, LaunchModes.Value(args, "--submit") ?? "", LaunchModes.Value(args, "--service"),
+        args.Any(a => string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase)), Console.Out, Console.In);
 
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
@@ -459,6 +468,13 @@ static void PrintUsage()
         "                                  changes nothing; exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed\n" +
         "  BruceEDR.exe --test-outputs     send one marked test event to every output that is on (event log, syslog, webhook) and say what happened\n" +
         "  BruceEDR.exe --set-webhook-secret   store the webhook's token where only SYSTEM and Administrators can read it (admin)\n" +
+        "  BruceEDR.exe --set-virustotal-key   store the VirusTotal API key where only SYSTEM and Administrators can read it (admin)\n" +
+        "  BruceEDR.exe --set-unpacme-key      store the UnpacMe API key the same way (admin; UnpacMe is not reached in this version)\n" +
+        "  BruceEDR.exe --lookup <file|sha256>  look one SHA-256 up at VirusTotal; sends the hash only, never the file\n" +
+        "                                  (exit code 0 not flagged or unknown, 3 detected, 2 not sent or failed)\n" +
+        "  BruceEDR.exe --submit <file>    upload one file after a confirmation; needs allowUpload in integrations.samples\n" +
+        "      --service <virustotal|unpacme>   where the file goes (required for --submit)\n" +
+        "      --yes                            skip the confirmation question (scripts)\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");

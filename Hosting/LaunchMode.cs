@@ -37,6 +37,14 @@ public enum LaunchMode
     TestOutputs,
     /// <summary>--set-webhook-secret: store the webhook's secret where only SYSTEM and Administrators can read it.</summary>
     SetWebhookSecret,
+    /// <summary>--set-virustotal-key: store the VirusTotal API key where only SYSTEM and Administrators can read it.</summary>
+    SetVirusTotalKey,
+    /// <summary>--set-unpacme-key: store the UnpacMe API key where only SYSTEM and Administrators can read it.</summary>
+    SetUnpacMeKey,
+    /// <summary>--lookup &lt;file|sha256&gt;: look one SHA-256 up at VirusTotal. Sends the hash only. Starts no engine.</summary>
+    Lookup,
+    /// <summary>--submit &lt;file&gt; --service &lt;name&gt;: upload one file after a confirmation, when allowUpload is on. Starts no engine.</summary>
+    Submit,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -75,6 +83,10 @@ public static class LaunchModes
         if (Has(args, "--scan")) return LaunchMode.Scan;
         if (Has(args, "--test-outputs")) return LaunchMode.TestOutputs;
         if (Has(args, "--set-webhook-secret")) return LaunchMode.SetWebhookSecret;
+        if (Has(args, "--set-virustotal-key")) return LaunchMode.SetVirusTotalKey;
+        if (Has(args, "--set-unpacme-key")) return LaunchMode.SetUnpacMeKey;
+        if (Has(args, "--lookup")) return LaunchMode.Lookup;
+        if (Has(args, "--submit")) return LaunchMode.Submit;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
@@ -84,12 +96,13 @@ public static class LaunchModes
         "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor",
         "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff",
         "--security-products",
-        "--test-outputs", "--set-webhook-secret"
+        "--test-outputs", "--set-webhook-secret",
+        "--set-virustotal-key", "--set-unpacme-key"
     };
     /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
-    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose" };
-    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios" };
+    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan", "--lookup", "--submit" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes" };
+    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--service" };
 
     /// <summary>
     /// What is wrong with <paramref name="args"/>, in a sentence for the person who typed them, or null when every
@@ -114,7 +127,7 @@ public static class LaunchModes
             if (CommandsWithValue.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
             {
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                    return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--scan", StringComparison.OrdinalIgnoreCase) ? "<file>" : "<rule-id>")}";
+                    return $"'{a}' needs a value after it, for example {a} {(a.ToLowerInvariant() is "--scan" or "--submit" ? "<file>" : a.ToLowerInvariant() == "--lookup" ? "<file|sha256>" : "<rule-id>")}";
                 if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
                 i++;
                 continue;
