@@ -19,6 +19,14 @@ public static class CleanupWording
         "To resume what it suspended and remove the outbound blocks it added, run BruceEDR.exe --cleanup from an administrator " +
         "prompt once BruceEDR has stopped, or open the app again and use Settings, \"" + ActionName + "\".";
 
+    public static string SuspensionReminder(int? count) => count switch
+    {
+        0 => "",
+        null => " Some processes may still be suspended. " + AfterStop,
+        1 => " 1 process was left suspended. " + AfterStop,
+        _ => $" {count} processes were left suspended. " + AfterStop
+    };
+
     public static string Busy(EngineHolder? holder) => holder switch
     {
         EngineHolder.Cleanup => "Cleanup is already running. Wait for it to finish.",
