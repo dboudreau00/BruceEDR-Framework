@@ -252,7 +252,8 @@ public sealed class ForwarderTests : IDisposable
         rig.Hub.Emit(Event(4));
         Assert.True(await WaitAsync(() => rig.Counter("webhookSent") == 1, 10000));
         Assert.True(await WaitAsync(() => rig.Status().Status!.State == CompanionStates.Running, 10000));
-        lock (backend.Events) Assert.Contains(backend.Events, e => e.Event.Level == "INFO" && e.Event.Message.EndsWith("is working again", StringComparison.Ordinal));
+        // The report is sent from a thread-pool thread and travels over the pipe, so it can land just after the status flips.
+        Assert.True(await WaitAsync(() => { lock (backend.Events) return backend.Events.Any(e => e.Event.Level == "INFO" && e.Event.Message.EndsWith("is working again", StringComparison.Ordinal)); }, 10000));
         Assert.Equal(4, rig.Counter("received"));
         Assert.Equal(0, rig.Counter("queueDepth"));
         Assert.Equal(0, rig.Counter("webhookDropped"));
