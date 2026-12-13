@@ -102,7 +102,9 @@
         <Directory Id="ScoutBlockedDir" Name="blocked" />
       </Directory>
       <Directory Id="ShippedReplayDir" Name="Replay">
-        <Directory Id="ShippedScenariosDir" Name="scenarios" />
+        <Directory Id="ShippedScenariosDir" Name="scenarios">
+          <Directory Id="ShippedEducationDir" Name="education" />
+        </Directory>
       </Directory>
     </DirectoryRef>
 
@@ -140,6 +142,17 @@
         <RemoveFile Id="StaleScenarioInfostealer" Directory="ShippedScenariosDir" Name="infostealer-chain.jsonl" On="install" />
         <RemoveFile Id="StaleScenarioMelted" Directory="ShippedScenariosDir" Name="melted-dropper.jsonl" On="install" />
         <RemoveFile Id="StaleScenarioRat" Directory="ShippedScenariosDir" Name="rat-beacon.jsonl" On="install" />
+
+        <RemoveFile Id="StaleEducation01" Directory="ShippedEducationDir" Name="01-phishing-macro-cradle.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation02" Directory="ShippedEducationDir" Name="02-infostealer-browser-stores.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation03" Directory="ShippedEducationDir" Name="03-lolbin-proxy-execution.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation04" Directory="ShippedEducationDir" Name="04-persistence-runkey-schtask.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation05" Directory="ShippedEducationDir" Name="05-developer-build-noise.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation06" Directory="ShippedEducationDir" Name="06-rat-beacon-c2.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation07" Directory="ShippedEducationDir" Name="07-lsass-credential-dump.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation08" Directory="ShippedEducationDir" Name="08-lateral-movement-remote-service.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation09" Directory="ShippedEducationDir" Name="09-data-staging-exfiltration.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation10" Directory="ShippedEducationDir" Name="10-ransomware-mass-rename.jsonl" On="install" />
 
         <RemoveFile Id="LegacyAgentDll" Directory="InstallDir" Name="BruceEDR.dll" On="install" />
         <RemoveFile Id="LegacyGuiDll" Directory="InstallDir" Name="BruceEDR.Gui.dll" On="install" />

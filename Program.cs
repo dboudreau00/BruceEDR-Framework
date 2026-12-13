@@ -55,6 +55,13 @@ if (mode == LaunchMode.SelfTest)
 if (mode == LaunchMode.SigmaReport)
     return SigmaCommandLine.Report(LaunchModes.Value(args, "--sigma-report") ?? "", Console.Out);
 
+// The education exercise: a replay of the shipped incidents through the engine in this console. Starts no monitor,
+// needs no administrator and no config, changes nothing on this PC; it writes only the report and the certificate.
+if (mode == LaunchMode.Exercise)
+    return ExerciseCommandLine.Run(args, Console.In, Console.Out);
+if (mode == LaunchMode.VerifyCertificate)
+    return ExerciseCommandLine.Verify(LaunchModes.Value(args, "--verify-certificate") ?? "", Console.Out);
+
 // A config that does not parse: say which line and why, in every mode that cannot work without it. (The modes that
 // must run anyway, such as --uninstall, --watchdog and --cleanup, load it leniently; --selftest and --doctor report it
 // themselves; the service writes the reason to the event log.)
@@ -476,6 +483,12 @@ static void PrintUsage()
         "                                  changes nothing; exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed\n" +
         "  BruceEDR.exe --test-outputs     send one marked test event to every output that is on (event log, syslog, webhook) and say what happened\n" +
         "  BruceEDR.exe --set-webhook-secret   store the webhook's token where only SYSTEM and Administrators can read it (admin)\n" +
+        "  BruceEDR.exe --exercise [<incident>]   play the ten education incidents (or one) as a timed exercise here, then write\n" +
+        "                                  a report, and a certificate for the whole set; a replay: starts no monitor, changes nothing (no admin)\n" +
+        "      --speed <n>                      run the exercise clock n times faster than real time (1 to 100)\n" +
+        "      --learner <file>                 play a scripted learner (a JSON script, or model-answer) instead of typing\n" +
+        "      --out <dir>                      where to write the report and the certificate\n" +
+        "  BruceEDR.exe --verify-certificate <file>   check that an exercise certificate was not edited\n" +
         "  BruceEDR.exe --config <path>    use a specific bruce.config.json\n" +
         "      --no-pause                       never wait for Enter on exit (installers, scripts)\n" +
         "  (started by the SCM)                 runs as a Windows Service automatically\n");
