@@ -53,6 +53,8 @@ public sealed class HubScoutCoreActions : IScoutCoreActions
 
     private ScoutActResult Ask(string action, ScoutMatch? m, TimeSpan timeout, Dictionary<string, string>? extra = null)
     {
+        // Scout never acts on itself. The core refuses its own pid; this program's pid is not the core's, so it is refused here too.
+        if (m is not null && m.Pid == Environment.ProcessId) return ScoutActResult.Failed("refused: that is this agent");
         var args = new Dictionary<string, string>();
         if (m is not null)
         {

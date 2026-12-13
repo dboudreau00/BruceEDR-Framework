@@ -45,7 +45,12 @@ public sealed record ScoutValidationContext
 public static class ScoutValidation
 {
     /// <summary>Names a rule with a stronger step than Log, Notify or MessageUser may not hold.</summary>
-    public static readonly IReadOnlyList<string> OwnNames = new[] { "BruceEDR.exe", "BruceEDR.Gui.exe" };
+    public static readonly IReadOnlyList<string> OwnNames = new[]
+    {
+        "BruceEDR.exe", "BruceEDR.Gui.exe",
+        // The companion programs are BruceEDR too: a rule may not end the Scout service, the forwarder or the antivirus bridge.
+        "BruceEDR.Scout.exe", "BruceEDR.Forwarder.exe", "BruceEDR.AvBridge.exe"
+    };
 
     /// <summary>The only steps a rule watching a protected Windows name or BruceEDR's own name may hold.</summary>
     public static readonly IReadOnlyList<string> AlertOnlyActions = new[] { ScoutActions.Log, ScoutActions.Notify, ScoutActions.MessageUser };
