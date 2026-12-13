@@ -53,9 +53,35 @@ public class InstallerUpgradeTests
 
         var step = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "RestoreBruceService");
         Assert.Equal("InstallFiles", Attr(step, "After"));
-        // Only when the service existed and this is an install: a repair never removed it, an uninstall must leave it removed.
-        Assert.Equal("BRUCE_SERVICE_PATH AND NOT Installed", Attr(step, "Condition"));
+        // When the service existed and this is an install, or a repair (which removed it first, below); an uninstall must
+        // leave it removed.
+        Assert.Equal("BRUCE_SERVICE_PATH AND (NOT Installed OR (REINSTALL AND NOT REMOVE~=\"ALL\"))", Attr(step, "Condition").Replace("&quot;", "\""));
         Assert.Equal(Attr(step, "Condition"), Attr(set, "Condition"));
+    }
+
+    [Fact]
+    public void A_Repair_Stops_And_Removes_The_Service_Before_Its_Files_Are_Replaced()
+    {
+        // The 3.7.2 VM check: a repair replaced the running service's files in use and asked for a restart.
+        var doc = Package();
+        var action = CustomAction(doc, "StopBruceForRepair");
+        Assert.Equal("deferred", Attr(action, "Execute"));
+        Assert.Equal("no", Attr(action, "Impersonate"));
+        Assert.Equal("ignore", Attr(action, "Return"));
+        var set = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "StopBruceForRepair");
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause", Attr(set, "Value").Replace("&quot;", "\""));
+        var step = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "StopBruceForRepair");
+        Assert.Equal("RemoveFiles", Attr(step, "Before"));
+        Assert.Equal("BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=\"ALL\"", Attr(step, "Condition").Replace("&quot;", "\""));
+        Assert.Equal(Attr(step, "Condition"), Attr(set, "Condition"));
+    }
+
+    [Fact]
+    public void The_Package_Does_Not_Use_Restart_Manager()
+    {
+        // Restart Manager counted the running service's files as needing a reboot, which the package never needs.
+        var prop = Package().Descendants(Wix + "Property").Single(p => Attr(p, "Id") == "MSIRESTARTMANAGERCONTROL");
+        Assert.Equal("Disable", Attr(prop, "Value"));
     }
 
     [Fact]
