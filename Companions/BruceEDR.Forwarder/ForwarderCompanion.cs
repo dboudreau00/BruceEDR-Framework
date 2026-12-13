@@ -1,13 +1,55 @@
+using System.Text.Json;
 using BruceEDR.Companions;
+using BruceEDR.Configuration;
+using BruceEDR.Telemetry;
 
 namespace BruceEDR.ForwarderExe;
 
+/// <summary>Seams of <see cref="ForwarderCompanion"/>: the defaults are the real machine, a test passes its own.</summary>
+public sealed class ForwarderOptions
+{
+    /// <summary>The agent's folder, which a relative path in the config is resolved against. Null finds it from where this program runs.</summary>
+    public string? InstallDirectory { get; init; }
+    /// <summary>How often the Forwarder looks at the config, the sinks' health and its counters.</summary>
+    public TimeSpan Tick { get; init; } = TimeSpan.FromSeconds(2);
+    /// <summary>Test seam for <see cref="WebhookSecret.Read"/>: why a secret file is not private, or null.</summary>
+    public Func<string, string?>? SecretFileRisk { get; init; }
+    /// <summary>Test seam for <see cref="WebhookSecret.Read"/>: an environment variable's value.</summary>
+    public Func<string, string?>? Environment { get; init; }
+    /// <summary>Test seam: stands in for DNS when the webhook sink checks its one allowed host.</summary>
+    public Func<string, System.Net.IPAddress[]>? Resolve { get; init; }
+    /// <summary>Test seam for the check that only administrators can change the config (<see cref="ConfigLoader.TrustProblem"/>); null is the real one.</summary>
+    public Func<string, string?>? ConfigWriteRisk { get; init; }
+}
+
 /// <summary>
-/// BruceEDR Forwarder. This build is the empty skeleton: it connects to the core, writes its status file and says in --doctor that the forwarder
-/// is not in it yet. The work moves in with its own unit.
+/// BruceEDR Forwarder: the syslog and webhook outputs that used to run inside the core. It follows the core's event stream through the
+/// hub (<see cref="CompanionContext.Hub"/>), formats each event with the format in <c>telemetry.format</c> and hands it to the same two
+/// sinks the core built before 3.9: <see cref="SyslogSink"/> and <see cref="WebhookSink"/>, with the same bounded queue, the same TLS
+/// and host rules and the same secret handling. It reads <c>telemetry.syslog</c>, <c>telemetry.webhook</c> and <c>telemetry.format</c> from the
+/// shared <c>bruce.config.json</c> and applies a change to them without a restart. It keeps working while the core is down, and
+/// asks for the events it missed when the core is back.
 /// </summary>
 public sealed class ForwarderCompanion : ICompanion
 {
+    private sealed record Outputs(string Fingerprint, TelemetryConfig Config, string Format, SyslogSink? Syslog, WebhookSink? Webhook, string? Note);
+
+    private readonly ForwarderOptions _o;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, long> _carry = new();
+    private CompanionContext? _ctx;
+    private string _installDir = "";
+    private volatile Outputs? _current;
+    private CancellationTokenSource? _stop;
+    private Task? _loop;
+    private string? _configProblem;
+    private string? _lastDegraded;
+    private bool _lastLoadFailed;
+    private string _lastStamp = "";
+
+    public ForwarderCompanion() : this(new ForwarderOptions()) { }
+    public ForwarderCompanion(ForwarderOptions options) => _o = options;
+
     public CompanionDescriptor Descriptor { get; } = new(
         Name: CompanionNames.Forwarder,
         ServiceName: "BruceEDRForwarder",
@@ -19,24 +61,300 @@ public sealed class ForwarderCompanion : ICompanion
         Feature = "Forwarder"
     };
 
+    // ------------------------------------------------------------------ run
+
     public Task StartAsync(CompanionContext context)
     {
-        context.Degrade("this build of BruceEDR Forwarder does not do anything yet");
+        _ctx = context;
+        _installDir = _o.InstallDirectory ?? ForwarderPaths.InstallDirectory();
+        context.Hub.OnEvent = (_, e) => Handle(e);
+        context.Hub.OnGap = OnGap;
+        context.Hub.OnRefused = r => context.Log($"the core did not take something this program sent ({r.For}): {r.Reason}");
+
+        Reload(first: true);
+        UpdateHealth();
+
+        _stop = new CancellationTokenSource();
+        var token = _stop.Token;
+        _loop = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(_o.Tick);
+            try
+            {
+                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                {
+                    try { Tick(); }
+                    catch (Exception ex) { context.Warn($"a check failed: {ex.GetType().Name}: {ex.Message}"); }
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
         return Task.CompletedTask;
     }
 
-    public Task StopAsync() => Task.CompletedTask;
-
-    public Task<int> DoctorAsync(TextWriter output, CompanionContext context)
+    public async Task StopAsync()
     {
-        output.WriteLine("BruceEDR Forwarder: not implemented in this build.");
-        return Task.FromResult(1);
+        try { _stop?.Cancel(); } catch { }
+        if (_loop is not null) { try { await _loop.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch { } }
+        var last = _current;
+        _current = null;
+        if (last is not null) Retire(last);
+        if (_ctx is not null) PublishCounters(null);
     }
 
-    public string? StatusDetail() => "not implemented in this build";
+    private void Handle(BruceEvent e)
+    {
+        var ctx = _ctx;
+        var outputs = _current;
+        ctx?.Count("received");
+        if (outputs is null) { ctx?.Count("notSent"); return; }
+        outputs.Syslog?.Emit(e);
+        outputs.Webhook?.Emit(e);
+    }
+
+    private void OnGap(long from, long to)
+    {
+        var ctx = _ctx;
+        ctx?.Count("gaps");
+        string message = $"The Forwarder missed core events numbered {from} to {to}: it was stopped or could not keep up for longer than the core " +
+                         "keeps them, so they were not sent to the SIEM. They are still in the core's incident log.";
+        ctx?.Warn(message);
+        ctx?.Hub.SendEvent(new BruceEvent { Level = "WARN", Category = "system", Process = "BruceEDR.Forwarder.exe", Trigger = "forwarder gap", Message = message });
+    }
+
+    // ------------------------------------------------------------------ config
+
+    private string ConfigStamp(TelemetryConfig? t)
+    {
+        var ctx = _ctx!;
+        string stamp;
+        try { var f = new FileInfo(ctx.ConfigPath); stamp = f.Exists ? $"{f.LastWriteTimeUtc.Ticks}:{f.Length}" : "missing"; } catch { stamp = "?"; }
+        // A change of the secret file (made by --set-webhook-secret) is picked up like a change of the config.
+        if (t is not null && !string.IsNullOrWhiteSpace(t.Webhook.SecretFile))
+        {
+            try
+            {
+                var s = new FileInfo(WebhookSecret.ResolveFile(t.Webhook.SecretFile.Trim(), _installDir));
+                stamp += s.Exists ? $"|{s.LastWriteTimeUtc.Ticks}:{s.Length}" : "|nosecret";
+            }
+            catch { stamp += "|?"; }
+        }
+        return stamp;
+    }
+
+    /// <summary>The config the way the core loads it, refused when a standard user could have changed it (the service runs as SYSTEM).</summary>
+    private BruceConfig? LoadConfig(out string? problem)
+    {
+        var ctx = _ctx!;
+        if (_o.ConfigWriteRisk is null) return ctx.LoadConfig(out problem);
+        problem = null;
+        try
+        {
+            if (ConfigLoader.TrustProblem(ctx.ConfigPath, _o.ConfigWriteRisk) is { } trust) { problem = trust; return null; }
+            return ConfigLoader.Load(ctx.ConfigPath, m => ctx.Log("config: " + m));
+        }
+        catch (Exception ex) { problem = $"{ex.GetType().Name}: {ex.Message}"; return null; }
+    }
+
+    private void Tick()
+    {
+        string stamp = ConfigStamp(_current?.Config);
+        if (stamp != _lastStamp || _lastLoadFailed) Reload(first: false);
+        UpdateHealth();
+    }
+
+    /// <summary>Loads the config and, when the part the Forwarder reads changed, builds new sinks and retires the old ones.</summary>
+    private void Reload(bool first)
+    {
+        var ctx = _ctx!;
+        var cfg = LoadConfig(out string? problem);
+        if (cfg is null)
+        {
+            bool newProblem = problem != _configProblem;
+            _configProblem = problem;
+            _lastLoadFailed = true;
+            _lastStamp = ConfigStamp(_current?.Config);
+            // A config that cannot be used on a reload keeps what is running; at start there is nothing to keep, so nothing is sent.
+            if (newProblem)
+            {
+                ctx.Warn($"the config cannot be used: {problem}" + (_current is null ? "; nothing is sent until it can" : "; keeping the outputs as they are"));
+                if (_current is not null) ctx.Hub.SendEvent(Own("WARN", $"The Forwarder kept its old settings: the config cannot be used ({problem})."));
+            }
+            return;
+        }
+        _lastLoadFailed = false;
+        _configProblem = null;
+        var t = cfg.Telemetry;
+        _lastStamp = ConfigStamp(t);
+
+        string fingerprint = Fingerprint(t) + "|" + _lastStamp;
+        var old = _current;
+        if (old is not null && old.Fingerprint == fingerprint) return;
+
+        var built = Build(t, fingerprint);
+        _current = built;
+        string what = built.Note ?? Describe(built);
+        if (old is null) ctx.Log(first ? $"outputs: {what}" : $"outputs now: {what}");
+        else
+        {
+            var changed = OutputSinks.RestartRequiredChanges(old.Config, t);
+            ctx.Log($"the config changed; outputs rebuilt: {what}" + (changed.Count > 0 ? $" (changed: {string.Join(", ", changed)})" : ""));
+            Retire(old);
+        }
+    }
+
+    private static string Fingerprint(TelemetryConfig t)
+        => JsonSerializer.Serialize(new { t.Format, t.Syslog, t.Webhook });
+
+    private Outputs Build(TelemetryConfig t, string fingerprint)
+    {
+        var ctx = _ctx!;
+        var formatter = EventFormatters.Resolve(t.Format);
+        SyslogSink? syslog = null;
+        WebhookSink? webhook = null;
+        var notes = new List<string>();
+        try
+        {
+            if (t.Syslog.Enabled) { syslog = OutputSinks.Syslog(t.Syslog, formatter); Watch(syslog); }
+        }
+        catch (Exception ex) { notes.Add("syslog could not be set up: " + ex.Message); ctx.Warn(notes[^1]); }
+        try
+        {
+            if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url))
+            {
+                webhook = _o.Resolve is null && _o.SecretFileRisk is null && _o.Environment is null
+                    ? OutputSinks.Webhook(t.Webhook, formatter, _installDir)
+                    : OutputSinks.Webhook(t.Webhook, formatter, System.Environment.MachineName, _o.SecretFileRisk, _o.Environment, _o.Resolve, _installDir);
+                Watch(webhook);
+            }
+            else if (t.Webhook.Enabled) notes.Add("telemetry.webhook.url is empty, so nothing is sent to a webhook");
+        }
+        catch (Exception ex) { notes.Add("the webhook could not be set up: " + ex.Message); ctx.Warn(notes[^1]); }
+        return new Outputs(fingerprint, t, formatter.Name, syslog, webhook, notes.Count == 0 ? null : string.Join("; ", notes));
+    }
+
+    private static string Describe(Outputs o)
+    {
+        var parts = new List<string>();
+        if (o.Syslog is not null) parts.Add(o.Syslog.Health.Name);
+        if (o.Webhook is not null) parts.Add(o.Webhook.Health.Name);
+        return parts.Count == 0
+            ? "no output is switched on (telemetry.syslog.enabled and telemetry.webhook.enabled are both false)"
+            : string.Join(", ", parts) + $"; format {o.Format}";
+    }
+
+    /// <summary>Drains the sinks (the same three seconds as before) and keeps their counts in the totals that survive a rebuild.</summary>
+    private void Retire(Outputs o)
+    {
+        foreach (var (kind, sink) in Sinks(o))
+        {
+            try { sink.Dispose(); } catch { }
+            if (sink.ShutdownWarning is { } warning) _ctx?.Warn(warning);
+            lock (_gate) AddTo(_carry, kind, sink);
+        }
+    }
+
+    private static IEnumerable<(string Kind, AsyncSinkBase Sink)> Sinks(Outputs? o)
+    {
+        if (o?.Syslog is { } s) yield return ("syslog", s);
+        if (o?.Webhook is { } w) yield return ("webhook", w);
+    }
+
+    private static void AddTo(Dictionary<string, long> into, string kind, AsyncSinkBase sink)
+    {
+        void Add(string key, long by) => into[key] = (into.TryGetValue(key, out long v) ? v : 0) + by;
+        Add(kind + "Sent", sink.Sent);
+        Add(kind + "Failed", sink.Errors - sink.Dropped);
+        Add(kind + "Dropped", sink.Dropped);
+    }
+
+    // ------------------------------------------------------------------ health and counters
+
+    private void Watch(AsyncSinkBase sink)
+    {
+        var ctx = _ctx!;
+        sink.Health.Changed = (h, error) => ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (error is null)
+            {
+                ctx.Log($"{h.Name} is working again");
+                ctx.Hub.SendEvent(Own("INFO", $"{h.Name} is working again"));
+            }
+            else
+            {
+                string message = $"{h.Name} is failing, so events are NOT reaching it: {error}";
+                ctx.Warn(message);
+                ctx.Hub.SendEvent(Own("ERROR", message));
+            }
+        });
+    }
+
+    private static BruceEvent Own(string level, string message)
+        => new() { Level = level, Category = "system", Process = "BruceEDR.Forwarder.exe", Trigger = "forwarder", Message = message };
+
+    private void UpdateHealth()
+    {
+        var ctx = _ctx!;
+        var outputs = _current;
+        PublishCounters(outputs);
+
+        var problems = new List<string>();
+        if (_configProblem is { } config) problems.Add("the config cannot be used: " + config);
+        if (outputs?.Note is { } note) problems.Add(note);
+        foreach (var (_, sink) in Sinks(outputs))
+            if (sink.Health.Problem is { } p) problems.Add(p);
+
+        string? reason = problems.Count == 0 ? null : string.Join("; ", problems);
+        if (reason == _lastDegraded) return;
+        _lastDegraded = reason;
+        if (reason is null) ctx.Recover();
+        else ctx.Degrade(reason);
+    }
+
+    private void PublishCounters(Outputs? outputs)
+    {
+        var ctx = _ctx!;
+        var total = new Dictionary<string, long>();
+        lock (_gate) foreach (var kv in _carry) total[kv.Key] = kv.Value;
+        long queue = 0;
+        foreach (var (kind, sink) in Sinks(outputs))
+        {
+            AddTo(total, kind, sink);
+            queue += sink.Pending;
+        }
+        foreach (var kv in total) ctx.Set(kv.Key, kv.Value);
+        ctx.Set("queueDepth", queue);
+    }
+
+    public string? StatusDetail()
+    {
+        var o = _current;
+        if (o is null) return _configProblem is null ? "starting" : "no output: the config cannot be used";
+        return o.Note ?? Describe(o);
+    }
+
+    // ------------------------------------------------------------------ the commands
 
     public Task<int?> RunCommandAsync(string[] args, TextWriter output, TextReader input, CompanionContext context)
-        => Task.FromResult<int?>(null);
+    {
+        bool Has(string flag) => args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+        string installDir = _o.InstallDirectory ?? ForwarderPaths.InstallDirectory();
+        if (Has("--test-outputs"))
+            return Task.FromResult<int?>(BruceEDR.Hosting.OutputsCommandLine.Test(context.ConfigPath, output, null, Has("--json"), installDir));
+        if (Has("--set-webhook-secret"))
+        {
+            var error = ReferenceEquals(output, Console.Out) ? Console.Error : output;
+            return Task.FromResult<int?>(BruceEDR.Hosting.OutputsCommandLine.SetWebhookSecret(output, error, input));
+        }
+        return Task.FromResult<int?>(null);
+    }
 
-    public string CommandHelp() => "";
+    public string CommandHelp() =>
+        "  BruceEDR.Forwarder.exe --test-outputs [--json]  send one marked test event to each output the config switches on (BruceEDR.exe --test-outputs does the same)\r\n" +
+        "  BruceEDR.Forwarder.exe --set-webhook-secret     store the webhook's token where only SYSTEM and administrators can read it (administrator)";
+
+    // ------------------------------------------------------------------ --doctor
+
+    public Task<int> DoctorAsync(TextWriter output, CompanionContext context)
+        => Task.FromResult(ForwarderDoctor.Run(output, context.ConfigPath, _o.InstallDirectory ?? ForwarderPaths.InstallDirectory(), _o.SecretFileRisk, _o.Environment, null, _o.ConfigWriteRisk));
 }

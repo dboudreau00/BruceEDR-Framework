@@ -255,6 +255,7 @@ public sealed partial class Composition : IDisposable
         WatchSinks(sink, log);
         LogConfigIssues(log, cfg);
         foreach (var line in early) log.Warn(line);
+        ForwarderNotice.Log(cfg.Telemetry, log.Info);
 
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
         if (!cfg.Allowlist.CheckRevocation)
@@ -1060,11 +1061,8 @@ public sealed partial class Composition : IDisposable
         }
         catch (Exception ex) { log.Error("audit log unavailable; audit sink disabled", ex); }
 
-        // Built by the same code as BruceEDR.exe --test-outputs, so the test sends what the agent sends.
-        if (t.Syslog.Enabled)
-            sinks.Add(OutputSinks.Syslog(t.Syslog, formatter));
-        if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url))
-            sinks.Add(OutputSinks.Webhook(t.Webhook, formatter));
+        // The syslog and webhook outputs are the Forwarder companion's: it follows the hub's event stream and sends what
+        // BuildSink's file sink writes, in the same format. The core builds no network sink (ForwarderNotice says so when one is on).
 
         sinks.Add(events);
         if (companions is not null)
@@ -1198,6 +1196,8 @@ public sealed partial class Composition : IDisposable
             var pending = RestartRequiredChanges(Config, next);
             if (pending.Count > 0)
                 Log.Info("note: change takes effect after restart: " + string.Join(", ", pending));
+            // The syslog and webhook outputs are the Forwarder's; say so again if the new config wants one and none runs.
+            ForwarderNotice.Log(next.Telemetry, Log.Info);
 
             Config = next;
         }
@@ -1282,14 +1282,7 @@ public sealed partial class Composition : IDisposable
         Text("telemetry.format", ot.Format, nt.Format);
         Text("telemetry.jsonlPath", ot.JsonlPath, nt.JsonlPath);
         Text("telemetry.auditPath", ot.AuditPath, nt.AuditPath);
-        Flag("telemetry.syslog.enabled", ot.Syslog.Enabled, nt.Syslog.Enabled);
-        Text("telemetry.syslog.host", ot.Syslog.Host, nt.Syslog.Host);
-        Number("telemetry.syslog.port", ot.Syslog.Port, nt.Syslog.Port);
-        Text("telemetry.syslog.protocol", ot.Syslog.Protocol, nt.Syslog.Protocol);
-        Text("telemetry.syslog.appName", ot.Syslog.AppName, nt.Syslog.AppName);
-        Flag("telemetry.webhook.enabled", ot.Webhook.Enabled, nt.Webhook.Enabled);
-        Text("telemetry.webhook.url", ot.Webhook.Url, nt.Webhook.Url);
-        foreach (var name in OutputSinks.RestartRequiredChanges(ot, nt)) changed.Add(name);
+        // telemetry.syslog and telemetry.webhook are the Forwarder's: it reads them itself and applies a change without a restart.
 
         var oi = old.Intel; var ni = next.Intel;
         // Turning intel OFF does take effect (the reload installs an empty feed); turning it

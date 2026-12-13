@@ -87,7 +87,8 @@ verdict, the trigger and an immutable `ProfileSnapshot` that any thread may read
 
 **7. The screens and the sinks read snapshots.** The dashboard, the process map, incident triage
 and the console read `ProfileSnapshot`s; the log writes `incidents.jsonl` and the tamper-evident
-`audit.log`, and the syslog and webhook sinks forward the same events to a SIEM.
+`audit.log`, and the Forwarder companion, which follows the same events over the hub, sends them to a SIEM
+through its syslog and webhook sinks (`docs/COMPANIONS.md`).
 
 ## A pid names a process only while it runs
 

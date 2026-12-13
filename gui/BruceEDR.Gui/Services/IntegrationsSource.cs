@@ -132,7 +132,8 @@ internal sealed class IntegrationsSource : IIntegrationsSource
     /// <summary>
     /// What <c>BruceEDR.exe --test-outputs</c> does, with the same refusal: the config decides where the test event, and the
     /// webhook's secret with it, is sent, and this app runs as an administrator. A config a standard user can change must not
-    /// be able to aim that at a host of the user's choosing.
+    /// be able to aim that at a host of the user's choosing. The sending is the Forwarder companion's; without it the answer
+    /// is a refusal that says to add it, and nothing is sent.
     /// </summary>
     public OutputTestRun SendTestEvent()
     {
@@ -141,14 +142,13 @@ internal sealed class IntegrationsSource : IIntegrationsSource
                 trust + ". The config says where events and the webhook's secret go, so the test only runs on a config that only " +
                 "administrators can change. BruceEDR.exe --test-outputs prints the command that fixes the file's permissions");
 
-        BruceConfig config;
-        try { config = ConfigLoader.Load(_configPath); }
+        try { _ = ConfigLoader.Load(_configPath); }
         catch (Exception ex) { return new OutputTestRun("", Array.Empty<OutputTestResult>(), ex.Message); }
 
-        string marker = OutputTest.NewMarker();
-        var results = OutputTest.Run(config, OutputTest.NewEvent(marker, DateTime.UtcNow), Resolve);
-        AppLog.Info($"output test {marker}: " + string.Join(", ", results.Select(r => r.Output + " " + r.Status)));
-        return new OutputTestRun(marker, results);
+        var report = OutputTest.RunViaForwarder(_configPath);
+        if (report.Refusal.Length > 0) return new OutputTestRun(report.Marker, report.Results, report.Refusal);
+        AppLog.Info($"output test {report.Marker}: " + string.Join(", ", report.Results.Select(r => r.Output + " " + r.Status)));
+        return new OutputTestRun(report.Marker, report.Results);
     }
 
     /// <summary>Read, change, write against the file, as the Settings page does, so nothing another page saved is rolled back.</summary>

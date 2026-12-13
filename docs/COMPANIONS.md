@@ -163,3 +163,20 @@ commands it adds to the command line. The runner does the rest: the command line
 The hub knows three names today: `scout`, `forwarder` and `avbridge`. A program that says hello with another name is told
 `bye`. This is on purpose: the hub is a boundary, and what a companion may do is decided in the core, per name. Your own
 companion can still be built and run against a core you changed, but it cannot join a stock core.
+
+## The Forwarder
+
+`BruceEDR.Forwarder.exe` sends the core's events to a SIEM. It subscribes to the hub, remembers the number of the last event in
+`companions\forwarder.cursor`, and hands each event to the syslog and webhook outputs of `telemetry.syslog` and `telemetry.webhook`,
+formatted as `telemetry.format` says. Nothing about those outputs changed: the same TLS rules, the same single allowed host for the
+webhook, the same secret handling (the secret is read from its protected file and never written to a log, a status file or an event) and
+the same bounded queue of 4,096 events, which drops and counts what does not fit while a server is down.
+
+- It reads `bruce.config.json` itself, refuses it while a standard user could change it, and rebuilds its outputs when the file (or the
+  secret file) changes. A relative path in the config means beside `BruceEDR.exe`, not beside the Forwarder.
+- Its status file shows `received`, `syslogSent`, `syslogFailed`, `syslogDropped`, `webhookSent`, `webhookFailed`, `webhookDropped`,
+  `queueDepth` and `gaps`, and the last problem of an output. When an output starts failing, or works again, it says so once in an event
+  that the core logs.
+- `--test-outputs [--json]` and `--set-webhook-secret` are its own commands; `BruceEDR.exe` runs them for you. `--doctor` checks the
+  config, the secret file's permissions and the connection to the core, and sends nothing.
+- With `companions.hub.enabled` false, or the core not running, it has nothing to send. When the core is back it asks for what it missed.
