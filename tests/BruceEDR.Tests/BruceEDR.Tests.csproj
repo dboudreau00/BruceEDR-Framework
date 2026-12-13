@@ -32,6 +32,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\BruceEDR.csproj" />
+    <!-- The companion programs: tests reach them through their library entry points and never start their exes. -->
+    <ProjectReference Include="..\..\Companions\BruceEDR.Scout\BruceEDR.Scout.csproj" />
+    <ProjectReference Include="..\..\Companions\BruceEDR.Forwarder\BruceEDR.Forwarder.csproj" />
+    <ProjectReference Include="..\..\Companions\BruceEDR.AvBridge\BruceEDR.AvBridge.csproj" />
     <!-- Deliberately NOT referencing gui/BruceEDR.Gui: pulling a WPF project in here
          forces UseWPF on the test assembly, which swaps the implicit-using set and breaks
          every unrelated test that uses System.IO. GuiResourceTests reads the GUI sources

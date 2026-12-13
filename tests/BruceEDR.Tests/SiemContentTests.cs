@@ -484,11 +484,13 @@ public class SiemContentTests
         foreach (var line in SiemSamplesTests.SampleLines("native.jsonl"))
         {
             using var doc = JsonDocument.Parse(line);
-            foreach (var field in NativeFields.Where(f => f != nameof(BruceEvent.ProcessStartUtc)))
+            // ProcessStartUtc and Source are left out of the JSON when there is nothing to say; the note names both.
+            foreach (var field in NativeFields.Where(f => f != nameof(BruceEvent.ProcessStartUtc) && f != nameof(BruceEvent.Source)))
             {
                 Assert.True(doc.RootElement.TryGetProperty(field, out _), field + " is missing from a native event");
                 Assert.Contains("`" + field + "`", note);
             }
+            Assert.Contains("`" + nameof(BruceEvent.Source) + "`", note);
         }
         // The severities in the note are the ones the sink computes.
         foreach (var (line, e) in SiemSamplesTests.SampleLines("syslog-native.log").Zip(SiemSamplesTests.Events()))

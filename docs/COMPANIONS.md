@@ -1,0 +1,165 @@
+# Companion programs
+
+BruceEDR 3.9 keeps its core small. The parts that talk to other products, or that act on the PC by their own rules, run
+as separate programs next to the core. They are called **companions**:
+
+| Companion | Program | Windows service | What it will carry |
+| --- | --- | --- | --- |
+| Scout | `BruceEDR.Scout.exe` | `BruceEDRScout` | Scout's exact-name tripwires (`docs/SCOUT.md`) |
+| Forwarder | `BruceEDR.Forwarder.exe` | `BruceEDRForwarder` | the syslog and webhook outputs for a SIEM |
+| Antivirus bridge | `BruceEDR.AvBridge.exe` | `BruceEDRAvBridge` | the antivirus second opinion, the Microsoft Defender events, VirusTotal and UnpacMe |
+
+The core never needs a companion. With none installed it runs exactly as before, without the parts above. Nothing is
+configured in a second place either: a companion reads its own section of the same `bruce.config.json`, and the desktop
+app edits that file whether a companion is installed or not.
+
+This page says how the core and a companion talk to each other, where their files are, and how to write a companion of
+your own. Read it next to `docs/ARCHITECTURE.md`.
+
+## The door: a local pipe
+
+The core opens one named pipe, `\\.\pipe\BruceEDR.Companions`, when its engine starts, and closes it when the engine stops.
+It is called the hub. A companion connects to it, says who it is, and from then on:
+
+- the core streams every event it logs to the companion, each with a number;
+- the companion can send events and detections of its own;
+- Scout can ask the core to do something that must stay consistent with the engine's records (suspend or end a process,
+  take a triage package, vault a file, isolate the PC);
+- the core can hand the antivirus bridge a program to scan.
+
+### Why a pipe, and why only this pipe
+
+A pipe is a file-like object that exists on one PC. This one is made on purpose so that **nothing can reach it from another
+PC and no ordinary user can open it**:
+
+- its access list gives full control to SYSTEM and to the Administrators group, and to nobody else;
+- the NETWORK account is denied, and Windows is asked to refuse remote clients as well, so even a PC that shares pipes over the
+  network does not share this one;
+- the access list is part of the call that creates the pipe, so there is no moment in which it exists with another one;
+- the first instance is made so that it fails when the name is already taken. A program that made a pipe of that name first
+  (a standard user can) does not get joined: the hub says "the pipe name is already in use" and stays closed;
+- a companion, for its part, connects only to a server that is `BruceEDR.exe` or `BruceEDR.Gui.exe` in a folder that standard
+  users cannot change, and connects at the "identification" level so that the server could never act as the companion.
+
+The pipe is deliberately not the control API (`api.control`). That API is for outside automation over HTTP, is off by
+default, and uses a token. The pipe has no token and no network side: the access list is the whole of its access control.
+
+Because the access list names Administrators, a program that runs without administrator rights cannot open the pipe even
+when the person is an administrator (their filtered token does not carry the group). The companions run as SYSTEM, and the
+desktop app runs elevated, so neither is affected.
+
+### What a companion can and cannot make the core do
+
+Nothing a companion sends can change the config, a key, a rule or the response mode: the hub has no message for any of them
+and the code behind it never reads one from the pipe. The core also checks everything again:
+
+- an `act` message is accepted only from Scout, never about pid 0, pid 4 or the core itself, and always with the start time of
+  the process it is about. A process whose pid now belongs to another process is refused. The containment guard, the vendor
+  list and the safe-process lists apply as they do to a button an analyst presses, and the same events and the same
+  suspend record are written;
+- host isolation uses the core's own `response.isolationAllowlist`; an allowlist sent over the pipe is ignored, and an empty
+  one is refused;
+- a detection (`ingest-detection`) is accepted only from the antivirus bridge, only for a process whose pid **and** start
+  time still match, and scores once for each process and reason;
+- an event a companion sends is stamped with its name in `Source`. One that claims to come from the core, or from another
+  companion, is refused. A companion may send 200 events a second at most; the rest are dropped and counted.
+
+## The conversation (protocol version 1)
+
+Every message is one JSON object with a `"t"` member (its type). On the wire it is a 4-byte little-endian length followed by
+that many bytes of UTF-8 JSON, at most 4 MiB (4,194,304 bytes). A message with a member the reader does not know is read
+normally (the member is ignored), and a message of a type the reader does not know is ignored and logged once. A frame that is
+not valid JSON, or is longer than the limit, ends that one connection and no other.
+
+Companion to core:
+
+| `t` | Members | Meaning |
+| --- | --- | --- |
+| `hello` | `proto` (1), `name` (`scout`, `forwarder` or `avbridge`), `version`, `pid` | The first message. A newer connection from the same name replaces the older one. |
+| `subscribe` | `events` (true), `sinceSeq` (optional) | Follow the event stream. With `sinceSeq` the stream resumes after that number; without it, from now. |
+| `ingest-event` | `event` (a BruceEvent as in `incidents.jsonl`, in its native form) | The core logs it through every sink. At most 64 KiB. |
+| `ingest-detection` | `pid`, `processStartUtc`, `points` (1 to 100), `source` (`antivirus`, `virustotal`, `defender`), `reasonId`, `summary` | Points for one process. Antivirus bridge only. |
+| `act` | `id`, `action`, `pid`, `processStartUtc`, `runId`, `args` | Scout only. Actions: `suspend`, `kill`, `resume`, `triage`, `quarantine-image`, `memory-dump`, `isolate`, `release-isolation`, `firewall-block`. |
+| `ping` | none | Answered with `pong`. A companion pings every 10 seconds. |
+
+Core to companion:
+
+| `t` | Members | Meaning |
+| --- | --- | --- |
+| `welcome` | `proto`, `serverVersion`, `seq`, `ring`, `first` | The answer to `hello`: the number of the last event so far, the size of the replay ring, and the oldest number still in it. |
+| `event` | `seq`, `event` | One event of the core. A companion does not get back the events it sent itself. |
+| `gap` | `from`, `to` | Events `from` to `to` were not delivered. The companion writes an event about it. |
+| `act-result` | `id`, `ok`, `message` | The answer to an `act`. |
+| `request` | `id`, `kind` (`scan`), `pid`, `processStartUtc`, `processName`, `imagePath`, `incidentId` | Work for the antivirus bridge (the playbook action ScanWithAntivirus). Logged and dropped when none is connected. |
+| `refused` | `for`, `reason` | An event, a detection or a message was not taken, and why. A companion may ignore it. |
+| `pong`, `bye` | `reason` for `bye` | `bye` comes before the core closes the connection (a protocol version it does not speak, too many companions, or the core stopping). |
+
+### Numbers, the ring and gaps
+
+The hub numbers every event and keeps the last `companions.eventBuffer` of them (20,000 by default) in a ring. A companion
+that was stopped remembers the number of the last event it handled in `companions\<name>.cursor`, and subscribes with
+`sinceSeq` set to it when it starts again. If the ring has already forgotten some of what it missed, the hub says so with a
+`gap`. Numbers only go up, across restarts of the core too: they start from the clock, so a number saved before a restart
+is always lower than any number of the new run, and the `gap` that follows says the span is gone.
+
+The cursor is saved a moment after an event is handled, so after a crash the last few events can arrive twice. A companion
+treats an event it has already handled as harmless.
+
+A client that falls behind loses events first (the ring is the queue: what it did not read before the ring turned over is
+announced as a gap). A client that falls behind again and again, or that stops reading altogether, is disconnected. The core is
+never slowed by a companion: logging an event is a lock and a signal, and never waits for a reader.
+
+## The files of a companion
+
+Everything a companion writes by itself is under `C:\ProgramData\BruceEDR\companions`, made with an access list that gives
+SYSTEM and Administrators full control and inherits nothing. A folder that a standard user created first is refused.
+
+| File | What it holds |
+| --- | --- |
+| `<name>.status.json` | Written every 5 seconds: name, version, pid, when it started, state (`starting`, `running`, `degraded`, `stopping`), whether the hub is `connected` or `retrying`, the number of the last event, counters, the last problem. Never a secret. |
+| `<name>.cursor` | The number of the last event handled. |
+| `logs\<name>.log` | A small rolling log (1 MiB, three older files kept). Never a secret. |
+
+The core, the desktop app and the doctor read the status files, never the pipe. A status is **fresh** when it was written in
+the last 20 seconds and its process still exists; otherwise the companion is not running. A file that is cut off or edited is
+reported as damaged, not trusted.
+
+## The command line every companion has
+
+```
+BruceEDR.Scout.exe --install       install and start the Windows service (administrator)
+BruceEDR.Scout.exe --uninstall     stop and remove the service (administrator)
+BruceEDR.Scout.exe --status        running or not, from its status file (exit code 0 running, 1 running with a problem, 2 not running)
+BruceEDR.Scout.exe --doctor        check this PC for it; starts and changes nothing (exit code 0, 1 warnings, 2 problems)
+BruceEDR.Scout.exe --console       run it in this window instead of as a service (administrator); Ctrl+C stops it
+BruceEDR.Scout.exe --version
+BruceEDR.Scout.exe --config <path>
+```
+
+The service is created to start automatically a little after the core (delayed start), runs as LocalSystem, and the service
+manager restarts it after 5 seconds, then 30 seconds, then 5 minutes, counting failures from the last day. There is no
+scheduled task: those recovery actions are its watchdog. It does not depend on the core service, on purpose: Scout's
+tripwires and the forwarder's queue should keep working while the core is stopped, and the core never waits for a companion.
+`--install` refuses a program in a folder that a standard user can write, and a config that a standard user can change, for the
+same reason the core does: the service runs as SYSTEM.
+
+The old command names of the core keep working. `BruceEDR.exe --scan file` finds `BruceEDR.AvBridge.exe` beside itself (in
+`companions\` first), runs it with the same arguments on the same console, and returns its exit code. When the companion is
+not installed it prints which installer feature to add and exits with code 2.
+
+## Writing a companion of your own
+
+A companion is a small program that references the core assembly and gives the shared runner one object:
+
+```csharp
+return await CompanionRunner.Run(args, new MyCompanion());
+```
+
+`MyCompanion` implements `ICompanion`: a descriptor (its short name, service name and program name), `StartAsync` (set the
+callbacks of `context.Hub`, start your threads, return), `StopAsync`, `DoctorAsync`, a one-line `StatusDetail`, and the
+commands it adds to the command line. The runner does the rest: the command line above, the service, the connection to the hub
+(retrying every 1 to 30 seconds while the core is down, and never throwing out of its loop), the log, the status file.
+
+The hub knows three names today: `scout`, `forwarder` and `avbridge`. A program that says hello with another name is told
+`bye`. This is on purpose: the hub is a boundary, and what a companion may do is decided in the core, per name. Your own
+companion can still be built and run against a core you changed, but it cannot join a stock core.

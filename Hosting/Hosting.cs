@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using BruceEDR.Activity;
 using BruceEDR.Analysis;
 using BruceEDR.Api;
+using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Detection;
@@ -160,6 +161,8 @@ public sealed partial class Composition : IDisposable
         SuspendLedger.UseMachineFile();
         var log = comp.Log;
         SuspendLedger.ProblemReported = note => log.Warn("suspended processes: " + note);
+        // Only a real engine opens the pipe the companion programs use; the test seam below never does.
+        comp.StartCompanionHub();
         // A crash leaves the processes it froze suspended, and Windows restarts the service within seconds: say so where
         // the operator and the SIEM look, because nothing else on screen points at them.
         if (SuspendLedger.Health is { } h && (h.Records > 0 || h.Problem is not null))
@@ -238,7 +241,16 @@ public sealed partial class Composition : IDisposable
         // What the sinks say while they are being built (a log file that cannot be opened, an audit chain that
         // failed its check) goes to the event feed rather than only to a console nobody is watching.
         log.SetSink(extraSink is null ? events : new CompositeSink(new IEventSink[] { events, extraSink }));
-        var sink = BuildSink(cfg.Telemetry, log, extraSink, events, out var auditSink);
+        // The door to the companion programs joins the sinks, so every event is numbered and streamed to them. It opens its pipe
+        // only when the engine starts (StartCompanionHub), so a replay or a test that builds a composition opens nothing.
+        var companionHub = cfg.Companions.Hub.Enabled
+            ? new CompanionHub(new CompanionHubOptions
+            {
+                ServerVersion = CompanionProtocol.ProductVersion(typeof(Composition).Assembly), EventBuffer = cfg.Companions.EventBuffer,
+                Log = log.Info, Warn = log.Warn
+            })
+            : null;
+        var sink = BuildSink(cfg.Telemetry, log, extraSink, events, companionHub, out var auditSink);
         log.SetSink(sink);
         WatchSinks(sink, log);
         LogConfigIssues(log, cfg);
@@ -352,9 +364,10 @@ public sealed partial class Composition : IDisposable
             CollectTriage = m => compRef?.ScoutTriage(m) ?? ActionResult.Fail("the engine is not running"),
             Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp, EngineHost = engineHost
         };
+        var scoutActuators = new WindowsScoutActuators(scoutBridge);
         var scout = new ScoutEngine(new ScoutEngineOptions
         {
-            Actuators = new WindowsScoutActuators(scoutBridge),
+            Actuators = scoutActuators,
             Paths = scoutPaths,
             Emit = e => EmitScout(log, e),
             Processes = new WindowsProcessReader(),
@@ -409,6 +422,8 @@ public sealed partial class Composition : IDisposable
         };
 
         compRef = comp;
+        comp.CompanionHub = companionHub;
+        comp.HostActuators = scoutActuators;
         comp.SecurityProducts = securityProducts;
         comp.ScoutEngine = scout;
         comp.Scout = ScoutService.ForEngine(scout, inApp ? "the desktop app" : "the console or service");
@@ -1005,7 +1020,7 @@ public sealed partial class Composition : IDisposable
             !p.First.Stores.SequenceEqual(p.Second.Stores, StringComparer.OrdinalIgnoreCase));
 
     private static CompositeSink BuildSink(TelemetryConfig t, Logger log, IEventSink? extra,
-        RingBufferSink events, out AuditLogSink? audit)
+        RingBufferSink events, IEventSink? companions, out AuditLogSink? audit)
     {
         audit = null;
         // The wire format applies to the file/syslog/webhook sinks so BruceEDR can be
@@ -1052,6 +1067,8 @@ public sealed partial class Composition : IDisposable
             sinks.Add(OutputSinks.Webhook(t.Webhook, formatter));
 
         sinks.Add(events);
+        if (companions is not null)
+            sinks.Add(companions);
         if (extra is not null)
             sinks.Add(extra);
 
@@ -1284,6 +1301,8 @@ public sealed partial class Composition : IDisposable
         Flag("response.useEncryptedVault", orr.UseEncryptedVault, nr.UseEncryptedVault);
         Text("response.quarantineVaultPath", orr.QuarantineVaultPath, nr.QuarantineVaultPath);
         Text("response.playbookPath", orr.PlaybookPath, nr.PlaybookPath);
+        Flag("companions.hub.enabled", old.Companions.Hub.Enabled, next.Companions.Hub.Enabled);
+        Number("companions.eventBuffer", old.Companions.EventBuffer, next.Companions.EventBuffer);
 
         var oc = old.Api.Control; var nc = next.Api.Control;
         Flag("api.enableSurfaceInventory", old.Api.EnableSurfaceInventory, next.Api.EnableSurfaceInventory);
@@ -1462,6 +1481,8 @@ public sealed partial class Composition : IDisposable
         SaveSession();
         try { _configWatcher?.Dispose(); } catch { }
         try { _control?.Dispose(); } catch { }
+        // Before the engine and the sinks go: a companion in the middle of an action gets its answer or a goodbye, not a broken pipe.
+        try { CompanionHub?.Dispose(); } catch { }
         try { _kernel?.Dispose(); } catch { }
         try
         {

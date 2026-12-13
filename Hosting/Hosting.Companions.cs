@@ -1,0 +1,39 @@
+using BruceEDR.Companions;
+using BruceEDR.Scout;
+
+namespace BruceEDR.Hosting;
+
+public sealed partial class Composition
+{
+    /// <summary>
+    /// The door to the companion programs (docs/COMPANIONS.md): the local pipe, the numbered event stream and what the engine does
+    /// for a companion. Null when <c>companions.hub.enabled</c> is false. It opens its pipe only when the engine starts.
+    /// </summary>
+    public CompanionHub? CompanionHub { get; private set; }
+
+    /// <summary>The code that dumps memory, blocks a program at the firewall and vaults a program file. The hub's actions reuse it.</summary>
+    internal WindowsScoutActuators? HostActuators { get; private set; }
+
+    /// <summary>
+    /// Connects the hub to this engine and opens its pipe. False when the hub is off or could not open (the hub logs why, and the
+    /// engine runs on without companions). <paramref name="pipeName"/> is for tests, which never use the real pipe.
+    /// </summary>
+    internal bool StartCompanionHub(string? pipeName = null)
+    {
+        var hub = CompanionHub;
+        if (hub is null) return false;
+        var actuators = HostActuators;
+        hub.Backend = new CompanionBackend(new CompanionBackend.Parts
+        {
+            Log = Log, Host = Host, Config = () => Config,
+            Triage = ScoutTriage,
+            MemoryDump = (m, max) => actuators?.MemoryDump(m, max) ?? ScoutActResult.Failed("memory dumps are not available in this engine"),
+            FirewallBlock = m => actuators?.FirewallBlock(m) ?? ScoutActResult.Failed("the firewall block is not available in this engine"),
+            QuarantineImage = m => actuators?.QuarantineImage(m) ?? ScoutActResult.Failed("the vault is not available in this engine"),
+            Isolate = allow => Isolation.Isolate(allow),
+            ReleaseIsolation = () => Isolation.Release()
+        });
+        if (pipeName is not null) hub.UsePipeName(pipeName);
+        return hub.Start();
+    }
+}

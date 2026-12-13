@@ -50,6 +50,8 @@ public sealed class BruceConfig
     public ScoutConfig Scout { get; set; } = new();
     /// <summary>Working beside antivirus and other security products (docs/AV_COEXISTENCE.md).</summary>
     public IntegrationsConfig Integrations { get; set; } = new();
+    /// <summary>The local pipe the core offers to its companion programs (docs/COMPANIONS.md). On by default; nothing connects until a companion is installed.</summary>
+    public CompanionsConfig Companions { get; set; } = new();
 
     /// <summary>
     /// Everything the loader found wrong with the file this config was read from and worked around: an
@@ -96,6 +98,8 @@ public sealed class BruceConfig
         Integrations.SettleSecurityProducts(Warn, Error);
         Integrations.SettleScan(issues);
         Integrations.SettleSamples(issues);
+        Companions = Section(Companions, "companions");
+        Companions.Settle(issues);
         if (Watchlist.Entries is null)
         {
             Warn("'watchlist.entries' is null in the config; the watchlist has no entries");
