@@ -801,6 +801,19 @@ public sealed class BruceHost : IDisposable
         return Wait(tcs.Task, ActionResult.Fail("The engine did not answer within 10 s; the action may still finish."));
     }
 
+    /// <summary>
+    /// The generation of the profile the engine follows under <paramref name="pid"/> when that process started at <paramref name="startedUtc"/>
+    /// (within the usual tolerance), else null: the engine does not follow the pid, or it belongs to another process now. A companion's
+    /// resume names the process this way, because a listing leaves out a process whose score is low.
+    /// </summary>
+    internal long? FollowedGeneration(int pid, DateTime startedUtc)
+        => Query<long?>(() =>
+        {
+            var snap = _engine.SnapshotOne(pid);
+            return snap is { StartSeen: true } && (snap.StartedUtc - startedUtc.ToUniversalTime()).Duration() <= ResponseManager.StartTolerance
+                ? snap.Generation : (long?)null;
+        }, null);
+
     /// <summary>The engine's profile of <paramref name="pid"/> when it is the process <paramref name="expected"/> names, else null.</summary>
     private ProfileSnapshot? ScoutSubject(int pid, ProcessIdentity expected)
     {
