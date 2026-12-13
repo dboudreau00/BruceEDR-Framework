@@ -175,6 +175,11 @@
          start monitoring. -->
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)License.rtf" />
+    <!-- The installer's own look: the side panel of the Welcome and Finish dialogs (493 x 312 at 1x) and the banner
+         across the top of the others (493 x 58), drawn at 2x so they stay sharp on high-DPI screens. Windows draws the
+         dialog text in black over their light areas. Sources and the script that renders them: installer/art. -->
+    <WixVariable Id="WixUIDialogBmp" Value="$(sys.SOURCEFILEDIR)art\dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(sys.SOURCEFILEDIR)art\banner.bmp" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open BruceEDR to set it up (the app monitors nothing until you press Start)" />
     <!-- An upgrade over an install that had the service: that service is put back and keeps monitoring this PC. -->
     <SetProperty Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Sequence="ui" After="AppSearch" Condition="BRUCE_SERVICE_PATH"
