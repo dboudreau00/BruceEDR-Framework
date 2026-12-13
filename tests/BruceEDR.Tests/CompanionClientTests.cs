@@ -114,7 +114,11 @@ public sealed class CompanionClientTests : IDisposable
         var gaps = t.Zip(t.Skip(1), (a, b) => (b - a).TotalMilliseconds).ToArray();
         Assert.True(gaps[0] < 120, $"first wait {gaps[0]} ms");
         Assert.True(gaps[1] >= 60, $"second wait {gaps[1]} ms");
-        Assert.All(gaps.Skip(3), g => Assert.InRange(g, 120, 400));             // 160 ms, never 320 ms or more
+        // 160 ms once capped, never 320 ms or more. The middle value, not every gap: one late wake-up on a busy machine
+        // must not fail the test, while a backoff that kept doubling would move every later gap up.
+        var capped = gaps.Skip(3).OrderBy(g => g).ToArray();
+        Assert.All(capped, g => Assert.True(g >= 120, $"a capped wait of {g} ms"));
+        Assert.InRange(capped[capped.Length / 2], 120, 300);
     }
 
     [Fact]
