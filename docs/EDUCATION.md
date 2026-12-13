@@ -205,7 +205,9 @@ only, and no real names or secrets.
 - The metrics are simulated. Restore times and recovery targets are stated by each scenario, not measured.
 - A right containment ends the attack in the replay; a wrong one changes nothing. There is no partial containment.
 - The verification code detects casual edits only (see above).
-- The console is the only interface in this release; a page in the desktop app is planned.
+- In the desktop app the same exercise is the Exercises page (Ctrl+Shift+E): choose the set or one incident and a
+  speed, act on each incident with its buttons, and watch the stream in the live console window. The report, the grade
+  and the certificate are the ones described here.
 
 ## Answer key (spoilers)
 

@@ -67,6 +67,11 @@ file named like a browser store under `%TEMP%`, zips it, and opens one connectio
   replays in monitor mode with analyst actions off, as for any scenario.
 - **Desktop app, maps only:** "Open an earlier session..." on the Process map, File map and Insights pages opens a
   recording from anywhere and draws what it did, without the detection engine.
+- **Desktop app, the Detection lab page** (Ctrl+Shift+L): pick a recording or a scenario from anywhere and a rule set
+  (the rule packs, the Sigma rules, both or neither, or Sigma rules from a folder you pick), replay it, and read which
+  rules fired on which process, which steps scored, and what was missed. The live console window streams every event.
+  "Save as a regression scenario..." writes the run as a `.jsonl` scenario with a `rule:` expectation for every rule
+  that fired, through the same code as `--convert-replay` below.
 
 ## 3. Turn it into a regression test
 
