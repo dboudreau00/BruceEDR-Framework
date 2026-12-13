@@ -288,7 +288,9 @@ public sealed class AvScanTests : IDisposable
         var second = scanner.Scan(path, default);
         Assert.Equal(ScanOutcome.NotScanned, second.Outcome);
         Assert.Contains("earlier AMSI scan has still not come back", second.Reason);
-        Assert.Equal(1, api.Calls);
+        // Timing out includes time waiting to be scheduled. Wait for the fake to actually enter.
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref api.Calls) > 0, TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, Volatile.Read(ref api.Calls));
 
         block.Set();
         Assert.True(SpinWait.SpinUntil(() => scanner.Scan(path, default).Outcome == ScanOutcome.Clean, TimeSpan.FromSeconds(10)),

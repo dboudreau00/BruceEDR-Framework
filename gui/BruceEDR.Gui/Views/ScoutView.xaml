@@ -306,10 +306,10 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Orientation="Horizontal">
                         <Button Style="{StaticResource Btn.Primary}" Command="{Binding SaveCommand}"
-                                AutomationProperties.Name="Save Scout rules and arm the ones set to Armed">
+                                AutomationProperties.Name="{Binding SaveLabel}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                                <TextBlock Text="Save &amp; arm"/>
+                                <TextBlock Text="{Binding SaveLabel}"/>
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Command="{Binding ReloadCommand}"
@@ -531,7 +531,7 @@
                             </Grid>
                             <TextBlock Text="No rules yet. Add one with the plus button." Style="{StaticResource Cap}"
                                        Visibility="{Binding NoRules, Converter={StaticResource BoolToVis}}"/>
-                            <ItemsControl ItemsSource="{Binding Rules}">
+                            <ItemsControl ItemsSource="{Binding Rules}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Button Style="{StaticResource RuleCard}"

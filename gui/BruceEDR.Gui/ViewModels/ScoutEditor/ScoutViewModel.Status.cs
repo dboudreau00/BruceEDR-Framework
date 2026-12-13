@@ -212,7 +212,7 @@ public sealed partial class ScoutViewModel
             if (!_status.Watching)
             {
                 string reason = string.IsNullOrWhiteSpace(_status.NotWatchingReason) ? "no engine is running" : _status.NotWatchingReason.TrimEnd('.');
-                return $"NOT watching: {reason}." + (reason.StartsWith("no engine", StringComparison.OrdinalIgnoreCase) ? " Start monitoring or install the service." : "");
+                return $"NOT watching: {reason}." + (reason.Equals("no engine is running", StringComparison.OrdinalIgnoreCase) ? " Start monitoring or install the service." : "");
             }
             return Host switch
             {

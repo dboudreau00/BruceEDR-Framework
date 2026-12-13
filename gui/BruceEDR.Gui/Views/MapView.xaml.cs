@@ -15,7 +15,21 @@ public partial class MapView : UserControl
         // The canvas raises a plain event rather than binding a command: hover is a
         // high-frequency, view-local concern, and routing it through the command system
         // would re-evaluate CanExecute on every mouse move.
-        Map.MarkerHovered += m => Vm?.HighlightMarker(m);
+        Map.MarkerHovered += m => Vm?.HighlightMarker(m ?? _focused);
+    }
+
+    private MapMarker? _focused;
+
+    private void DestinationFocused(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _focused = (sender as ListBoxItem)?.DataContext as MapMarker;
+        Vm?.HighlightMarker(_focused);
+    }
+
+    private void DestinationBlurred(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _focused = null;
+        Vm?.HighlightMarker(null);
     }
 
     private MainViewModel? Vm => DataContext as MainViewModel;
@@ -32,7 +46,7 @@ public partial class MapView : UserControl
 
     private void Marker_MouseLeave(object sender, MouseEventArgs e)
     {
-        try { Vm?.HighlightMarker(null); }
+        try { Vm?.HighlightMarker(_focused); }
         catch (Exception ex) { AppLog.Error("map hover leave", ex); }
     }
 }

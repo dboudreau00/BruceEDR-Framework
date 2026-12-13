@@ -168,6 +168,8 @@
                     </Grid.RowDefinitions>
                     <Grid Grid.Row="0">
                     <v:MapCanvas x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
+                                 AutomationProperties.Name="File tree" AutomationProperties.LiveSetting="Polite"
+                                 AutomationProperties.HelpText="Use arrow keys to select, Enter to activate, F to fit, plus or minus to zoom."
                                  SelectedKey="{Binding SelectedKey, Mode=TwoWay}"
                                  Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"/>
 

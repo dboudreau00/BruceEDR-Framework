@@ -74,11 +74,36 @@ public class GuiFirstRunTests
     {
         foreach (var view in new[] { "FileMapView.xaml", "ProcessMapView.xaml" })
         {
-            string xaml = Gui("Views", view);
-            int canvas = xaml.IndexOf("<v:MapCanvas x:Name=\"Map\"", StringComparison.Ordinal);
-            string tag = xaml[canvas..xaml.IndexOf("/>", canvas, StringComparison.Ordinal)];
-            Assert.Contains("Visibility=\"{Binding HasData, Converter={StaticResource BoolToVis}}\"", tag);
+            var doc = XDocument.Parse(Gui("Views", view));
+            XNamespace views = "clr-namespace:BruceEDR.Gui.Views";
+            var canvas = Assert.Single(doc.Descendants(views + "MapCanvas"));
+            Assert.Equal("Map", (string?)canvas.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")));
+            Assert.Equal("{Binding HasData, Converter={StaticResource BoolToVis}}", (string?)canvas.Attribute("Visibility"));
         }
+    }
+
+    [Fact]
+    public void Process_Map_Separates_The_Toolbar_From_The_Tree_And_Explains_Keyboard_Navigation()
+    {
+        var doc = XDocument.Parse(Gui("Views", "ProcessMapView.xaml"));
+        var tree = Assert.Single(doc.Descendants(XName.Get("MapCanvas", "clr-namespace:BruceEDR.Gui.Views")));
+        var fit = doc.Descendants(Wpf + "Button").Single(b => (string?)b.Attribute("Command") == "{Binding FitCommand}");
+        Assert.Same(tree.Parent, fit.Parent!.Parent);
+        Assert.NotEqual((string?)tree.Attribute("Grid.Row") ?? "0", (string?)fit.Parent.Attribute("Grid.Row") ?? "0");
+        Assert.Equal("Polite", (string?)tree.Attribute("AutomationProperties.LiveSetting"));
+        Assert.Contains("arrow keys", (string?)tree.Attribute("AutomationProperties.HelpText"));
+    }
+
+    [Fact]
+    public void Navigation_Exposes_The_Selected_Page_To_Automation_And_Tabs_Into_It()
+    {
+        var doc = XDocument.Parse(Gui("Themes", "Controls.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var rail = doc.Descendants(Wpf + "Style").Single(e => (string?)e.Attribute(x + "Key") == "Nav.Rail");
+        var host = rail.Descendants(Wpf + "ContentPresenter").Single(e => (string?)e.Attribute("ContentSource") == "SelectedContent");
+        Assert.Equal("PART_SelectedContentHost", (string?)host.Attribute(x + "Name"));
+        var tabs = rail.Descendants(Wpf + "StackPanel").Single(e => (string?)e.Attribute("IsItemsHost") == "True");
+        Assert.Equal("Once", (string?)tabs.Attribute("KeyboardNavigation.TabNavigation"));
     }
 
     // ------------------------------------------------------------ X3: no rules, a config that cannot be read
