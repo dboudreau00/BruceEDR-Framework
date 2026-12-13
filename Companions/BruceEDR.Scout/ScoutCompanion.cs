@@ -160,7 +160,11 @@ public sealed class ScoutCompanion : ICompanion
         try
         {
             if (_disposed || _ctx is null || _engine is null) return;
-            if (NotWatching() is { } why) _ctx.Degrade("Scout is NOT watching: " + why);
+            if (NotWatching() is { } why)
+            {
+                string reason = "Scout is NOT watching: " + why;
+                if (_ctx.DegradedReason != reason && _ctx.DegradedReason?.StartsWith("Scout cannot", StringComparison.Ordinal) != true) _ctx.Degrade(reason);
+            }
             else if (_ctx.DegradedReason?.StartsWith("Scout is NOT watching", StringComparison.Ordinal) == true) _ctx.Recover();
             _engine.WriteStatusFile();
         }
