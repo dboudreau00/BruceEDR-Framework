@@ -53,6 +53,14 @@ public sealed record BruceEvent
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? ProcessStartUtc { get; init; }
+
+    /// <summary>
+    /// Which companion program an event came from ("scout", "forwarder", "avbridge"), stamped by the core when a companion
+    /// sends it through the hub (docs/COMPANIONS.md). Null for every event the core makes itself, and left out of the JSON
+    /// then, so the canonical form of every event recorded before it existed, which the audit chain verifies, is unchanged.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Source { get; init; }
 }
 
 public interface IEventSink : IDisposable
