@@ -67,24 +67,16 @@ public static class ReplayConvert
             return 2;
         }
 
-        var lines = new List<string>
+        var lines = ScenarioLines(loaded, scenario, new[]
         {
-            Comment($"Converted by BruceEDR --convert-replay from {Path.GetFileName(inFull)}, a recording of real Windows telemetry."),
-            Comment("Before you commit it: scrub user, machine and host names, internal paths and anything secret on a command line; " +
-                    "replace real addresses with RFC 5737 ones; then add expect entries by hand (see docs/DETECTION_LAB.md).")
-        };
-        lines.AddRange(loaded.Notes.Select(Comment));
-        lines.AddRange(TraceFormat.Write(scenario));
+            $"Converted by BruceEDR --convert-replay from {Path.GetFileName(inFull)}, a recording of real Windows telemetry.",
+            "Before you commit it: scrub user, machine and host names, internal paths and anything secret on a command line; " +
+            "replace real addresses with RFC 5737 ones; then add expect entries by hand (see docs/DETECTION_LAB.md)."
+        });
 
-        try
+        if (WriteNew(outFull, lines) is { } problem)
         {
-            using var file = new FileStream(outFull, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            using var writer = new StreamWriter(file, new UTF8Encoding(false)) { NewLine = "\n" };
-            foreach (var line in lines) writer.WriteLine(line);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            w.WriteLine($"Could not write '{outFull}': {ex.Message}");
+            w.WriteLine($"Could not write '{outFull}': {problem}");
             return 2;
         }
 
@@ -92,6 +84,42 @@ public static class ReplayConvert
         w.WriteLine("Next: scrub it, add expectations such as rule:<id>:pid=<n> to its meta line, then check it with");
         w.WriteLine($"  BruceEDR.exe --selftest --verbose --scenarios \"{Path.GetDirectoryName(outFull)}\"");
         return 0;
+    }
+
+    /// <summary>
+    /// A loaded recording or scenario as the lines of a <c>.jsonl</c> scenario: <paramref name="header"/> and the load's
+    /// notes as comment lines, then <paramref name="scenario"/> (its meta line carries its expectations). The one way a
+    /// replay file becomes a scenario, used here and by the desktop app's Lab page when it exports a run.
+    /// </summary>
+    public static IReadOnlyList<string> ScenarioLines(ReplayFile loaded, TraceScenario scenario, IEnumerable<string> header)
+    {
+        ArgumentNullException.ThrowIfNull(loaded);
+        ArgumentNullException.ThrowIfNull(scenario);
+        var lines = new List<string>();
+        lines.AddRange((header ?? Array.Empty<string>()).Select(Comment));
+        lines.AddRange(loaded.Notes.Select(Comment));
+        lines.AddRange(TraceFormat.Write(scenario));
+        return lines;
+    }
+
+    /// <summary>
+    /// Writes <paramref name="lines"/> to a new file, UTF-8 without a byte order mark and LF line ends. Never overwrites:
+    /// returns why nothing was written (the file exists, the folder is missing or refused), or null when it was.
+    /// </summary>
+    public static string? WriteNew(string path, IEnumerable<string> lines)
+    {
+        try
+        {
+            if (File.Exists(path)) return "the file already exists, so nothing was written. Pick another name, or delete that file first";
+            using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var writer = new StreamWriter(file, new UTF8Encoding(false)) { NewLine = "\n" };
+            foreach (var line in lines) writer.WriteLine(line);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return ex.Message;
+        }
     }
 
     private static string Comment(string text)

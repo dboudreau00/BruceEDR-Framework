@@ -423,7 +423,11 @@ public sealed class ExerciseSession
         }));
     }
 
-    private static IEnumerable<ExerciseStreamLine> LinesFor(int number, TimeSpan at, TraceStep step, StepOutcome o)
+    /// <summary>
+    /// The stream lines for one step the engine was fed: the signal's own line, then one per other process it scored or
+    /// judged. <paramref name="number"/> is the incident, or 0 for a replay that is not an exercise (the Lab page).
+    /// </summary>
+    public static IEnumerable<ExerciseStreamLine> LinesFor(int number, TimeSpan at, TraceStep step, StepOutcome o)
     {
         var s = step.Signal;
         var own = o.Changes.FirstOrDefault(c => c.Pid == s.Pid);

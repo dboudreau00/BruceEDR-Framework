@@ -79,6 +79,41 @@ public class ReplayConvertTests
     }
 
     [Fact]
+    public void The_Shared_Writer_Never_Overwrites_A_File()
+    {
+        string dir = Directory.CreateTempSubdirectory("bruce-convert-").FullName;
+        try
+        {
+            string path = Path.Combine(dir, "x.jsonl");
+            Assert.Null(ReplayConvert.WriteNew(path, new[] { "{\"#\":\"one\"}" }));
+            Assert.Equal("{\"#\":\"one\"}\n", File.ReadAllText(path));
+            Assert.Contains("already exists", ReplayConvert.WriteNew(path, new[] { "{\"#\":\"two\"}" }));
+            Assert.Equal("{\"#\":\"one\"}\n", File.ReadAllText(path));
+            Assert.NotNull(ReplayConvert.WriteNew(Path.Combine(dir, "missing", "y.jsonl"), new[] { "x" }));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void The_Shared_Scenario_Lines_Carry_The_Header_The_Notes_And_The_Expectations()
+    {
+        var scenario = new TraceScenario
+        {
+            Name = "exported", Expect = new[] { "rule:sigma-x:pid=5" },
+            Events = new[] { new TraceStep(TimeSpan.Zero, new BruceEDR.Core.Signal { Kind = BruceEDR.Core.SignalKind.ProcessStart, Pid = 5, ProcessName = "a.exe" }) }
+        };
+        var loaded = new ReplayFile(scenario, Array.Empty<string>(), new[] { "3 Windows event(s) read" });
+        var lines = ReplayConvert.ScenarioLines(loaded, scenario, new[] { "made by a test" });
+
+        Assert.Equal("{\"#\":\"made by a test\"}", lines[0]);
+        Assert.Equal("{\"#\":\"3 Windows event(s) read\"}", lines[1]);
+        var parsed = TraceFormat.Parse(lines, "exported", out var warnings);
+        Assert.Empty(warnings);
+        Assert.Equal(new[] { "rule:sigma-x:pid=5" }, parsed.Expect);
+        Assert.Single(parsed.Events);
+    }
+
+    [Fact]
     public void The_Command_Line_Takes_Two_Paths_After_Convert_Replay()
     {
         Assert.Equal(LaunchMode.ConvertReplay, LaunchModes.Resolve(new[] { "--convert-replay", "in.evtx", "out.jsonl" }, runningAsService: false));

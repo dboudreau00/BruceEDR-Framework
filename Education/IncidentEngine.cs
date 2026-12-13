@@ -24,8 +24,9 @@ public sealed record StepOutcome(IReadOnlyList<RuleHit> Hits, IReadOnlyList<Scor
 /// thresholds, correlation window, trust discount and shipped rule packs, and nothing trusted), so the exercise shows
 /// the verdicts the self-test proves. A fresh engine per incident: one incident's processes must never change the
 /// next one's verdicts. Nothing on this PC is looked up, monitored or touched.
+/// The desktop app's Lab page replays recordings through it too, so the Lab and the exercises show the same lines.
 /// </summary>
-internal sealed class IncidentEngine
+public sealed class IncidentEngine
 {
     private readonly ManualClock _clock;
     private readonly DetectionEngine _engine;
@@ -66,12 +67,17 @@ internal sealed class IncidentEngine
         var before = new Dictionary<int, int>(_engine.AllScores());
         var results = _engine.Ingest(step.Signal);
         var after = _engine.AllScores();
+        var reasons = _engine.ReasonCounts();
 
         var hits = new List<RuleHit>();
         var changes = new List<ScoreChange>();
         foreach (var (pid, score) in after.OrderBy(kv => kv.Key))
         {
             before.TryGetValue(pid, out int was);
+            _reasonCounts.TryGetValue(pid, out int known);
+            // Only a process whose score or reasons moved has anything to report: snapshotting every process on every
+            // signal made a recording with thousands of events and hundreds of processes take minutes.
+            if (score == was && (!reasons.TryGetValue(pid, out int count) || count <= known)) continue;
             var snap = _engine.SnapshotOne(pid);
             if (snap is null) continue;
             _reasonCounts.TryGetValue(pid, out int seen);
@@ -88,4 +94,10 @@ internal sealed class IncidentEngine
             v.Trigger, v.Snapshot.Score, v.Snapshot.Techniques)).ToList();
         return new StepOutcome(hits, changes, verdicts);
     }
+
+    /// <summary>
+    /// Every process the engine built state for, with its score now, quiet ones included: what a <c>score</c>
+    /// expectation is checked against, as <c>--selftest</c> checks it.
+    /// </summary>
+    public IReadOnlyDictionary<int, int> Scores() => new Dictionary<int, int>(_engine.AllScores());
 }
