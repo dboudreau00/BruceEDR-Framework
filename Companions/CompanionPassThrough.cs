@@ -78,15 +78,7 @@ public static class CompanionPassThrough
         }
 
         bool shareConsole = ReferenceEquals(stdout, Console.Out) && ReferenceEquals(stdin, Console.In);
-        var psi = new ProcessStartInfo(exe)
-        {
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(exe)!,
-            RedirectStandardOutput = !shareConsole,
-            RedirectStandardError = !shareConsole,
-            RedirectStandardInput = !shareConsole
-        };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        var psi = StartInfo(exe, args, shareConsole);
 
         try
         {
@@ -110,5 +102,22 @@ public static class CompanionPassThrough
             stdout.WriteLine($"{known.Exe} could not be started: {ex.Message}");
             return NotRun;
         }
+    }
+
+    /// <summary>How the companion is started. On the caller's console it shares it; otherwise its input and output are taken, and it gets no window of its own.</summary>
+    internal static ProcessStartInfo StartInfo(string exe, string[] args, bool shareConsole)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            // A program that is not on the console (the desktop app) must not open a window of its own for the companion.
+            CreateNoWindow = !shareConsole,
+            WorkingDirectory = Path.GetDirectoryName(exe)!,
+            RedirectStandardOutput = !shareConsole,
+            RedirectStandardError = !shareConsole,
+            RedirectStandardInput = !shareConsole
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        return psi;
     }
 }

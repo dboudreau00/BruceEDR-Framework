@@ -29,7 +29,7 @@ public class ScoutIntegrationTests
             Rig = new ScoutRig(scout);
             ConfigPath = Path.Combine(Rig.Dir, "bruce.config.json");
             ConfigLoader.Save(new BruceConfig { Scout = scout, Response = new ResponseConfig { IsolationAllowlist = new[] { "10.0.0.5" } } }, ConfigPath);
-            Offline = ScoutService.Offline(ConfigPath, Rig.Paths, Rig.Act, Rig.Password, "the desktop app", installDirectory: Rig.Dir);
+            Offline = ScoutService.Offline(ConfigPath, Rig.Paths, ScoutUnlockCommand.Handler(Rig.Act), Rig.Password, "the desktop app", installDirectory: Rig.Dir);
         }
 
         public ScoutViewModel View(IScoutService service)
@@ -60,7 +60,7 @@ public class ScoutIntegrationTests
             ConfigLoader.Save(new BruceConfig { Scout = new ScoutConfig { Mode = ScoutModes.Armed } }, config);
             var paths = new ScoutPaths(Path.Combine(dir, "scout"), "Local\\BruceEDR-Scout-Test-" + Guid.NewGuid().ToString("N"),
                 p => { Directory.CreateDirectory(p); return null; });
-            var svc = ScoutService.Offline(config, paths, new FakeScoutActuators(), new PasswordUnlockFactor(paths, 1000), "the desktop app");
+            var svc = ScoutService.Offline(config, paths, ScoutUnlockCommand.Handler(new FakeScoutActuators()), new PasswordUnlockFactor(paths, 1000), "the desktop app");
             var vm = new ScoutViewModel(config);
             vm.AttachService(svc);
             vm.RefreshStatus();
@@ -103,7 +103,7 @@ public class ScoutIntegrationTests
         using var seam = new Seam(scout);
         seam.Rig.Reader.List.Add(new ScoutRunningProcess(4816, "mimikatz.exe", @"C:\Users\x\Downloads\MIMIKATZ.EXE", DateTime.UtcNow));
         seam.Rig.Reader.List.Add(new ScoutRunningProcess(10, "notepad.exe", @"C:\Windows\notepad.exe", DateTime.UtcNow));
-        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));
+        var vm = seam.View(ScoutEngineService.For(seam.Rig.Engine, "test"));
         vm.SetRuleMode(vm.SelectedRule!, ScoutModes.Armed);
 
         Assert.False(vm.Save());                                         // it asks first
@@ -119,7 +119,7 @@ public class ScoutIntegrationTests
         var scout = new ScoutConfig { Mode = ScoutModes.Armed, Rules = new[] { Rule("dumpers", ScoutModes.DryRun, new[] { "mimikatz.exe" }, Step("s1", ScoutActions.Kill)) } };
         using var seam = new Seam(scout);
         seam.Rig.Reader.Problem = "access denied";
-        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));
+        var vm = seam.View(ScoutEngineService.For(seam.Rig.Engine, "test"));
         vm.SetRuleMode(vm.SelectedRule!, ScoutModes.Armed);
         vm.Save();
 
@@ -151,7 +151,7 @@ public class ScoutIntegrationTests
         using var seam = new Seam(scout);
         seam.Rig.EngineHost = host;
         seam.Rig.Restart();
-        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));
+        var vm = seam.View(ScoutEngineService.For(seam.Rig.Engine, "test"));
 
         Assert.Equal(host, vm.Status.EngineHost);
         Assert.Equal(header, vm.HeaderText);
@@ -164,8 +164,9 @@ public class ScoutIntegrationTests
     [Fact]
     public void Where_The_Hosting_Code_Says_Scout_Runs_Is_One_Of_The_Three_Names_The_App_Knows()
     {
-        string hosting = File.ReadAllText(TeachingFixtures.RepoFile("Hosting", "Hosting.cs"));
-        Assert.Contains("return system ? ScoutEngineHosts.Service : inApp ? ScoutEngineHosts.App : ScoutEngineHosts.Console;", hosting);
+        // The engine runs in the Scout companion, which is never inside the desktop app: SYSTEM under its service, the administrator in a console.
+        string companion = File.ReadAllText(TeachingFixtures.RepoFile("Companions", "BruceEDR.Scout", "ScoutCompanion.cs"));
+        Assert.Contains("IsSystem() ? ScoutEngineHosts.Service : ScoutEngineHosts.Console", companion);
     }
 
     [Theory]
@@ -215,7 +216,7 @@ public class ScoutIntegrationTests
         string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(script)));
         seam.Rig.EngineHost = host;
         seam.Rig.Restart();
-        var svc = ScoutService.ForEngine(seam.Rig.Engine, "test");
+        var svc = ScoutEngineService.For(seam.Rig.Engine, "test");
         Assert.True(svc.AcknowledgeCustomCommands(ScoutWarnings.CustomCommandsPhrase).Ok);
         var vm = seam.View(svc);
 
@@ -246,7 +247,7 @@ public class ScoutIntegrationTests
     {
         using var seam = new Seam(CommandRule("a.exe"));
         seam.Rig.CommandProblem = "a standard account can change it: BUILTIN\\Users can write the folder";
-        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));   // custom commands not acknowledged
+        var vm = seam.View(ScoutEngineService.For(seam.Rig.Engine, "test"));   // custom commands not acknowledged
 
         vm.RunTest();
 
@@ -272,7 +273,7 @@ public class ScoutIntegrationTests
         seam.Rig.WaitRuns(1);
         var guid = Guid.Parse("11111111-1111-1111-1111-111111111111");
         void UndoByHand() { lock (seam.Rig.Act.DisabledAdapters) seam.Rig.Act.DisabledAdapters.Remove(guid); seam.Rig.Engine.Lockdown.CheckDrift(reapply: true); }
-        var vm = seam.View(ScoutService.ForEngine(seam.Rig.Engine, "test"));
+        var vm = seam.View(ScoutEngineService.For(seam.Rig.Engine, "test"));
 
         UndoByHand();
         UndoByHand();
@@ -300,7 +301,7 @@ public class ScoutIntegrationTests
     {
         string sources = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Services", "ScoutSources.cs"));
         // The kind of adapter is still the engine's choice; only "switched on now" is left out of it, so a disabled one is offered.
-        Assert.Contains("ScoutAdapterPicker.Choices(WindowsScoutActuators.ListAdapters(pnpIds: false), PnpAdapters())", sources);
+        Assert.Contains("ScoutAdapterPicker.Choices(ScoutAdapterList.Read(pnpIds: false), PnpAdapters())", sources);
         string picker = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "ScoutEditor", "ScoutSources.cs"));
         Assert.Contains("ScoutChoices.AdaptersToCut(all.Select(a => a with { AdminUp = true }), null, out _)", picker);
         Assert.Contains("ScoutChoices.CutTypes.Contains(r.InterfaceType)", picker);

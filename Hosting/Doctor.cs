@@ -105,6 +105,8 @@ public interface IDoctorSystem
     int EtwSessionLimit { get; }
     /// <summary>Whether a Scout lockdown is recorded, and since when; Problem is set when the record cannot be read.</summary>
     (bool Active, DateTime? SinceUtc, string? Problem) ScoutLockdown();
+    /// <summary>Whether the Scout companion (BruceEDR.Scout.exe) is running, from the status file it writes. Reads one file; asks nothing.</summary>
+    BruceEDR.Companions.CompanionStatusReading ScoutCompanion() => BruceEDR.Companions.CompanionStatusFile.Read(BruceEDR.Companions.CompanionNames.Scout);
     /// <summary>The antivirus products Windows reports, and their state. Asks Windows; changes nothing about any product.</summary>
     SecurityProductReport SecurityProducts();
     /// <summary>
@@ -828,8 +830,24 @@ internal sealed class ScoutCheck : IDoctorCheck
         else
             yield return DoctorFinding.Ok("Scout is off (the default).");
 
+        // Scout's engine is the companion program, not the core: rules that are on do nothing while it is not running.
+        bool configured = (string.Equals(mode, ScoutModes.Armed, StringComparison.OrdinalIgnoreCase) || string.Equals(mode, ScoutModes.DryRun, StringComparison.OrdinalIgnoreCase)) &&
+                          scout.Rules.Any(r => !string.Equals(r.Mode?.Trim(), ScoutModes.Off, StringComparison.OrdinalIgnoreCase));
+        if (configured)
+        {
+            var companion = c.System.ScoutCompanion();
+            if (companion.Running)
+                yield return DoctorFinding.Ok("The Scout companion (BruceEDR.Scout.exe) is running, so the rules above are being watched.");
+            else if (companion.Freshness == BruceEDR.Companions.CompanionFreshness.Missing)
+                yield return DoctorFinding.Warning("Scout is configured but the Scout companion is not installed or has never run, so no rule can fire.",
+                    "Run the BruceEDR installer again and add the feature 'Scout' under Companions, or run BruceEDR.Scout.exe --install as administrator.");
+            else
+                yield return DoctorFinding.Warning("Scout is configured but the Scout companion is not running, so no rule can fire.",
+                    "Start it with 'sc start BruceEDRScout' (BruceEDR.Scout.exe --doctor says what it needs), or run BruceEDR.Scout.exe --console.");
+        }
+
         if (scout.AllowCustomCommands)
-            yield return DoctorFinding.Warning("Scout custom commands are allowed. A RunCommand step runs with BruceEDR's own rights (SYSTEM under the service).",
+            yield return DoctorFinding.Warning("Scout custom commands are allowed. A RunCommand step runs with BruceEDR's own rights (SYSTEM under the Scout service).",
                 "Turn scout.allowCustomCommands off unless you use RunCommand steps you wrote yourself.");
 
         var (active, since, problem) = c.System.ScoutLockdown();
@@ -839,7 +857,7 @@ internal sealed class ScoutCheck : IDoctorCheck
         else if (active)
             yield return DoctorFinding.Warning(
                 $"A Scout lockdown is in place{(since is { } s ? $" since {s.ToLocalTime():yyyy-MM-dd HH:mm}" : "")}: a rule cut something off (network, USB storage or a program) and it stays that way until it is lifted.",
-                "BruceEDR.exe --scout-unlock, as administrator, with the unlock password (or the Scout tab in the app).");
+                "BruceEDR.exe --scout-unlock (it runs BruceEDR.Scout.exe), as administrator, with the unlock password (or the Scout tab in the app).");
     }
 }
 

@@ -68,6 +68,8 @@ public sealed class DoctorTests : IDisposable
         public TimeSpan? HeartbeatAge(string path) => Heartbeat;
         public IReadOnlyList<string>? EtwSessions() => Sessions;
         public (bool Active, DateTime? SinceUtc, string? Problem) ScoutLockdown() => Lockdown;
+        public BruceEDR.Companions.CompanionStatusReading ScoutCompanionReading { get; set; } = new(BruceEDR.Companions.CompanionFreshness.Missing, null, null);
+        public BruceEDR.Companions.CompanionStatusReading ScoutCompanion() => ScoutCompanionReading;
         public SecurityProductReport SecurityProducts() => new(Products, ProductsNote, DateTime.UtcNow);
         public DoctorVendorList SecurityVendors(string file) { VendorsAskedFor = file; return Vendors; }
         public DoctorDefenderLog DefenderEventLog() => DefenderLog;
@@ -713,6 +715,34 @@ public sealed class DoctorTests : IDisposable
             """));
         Assert.Contains(findings, f => f.Text.Contains("armed with 1 armed rule(s)", StringComparison.Ordinal) && f.Text.Contains("even while the response mode is monitor", StringComparison.Ordinal));
         Assert.Contains(findings, f => f.Level == DoctorLevel.Warning && f.Text.Contains("custom commands are allowed", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(BruceEDR.Companions.CompanionFreshness.Missing, DoctorLevel.Warning, "not installed", "add the feature 'Scout'")]
+    [InlineData(BruceEDR.Companions.CompanionFreshness.Stale, DoctorLevel.Warning, "is not running", "sc start BruceEDRScout")]
+    [InlineData(BruceEDR.Companions.CompanionFreshness.Fresh, DoctorLevel.Ok, "is running", "")]
+    public void Scout_that_is_configured_needs_its_companion_and_the_doctor_says_which_state_it_is_in_and_what_to_do(
+        BruceEDR.Companions.CompanionFreshness freshness, DoctorLevel level, string words, string fix)
+    {
+        var pc = new FakePc { ScoutCompanionReading = new BruceEDR.Companions.CompanionStatusReading(freshness, null, null) };
+        var findings = Findings<ScoutCheck>(pc, Config("""
+            { "scout": { "mode": "armed", "rules": [ { "id": "r1", "mode": "armed", "names": ["mimikatz.exe"], "steps": [ { "id": "s1", "action": "Log" } ] } ] } }
+            """));
+
+        var f = Assert.Single(findings, x => x.Text.Contains("Scout companion", StringComparison.Ordinal));
+        Assert.Equal(level, f.Level);
+        Assert.Contains(words, f.Text);
+        Assert.Contains(fix, f.Fix);
+        if (level == DoctorLevel.Warning) Assert.Contains("Scout is configured but the Scout companion", f.Text);
+    }
+
+    [Fact]
+    public void Scout_that_is_off_says_nothing_about_a_companion_it_does_not_need()
+    {
+        var pc = new FakePc();
+        Assert.DoesNotContain(Findings<ScoutCheck>(pc), f => f.Text.Contains("companion", StringComparison.Ordinal));
+        Assert.DoesNotContain(Findings<ScoutCheck>(pc, Config("""{ "scout": { "mode": "off", "rules": [ { "id": "r1", "mode": "armed", "names": ["a.exe"], "steps": [ { "id": "s1", "action": "Log" } ] } ] } }""")),
+            f => f.Text.Contains("companion", StringComparison.Ordinal));
     }
 
     // ------------------------------------------------------------------ disk

@@ -3,14 +3,15 @@ using BruceEDR.Configuration;
 namespace BruceEDR.Scout;
 
 /// <summary>
-/// What the desktop app, the console and the control API may ask of Scout. The engine implements it; the GUI is written against
-/// it, so a test can hand the GUI a fake. Editing rules goes through the config file (bruce.config.json) and its hot reload, not
-/// through this interface. Nothing here arms a rule or runs a host-level step.
+/// What the desktop app, the console and the control API may ask of Scout. The GUI is written against it, so a test can hand the GUI a
+/// fake. Editing rules goes through the config file (bruce.config.json) and its hot reload, not through this interface. Nothing here
+/// arms a rule or runs a host-level step.
 ///
-/// There are two implementations. One belongs to a running engine (the service or the desktop app's own). The other works with
-/// no engine in this process, for the desktop app while the service owns the engine: it reads the config, the lockdown state and
-/// the history file, plans dry runs, and sets the password and unlocks through the same lockdown store, so an unlock never needs
-/// the engine (or the network) to be up.
+/// Scout's engine is the companion program <c>BruceEDR.Scout.exe</c> (docs/COMPANIONS.md), so in the core, the app and the console this is
+/// answered by <see cref="ScoutService"/>, which works with no engine in the process: it reads the config, the lockdown state, the
+/// history file and the status file the companion writes, plans dry runs, and sets the password and the acknowledgements through the same
+/// stores. An unlock changes the PC, which only the companion's code does, so it is asked of that program and never needs the engine or
+/// the network to be up. The companion's own tests use a second implementation over a running engine.
 /// </summary>
 public interface IScoutService
 {
@@ -69,7 +70,7 @@ public interface IScoutService
     IReadOnlyList<ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule);
 }
 
-/// <summary>The three values of <see cref="ScoutStatus.EngineHost"/> while an engine runs, so no surface guesses from a substring.</summary>
+/// <summary>The three values of <see cref="ScoutStatus.EngineHost"/> while an engine runs, so no surface guesses from a substring. <see cref="Service"/> is the Scout companion's own Windows service; <see cref="App"/> is no longer produced (the engine is never inside the app).</summary>
 public static class ScoutEngineHosts
 {
     /// <summary>The BruceEDR service: RunCommand runs as SYSTEM.</summary>

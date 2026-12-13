@@ -132,11 +132,12 @@ if (mode == LaunchMode.Doctor)
     return rc;
 }
 
-// Scout commands. None starts the engine; the dry run needs no administrator, the others say so when they do.
+// Scout commands. None starts an engine (Scout's is the companion BruceEDR.Scout.exe). The dry run needs no administrator, the others
+// say so when they do. The ones that only read or write Scout's files run here; the unlock is passed to the companion's program.
 if (mode == LaunchMode.ScoutTest)
     return ScoutCommandLine.Test(configPath, LaunchModes.Value(args, "--scout-test") ?? "", Console.Out);
 if (mode == LaunchMode.ScoutSetPassword) { int rc = ScoutCommandLine.SetPassword(configPath); WaitForKeyIfOwnConsole(); return rc; }
-if (mode == LaunchMode.ScoutUnlock) { int rc = ScoutCommandLine.Unlock(configPath); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.ScoutUnlock) { int rc = ScoutCommandLine.Unlock(configPath, args); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutAckCommands) { int rc = ScoutCommandLine.AcknowledgeCommands(configPath); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutAckPowerOff) { int rc = ScoutCommandLine.AcknowledgePowerOff(configPath); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutRearm) { int rc = ScoutCommandLine.Rearm(configPath, LaunchModes.Value(args, "--scout-rearm") ?? ""); WaitForKeyIfOwnConsole(); return rc; }
@@ -489,7 +490,7 @@ static void PrintUsage()
         "                                  (exit code 1 only when a rule file cannot be read at all)\n" +
         "  BruceEDR.exe --scout-test <rule-id|name>   Scout dry run: the steps and times that would run; executes nothing (no admin)\n" +
         "  BruceEDR.exe --scout-set-password          set or replace the Scout unlock password at a prompt (admin)\n" +
-        "  BruceEDR.exe --scout-unlock                lift a Scout lockdown with the unlock password, engine running or not (admin)\n" +
+        "  BruceEDR.exe --scout-unlock                lift a Scout lockdown with the unlock password, through BruceEDR.Scout.exe (admin)\n" +
         "  BruceEDR.exe --scout-ack-commands          read the custom commands warning and type the phrase (admin)\n" +
         "  BruceEDR.exe --scout-ack-poweroff          accept the four PowerOff override consequences, one at a time (admin)\n" +
         "  BruceEDR.exe --scout-rearm <rule-id>       lift the boot loop breaker's hold on a rule's PowerOff (admin)\n" +

@@ -6,30 +6,6 @@ using BruceEDR.Telemetry;
 
 namespace BruceEDR.Scout;
 
-/// <summary>Reads running processes for the reload scan and the truncated-name check. Off the owner thread only.</summary>
-public interface IScoutProcessReader
-{
-    IReadOnlyList<ScoutRunningProcess> Running();
-    /// <summary>The full image file name of <paramref name="pid"/>, when the process behind it started at <paramref name="expectedStart"/>.</summary>
-    string? FullImageName(int pid, DateTime? expectedStart);
-    /// <summary>The session <paramref name="pid"/> runs in, -1 when unknown.</summary>
-    int SessionOf(int pid);
-}
-
-public sealed record ScoutRunningProcess(int Pid, string Name, string? ImagePath, DateTime? CreatedUtc, int ParentPid = 0);
-
-/// <summary>Opens a RunCommand file so it cannot change until the command ends, and reports what was opened.</summary>
-public interface IScoutCommandFiles
-{
-    /// <summary>Null with the reason when the file fails a check; otherwise a lease held until the command ends.</summary>
-    ScoutCommandLease? Open(string fullPath, out string? problem);
-}
-
-public sealed record ScoutCommandLease(IDisposable Handle, string Sha256, string Owner, long Size, DateTime LastWriteUtc) : IDisposable
-{
-    public void Dispose() => Handle.Dispose();
-}
-
 /// <summary>Everything the engine needs from its host process. Tests fill it with fakes.</summary>
 public sealed class ScoutEngineOptions
 {
@@ -179,28 +155,11 @@ public sealed class ScoutEngine : IDisposable
             valid, invalid.ToArray(), issues, byName.Keys.ToArray());
     }
 
-    /// <summary>The shipped starter rules (scout\starter-rules.json beside the agent), every one a dry run.</summary>
+    /// <summary>The shipped starter rules (scout\starter-rules.json beside the program), every one a dry run.</summary>
     internal IReadOnlyList<ScoutRuleConfig> LoadStarterRules(out string? problem)
-        => LoadStarterRules(Path.Combine(_o.InstallDirectory, "scout", "starter-rules.json"), out problem);
+        => ScoutShared.LoadStarterRules(Path.Combine(_o.InstallDirectory, "scout", "starter-rules.json"), out problem);
 
-    public static IReadOnlyList<ScoutRuleConfig> LoadStarterRules(string path, out string? problem)
-    {
-        problem = null;
-        try
-        {
-            if (!File.Exists(path)) { problem = $"{path} not found"; return Array.Empty<ScoutRuleConfig>(); }
-            var cfg = System.Text.Json.JsonSerializer.Deserialize<ScoutConfig>(File.ReadAllText(path), new System.Text.Json.JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true, ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true
-            });
-            var rules = (cfg?.Rules ?? Array.Empty<ScoutRuleConfig>()).Where(r => r is not null).ToArray();
-            // Starter rules are examples: never armed, never with RunCommand or PowerOff, whatever the file says.
-            foreach (var r in rules) if (!string.Equals(r.Mode, ScoutModes.Off, StringComparison.OrdinalIgnoreCase)) r.Mode = ScoutModes.DryRun;
-            return rules.Where(r => !(r.Steps ?? Array.Empty<ScoutStepConfig>()).Any(s => s is not null &&
-                       ScoutValidation.CanonicalAction(s.Action) is ScoutActions.RunCommand or ScoutActions.PowerOff)).ToArray();
-        }
-        catch (Exception ex) { problem = $"{path}: {ex.GetType().Name}: {ex.Message}"; return Array.Empty<ScoutRuleConfig>(); }
-    }
+    public static IReadOnlyList<ScoutRuleConfig> LoadStarterRules(string path, out string? problem) => ScoutShared.LoadStarterRules(path, out problem);
 
     /// <summary>
     /// A hot reload. Swaps the frozen name set in one reference write, cancels pending steps of rules the reload turned
@@ -743,23 +702,7 @@ public sealed class ScoutEngine : IDisposable
 
     internal static string DescribeCommand(ScoutStepConfig s, ScoutRuleConfig rule, string processName, string account, string installDir,
         ScoutPaths paths, Func<string, string?> fileProblem)
-    {
-        var hypothetical = new ScoutMatch
-        {
-            RunId = "(dry run)", RuleId = rule.Id, ConfiguredName = processName, Pid = 0, ProcessName = processName,
-            ImagePath = @"<the matched program's path>", ProcessStartUtc = null
-        };
-        var plan = ScoutCommands.BuildPlan(s, hypothetical, installDir, Path.Combine(paths.Runs, "<run id>"), false, out string error);
-        if (plan is null) return "refuse to start the command: " + error;
-        string? problem = fileProblem(plan.Script);
-        string? sha = null;
-        if (problem is null)
-        {
-            try { using var fs = File.Open(plan.Script, FileMode.Open, FileAccess.Read, FileShare.Read); sha = Convert.ToHexString(SHA256.HashData(fs)); }
-            catch (Exception ex) { problem = $"it could not be read ({ex.GetType().Name})"; }
-        }
-        return ScoutCommands.Describe(plan, s.Arguments ?? Array.Empty<string>(), account, problem, sha);
-    }
+        => ScoutShared.DescribeCommand(s, rule, processName, account, installDir, paths, fileProblem);
 
     public IReadOnlyList<ScoutIssue> Validate(ScoutConfig scout) => ScoutValidation.Validate(scout, new ScoutValidationContext
     {
@@ -800,17 +743,7 @@ public sealed class ScoutEngine : IDisposable
         };
     }
 
-    internal static ScoutLockdown? LockdownOf(ScoutLockdownStore store, IReadOnlyList<string> drift)
-    {
-        var state = store.TryRead(out var problem);
-        if (problem is not null)
-            return new ScoutLockdown { Changes = new[] { problem + "; follow the manual recovery in docs/SCOUT.md" }, Drift = drift };
-        if (state is null) return null;
-        return new ScoutLockdown
-        {
-            SinceUtc = state.SinceUtc, RuleId = state.RuleId, Changes = state.Entries.OrderBy(e => e.Seq).Select(ScoutLockdownStore.Describe).ToArray(), Drift = drift
-        };
-    }
+    internal static ScoutLockdown? LockdownOf(ScoutLockdownStore store, IReadOnlyList<string> drift) => ScoutShared.LockdownOf(store, drift);
 
     public IReadOnlyList<ScoutRun> History(int max) => _history.Read(max);
 
@@ -930,11 +863,4 @@ public sealed class ScoutEngine : IDisposable
         // and not only when the file goes stale two minutes later.
         WriteStatusFile();
     }
-}
-
-/// <summary>What the engine leaves in <c>status.json</c> for the desktop app's offline view.</summary>
-public sealed record ScoutStatusFile
-{
-    public DateTime WrittenUtc { get; init; }
-    public ScoutStatus? Status { get; init; }
 }
