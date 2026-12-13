@@ -37,7 +37,7 @@ A styled installer, the desktop app reachable from the keyboard and a screen rea
 
 ### Known limits
 
-- Spoken output from Narrator was not checked (the test machine had no audio), and native Windows scaling at 200% was not checked; WPF rendering at 100%, 150% and 200% was.
+- Spoken output from Narrator was not checked (the test machine had no audio), and the app was checked live at 100% display scaling only.
 - Windows Installer's own progress line can briefly show unfilled placeholders ("File: [1], Directory: [9]") while it copies files; that text is not BruceEDR's.
 - Open issues: #79 and #85 to #90 as in 3.7.1, and #92 (in a small window the File map's search box and last filter run under the edge, and the Process map does not re-fit until Fit is pressed).
 
