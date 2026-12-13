@@ -219,13 +219,24 @@
          is what an upgrade used to leave behind every time. -->
     <SetProperty Id="RestoreBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --install --no-pause"
                  Before="RestoreBruceService" Sequence="execute"
-                 Condition="BRUCE_SERVICE_PATH AND NOT Installed" />
+                 Condition="BRUCE_SERVICE_PATH AND (NOT Installed OR (REINSTALL AND NOT REMOVE~=&quot;ALL&quot;))" />
     <CustomAction Id="RestoreBruceService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <!-- A repair replaces the running service's files too. Without this the service held them, Windows Installer
+         replaced them in use and asked for a restart at the end. Stop and remove the service and its watchdog first,
+         as a removal does, and put them back from the repaired files with RestoreBruceService. -->
+    <SetProperty Id="StopBruceForRepair" Value="&quot;[InstallDir]BruceEDR.exe&quot; --uninstall --no-pause"
+                 Before="StopBruceForRepair" Sequence="execute"
+                 Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
+    <CustomAction Id="StopBruceForRepair" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
     <InstallExecuteSequence>
+      <Custom Action="StopBruceForRepair" Before="RemoveFiles"
+              Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RestoreBruceService" After="InstallFiles"
-              Condition="BRUCE_SERVICE_PATH AND NOT Installed" />
+              Condition="BRUCE_SERVICE_PATH AND (NOT Installed OR (REINSTALL AND NOT REMOVE~=&quot;ALL&quot;))" />
       <Custom Action="RemoveBruceService" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveBruceFirewallRules" After="RemoveBruceService"
