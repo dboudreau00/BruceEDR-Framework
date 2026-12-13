@@ -2,6 +2,32 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.7.2] - 2026-12-12
+
+A styled installer, and the desktop app reachable from the keyboard and a screen reader.
+
+### Added
+
+- **A styled installer.** The Welcome and Finish dialogs carry a BruceEDR side panel with the shield, the wordmark and the line "Endpoint detection, explained.", and the other dialogs a banner with the shield, in the app's own colours. Both are drawn at twice the size Windows Installer expects, so they stay sharp on high-DPI screens. The licence page has a heading. The artwork is HTML in `installer/art`, rendered to the bitmaps with `python installer/art/render.py`.
+- **Keyboard and screen reader access on the maps.** The process and file maps can be walked with the arrow keys, Home, End and Enter, and a screen reader hears each node with its position ("3 of 12"); network map destinations take the keyboard focus and say what they are.
+
+### Changed
+
+- Incident triage playback controls are named for a screen reader, and long titles show in full as tooltips.
+- The tab order through the window is fixed, and a screen reader reaches the controls of the page on show.
+- The maps keep a readable margin in a small window, and their search and toolbar wrap instead of being cut off.
+- Scout's save button says what it does: "Save and arm", "Save dry run" or "Save settings".
+- A standard user whose assistant key or incident library folder was refused is told to open the installed app as administrator.
+
+### Fixed
+
+- Tests that wait on loopback servers, fake scanners or a wall-clock budget no longer fail at random when many run at once; their checks are unchanged.
+
+### Known limits
+
+- Spoken output from Narrator was not checked (the test machine had no audio), and native Windows scaling at 200% was not checked; WPF rendering at 100%, 150% and 200% was.
+- Open issues are as in 3.7.1: #79 and #85 to #90.
+
 ## [3.7.1] - 2026-12-12
 
 Safer clean-up and release, recovery that survives a crash, and the Dashboard says when something needs attention.
