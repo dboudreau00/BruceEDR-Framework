@@ -28,6 +28,8 @@
     <PackageReference Include="System.Management" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
+    <!-- Reads Sigma rules (YAML) from rules/sigma. Pinned; the only YAML parser in the build. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(EnableYara)' == 'true'">
