@@ -44,6 +44,14 @@
     <EmbeddedResource Remove="tests/**/*" />
   </ItemGroup>
 
+  <!-- The companion programs are their own projects, one folder each under Companions/BruceEDR.*. The core's own hub, client and
+       runner code sits in Companions/ itself, so only those project folders are kept out of this compilation. -->
+  <ItemGroup>
+    <Compile Remove="Companions/BruceEDR.*/**" />
+    <None Remove="Companions/BruceEDR.*/**" />
+    <EmbeddedResource Remove="Companions/BruceEDR.*/**" />
+  </ItemGroup>
+
   <!-- The WPF GUI is its own project under gui/; keep it out of the console build. -->
   <ItemGroup>
     <Compile Remove="gui/**/*.cs" />

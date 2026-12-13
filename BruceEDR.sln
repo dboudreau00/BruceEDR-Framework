@@ -8,6 +8,12 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BruceEDR.Gui", "gui\BruceED
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BruceEDR.Tests", "tests\BruceEDR.Tests\BruceEDR.Tests.csproj", "{489726CB-BF07-4E0E-B063-DC15FD150E30}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BruceEDR.Scout", "Companions\BruceEDR.Scout\BruceEDR.Scout.csproj", "{5C09FBF0-2783-4488-AD94-80935A2936C3}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BruceEDR.Forwarder", "Companions\BruceEDR.Forwarder\BruceEDR.Forwarder.csproj", "{CF2A9BE6-F161-4CD8-A3BE-621BC2E06453}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BruceEDR.AvBridge", "Companions\BruceEDR.AvBridge\BruceEDR.AvBridge.csproj", "{FA2BDB0A-02EC-459F-83A7-9822D178269D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -26,6 +32,18 @@ Global
 		{489726CB-BF07-4E0E-B063-DC15FD150E30}.Debug|x64.Build.0 = Debug|x64
 		{489726CB-BF07-4E0E-B063-DC15FD150E30}.Release|x64.ActiveCfg = Release|x64
 		{489726CB-BF07-4E0E-B063-DC15FD150E30}.Release|x64.Build.0 = Release|x64
+		{5C09FBF0-2783-4488-AD94-80935A2936C3}.Debug|x64.ActiveCfg = Debug|x64
+		{5C09FBF0-2783-4488-AD94-80935A2936C3}.Debug|x64.Build.0 = Debug|x64
+		{5C09FBF0-2783-4488-AD94-80935A2936C3}.Release|x64.ActiveCfg = Release|x64
+		{5C09FBF0-2783-4488-AD94-80935A2936C3}.Release|x64.Build.0 = Release|x64
+		{CF2A9BE6-F161-4CD8-A3BE-621BC2E06453}.Debug|x64.ActiveCfg = Debug|x64
+		{CF2A9BE6-F161-4CD8-A3BE-621BC2E06453}.Debug|x64.Build.0 = Debug|x64
+		{CF2A9BE6-F161-4CD8-A3BE-621BC2E06453}.Release|x64.ActiveCfg = Release|x64
+		{CF2A9BE6-F161-4CD8-A3BE-621BC2E06453}.Release|x64.Build.0 = Release|x64
+		{FA2BDB0A-02EC-459F-83A7-9822D178269D}.Debug|x64.ActiveCfg = Debug|x64
+		{FA2BDB0A-02EC-459F-83A7-9822D178269D}.Debug|x64.Build.0 = Debug|x64
+		{FA2BDB0A-02EC-459F-83A7-9822D178269D}.Release|x64.ActiveCfg = Release|x64
+		{FA2BDB0A-02EC-459F-83A7-9822D178269D}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
