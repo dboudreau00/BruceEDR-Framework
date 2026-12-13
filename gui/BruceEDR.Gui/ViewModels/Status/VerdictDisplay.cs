@@ -119,6 +119,7 @@ public static class VerdictDisplay
         => s.Terminated ? "Terminated"
          : s.Exited ? "Ended"
          : s.SuspendedByAnalyst ? "Suspended"
+         : s.ReleasedByAnalyst ? "Released"
          : s.Contained ? ContainmentWord.Of(s, monitorOnly)
          : "Flagged";
 

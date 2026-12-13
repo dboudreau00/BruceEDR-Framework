@@ -191,6 +191,7 @@ public sealed record ProfileSnapshot
     public required bool Trusted { get; init; }
     public required bool Contained { get; init; }
     public required bool SuspendedByAnalyst { get; init; }
+    public bool ReleasedByAnalyst { get; init; }
     public required bool Terminated { get; init; }
     public required IReadOnlyList<string> Reasons { get; init; }
     public required IReadOnlyList<string> StagedArchives { get; init; }
@@ -303,6 +304,7 @@ public sealed class ThreatProfile
     /// <summary>Why enforce mode would not have contained it either. See ProfileSnapshot.WouldNotContain.</summary>
     public string WouldNotContain { get; set; } = "";
     public bool SuspendedByAnalyst { get; set; }
+    public bool ReleasedByAnalyst { get; set; }
     public bool Terminated { get; set; }
     public bool MemoryScanned { get; set; }
     /// <summary>Whether the image has been PE-analyzed; the parse is claimed once per process.</summary>

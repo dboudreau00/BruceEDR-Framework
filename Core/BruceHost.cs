@@ -1545,6 +1545,7 @@ public sealed class BruceHost : IDisposable
                             r.Message + "; WARNING: the outbound firewall block could not be " +
                             "removed, so this binary still has no network access");
                 }
+                if (r.Ok && !ended) _engine.MarkReleased(pid);
                 return r;
             }
             case ActionKind.Suspend:

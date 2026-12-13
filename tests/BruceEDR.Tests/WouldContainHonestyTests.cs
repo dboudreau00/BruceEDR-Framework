@@ -206,7 +206,16 @@ public sealed class WouldContainHonestyTests : IDisposable
         Assert.Contains("Would not contain", File.ReadAllText(TeachingFixtures.RepoFile("docs", "GLOSSARY.md")));
     }
 
-    // ================================================================ the score the verdict used
+    // A release changes the displayed state without discarding the recorded verdict.
+
+    [Fact]
+    public void Released_Row_No_Longer_Offers_Release()
+    {
+        var released = Snap(90) with { ReleasedByAnalyst = true };
+        Assert.Equal("Released", VerdictDisplay.State(released, monitorOnly: false));
+        Assert.False(ActionNotice.CanRelease(VerdictDisplay.State(released, monitorOnly: false)));
+        Assert.Equal("Suspended", VerdictDisplay.State(released with { SuspendedByAnalyst = true }, false));
+    }
 
     [Fact]
     public void A_Trusted_Program_Shows_The_Score_After_The_Discount_And_Says_How_It_Adds_Up()

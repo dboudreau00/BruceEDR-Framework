@@ -227,6 +227,23 @@ public sealed class MonitorModeTests : IDisposable
     }
 
     [Fact]
+    public void Release_clears_the_live_containment_count_but_keeps_the_verdict_latched()
+    {
+        var engine = new DetectionEngine(new EngineOptions(), _ => false, new EngineDependencies
+        {
+            Clock = new ManualClock(), ResolveProcessName = null,
+            Watchlist = Watchlist.Compile(new[] { new WatchlistEntryConfig { Value = "evil.exe", Match = "name", Action = "quarantine" } }),
+        });
+        Assert.Contains(engine.Ingest(Sig(8, "evil.exe")), r => r.Verdict == Verdict.Quarantine);
+        Assert.True(engine.SnapshotOne(8)!.Contained);
+        engine.MarkReleased(8);
+        Assert.False(engine.SnapshotOne(8)!.Contained);
+        Assert.True(engine.SnapshotOne(8)!.ReleasedByAnalyst);
+        Assert.True(engine.SetSuspendedByAnalyst(8, true));
+        Assert.False(engine.SnapshotOne(8)!.ReleasedByAnalyst);
+    }
+
+    [Fact]
     public void An_exited_process_monitor_mode_only_reported_is_pruned_but_real_containment_is_kept()
     {
         var clock = new ManualClock();
