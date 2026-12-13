@@ -147,6 +147,33 @@ The old command names of the core keep working. `BruceEDR.exe --scan file` finds
 `companions\` first), runs it with the same arguments on the same console, and returns its exit code. When the companion is
 not installed it prints which installer feature to add and exits with code 2.
 
+## Scout in particular
+
+`BruceEDR.Scout.exe` is the whole of Scout's engine (`docs/SCOUT.md`). The core has no Scout engine: it reads Scout's files and answers
+the app's and the console's questions from them, and it runs the steps Scout asks for through the hub.
+
+- **It watches by itself.** It starts a kernel event session of its own, `BruceEDR-Scout` (process events only; the core's sessions are
+  `BruceEDR-Kernel` and the others), and falls back to WMI when that cannot start, the same fallback the core uses. A core that is
+  stopped, busy or in monitor mode does not stop it. Only one Scout runs at a time (a machine-wide lock named
+  `Global\BruceEDR-Scout`, SYSTEM and Administrators only): a second one, such as `--console` beside the service, says so and does nothing.
+- **It reads its own config.** `scout.*` and `response.isolationAllowlist` from `bruce.config.json`, the same file as everything else. It
+  refuses a config a standard user can change, keeps working on what it has when a reload is refused, and applies a reload that disarms
+  immediately (waiting steps are cancelled). With no readable config it does nothing and says why.
+- **Steps the core does.** `Suspend`, `Kill`, `CollectTriage`, `MemoryDump`, `FirewallBlock`, `QuarantineImage` and `IsolateHost` (and the
+  release of isolation) are `act` messages. The core checks the start time of the process again, the containment guard, the vendor list and
+  the safe-process lists, and writes its own events and records. With the core away each answers "needs the core engine" and the rest of the
+  schedule runs. Isolation is released by the Scout program itself when the core cannot be reached, so an unlock never waits for it.
+- **Steps it does itself.** Everything else: `Log`, `Notify`, `MessageUser`, `FlushDns`, `LockSession`, `LogOffUser`, `BlockImage`,
+  `NetworkCut`, `UsbLock`, `RunCommand`, `PowerOff`, `RequireUnlock`, the lockdown record and its drift check, the boot loop breaker.
+- **Events.** Every event Scout raises is sent to the core as `ingest-event` (the core logs it through every sink, so a `Notify` reaches the
+  forwarder and the SIEM as before) and one line of it goes to `companions\logs\scout.log`. Its run history (`scout\history.jsonl`) is
+  written by Scout whether or not a core is there.
+- **Its files.** `scout\` under `%ProgramData%\BruceEDR` is the same private folder as before: the lockdown record, the password files, the
+  acknowledgements, the run history and the status file (`status.json`) that the app and the core read.
+- **Commands.** `BruceEDR.exe --scout-test`, `--scout-set-password`, `--scout-ack-commands`, `--scout-ack-poweroff` and `--scout-rearm`
+  read or write Scout's files and run in either program with the same code. `--scout-unlock` changes the PC, so the core passes it to the
+  Scout program (on the same console, with its exit code); the app's unlock gives the Scout program the password on its standard input.
+
 ## Writing a companion of your own
 
 A companion is a small program that references the core assembly and gives the shared runner one object:
