@@ -240,8 +240,9 @@ public static class SamplesCommandLine
     }
 
     /// <summary>
-    /// The event log file and the syslog and webhook outputs the config switches on, built as the agent builds them, so a
-    /// command line lookup reaches the same places. The audit chain is the running agent's alone and is not written.
+    /// The event log file the config names, built as the agent builds it. The audit chain is the running agent's alone and is not
+    /// written. The syslog and webhook outputs are the Forwarder companion's since 3.9, which follows the agent's own events; a
+    /// request made at the command line is in the event log only.
     /// </summary>
     private static CompositeSink Sinks(BruceConfig config, TextWriter output)
     {
@@ -256,12 +257,6 @@ public static class SamplesCommandLine
             sinks.Add(native ? new JsonlSink(jsonl) : new FormattingSink(jsonl, formatter));
         }
         catch (Exception ex) { output.WriteLine("The event log cannot be written, so this request is not recorded there: " + ex.Message); }
-        try
-        {
-            if (t.Syslog.Enabled) sinks.Add(OutputSinks.Syslog(t.Syslog, formatter));
-            if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url)) sinks.Add(OutputSinks.Webhook(t.Webhook, formatter));
-        }
-        catch (Exception ex) { output.WriteLine("An output could not be set up, so this request does not reach it: " + ex.Message); }
         return new CompositeSink(sinks);
     }
 

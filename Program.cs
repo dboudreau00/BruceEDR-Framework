@@ -152,10 +152,16 @@ if (mode == LaunchMode.SecurityProducts)
 // Exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed.
 if (mode == LaunchMode.Scan)
     return BruceEDR.Security.Scan.ScanCommandLine.Run(configPath, LaunchModes.Value(args, "--scan") ?? "", Console.Out);
-// Output commands. Neither starts the engine. --test-outputs is the one command that sends anything: one marked
-// test event to each output the config switches on.
-if (mode == LaunchMode.TestOutputs) { int rc = OutputsCommandLine.Test(configPath, Console.Out); WaitForKeyIfOwnConsole(); return rc; }
-if (mode == LaunchMode.SetWebhookSecret) { int rc = OutputsCommandLine.SetWebhookSecret(); WaitForKeyIfOwnConsole(); return rc; }
+// Output commands. Both belong to the Forwarder companion since 3.9 and keep working here: the core runs BruceEDR.Forwarder.exe
+// with the same arguments on this console and returns its exit code, or says which installer feature to add.
+// --test-outputs is the one command that sends anything: one marked test event to each output the config switches on.
+if (mode is LaunchMode.TestOutputs or LaunchMode.SetWebhookSecret)
+{
+    var forwarded = args.Any(a => string.Equals(a, "--config", StringComparison.OrdinalIgnoreCase)) ? args : args.Concat(new[] { "--config", configPath }).ToArray();
+    int rc = BruceEDR.Companions.CompanionPassThrough.Run(BruceEDR.Companions.CompanionNames.Forwarder, forwarded, Console.Out, Console.In);
+    WaitForKeyIfOwnConsole();
+    return rc;
+}
 // Turn a Windows event recording into a replay scenario. Reads one file and writes one new file; starts no engine.
 if (mode == LaunchMode.ConvertReplay)
 {
