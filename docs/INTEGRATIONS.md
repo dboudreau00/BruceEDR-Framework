@@ -26,6 +26,10 @@ Read this before you rely on any of it.
 - **SIEM:** the sending side is covered by the test suite against listeners on the same machine.
   The receiving side was not: the Splunk, Elastic, Microsoft Sentinel and Wazuh recipes and content
   were **written from each product's documentation and not run against a live instance**.
+- **Sample lookup and submission:** the test suite never calls VirusTotal or UnpacMe; it uses a
+  fake transport. The VirusTotal requests were written from VirusTotal's API v3 reference, and
+  UnpacMe is not reached at all in this version. [SAMPLE_SUBMISSION.md](SAMPLE_SUBMISSION.md) says
+  what was checked against a live service.
 - **The examples on this page** are loaded by the test suite through the same loaders the agent
   uses, so they are valid configuration. That proves the example is well formed. It does not prove
   that the third-party product on the other end behaves as its documentation says.
@@ -37,6 +41,7 @@ Read this before you rely on any of it.
 | Antivirus coexistence | on, read only | [AV_COEXISTENCE.md](AV_COEXISTENCE.md) |
 | Microsoft Defender detections | on, read only | [AV_COEXISTENCE.md](AV_COEXISTENCE.md) |
 | Antivirus second opinion (file scanning) | on for AMSI and Defender; no external scanner | [AV_SCANNING.md](AV_SCANNING.md) |
+| Sample lookup and submission (VirusTotal, UnpacMe) | off; sends nothing | [SAMPLE_SUBMISSION.md](SAMPLE_SUBMISSION.md) |
 | SIEM outputs (file, syslog, webhook) | the incident file only | [SIEM.md](SIEM.md) |
 | SIEM content (parsers, templates, rules) | shipped, nothing to switch on | [integrations/siem](../integrations/siem/README.md) |
 | Control API | off | [CONTROL_API.md](CONTROL_API.md) |
@@ -78,6 +83,17 @@ answer `BruceEDR.exe --scan <file>` and the playbook action `ScanWithAntivirus`.
 **When to use it.** Leave it on. Add a scanner when you have an on-demand scanner (ClamAV, a
 vendor's command line tool) whose opinion you want on every incident. Nothing leaves the machine.
 [AV_SCANNING.md](AV_SCANNING.md)
+
+### Sample lookup and submission
+
+**What it is.** BruceEDR can look a program's SHA-256 up at VirusTotal (only the hash leaves the
+PC) and, when you allow it, upload one file you pick and confirm. A detection above your threshold
+adds points; a clean or unknown answer removes none. UnpacMe is documented and configured but not
+reached in this version. Off by default; the API key lives in a protected file
+(`BruceEDR.exe --set-virustotal-key`), never in the config.
+**When to use it.** On a lab or analysis PC, to get many engines' opinion on a program BruceEDR
+flagged. Never upload documents or anything with personal or company data: an upload is shared and
+cannot be taken back. [SAMPLE_SUBMISSION.md](SAMPLE_SUBMISSION.md)
 
 ### SIEM outputs
 
@@ -383,6 +399,7 @@ Everything else, and what the API can never do: [CONTROL_API.md](CONTROL_API.md)
 | `BruceEDR.exe --scan <file>` | asks every scanner that is on about one file; the file is left where it is | for Defender's tool and your own scanners |
 | `BruceEDR.exe --test-outputs` | sends one marked test event through every output that is on | when the webhook uses a secret file |
 | `BruceEDR.exe --set-webhook-secret` | stores the webhook's token where only SYSTEM and administrators can read it | yes |
+| `BruceEDR.exe --set-virustotal-key` | stores the VirusTotal API key the same way; `--lookup` and `--submit` are in [SAMPLE_SUBMISSION.md](SAMPLE_SUBMISSION.md) | yes |
 | `BruceEDR.exe --selftest` | validates the config, the rule packs and the safe-process lists, and replays every scenario | no |
 
 None of them starts monitoring, and each can run while the service is running.
