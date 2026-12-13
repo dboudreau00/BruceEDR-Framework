@@ -121,6 +121,26 @@ public sealed class ScoutCompanionTests : IDisposable
         Assert.Empty(svc.History());
     }
 
+    [Fact]
+    public void The_hosts_Scout_status_is_read_from_files_at_most_every_five_seconds()
+    {
+        int reads = 0;
+        long now = 0;
+        var cached = Composition.CachedScoutStatus(() => { reads++; return new ScoutStatus { Mode = ScoutModes.Armed }; }, TimeSpan.FromSeconds(5), () => now);
+
+        Assert.Equal(ScoutModes.Armed, cached().Mode);
+        now = 4_900; cached();
+        Assert.Equal(1, reads);
+        now = 5_100; cached();
+        Assert.Equal(2, reads);
+
+        // A read that fails is not kept: the next call tries again.
+        int calls = 0;
+        var flaky = Composition.CachedScoutStatus(() => ++calls == 1 ? throw new IOException("busy") : new ScoutStatus(), TimeSpan.FromSeconds(5), () => now);
+        Assert.Throws<IOException>(() => flaky());
+        Assert.NotNull(flaky());
+    }
+
     // ------------------------------------------------------------------ unlock is the companion program's, and says so when it is not there
 
     [Fact]
@@ -154,6 +174,21 @@ public sealed class ScoutCompanionTests : IDisposable
         Assert.Equal(new[] { "--scout-unlock", "--password-stdin", "--via", "the desktop app" }, given);
         Assert.DoesNotContain(given!, a => a.Contains("password that", StringComparison.Ordinal));
         Assert.Equal("a password that is never printed", typed);
+    }
+
+    [Fact]
+    public void A_companion_started_for_a_program_with_no_console_gets_no_window_and_one_on_the_console_shares_it()
+    {
+        var shared = CompanionPassThrough.StartInfo(@"C:\x\BruceEDR.Scout.exe", new[] { "--scout-unlock" }, shareConsole: true);
+        Assert.False(shared.CreateNoWindow);
+        Assert.False(shared.RedirectStandardInput);
+        Assert.False(shared.RedirectStandardOutput);
+
+        var taken = CompanionPassThrough.StartInfo(@"C:\x\BruceEDR.Scout.exe", new[] { "--scout-unlock", "--password-stdin" }, shareConsole: false);
+        Assert.True(taken.CreateNoWindow);
+        Assert.True(taken.RedirectStandardInput && taken.RedirectStandardOutput && taken.RedirectStandardError);
+        Assert.False(taken.UseShellExecute);
+        Assert.Equal(new[] { "--scout-unlock", "--password-stdin" }, taken.ArgumentList);
     }
 
     [Fact]
@@ -294,13 +329,14 @@ public sealed class ScoutCompanionTests : IDisposable
     public async Task The_hub_still_refuses_what_an_analyst_action_would_refuse_when_scout_asks()
     {
         var backend = new FakeBackend();
-        using var hub = NewHub(backend);
+        const int corePid = 4_000_001;                       // the hub's own process in this test is not the test's process
+        using var hub = NewHub(backend, tune: b => b.SelfPid = corePid);
         var client = ScoutClient(hub.PipeName);
         Assert.True(await WaitAsync(() => client.Connected));
         var core = new HubScoutCoreActions(client);
 
         var system = await Task.Run(() => core.Kill(Match(pid: 4)));
-        var itself = await Task.Run(() => core.Suspend(Match(pid: Environment.ProcessId)));
+        var itself = await Task.Run(() => core.Suspend(Match(pid: corePid)));
         var noStart = await Task.Run(() => core.Kill(Match() with { ProcessStartUtc = null }));
 
         Assert.False(system.Ok);
@@ -355,6 +391,24 @@ public sealed class ScoutCompanionTests : IDisposable
         Assert.Equal(ScoutStepOutcome.Failed, run.Steps.Single(s => s.StepId == "s3").Outcome);
         Assert.Equal(ScoutStepOutcome.Done, run.Steps.Single(s => s.StepId == "s4").Outcome);
         Assert.Contains(events, e => e.Message.Contains("needs the core engine", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Scout_never_asks_the_core_to_act_on_the_Scout_program_itself_and_a_rule_may_not_watch_any_BruceEDR_program_to_act_on_it()
+    {
+        int sent = 0;
+        var core = new HubScoutCoreActions((a, t) => { sent++; return new ActResultMessage { Id = a.Id, Ok = true, Message = "ok" }; });
+        var self = Match(pid: Environment.ProcessId);
+
+        Assert.False(core.Kill(self).Ok);
+        Assert.False(core.MemoryDump(self, 64).Ok);
+        Assert.Equal(0, sent);
+
+        foreach (var own in new[] { "BruceEDR.exe", "BruceEDR.Gui.exe", "BruceEDR.Scout.exe", "BruceEDR.Forwarder.exe", "bruceedr.avbridge.exe" })
+        {
+            var cfg = new ScoutConfig { Mode = ScoutModes.Armed, Rules = new[] { Rule("r1", ScoutModes.Armed, own, Step("s1", ScoutActions.Kill)) } };
+            Assert.Contains(ScoutValidation.Validate(cfg, new ScoutValidationContext()), i => i.Severity == ScoutIssueSeverity.Error && i.Message.Contains("protected", StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [Fact]
