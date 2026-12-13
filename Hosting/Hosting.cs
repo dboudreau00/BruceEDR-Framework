@@ -794,6 +794,11 @@ public sealed class Composition : IDisposable
     {
         var c = cfg.Api.Control;
         if (!c.Enabled) return;
+        if (ControlServer.InlineTokenProblem(c.Token) is { } inline)
+        {
+            Log.Error("control server not started: " + inline);
+            return;
+        }
         try
         {
             var backend = new ControlBackend(this);

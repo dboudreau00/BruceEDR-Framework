@@ -205,6 +205,14 @@ public sealed class ControlServer : IDisposable
                 // exists to keep out. It goes to an ACL'd file now, and to the console
                 // only when there is a person at it.
                 string? tokenPath = WriteTokenFile(_token, out string? aclProblem);
+                if (tokenPath is not null && aclProblem is not null)
+                {
+                    // Fail closed: a token file other accounts can read hands them the control plane.
+                    try { File.Delete(tokenPath); } catch { }
+                    _log.Error("control server refused to start: its token file " + tokenPath + " could not be made " +
+                               "readable by SYSTEM and Administrators only (" + aclProblem + "), so the token was not kept.");
+                    return false;
+                }
                 if (tokenPath is not null)
                     _log.Info("control server generated a bearer token; written to " + tokenPath +
                               (aclProblem is null ? " (SYSTEM and Administrators only)"
@@ -626,6 +634,18 @@ public sealed class ControlServer : IDisposable
     /// <summary>Where a generated token is persisted for the operator to read back.</summary>
     public static string TokenFilePath =>
         Path.Combine(Environment.GetEnvironmentVariable("ProgramData") ?? @"C:\ProgramData", "BruceEDR", "control.token");
+
+    /// <summary>
+    /// A token typed into bruce.config.json is readable by every user of the PC (the file is admin-only to change, not
+    /// to read), and whoever holds it can use every route that is on, kill included when actions are allowed. So the
+    /// API refuses one there, as the webhook refuses a credential header; left empty, a fresh token goes to
+    /// control.token, readable by SYSTEM and Administrators only.
+    /// </summary>
+    public static string? InlineTokenProblem(string? configuredToken)
+        => string.IsNullOrEmpty(configuredToken) ? null
+            : "api.control.token is set in bruce.config.json, which every user of this PC can read. Remove it (leave it " +
+              "empty): BruceEDR then makes a new token at each start and writes it to " +
+              @"C:\ProgramData\BruceEDR\control.token, which only SYSTEM and Administrators can read.";
 
     private static string? WriteTokenFile(string token, out string? aclProblem)
     {

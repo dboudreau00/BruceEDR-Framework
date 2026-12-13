@@ -36,10 +36,12 @@ for a restart. The agent must be running (the service, or the console agent); th
 
 Every route except the health check needs the header `Authorization: Bearer <token>`.
 
-**Leave `token` empty.** The agent then makes a new random token (64 hex characters) every time it
+**Leave `token` empty.** The agent makes a new random token (64 hex characters) every time it
 starts and writes it to `C:\ProgramData\BruceEDR\control.token`, which only SYSTEM and
-Administrators can read. A token typed into `bruce.config.json` works too, but that file can be read
-by every user of the PC, and whoever holds the token can use every route that is switched on.
+Administrators can read. Since 3.7.2 a token typed into `bruce.config.json` is refused and the API
+does not start: that file can be read by every user of the PC, and whoever holds the token can use
+every route that is switched on. The API also refuses to start when it cannot make `control.token`
+private.
 
 Read the token from an administrator prompt:
 

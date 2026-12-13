@@ -391,7 +391,7 @@ internal sealed class FoldersCheck : IDoctorCheck
         var sys = c.System;
         if (sys.WriteRisk(c.InstallDirectory) is { } risk)
             yield return DoctorFinding.Warning(
-                $"The folder BruceEDR runs from can be changed by a standard user ({risk}). The desktop app and --console still work, but --install refuses to register a SYSTEM service from here.",
+                $"The folder BruceEDR runs from can be changed by a standard user ({risk}). Monitoring from here is refused (the service, --console and the desktop app's Start), and --install refuses to register a SYSTEM service from here.",
                 @"Copy the whole folder to C:\Program Files\BruceEDR (or use the MSI) and run it from there.");
         else
             yield return DoctorFinding.Ok($"Only administrators can change the install folder {c.InstallDirectory}.");
@@ -602,6 +602,11 @@ internal sealed class DriverCheck : IDoctorCheck
                     (wanted ? (c.Config.Response.IsEnforcing ? " Kernel blocking is on and the response mode is enforce, so it refuses access to the guarded stores."
                                                              : " detection.kernelBlocking is on, but the driver only blocks in enforce mode; in monitor mode it reports.")
                             : " detection.kernelBlocking is off, so it only reports."));
+                // The driver's port admits SYSTEM only (kernel/BruceFilter/BruceFilter.c), so only the service talks to it.
+                if (c.System.Service(c.Config.Service.ServiceName) != DoctorServiceState.Running)
+                    yield return DoctorFinding.Warning(
+                        "The driver accepts connections from SYSTEM only, so only the BruceEDR service can use it. The desktop app and --console run as your account and cannot.",
+                        "Install and start the service (BruceEDR.exe --install) to use the driver.");
                 break;
             case DoctorServiceState.NotInstalled:
                 yield return wanted
@@ -683,6 +688,13 @@ internal sealed class ControlApiCheck : IDoctorCheck
             yield return DoctorFinding.Problem(
                 $"The control API is on with address '{api.Address}', which is not this PC's loopback address ({reason}). BruceEDR refuses to listen there, so the API will not start.",
                 "Set api.control.address to 127.0.0.1. To reach it from another machine, use an SSH tunnel or a reverse proxy you control.");
+            yield break;
+        }
+        if (ControlServer.InlineTokenProblem(api.Token) is not null)
+        {
+            yield return DoctorFinding.Problem(
+                "api.control.token is set in bruce.config.json, which every user of this PC can read, so BruceEDR refuses to start the control API.",
+                "Remove api.control.token (leave it empty). A new token is then written at each start to C:\\ProgramData\\BruceEDR\\control.token, readable by SYSTEM and Administrators only.");
             yield break;
         }
         yield return DoctorFinding.Ok($"The control API is on at {prefix}, reachable from this PC only, and every request needs the bearer token.");

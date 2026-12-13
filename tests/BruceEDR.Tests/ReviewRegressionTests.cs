@@ -443,10 +443,24 @@ public sealed class ReviewRegressionTests : IDisposable
         Assert.Equal(before, engine.SnapshotOne(21)!.Score);
         Assert.Empty(engine.SnapshotOne(21)!.StagedArchives);
 
+        // Another program writing into BruceEDR's folder is not excused: it is judged exactly as it would be with no
+        // exclusion at all, also when a ".." spelling walks the path back into the folder.
+        var plain = new DetectionEngine(new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70 }, _ => false,
+            new EngineDependencies { ResolveProcessName = null });
+        foreach (var e in new[] { engine, plain })
+        {
+            e.Ingest(Sig(22, "dropper.exe", cmd: "-enc BBBB", atSeconds: 2));
+            e.Ingest(new Signal { Kind = SignalKind.FileCreate, Pid = 22, ProcessName = "dropper.exe",
+                FilePath = @"C:\ProgramData\BruceEDR\..\BruceEDR\loot.zip", TimestampUtc = new DateTime(2026, 1, 1, 0, 0, 2, DateTimeKind.Utc) });
+        }
+        Assert.Equal(plain.SnapshotOne(22)!.Score, engine.SnapshotOne(22)!.Score);
+        Assert.Equal(plain.SnapshotOne(22)!.StagedArchives, engine.SnapshotOne(22)!.StagedArchives);
+
         // A folder that only starts with the same letters is not BruceEDR's.
         engine.Ingest(new Signal { Kind = SignalKind.FileCreate, Pid = 0, FilePath = @"C:\ProgramData\BruceEDRx\loot.zip",
             TimestampUtc = new DateTime(2026, 1, 1, 0, 0, 3, DateTimeKind.Utc) });
-        Assert.True(engine.SnapshotOne(21)!.Score > before);
+        // (It is charged to the most recently active flagged process, which is the dropper by now.)
+        Assert.Contains(new[] { 21, 22 }, pid => engine.SnapshotOne(pid)!.StagedArchives.Any(f => f.Contains(@"\bruceedrx\")));
     }
 
     [Fact]

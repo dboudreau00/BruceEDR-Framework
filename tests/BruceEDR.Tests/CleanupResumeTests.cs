@@ -274,10 +274,13 @@ public sealed class CleanupResumeTests : IDisposable
         var r = new SuspendRecord(900_052, 111, "one.exe", 1, DateTime.UtcNow);
         Write(r, r);
         var original = File.ReadAllText(File_);
-        SuspendLedger.Forget(r.Pid);
-        Assert.NotNull(SuspendLedger.LastProblem);
+        // Cleanup never acts on a record it cannot trust, and leaves it as it was.
         Assert.False(SuspendLedger.ResumeAll(File_, Trusted, false, _ => 111, _ => throw new Exception()).Ok);
         Assert.Equal(original, File.ReadAllText(File_));
+        // An edit sets the damaged record aside whole (nothing in it is lost) and records from a fresh file.
+        SuspendLedger.Forget(r.Pid);
+        Assert.Contains("set aside", SuspendLedger.LastProblem);
+        Assert.Equal(original, File.ReadAllText(Assert.Single(Directory.GetFiles(_dir, "suspended.json.corrupt-*"))));
     }
 
     [Fact]
@@ -317,6 +320,20 @@ public sealed class CleanupResumeTests : IDisposable
         Assert.True(pending.ReleasePending);
         Assert.Contains("manual review", SuspendLedger.Preview(new[] { pending }));
         Assert.False(SuspendLedger.BeginRelease(first));
+    }
+
+    [Fact]
+    public void A_damaged_record_is_set_aside_and_recording_carries_on()
+    {
+        File.WriteAllText(File_, "[{\"pid\": 9301, \"creat");   // truncated mid-write
+        SuspendLedger.Use(File_, Trusted);
+        SuspendLedger.Record(930201, 555, "next.exe", DateTime.UtcNow);
+
+        var records = SuspendLedger.ReadSettled(File_)!;
+        Assert.Equal(930201, Assert.Single(records).Pid);   // the new suspend was recorded
+        var aside = Assert.Single(Directory.GetFiles(_dir, "suspended.json.corrupt-*"));
+        Assert.Contains("creat", File.ReadAllText(aside));   // the damaged file is kept for a person to read
+        Assert.Contains("set aside", SuspendLedger.LastProblem);
     }
 
     [Fact]

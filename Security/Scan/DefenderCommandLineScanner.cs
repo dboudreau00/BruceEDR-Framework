@@ -22,9 +22,12 @@ public sealed class DefenderCommandLineScanner : IFileScanner
     private readonly Func<long> _maxBytes;
     private readonly Func<int> _timeoutSeconds;
     private readonly Func<string?> _locate;
+    private readonly Func<bool?> _serviceRunning;
 
-    public DefenderCommandLineScanner(ScanPrograms programs, Func<bool> enabled, Func<long> maxBytes, Func<int> timeoutSeconds, Func<string?>? locate = null)
+    public DefenderCommandLineScanner(ScanPrograms programs, Func<bool> enabled, Func<long> maxBytes, Func<int> timeoutSeconds,
+        Func<string?>? locate = null, Func<bool?>? serviceRunning = null)
     {
+        _serviceRunning = serviceRunning ?? DefenderServiceRunning;
         _programs = programs;
         _enabled = enabled;
         _maxBytes = maxBytes;
@@ -35,6 +38,22 @@ public sealed class DefenderCommandLineScanner : IFileScanner
     }
 
     public string Name => ProviderName;
+
+    /// <summary>
+    /// Whether the Microsoft Defender Antivirus service (WinDefend) runs: true, false, or null when it cannot be told.
+    /// Beside another antivirus the service is stopped and MpCmdRun can only answer 0x800106BA, so the scanner is
+    /// not offered then and no MpCmdRun is started for every verdict.
+    /// </summary>
+    internal static bool? DefenderServiceRunning()
+    {
+        try
+        {
+            using var sc = new System.ServiceProcess.ServiceController("WinDefend");
+            return sc.Status == System.ServiceProcess.ServiceControllerStatus.Running;
+        }
+        catch (InvalidOperationException) { return false; }   // the service does not exist
+        catch { return null; }
+    }
 
     /// <summary>The arguments for a scan of one file that changes nothing.</summary>
     public static IReadOnlyList<string> Arguments(string filePath)
@@ -90,12 +109,14 @@ public sealed class DefenderCommandLineScanner : IFileScanner
             try { exe = _locate(); } catch { exe = null; }
             if (exe is not null) problem = _programs.Problem(exe);
         }
+        bool stopped = on && exe is not null && problem is null && SafeRunning() == false;
         return new ScannerInfo
         {
-            Name = Name, Kind = ScannerKinds.Defender, Enabled = on, Available = on && exe is not null && problem is null,
+            Name = Name, Kind = ScannerKinds.Defender, Enabled = on, Available = on && exe is not null && problem is null && !stopped,
             Detail = !on ? "Switched off (integrations.scan.useDefender)."
                 : exe is null ? "MpCmdRun.exe was not found, so Microsoft Defender Antivirus does not seem to be installed."
                 : problem is not null ? $"{exe} is refused: {problem}."
+                : stopped ? "The Microsoft Defender Antivirus service is not running (another antivirus is probably the active one), so it cannot answer."
                 : $"Uses {exe}. It answers only while the Microsoft Defender Antivirus service is running."
         };
     }
@@ -109,12 +130,19 @@ public sealed class DefenderCommandLineScanner : IFileScanner
         return r with { Duration = sw.Elapsed };
     }
 
+    private bool? SafeRunning()
+    {
+        try { return _serviceRunning(); } catch { return null; }
+    }
+
     private ScanResult ScanCore(string filePath, CancellationToken cancel)
     {
         if (!_enabled()) return ScanResult.NotScanned(Name, "switched off in the config");
         if (ScanFiles.Problem(filePath, _maxBytes(), out _) is { } fileProblem) return ScanResult.NotScanned(Name, fileProblem);
         string? exe = _locate();
         if (exe is null) return ScanResult.NotScanned(Name, "MpCmdRun.exe was not found; Microsoft Defender Antivirus is not installed");
+        if (SafeRunning() == false)
+            return ScanResult.NotScanned(Name, "the Microsoft Defender Antivirus service is not running; another antivirus is probably the active one");
         int timeout = _timeoutSeconds();
         var run = _programs.Run(exe, Arguments(filePath), timeout, cancel, out string refusal);
         if (run is null) return ScanResult.NotScanned(Name, $"{exe} was not started: {refusal}");

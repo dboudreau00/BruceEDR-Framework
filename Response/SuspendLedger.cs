@@ -164,17 +164,31 @@ public static class SuspendLedger
                 }
                 if (SafePaths.FindLink(path) is { } link)
                     throw new IOException($"The suspension record is reached through a link ({link}).");
+                string? note = null;
                 var list = Exists(path) ? Read(path) : new List<SuspendRecord>();
                 if (list is null)
                 {
-                    LastProblem = $"Could not read {path}. The existing suspension record was preserved.";
-                    return;
+                    // A file that cannot be opened right now (a lock, a permission) is left alone. A file that was read
+                    // but is not a record (truncated, hand-edited) would otherwise stop every later suspend from being
+                    // recorded: it is set aside, kept for a person to look at, and recording starts a new file.
+                    if (!Parses(path, out bool opened) && opened && SetAside(path) is { } aside)
+                    {
+                        note = $"{path} was damaged and was set aside as {aside}; suspensions are recorded in a new " +
+                               "file from now on. Check the set-aside file for processes that may still be suspended.";
+                        list = new List<SuspendRecord>();
+                    }
+                    else
+                    {
+                        LastProblem = $"Could not read {path}. The existing suspension record was preserved.";
+                        return;
+                    }
                 }
                 int before = list.Count;
                 edit(list);
                 if (list.Count != 0 || before != 0 || Exists(path))
                     SafePaths.ReplacePrivateFile(path, JsonSerializer.SerializeToUtf8Bytes(list, Json));
                 Publish(list);
+                if (note is not null) LastProblem = note;
             }
             catch (Exception ex)
             {
@@ -205,6 +219,34 @@ public static class SuspendLedger
     }
 
     /// <summary>The records in <paramref name="path"/>; null when the file cannot be read as a record.</summary>
+    /// <summary>Whether <paramref name="path"/> reads as a record; <paramref name="opened"/> says whether its bytes could be read at all.</summary>
+    private static bool Parses(string path, out bool opened)
+    {
+        opened = false;
+        byte[] bytes;
+        try { bytes = File.ReadAllBytes(path); opened = true; }
+        catch { return false; }
+        try
+        {
+            var list = JsonSerializer.Deserialize<List<SuspendRecord>>(bytes, Json);
+            var seen = new HashSet<int>();
+            return list is not null && list.All(r => r is not null && r.Pid > 4 && r.Created > 0 && r.Count > 0 && seen.Add(r.Pid));
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Moves a damaged record beside itself as suspended.json.corrupt-yyyyMMddHHmmss; null when it could not.</summary>
+    private static string? SetAside(string path)
+    {
+        try
+        {
+            string aside = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            File.Move(path, aside);
+            return aside;
+        }
+        catch { return null; }
+    }
+
     internal static List<SuspendRecord>? Read(string path)
     {
         try

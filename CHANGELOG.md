@@ -4,7 +4,11 @@ All notable changes to BruceEDR. This project follows [Semantic Versioning](http
 
 ## [3.7.2] - 2026-12-12
 
-A styled installer, and the desktop app reachable from the keyboard and a screen reader.
+A styled installer, the desktop app reachable from the keyboard and a screen reader, and the fixes from a review of the release candidate.
+
+### Read before upgrading
+
+- **A control API token written in `bruce.config.json` is refused**, and the API does not start until it is removed. That file can be read by every user of the PC. Leave `api.control.token` empty: a new token is written at each start to `C:\ProgramData\BruceEDR\control.token`, readable by SYSTEM and Administrators only. The API also refuses to start when it cannot make that file private.
 
 ### Added
 
@@ -21,6 +25,11 @@ A styled installer, and the desktop app reachable from the keyboard and a screen
 
 ### Fixed
 
+- **Another program's files in BruceEDR's own folders were not looked at.** The 3.7.1 fix that stopped BruceEDR's saved session from being scored skipped every file created in its folders, whoever wrote it. Only BruceEDR's own writes (and the unattributed watcher event of its session save) are skipped now, and a path is resolved before it is compared, so a `..` spelling changes nothing.
+- **Microsoft Defender was asked for a second opinion while its service was stopped.** Beside another antivirus, every verdict started MpCmdRun only to hear that Defender is not running, and `--doctor` counted Defender as a scanner that can answer. Both now check that the Defender service runs.
+- **A damaged record of suspended processes stopped all later recording.** A file that was read but is not a record (cut short, edited by hand) is now set aside as `suspended.json.corrupt-<time>`, kept for a person to look at, and recording carries on in a new file. A file that only could not be opened at that moment is left alone, and `--cleanup` still never acts on a record it cannot trust.
+- **`--doctor` contradicted itself** about a folder a standard user can change: it now says monitoring from there is refused, as the config check does.
+- **`--doctor` reported a loaded kernel driver as fine for every mode.** The driver accepts connections from SYSTEM only; when the service is not running, the doctor now says that the desktop app and `--console` cannot use it.
 - Tests that wait on loopback servers, fake scanners or a wall-clock budget no longer fail at random when many run at once; their checks are unchanged.
 
 ### Known limits
