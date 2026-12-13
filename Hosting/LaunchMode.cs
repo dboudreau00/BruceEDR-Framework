@@ -39,6 +39,8 @@ public enum LaunchMode
     SetWebhookSecret,
     /// <summary>--convert-replay &lt;in&gt; &lt;out.jsonl&gt;: turn a Windows event recording into a replay scenario. Starts no engine.</summary>
     ConvertReplay,
+    /// <summary>--sigma-report &lt;folder&gt;: each Sigma rule in a folder, loaded or left out and why. Reads files only, starts no engine.</summary>
+    SigmaReport,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -78,6 +80,7 @@ public static class LaunchModes
         if (Has(args, "--test-outputs")) return LaunchMode.TestOutputs;
         if (Has(args, "--set-webhook-secret")) return LaunchMode.SetWebhookSecret;
         if (Has(args, "--convert-replay")) return LaunchMode.ConvertReplay;
+        if (Has(args, "--sigma-report")) return LaunchMode.SigmaReport;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
@@ -90,11 +93,11 @@ public static class LaunchModes
         "--test-outputs", "--set-webhook-secret"
     };
     /// <summary>Commands that take a value: one at a time like the others, and "needs a value" without one.</summary>
-    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan" };
+    private static readonly string[] CommandsWithValue = { "--scout-test", "--scout-rearm", "--scan", "--sigma-report" };
     /// <summary>Commands that take two values: an input and an output.</summary>
     private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
     private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose" };
-    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios" };
+    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma" };
 
     /// <summary>
     /// What is wrong with <paramref name="args"/>, in a sentence for the person who typed them, or null when every
@@ -119,7 +122,7 @@ public static class LaunchModes
             if (CommandsWithValue.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
             {
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                    return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--scan", StringComparison.OrdinalIgnoreCase) ? "<file>" : "<rule-id>")}";
+                    return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--scan", StringComparison.OrdinalIgnoreCase) ? "<file>" : string.Equals(a, "--sigma-report", StringComparison.OrdinalIgnoreCase) ? "<folder>" : "<rule-id>")}";
                 if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
                 i++;
                 continue;

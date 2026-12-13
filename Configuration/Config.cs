@@ -359,6 +359,11 @@ public sealed class DetectionConfig
 
     /// <summary>Directory of declarative JSON detection rules, hot-reloaded with the config.</summary>
     public string RulesPath { get; set; } = "rules/detection";
+    /// <summary>
+    /// Directory of Sigma rules (YAML), translated and loaded beside the JSON packs and reloaded with them. Blank turns
+    /// Sigma rules off. A file a standard user can change is not loaded. See docs/DETECTION_LAB.md.
+    /// </summary>
+    public string SigmaRulesPath { get; set; } = "rules/sigma";
     /// <summary>Load the JSON rule packs at all. Off means builtin C# rules only.</summary>
     public bool EnableRuleEngine { get; set; } = true;
     /// <summary>

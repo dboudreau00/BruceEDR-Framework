@@ -1,0 +1,38 @@
+# An example Sigma rule written for BruceEDR (not copied from SigmaHQ). It shows:
+#   - cidr, matching an address range
+#   - Initiated: 'true', which always holds for BruceEDR's network signals (they are connections this machine opened)
+#   - a filter, so known agents are left alone: 'selection and not 1 of filter_*'
+title: Connection to the cloud instance metadata address
+id: d4514ee4-1dc2-44bd-b514-fabdff1c7603
+status: experimental
+description: >-
+  A program connected to 169.254.169.254, the address cloud platforms answer with a virtual machine's settings and,
+  on some, its temporary credentials. The platform's own agents do this all the time; anything else asking is worth
+  a look, because stolen instance credentials open the cloud account.
+references:
+  - https://attack.mitre.org/techniques/T1552/005/
+author: BruceEDR project
+date: 2026-12-12
+tags:
+  - attack.credential-access
+  - attack.t1552
+  - attack.t1552.005
+logsource:
+  category: network_connection
+  product: windows
+detection:
+  selection:
+    DestinationIp|cidr: '169.254.169.254/32'
+    Initiated: 'true'
+  filter_azure_agent:
+    Image|endswith:
+      - '\WindowsAzureGuestAgent.exe'
+      - '\WaAppAgent.exe'
+  filter_aws_agent:
+    Image|endswith:
+      - '\amazon-ssm-agent.exe'
+      - '\EC2Launch.exe'
+  condition: selection and not 1 of filter_*
+falsepositives:
+  - Cloud tooling that is not in the filters (backup agents, monitoring agents)
+level: medium

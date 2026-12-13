@@ -1,0 +1,38 @@
+# An example Sigma rule written for BruceEDR (not copied from SigmaHQ). It shows:
+#   - dns_query and QueryName
+#   - a list of exact values (any one of them)
+#   - a filter written as a list of file names, joined with 'not'
+title: Public IP address lookup by a program that is not a browser
+id: ba7a1d79-9f11-485e-8a66-041fdf38bc01
+status: experimental
+description: >-
+  A program looked up a service that tells a computer its own public IP address. Malware does this right after it
+  starts, to report where it landed. A browser doing it is a person visiting the page, so browsers are left out.
+references:
+  - https://attack.mitre.org/techniques/T1016/
+author: BruceEDR project
+date: 2026-12-12
+tags:
+  - attack.discovery
+  - attack.t1016
+logsource:
+  category: dns_query
+  product: windows
+detection:
+  selection:
+    QueryName:
+      - 'api.ipify.org'
+      - 'ipinfo.io'
+      - 'icanhazip.com'
+      - 'checkip.amazonaws.com'
+      - 'ifconfig.me'
+  filter_browsers:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\firefox.exe'
+  condition: selection and not filter_browsers
+falsepositives:
+  - Dynamic-DNS updaters and VPN clients that check the public address
+  - Network diagnostic tools
+level: low
