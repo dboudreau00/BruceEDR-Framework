@@ -784,9 +784,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         bool wasReplay = IsReplay;
         if (!wasReplay && !ConfirmLeavingFrozen("Stop monitoring")) return;
         _stopping = true;
+        // Where the time goes when Stop or End replay feels slow: one line in the app log per stop, step by step.
+        var stopClock = System.Diagnostics.Stopwatch.StartNew();
+        var stopSteps = new List<string>();
+        void Step(string name) { stopSteps.Add($"{name} {stopClock.ElapsedMilliseconds} ms"); stopClock.Restart(); }
         try { _timer?.Stop(); } catch (Exception ex) { AppLog.Error("timer stop", ex); }
         _timer = null;
         Activity.Freeze();   // the run's picture stays on the maps and charts until the next one starts
+        Step("freeze");
         _composition = null;
         _replay = null;
         _host = null;
@@ -797,22 +802,30 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Monitors = "not started";
         Settings.KernelConnected = null;
         AttachScout(ScoutWiring.Offline(_configPath));
+        Step("scout");
         _coverageGaps = Array.Empty<string>();
         ClearProblem();
         StatusLevel = "off";
         StatusText = _serviceWatch.Short;
         ResetLiveViews();
+        Step("reset views");
         Setup.Load();
+        Step("set-up");
         ApplyRuleCoverage(Setup.Rules, 0);
         MergeTechniques(null);
+        Step("coverage");
         Setup.Message = wasReplay ? "Ending the replay..." : "Stopping...";
         IsSetupOpen = true;
         Triage.FlushSaves();
+        Step("triage saves");
+        var uiDone = System.Diagnostics.Stopwatch.StartNew();
 
         _stopTask = Task.Run(() =>
         {
+            var disposeClock = System.Diagnostics.Stopwatch.StartNew();
             try { comp.Dispose(); }
             catch (Exception ex) { AppLog.Error("engine stop", ex); }
+            long disposeMs = disposeClock.ElapsedMilliseconds;
             _dispatcher.BeginInvoke(() =>
             {
                 _stopping = false;
@@ -830,6 +843,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                         AppLog.Info(warning);
                     }
                 AppLog.Info(wasReplay ? "Replay ended by the operator." : "Engine stopped by the operator.");
+                // The screen's own share shows as the gap between the last step and "back on screen".
+                AppLog.Info($"stop timings: {string.Join(", ", stopSteps)}, engine stop {disposeMs} ms, back on screen after {uiDone.ElapsedMilliseconds} ms");
                 CommandManager.InvalidateRequerySuggested();
             });
         });
