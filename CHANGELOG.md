@@ -2,6 +2,48 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.8.0] - 2026-12-13
+
+The detection lab: replay real Windows telemetry, bring Sigma rules, practise incident response against ten timed incidents with a graded report, and look samples up at VirusTotal when you choose to.
+
+### Read before upgrading
+
+- **Sigma rules load by default** from `rules\sigma` beside the agent (`detection.sigmaRulesPath`; blank turns them off). Three small example rules ship with the project; Sigma levels score 5 to 60, so one Sigma rule alone never contains a process. A Sigma file a standard user can change is refused with a warning.
+- **Sample lookup and submission are off.** Nothing is sent to VirusTotal or UnpacMe until you switch a service on and store its key; an upload needs a second switch and a confirmation for every file.
+- **A new dependency:** YamlDotNet 18.1.1, used only to read Sigma rules.
+- The sidebar gains a LEARN section, so a tab position saved by an earlier version is ignored once. `--doctor` has two new checks (Sigma rules, sample submission).
+
+### Added
+
+- **Replay real Windows telemetry.** The self-test, the console's `replay`, the desktop app's replay list and its "Open an earlier session..." viewer accept a `.evtx` event log, a Sysmon or Security `.xml` export, and the JSON lines the OTRF Security-Datasets ("Mordor") ship, plain or zipped (read in memory). Sysmon 1, 3, 5, 7, 10, 11, 12, 13, 14, 22, 23, 26 and Security 4688 become the same signals the live monitors produce; every other event is counted as skipped with its reason. Recordings play on their own clock, a pid handed to a new process is kept as two processes, an export whose clock is a time zone off Sysmon's is corrected (and says so), and the handles Windows itself hands out at process creation are skipped. Checked against one public Security-Datasets recording.
+- **`BruceEDR.exe --convert-replay <recording> <scenario.jsonl>`** turns a recording into a replay scenario: how a real attack becomes a regression test.
+- **Sigma rules.** process_creation, file_event, file_delete, network_connection, dns_query, image_load, process_access and the registry categories; the modifiers contains, startswith, endswith, all, re, cidr, windash, exists and cased; full conditions. A rule is translated exactly or left out with the reason. Levels set the score, ATT&CK tags become techniques, and the rule's title, description and references show under "why it flagged". `BruceEDR.exe --sigma-report <folder>` lists every rule as loaded or left out; `--selftest` checks Sigma rules and a scenario can expect one (`rule:sigma-<id>:pid=N`).
+- **Detection lab page** (LEARN, Ctrl+Shift+L): pick a recording or scenario, see what it held and what was skipped, choose the rules (packs, Sigma, both, or the built-in checks), try Sigma rules from any folder in that replay only, replay it, and read which rules fired on which process, what scored and what was missed; save the run as a regression scenario with a `rule:` expectation for every rule that fired.
+- **Education module: ten timed incident exercises.** A phishing macro, an infostealer, living off the land, persistence, a noisy developer build as the false-positive control, a remote access trojan, LSASS dumping, lateral movement, exfiltration and ransomware, played through the real engine on a clock. Acknowledge, triage, contain (six actions), recover or mark a false positive, in the **Exercises page** (LEARN, Ctrl+Shift+E) or with `BruceEDR.exe --exercise`. The end report gives time to detect, acknowledge, contain and recover, dwell time, MTTD, MTTA and MTTR, RTO and RPO met or missed against each incident's stated targets, and a step-by-step walkthrough, each measure explained in plain words and stated to be a simulated lab measurement.
+- **A grade and a PDF certificate.** A published rubric (seven parts, 100 points, bands A to F). The one-page certificate carries no name: a machine ID made from a salted SHA-256 of the Windows MachineGuid (it cannot be turned back into the hardware) and a verification code that `BruceEDR.exe --verify-certificate` checks; it catches casual edits, not a determined forger.
+- **Live console window**: a dark, monospaced window streaming every event, rule hit, score change and verdict during a Lab replay or an exercise, with pause, follow, copy and clear; it keeps up with a fast replay.
+- **VirusTotal hash lookup and upload**, off by default: the key in a file only SYSTEM and Administrators can read (`--set-virustotal-key`) or an environment variable, never in the config or any output; `--lookup <file|sha256>` and `--submit <file> --service virustotal`; "Look up hash" and "Submit sample..." on a Dashboard row; the service state, today's use and "Set key" on the Integrations page. A detection adds points once, above a threshold, together with the local antivirus second opinion; a clean or unknown answer lowers nothing. The public API's limits (4 a minute, 500 a day) are kept on our side.
+- **UnpacMe**: settings, a protected key file and a doctor line; not reached in this version (see Known limits).
+- Docs: `docs/DETECTION_LAB.md`, `docs/EDUCATION.md`, `docs/SAMPLE_SUBMISSION.md`.
+- The app log records where the time goes each time a run or replay is stopped, step by step.
+
+### Changed
+
+- The set-up page counts the Sigma rules beside the rule packs and opens the Detection lab and the Exercises directly.
+- Replaying a long recording through the exercise engine reads back only the processes a signal changed.
+
+### Fixed
+
+- The process map no longer gives a process's events to an earlier process of the same pid that had already ended.
+
+### Known limits
+
+- The education incidents are synthesised, not captured: they prove the rules fire on the stated signals. BruceEDR has no rule for mass file renames or shadow copy deletion (#93); the ransomware incident teaches that gap openly.
+- Sysmon field names were checked against one public recording and Microsoft's published parsers; a live Sysmon recording is checked in the lab VM. Fields BruceEDR does not carry yet (OriginalFileName, Hashes, registry value data and others) leave the Sigma rules that need them out, with the reason.
+- UnpacMe is not reached: its API and its terms on sharing and keeping samples could not be confirmed from its own documentation.
+- Ending a replay can still feel slow; this release logs the time of each step so the next one can fix the slow part.
+- Open issues: #79, #85 to #90, #92, #93, #94.
+
 ## [3.7.2] - 2026-12-12
 
 A styled installer, the desktop app reachable from the keyboard and a screen reader, and the fixes from a review of the release candidate.
