@@ -36,6 +36,7 @@ public class InstallerUpgradeTests
             Assert.Contains("!" + name + "=3", condition);
             Assert.Equal(condition, Attr(doc.Descendants(Wix + "SetProperty").Single(x => Attr(x, "Id") == id), "Condition"));
         }
+        CheckRepairRollback(doc, "Rollback" + name + "Repair", "Pause" + name + "Service", "Resume" + name + "Service");
         var install = actions.Single(x => Attr(x, "Action") == "Install" + name + "Service");
         Assert.Equal("InstallFiles", Attr(install, "After"));
         Assert.Contains("&" + name + "=3", Attr(install, "Condition"));
@@ -43,6 +44,19 @@ public class InstallerUpgradeTests
         Assert.Equal("RemoveFiles", Attr(remove, "Before"));
         Assert.Contains("&" + name + "=2", Attr(remove, "Condition"));
         Assert.Equal("check", Attr(CustomAction(doc, "CheckScoutRemoval"), "Return"));
+    }
+
+    private static void CheckRepairRollback(XDocument doc, string rollback, string stop, string restore)
+    {
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom");
+        var undo = actions.Single(x => Attr(x, "Action") == rollback);
+        var pause = actions.Single(x => Attr(x, "Action") == stop);
+        XElement Command(string id) => doc.Descendants(Wix + "SetProperty").Single(x => Attr(x, "Id") == id);
+        Assert.Equal("rollback", Attr(CustomAction(doc, rollback), "Execute"));
+        Assert.Equal(stop, Attr(undo, "Before"));
+        Assert.Equal(Attr(pause, "Condition"), Attr(undo, "Condition"));
+        Assert.Equal(Attr(undo, "Condition"), Attr(Command(rollback), "Condition"));
+        Assert.Equal(Attr(Command(restore), "Value"), Attr(Command(rollback), "Value"));
     }
 
     private static XDocument Package() => XDocument.Load(TeachingFixtures.RepoFile("installer", "Package.wxs"));
@@ -95,6 +109,7 @@ public class InstallerUpgradeTests
     {
         // The 3.7.2 VM check: a repair replaced the running service's files in use and asked for a restart.
         var doc = Package();
+        CheckRepairRollback(doc, "RollbackBruceRepair", "StopBruceForRepair", "RestoreBruceService");
         var action = CustomAction(doc, "StopBruceForRepair");
         Assert.Equal("deferred", Attr(action, "Execute"));
         Assert.Equal("no", Attr(action, "Impersonate"));
