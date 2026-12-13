@@ -1196,6 +1196,8 @@ public sealed partial class Composition : IDisposable
             var pending = RestartRequiredChanges(Config, next);
             if (pending.Count > 0)
                 Log.Info("note: change takes effect after restart: " + string.Join(", ", pending));
+            // The syslog and webhook outputs are the Forwarder's; say so again if the new config wants one and none runs.
+            ForwarderNotice.Log(next.Telemetry, Log.Info);
 
             Config = next;
         }

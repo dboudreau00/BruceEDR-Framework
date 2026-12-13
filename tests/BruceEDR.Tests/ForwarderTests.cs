@@ -679,6 +679,41 @@ public sealed class ForwarderTests : IDisposable
     }
 
     [Fact]
+    public void A_reload_that_switches_an_output_on_says_again_that_the_Forwarder_sends_it()
+    {
+        string cfg = Path.Combine(_dir, "core3.config.json");
+        void Write(bool syslogOn) => File.WriteAllText(cfg, JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["detection"] = new { enableRuleEngine = false },
+            ["intel"] = new { enabled = false },
+            ["response"] = new { mode = "monitor", useEncryptedVault = false, isolationAllowlist = Array.Empty<string>() },
+            ["watchlist"] = new { enabled = false },
+            ["telemetry"] = new
+            {
+                jsonlPath = Path.Combine(_dir, "incidents3.jsonl"), auditPath = Path.Combine(_dir, "audit3.log"),
+                syslog = new { enabled = syslogOn, host = "127.0.0.1", port = 9, protocol = "tcp" }
+            }
+        }));
+        Write(false);
+        var sink = new CaptureSink();
+        var previous = ForwarderNotice.StatusReader;
+        ForwarderNotice.StatusReader = () => Reading(CompanionFreshness.Missing);
+        try
+        {
+            using var comp = Composition.Build(cfg, sink);
+            bool Notice(BruceEvent e) => e.Message.Contains("sent by the Forwarder companion, which is not running", StringComparison.Ordinal);
+            Assert.DoesNotContain(sink.Snapshot(), Notice);               // nothing is on: nothing to say
+
+            Write(true);
+            comp.ReloadConfig();
+            Assert.Single(sink.Snapshot(), Notice);
+            comp.ReloadConfig();
+            Assert.Equal(2, sink.Snapshot().Count(Notice));               // once for each reload that has an output on
+        }
+        finally { ForwarderNotice.StatusReader = previous; }
+    }
+
+    [Fact]
     public async Task A_core_whose_Forwarder_runs_stays_quiet_about_it()
     {
         using var syslog = new LineCatcher();
