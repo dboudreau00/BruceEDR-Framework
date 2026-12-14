@@ -2,6 +2,13 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.9.1] - 2026-12-13
+
+- Scout releases its process watcher while off. Saving a change to Dry run or Armed starts it again.
+- When Windows cannot allocate another kernel tracing session, the registry monitor tries the Windows registry event provider. If tracing resources are still unavailable, the app reports the gap and retries after 5, 15 and 30 seconds.
+- Exercises has separate full and single-incident choices, direct playback speed controls and guidance for the next action during a replay.
+- The Forwarder test waits for the failure report and status update as well as the failure count.
+
 ## [3.9.0] - 2026-12-13
 
 - Scout, SIEM forwarding and antivirus integrations now run in separate optional Windows services. The MSI defaults to core only on new installs and selects all three companions on upgrade from 3.8.0.

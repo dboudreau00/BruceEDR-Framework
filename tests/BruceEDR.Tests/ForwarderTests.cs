@@ -245,7 +245,9 @@ public sealed class ForwarderTests : IDisposable
 
         for (int i = 1; i <= 3; i++) rig.Hub.Emit(Event(i));
         Assert.True(await WaitAsync(() => rig.Counter("webhookFailed") == 3, 10000), rig.LogText());
-        Assert.Equal(CompanionStates.Degraded, rig.Status().Status!.State);
+        // The counter, the status file and the report on the pipe update independently.
+        Assert.True(await WaitAsync(() => rig.Status().Status?.State == CompanionStates.Degraded &&
+            backend.EventCount > 0, 10000), rig.LogText());
         lock (backend.Events) Assert.Single(backend.Events, e => e.Event.Level == "ERROR");               // three failures, one report
 
         Volatile.Write(ref answer, 200);

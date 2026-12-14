@@ -160,7 +160,8 @@ not installed it prints which installer feature to add and exits with code 2.
 `BruceEDR.Scout.exe` is the whole of Scout's engine (`docs/SCOUT.md`). The core has no Scout engine: it reads Scout's files and answers
 the app's and the console's questions from them, and it runs the steps Scout asks for through the hub.
 
-- **It watches by itself.** It starts a kernel event session of its own, `BruceEDR-Scout` (process events only; the core's sessions are
+- **Off releases the watcher.** Starting with 3.9.1, Scout leaves the process watcher stopped while its mode is off. Saving a change to Dry run or Armed starts it. The service still handles configuration changes and lockdown recovery.
+- **It watches by itself.** When enabled, it starts a kernel event session of its own, `BruceEDR-Scout` (process events only; the core's sessions are
   `BruceEDR-Kernel` and the others), and falls back to WMI when that cannot start, the same fallback the core uses. A core that is
   stopped, busy or in monitor mode does not stop it. Only one Scout runs at a time (a machine-wide lock named
   `Global\BruceEDR-Scout`, SYSTEM and Administrators only): a second one, such as `--console` beside the service, says so and does nothing.

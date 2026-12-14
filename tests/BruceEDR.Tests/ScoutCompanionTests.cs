@@ -431,10 +431,11 @@ public sealed class ScoutCompanionTests : IDisposable
     {
         public Action<Signal> Observe = _ => { };
         public bool Up = true;
+        public int Releases;
         public string Description => "a fake process source";
         public bool Alive => Up;
         public string? Problem => Up ? null : "the fake source stopped";
-        public void Dispose() { }
+        public void Dispose() => Releases++;
     }
 
     private sealed class Running : IAsyncDisposable
@@ -593,6 +594,24 @@ public sealed class ScoutCompanionTests : IDisposable
         Assert.Null(second.Companion.Engine);
         Assert.True(await WaitAsync(() => CompanionStatusFile.Read(second.CompanionFiles, "scout").Status?.State == "degraded", 8000));
         Assert.Contains("already running", CompanionStatusFile.Read(second.CompanionFiles, "scout").Status!.LastProblem);
+    }
+
+    [Fact]
+    public async Task Off_releases_the_watcher_and_a_reload_can_start_it_again()
+    {
+        await using var c = await StartCompanion(RandomPipe(), Config(ScoutModes.Off), NewPaths());
+        Assert.False(c.Companion.Engine!.Status().Watching);
+        Assert.Equal(ScoutStatus.OffReason, c.Companion.Engine.Status().NotWatchingReason);
+        Assert.DoesNotContain("watching through", c.Companion.StatusDetail());
+        var enabled = Config(ScoutModes.DryRun, Rule("r1", ScoutModes.DryRun, "test.exe", Step("s1", ScoutActions.Log)));
+        c.Reload(enabled);
+        Assert.True(c.Companion.Engine.Status().Watching);
+        Assert.Equal(0, c.Source.Releases);
+        c.Reload(Config(ScoutModes.Off));
+        Assert.Equal(1, c.Source.Releases);
+        Assert.False(c.Companion.Engine.Status().Watching);
+        c.Reload(enabled);
+        Assert.True(c.Companion.Engine.Status().Watching);
     }
 
     [Fact]

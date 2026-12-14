@@ -46,7 +46,8 @@ public sealed class ScoutCompanion : ICompanion
     private readonly ScoutCompanionParts _parts;
     private CompanionContext? _ctx;
     private ScoutEngine? _engine;
-    private IScoutProcessSource? _source;
+    private volatile IScoutProcessSource? _source;
+    private volatile bool _off;
     private EngineGuard? _guard;
     private FileSystemWatcher? _watcher;
     private Timer? _health;
@@ -127,20 +128,37 @@ public sealed class ScoutCompanion : ICompanion
                 Background = _parts.Background,
                 NotWatchingReason = NotWatching
             }, cfg.Scout, cfg.Response);
+            UpdateWatcher(cfg.Scout);
+            // Lockdown recovery and status must remain available even with process rules off.
+            _engine.StartWatching();
+        }
+    }
+
+    // Called under _gate, including reloads. A disabled Scout must not hold a system logger slot.
+    private void UpdateWatcher(ScoutConfig scout)
+    {
+        var ctx = _ctx!;
+        _off = ScoutValidation.CanonicalMode(scout.Mode, ScoutModes.Off) == ScoutModes.Off;
+        if (!_off && _source is { Alive: true }) return;
+        var previous = _source;
+        _source = null;
+        previous?.Dispose();
+        _problem = "";
+        if (!_off)
+        {
             try
             {
                 _source = (_parts.ProcessSource ?? ((observe, log) => new ScoutProcessWatcher(observe, log)))(Observe, _logger!);
                 ctx.Log($"Scout watches through {_source.Description}");
-                _problem = "";
             }
             catch (Exception ex)
             {
                 _problem = $"Scout cannot see programs start: {ex.Message}";
                 ctx.Degrade(_problem);
+                return;
             }
-            // The boot loop breaker, the drift timer and the status file start only once there is something watching.
-            _engine.StartWatching();
         }
+        if (ctx.DegradedReason?.StartsWith("Scout ", StringComparison.Ordinal) == true) ctx.Recover();
     }
 
     private void Observe(Signal s)
@@ -150,17 +168,21 @@ public sealed class ScoutCompanion : ICompanion
     }
 
     private string? NotWatching()
-        => _disposed ? "the Scout companion is stopping"
-         : _source is null ? (_problem.Length > 0 ? _problem : "the process-start watcher did not start")
-         : !_source.Alive ? "the process-start watcher stopped: " + (_source.Problem ?? "no reason was given")
-         : null;
+    {
+        var source = _source;
+        return _disposed ? "the Scout companion is stopping"
+             : _off ? ScoutStatus.OffReason
+             : source is null ? (_problem.Length > 0 ? _problem : "the process-start watcher did not start")
+             : !source.Alive ? "the process-start watcher stopped: " + (source.Problem ?? "no reason was given")
+             : null;
+    }
 
     private void CheckHealth()
     {
         try
         {
             if (_disposed || _ctx is null || _engine is null) return;
-            if (NotWatching() is { } why)
+            if (!_off && NotWatching() is { } why)
             {
                 string reason = "Scout is NOT watching: " + why;
                 if (_ctx.DegradedReason != reason && _ctx.DegradedReason?.StartsWith("Scout cannot", StringComparison.Ordinal) != true) _ctx.Degrade(reason);
@@ -190,7 +212,13 @@ public sealed class ScoutCompanion : ICompanion
                 return;
             }
             // The same rule as ever: a reload that turns a rule or Scout off, removes it, or lowers it cancels its waiting steps.
-            _engine.Apply(next.Scout, next.Response);
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _engine.Apply(next.Scout, next.Response);
+                UpdateWatcher(next.Scout);
+                _engine.WriteStatusFile();
+            }
             _ctx.Log("config: reloaded");
         }
         catch (Exception ex) { _ctx?.Warn($"Scout could not apply the reloaded config: {ex.GetType().Name}: {ex.Message}"); }
@@ -244,7 +272,7 @@ public sealed class ScoutCompanion : ICompanion
         var engine = _engine;
         if (engine is null) return _problem.Length > 0 ? _problem : "starting";
         var s = engine.Status();
-        string watching = s.Watching ? $"watching through {_source?.Description}" : "NOT WATCHING: " + s.NotWatchingReason;
+        string watching = _off ? ScoutStatus.OffReason : s.Watching ? $"watching through {_source?.Description}" : "NOT WATCHING: " + s.NotWatchingReason;
         return $"{watching}; mode {s.Mode}, {s.ArmedRules} armed and {s.DryRunRules} dry-run rule(s), {s.Names} name(s)" +
                (s.Lockdown is not null ? "; LOCKDOWN in force" : "");
     }

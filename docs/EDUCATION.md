@@ -13,6 +13,8 @@ compared with the scenario's answers; it is never done to a real process.
 
 ## Running an exercise
 
+In the desktop app, open **Exercises**. Choose **Full exercise** for the whole set and certificate, or **Single incident** to practise one scenario. Pick a playback speed and press Start. The live console opens automatically. Higher speeds also advance the clock used for grading. You can pause or change speed during the session.
+
 From a terminal in the BruceEDR folder:
 
 ```powershell

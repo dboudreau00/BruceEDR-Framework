@@ -9,6 +9,7 @@ public static class ScoutText
     /// <summary>The status line the dashboard shows: "SCOUT: off", "SCOUT: dry run (2 rules)", "SCOUT: ARMED (1 rule)", "SCOUT: NOT WATCHING".</summary>
     public static string Headline(ScoutStatus s)
     {
+        if (!s.Watching && s.NotWatchingReason == ScoutStatus.OffReason) return "SCOUT: off";
         if (!s.Watching) return "SCOUT: NOT WATCHING" + (s.NotWatchingReason is { Length: > 0 } why ? $" ({why})" : "");
         string invalid = s.InvalidRules > 0 ? $", {s.InvalidRules} invalid" : "";
         if (s.ArmedRules > 0) return $"SCOUT: ARMED ({s.ArmedRules} rule{(s.ArmedRules == 1 ? "" : "s")}{invalid})";
