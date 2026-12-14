@@ -8,7 +8,7 @@
             <Setter.Value>
                 <ControlTemplate>
                     <Rectangle Margin="-3" RadiusX="6" RadiusY="6"
-                               Stroke="{StaticResource Brush.Accent}" StrokeThickness="1.5"
+                               Stroke="{StaticResource Brush.SelectionText}" StrokeThickness="2"
                                SnapsToDevicePixels="True"/>
                 </ControlTemplate>
             </Setter.Value>
@@ -329,7 +329,7 @@
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
         <Setter Property="Padding" Value="12,10"/>
-        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="DataGridCell">
@@ -350,7 +350,7 @@
                 <Setter Property="Background" Value="{StaticResource Brush.PanelHover}"/>
             </Trigger>
             <Trigger Property="IsSelected" Value="True">
-                <Setter Property="Background" Value="{StaticResource Brush.PanelHover}"/>
+                <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -440,12 +440,12 @@
                                Text="{Binding Path=(v:Nav.Section), RelativeSource={RelativeSource TemplatedParent}}"
                                FontFamily="{StaticResource Font.Ui}" FontSize="9.5" FontWeight="Bold"
                                Foreground="{StaticResource Brush.Faint}"/>
-                    <Border x:Name="bd" Background="Transparent" CornerRadius="6" Margin="10,1.5">
+                    <Border x:Name="bd" Background="Transparent" CornerRadius="8" BorderBrush="Transparent" BorderThickness="1" Margin="10,1.5">
                         <Grid>
                             <Border x:Name="bar" Width="3" Height="18" CornerRadius="0,2,2,0"
                                     HorizontalAlignment="Left" VerticalAlignment="Center"
                                     Background="Transparent"/>
-                            <Grid Margin="13,7,10,7">
+                            <Grid Margin="12,6,9,6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
@@ -508,9 +508,10 @@
                             <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
-                            <Setter TargetName="bar" Property="Background" Value="{StaticResource Brush.Accent}"/>
-                            <Setter TargetName="icon" Property="Foreground" Value="{StaticResource Brush.Accent}"/>
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                            <Setter TargetName="bar" Property="Background" Value="{StaticResource Brush.AccentHover}"/>
+                            <Setter TargetName="icon" Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                             <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -561,6 +562,16 @@
                                         </StackPanel>
                                     </Grid>
                                 </Border>
+
+                                <Button DockPanel.Dock="Top" Style="{StaticResource Btn.Subtle}" Margin="12,10,12,0"
+                                        Command="{x:Static v:Nav.FindPage}" AutomationProperties.Name="Find a page"
+                                        AutomationProperties.AcceleratorKey="Ctrl+K">
+                                    <DockPanel Width="174">
+                                        <TextBlock DockPanel.Dock="Right" Text="Ctrl+K" Style="{StaticResource Text.Label}"/>
+                                        <TextBlock Text="&#xE721;" FontFamily="{StaticResource Font.Icon}" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Find a page"/>
+                                    </DockPanel>
+                                </Button>
 
                                 <StackPanel DockPanel.Dock="Bottom" Margin="12,0,12,12">
                                     <Border CornerRadius="8" Padding="12,10" Background="{StaticResource Brush.Panel}"
@@ -1091,7 +1102,8 @@
                             <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
+                            <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

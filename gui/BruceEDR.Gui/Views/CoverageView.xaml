@@ -144,7 +144,7 @@
 
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" MaxWidth="540">
-                <TextBlock Text="Detection coverage" Style="{StaticResource Text.Display}"/>
+                <Label Content="Detection coverage" Tag="&#xE8A9;" Style="{StaticResource Page.Heading}"/>
                 <!-- No rules loaded: the page below is all zeros, and the reason belongs on it. -->
                 <Border Margin="0,8,0,4" Padding="11,7" CornerRadius="6" BorderThickness="1" HorizontalAlignment="Left"
                         Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D">

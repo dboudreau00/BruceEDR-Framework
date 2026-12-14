@@ -11,6 +11,19 @@ public partial class MainWindow : Window
     private readonly UiState _ui;
     private TrayIcon? _tray;
 
+    private void CanFindPage(object sender, System.Windows.Input.CanExecuteRoutedEventArgs e)
+        => e.CanExecute = Pages is { IsVisible: true, IsEnabled: true };
+
+    private void FindPage(object sender, System.Windows.Input.ExecutedRoutedEventArgs e)
+    {
+        var finder = new Views.PageFinder(Pages) { Owner = this };
+        if (finder.ShowDialog() == true && Pages.IsEnabled && finder.Destination is { IsEnabled: true } page)
+        {
+            Pages.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, page);
+            page.Focus();
+        }
+    }
+
     public MainWindow()
     {
         InitializeComponent();

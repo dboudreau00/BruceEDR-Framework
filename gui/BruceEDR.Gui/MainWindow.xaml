@@ -12,7 +12,11 @@
         UseLayoutRounding="True">
 
     <!-- F5 refresh, Ctrl+1..9 and Ctrl+0 jump to the views they always reached (the LEARN pages have their own keys), Ctrl+, opens Settings -->
+    <Window.CommandBindings>
+        <CommandBinding Command="{x:Static v:Nav.FindPage}" Executed="FindPage" CanExecute="CanFindPage"/>
+    </Window.CommandBindings>
     <Window.InputBindings>
+        <KeyBinding Key="K" Modifiers="Control" Command="{x:Static v:Nav.FindPage}"/>
         <KeyBinding Key="F5" Command="{Binding RefreshCommand}"/>
         <KeyBinding Key="D1" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="0"/>
         <KeyBinding Key="D2" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="1"/>
@@ -218,7 +222,7 @@
             </ItemsControl>
         </StackPanel>
 
-        <TabControl Grid.Row="1" Style="{StaticResource Nav.Rail}"
+        <TabControl x:Name="Pages" Grid.Row="1" Style="{StaticResource Nav.Rail}"
                     IsEnabled="{Binding TabsEnabled}"
                     SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
             <!-- INVESTIGATE: what happened, step by step -->

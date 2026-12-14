@@ -64,17 +64,17 @@
         <StackPanel MaxWidth="820" HorizontalAlignment="Left">
 
             <Grid Margin="0,0,0,6">
-                <TextBlock Text="Integrations" Style="{StaticResource Text.Display}"/>
+                <Label Content="Integrations" Tag="&#xEA86;" Style="{StaticResource Page.Heading}"/>
                 <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center"
                         Command="{Binding RefreshCommand}" ToolTip="Read the config and ask Windows again. Nothing is changed.">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                        <TextBlock Text="Look again"/>
+                        <TextBlock Text="Refresh"/>
                     </StackPanel>
                 </Button>
             </Grid>
             <TextBlock Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,4"
-                       Text="How BruceEDR sits beside your antivirus, which scanners it can ask for a second opinion, and where its events go. This page only reads, except for the two buttons that say what they do."/>
+                       Text="Check which antivirus products are active, how they contribute to scores and where BruceEDR sends events."/>
             <TextBlock Text="{Binding ReadLine}" Style="{StaticResource Caption}" Margin="0,0,0,14"/>
 
             <!-- The config file could not be read: what is shown is the defaults. -->
@@ -212,7 +212,7 @@
                         <StackPanel Margin="0,0,60,0">
                             <TextBlock Text="Ask the antivirus when a verdict is raised" Style="{StaticResource Text.Body}"/>
                             <TextBlock Style="{StaticResource Caption}"
-                                       Text="When a process reaches the warn score, its program file is scanned once by the scanners above, in the background. A detection adds the points below. A clean answer takes nothing off, because a clean scan is not proof. Containment never waits for a scan."/>
+                                       Text="At the warning threshold, scanners check the program once in the background. Detections add points. Clean scans leave the score unchanged. Containment continues during the scan."/>
                         </StackPanel>
                         <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top"
                                       IsChecked="{Binding OnVerdict}" AutomationProperties.Name="Ask the antivirus when a verdict is raised"/>

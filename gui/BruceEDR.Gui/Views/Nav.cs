@@ -6,6 +6,8 @@ namespace BruceEDR.Gui.Views;
 /// <summary>Sidebar item decorations read by the Nav.Item template.</summary>
 public static class Nav
 {
+    public static readonly System.Windows.Input.RoutedCommand FindPage = new();
+
     // The sidebar scrolls when the window is short, so a tab chosen by Ctrl+number or from another screen
     // must bring itself into view, or the selection would sit out of sight.
     static Nav()
