@@ -96,6 +96,8 @@ public sealed class ExerciseIncidentRow : ScoutObservable
     public string Timer { get => _timer; private set => Set(ref _timer, value); }
 
     private string _alertLine = "";
+    private string _nextStep = "";
+    public string NextStep { get => _nextStep; private set => Set(ref _nextStep, value); }
     public string AlertLine { get => _alertLine; private set => Set(ref _alertLine, value); }
 
     private bool _begun;
@@ -146,6 +148,12 @@ public sealed class ExerciseIncidentRow : ScoutObservable
         Closed = closed;
         CanAct = running && p.Begun && !closed;
         Heading = closed || over ? $"Incident {Number}: {p.Title}" : $"Incident {Number}";
+        NextStep = !CanAct ? ""
+            : _contained ? "Recover the system to close this incident."
+            : _triaged ? "Choose a containment action or mark harmless activity as a false positive."
+            : AcknowledgedAt is not null ? "Review the console evidence, then select Triage."
+            : p.FirstAlertAt is not null ? "Acknowledge the alert to record your response time."
+            : "Look for unusual activity in the live console.";
 
         (Status, StatusLevel) = p.Status switch
         {
@@ -278,8 +286,31 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
     public ExerciseChoice? SelectedChoice
     {
         get => _selectedChoice;
-        set { if (Set(ref _selectedChoice, value)) { OnPropertyChanged(nameof(ChoiceDetail)); RaiseCommands(); } }
+        set
+        {
+            if (value is null || !Set(ref _selectedChoice, value)) return;
+            if (value.Incident is not null) _lastSingle = value;
+            OnPropertyChanged(nameof(ChoiceDetail));
+            OnPropertyChanged(nameof(FullSession));
+            OnPropertyChanged(nameof(SingleSession));
+            OnPropertyChanged(nameof(StartLabel));
+            RaiseCommands();
+        }
     }
+
+    private ExerciseChoice? _lastSingle;
+    public bool FullSession
+    {
+        get => SelectedChoice is { Incident: null };
+        set { if (value && Choices.Count > 0) SelectedChoice = Choices[0]; }
+    }
+    public bool SingleSession
+    {
+        get => SelectedChoice?.Incident is not null;
+        set { if (value && Choices.Count > 1) SelectedChoice = _lastSingle ?? Choices[1]; }
+    }
+    public string StartLabel => SingleSession ? $"Start incident {SelectedChoice!.Incident}" : "Start full exercise";
+    public string SessionSummary => _library is { } lib ? $"{lib.Incidents.Count} incidents" : "Loading";
 
     public string ChoiceDetail => _selectedChoice?.Detail ?? "";
 
@@ -298,7 +329,8 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         }
     }
 
-    public string SpeedHint => _selectedSpeed.Hint;
+    public string SpeedHint => _selectedSpeed.Value == 1 ? "Real time. You can pause or change speed during the exercise."
+        : $"1 second advances the clock by {_selectedSpeed.Value} seconds. Your response time is graded at this speed.";
 
     public bool CanStart => _stage == ExerciseStage.Choosing && _library is { Incidents.Count: > 0, Rules: not null } && _selectedChoice is not null;
 
@@ -310,18 +342,20 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         {
             var lib = await Task.Run(_source.Load);
             _library = lib;
+            _lastSingle = null;
+            OnPropertyChanged(nameof(SessionSummary));
             Choices.Clear();
             LoadProblems.Clear();
             foreach (var p in lib.Problems.Take(20)) LoadProblems.Add(p);
             if (lib.Incidents.Count > 0)
             {
                 int attacks = lib.Incidents.Count(i => !i.Info.FalsePositive);
+                int benign = lib.Incidents.Count - attacks;
                 Choices.Add(new ExerciseChoice($"The whole set: {lib.Incidents.Count} incidents", null,
-                    $"All {lib.Incidents.Count} incidents one after another ({attacks} attacks and {lib.Incidents.Count - attacks} that is not one). " +
-                    "The whole set is what earns the PDF certificate."));
+                    $"Investigate {attacks} attacks and {benign} false {(benign == 1 ? "alarm" : "alarms")}. Completing the full set earns the PDF certificate."));
                 foreach (var i in lib.Incidents)
                     Choices.Add(new ExerciseChoice($"Incident {i.Number}: {i.Info.Title}", i.Number,
-                        $"{i.Info.Difficulty} level. One incident gives a report and a grade; the certificate is for the whole set."));
+                        $"{i.Info.Difficulty} difficulty. Includes a grade and an incident report."));
                 SelectedChoice = Choices[0];
             }
             if (lib.Incidents.Count == 0)

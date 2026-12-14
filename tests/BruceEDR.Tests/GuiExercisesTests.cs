@@ -49,6 +49,25 @@ public sealed class GuiExercisesTests
     }
 
     [Fact]
+    public async Task Changing_mode_remembers_the_incident_and_speed_without_starting_the_clock()
+    {
+        var (vm, _, _) = Page(null);
+        await vm.EnsureLoadedAsync();
+        Assert.True(vm.FullSession);
+        Assert.Contains("1 false alarm.", vm.ChoiceDetail);
+        vm.SingleSession = true;
+        Assert.Equal("Start incident 1", vm.StartLabel);
+        vm.SelectedChoice = vm.Choices[3];
+        vm.SelectedSpeed = vm.Speeds[2];
+        vm.FullSession = true;
+        Assert.Null(vm.SelectedChoice!.Incident);
+        vm.SingleSession = true;
+        Assert.Equal(3, vm.SelectedChoice!.Incident);
+        Assert.Contains("5 seconds", vm.SpeedHint);
+        Assert.True(vm.IsChoosing);
+    }
+
+    [Fact]
     public async Task The_page_offers_the_whole_set_and_each_incident_and_starts_with_the_whole_set()
     {
         var (vm, _, _) = Page(null);
