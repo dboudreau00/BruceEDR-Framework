@@ -12,13 +12,13 @@ public sealed class SecondOpinionOptions
     public required Func<ScanConfig> Config { get; init; }
     /// <summary>Scans one file with every scanner that is switched on.</summary>
     public required Func<string, CancellationToken, FileScanReport> Scan { get; init; }
-    /// <summary>Sends one event to every sink.</summary>
+    /// <summary>Sends one event to the core, which logs it through every sink.</summary>
     public required Action<BruceEvent> Emit { get; init; }
     /// <summary>
-    /// Hands a detection to the engine: pid, profile generation, scanner name, threat name, points. Called on the scan
-    /// thread; the host posts it to the detection thread and returns at once.
+    /// Hands a detection on: the process, the scanner names, the threat name, the points. Called on the scan thread; the bridge
+    /// sends it to the core as an ingest-detection and returns at once.
     /// </summary>
-    public required Action<int, long, string, string, int> ReportDetection { get; init; }
+    public required Action<ScanSubject, string, string, int> ReportDetection { get; init; }
     public Func<DateTime> Now { get; init; } = () => DateTime.UtcNow;
     /// <summary>False in tests: nothing runs until <see cref="SecondOpinion.RunPending"/> is called.</summary>
     public bool Background { get; init; } = true;
@@ -27,7 +27,7 @@ public sealed class SecondOpinionOptions
 /// <summary>
 /// The antivirus second opinion. When a process reaches a verdict, its program file is scanned by the antivirus that
 /// is installed, once per file content, and the answer is recorded on the incident as one event. A detection adds
-/// <c>integrations.scan.detectedScore</c> to the process once. A clean answer subtracts nothing: a clean scan is not
+/// <c>integrations.scan.detectedScore</c> to the process once, through the core. A clean answer subtracts nothing: a clean scan is not
 /// proof. The scan runs on this class's own thread, so it never waits on the detection thread or the response
 /// worker and containment never waits for it; a full queue drops the scan, not the verdict.
 /// </summary>
@@ -43,14 +43,14 @@ public sealed class SecondOpinion : IDisposable
     /// <summary>A clean answer is asked again after this long: definitions change. A detection is kept.</summary>
     internal static readonly TimeSpan CleanAnswerLife = TimeSpan.FromHours(1);
 
-    private sealed record Request(ProfileSnapshot Snapshot, string Why);
+    private sealed record Request(ScanSubject Snapshot, string Why);
 
     private readonly SecondOpinionOptions _o;
     private readonly BlockingCollection<Request> _queue = new(MaxQueued);
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
-    /// <summary>Profiles (pid and generation) a scan was already queued for, so one incident gets one answer.</summary>
-    private readonly HashSet<(int Pid, long Generation)> _asked = new();
+    /// <summary>Processes (pid and start time) a scan was already queued for, so one incident gets one answer.</summary>
+    private readonly HashSet<(int Pid, long StartTicks)> _asked = new();
     private readonly Dictionary<string, (FileScanReport Report, DateTime At)> _cache = new(StringComparer.OrdinalIgnoreCase);
     private Thread? _worker;
     private long _dropped;
@@ -72,7 +72,7 @@ public sealed class SecondOpinion : IDisposable
     /// A verdict was raised for this process. Queues a scan of its program file when the second opinion is on and this
     /// process has not been asked about yet. Called on the detection thread: it only looks at the snapshot and queues.
     /// </summary>
-    public bool OnVerdict(ProfileSnapshot snapshot)
+    public bool OnVerdict(ScanSubject snapshot)
     {
         ScanConfig cfg;
         try { cfg = _o.Config(); } catch { return false; }
@@ -80,14 +80,14 @@ public sealed class SecondOpinion : IDisposable
     }
 
     /// <summary>The playbook's ScanWithAntivirus action: the same scan, asked for whatever <c>secondOpinion</c> says.</summary>
-    public bool OnPlaybookAction(ProfileSnapshot snapshot) => Queue(snapshot, "playbook action ScanWithAntivirus");
+    public bool OnPlaybookAction(ScanSubject snapshot) => Queue(snapshot, "playbook action ScanWithAntivirus");
 
-    private bool Queue(ProfileSnapshot s, string why)
+    private bool Queue(ScanSubject s, string why)
     {
         if (s is null || s.Pid <= 0 || _queue.IsAddingCompleted) return false;
         // A bare file name is not a file to scan; the full path arrives with a later event, and a later verdict asks again.
         if (string.IsNullOrEmpty(s.ImagePath) || !Path.IsPathFullyQualified(s.ImagePath)) return false;
-        var key = (s.Pid, s.Generation);
+        var key = s.Key;
         lock (_gate)
         {
             if (_asked.Count >= MaxRemembered) _asked.Clear();
@@ -217,7 +217,7 @@ public sealed class SecondOpinion : IDisposable
             Level = "ACTION", Category = "response",
             Pid = s.Pid, Process = s.ProcessName, Image = s.ImagePath, Score = s.Score, IncidentId = s.IncidentId,
             ParentPid = s.ParentPid, Sha256 = sha.Length > 0 ? sha : s.Sha256,
-            ProcessStartUtc = s.StartSeen ? s.StartedUtc : null,
+            ProcessStartUtc = s.ProcessStartUtc,
             Trigger = trigger, Message = message
         });
 
@@ -225,21 +225,21 @@ public sealed class SecondOpinion : IDisposable
         {
             var first = detections[0];
             string by = string.Join(" and ", detections.Select(d => d.Provider));
-            _o.ReportDetection(s.Pid, s.Generation, by, first.ThreatName, points);
+            _o.ReportDetection(s, by, first.ThreatName, points);
         }
     }
 
     private void Unverified(Request request, string reason)
     {
         var s = request.Snapshot;
-        lock (_gate) _asked.Remove((s.Pid, s.Generation));
+        lock (_gate) _asked.Remove(s.Key);
         _o.Emit(new BruceEvent
         {
             Level = "ACTION", Category = "response", Trigger = NotScannedTrigger,
             Reasons = new[] { "[+0] Antivirus result unverified. File identity could not be confirmed" },
             Pid = s.Pid, Process = s.ProcessName, Image = s.ImagePath, IncidentId = s.IncidentId,
             Score = s.Score, ParentPid = s.ParentPid, Sha256 = s.Sha256,
-            ProcessStartUtc = s.StartSeen ? s.StartedUtc : null,
+            ProcessStartUtc = s.ProcessStartUtc,
             Message = $"pid {s.Pid}: {reason} No antivirus result was applied. The score is unchanged."
         });
     }

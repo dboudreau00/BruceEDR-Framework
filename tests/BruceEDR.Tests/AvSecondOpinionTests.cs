@@ -78,7 +78,7 @@ public sealed class AvSecondOpinionTests : IDisposable
                 Config = () => Config,
                 Scan = (path, _) => { Scans++; return Answer(path); },
                 Emit = e => Events.Add(e),
-                ReportDetection = (pid, gen, scanner, threat, points) => Reported.Add((pid, gen, scanner, threat, points)),
+                ReportDetection = (subject, scanner, threat, points) => Reported.Add((subject.Pid, subject.ProcessStartUtc!.Value.Ticks, scanner, threat, points)),
                 Now = () => Now,
                 Background = false
             });
@@ -383,7 +383,7 @@ public sealed class AvSecondOpinionTests : IDisposable
             Config = () => cfg,
             Scan = (path, _) => answer(path),
             Emit = log.Action,
-            ReportDetection = (pid, gen, scanner, threat, points) => host.ReportAntivirusDetection(pid, gen, scanner, threat, points)
+            ReportDetection = (subject, scanner, threat, points) => host.ReportAntivirusDetection(subject.Pid, subject.ProcessStartUtc!.Value.Ticks, scanner, threat, points)
         });
         _cleanup.Add(opinion);
         host.VerdictObserver = s => opinion.OnVerdict(s);
@@ -524,14 +524,14 @@ public sealed class AvSecondOpinionTests : IDisposable
         var sink = new CaptureSink();
         var comp = Compose(sink);
 
-        Assert.Null(comp.Scans);
+        Assert.Null(typeof(Composition).GetProperty("Scans"));
         Assert.Null(comp.Host.VerdictObserver);
         comp.RunExtendedAction(PlaybookAction.ScanWithAntivirus, Snap(700300, Image("i.exe")));
         Assert.Contains(sink.All(), e => e.Message.Contains("ScanWithAntivirus skipped"));
     }
 
     [Fact]
-    public void The_Composition_Runs_The_Playbook_Scan_Through_The_Configured_Scanners_And_Says_What_Can_Answer()
+    public void The_Bridge_Runs_The_Playbook_Scan_Through_The_Configured_Scanners()
     {
         var sink = new CaptureSink();
         var comp = Compose(sink);
@@ -540,22 +540,23 @@ public sealed class AvSecondOpinionTests : IDisposable
         var service = new FileScanService(() => comp.Config.Integrations.Scan,
             new ScanPrograms(launcher, _ => null, new FakeCommandFiles()), amsi, locateDefender: () => null);
 
-        comp.StartAntivirusScanning(service, background: false);
-
-        Assert.Same(service, comp.Scans);
-        Assert.Contains(sink.All(), e => e.Level == "INFO" && e.Message.Contains("antivirus scanning") &&
-                                         e.Message.Contains("secondOpinion is off") && e.Message.Contains("AMSI"));
-        Assert.Equal(new[] { "AMSI", "Microsoft Defender" }, comp.Scans!.Describe().Select(d => d.Name));
+        var log = new Logger(sink);
+        using var opinion = new SecondOpinion(new SecondOpinionOptions
+        {
+            Config = () => comp.Config.Integrations.Scan, Scan = service.Scan,
+            Emit = log.Action, ReportDetection = (_, _, _, _) => { }, Background = false
+        });
+        Assert.Equal(new[] { "AMSI", "Microsoft Defender" }, service.Describe().Select(d => d.Name));
 
         string image = Image("j.exe");
         // secondOpinion is off in this config, so a verdict alone queues nothing...
-        comp.Host.VerdictObserver!(Snap(700310, image));
-        comp.RunPendingAntivirusScans();
+        opinion.OnVerdict(Snap(700310, image));
+        opinion.RunPending();
         Assert.Equal(0, amsi.Calls);
 
         // ...and the playbook action scans all the same.
-        comp.RunExtendedAction(PlaybookAction.ScanWithAntivirus, Snap(700310, image));
-        comp.RunPendingAntivirusScans();
+        Assert.True(opinion.OnPlaybookAction(Snap(700310, image)));
+        opinion.RunPending();
         Assert.Equal(1, amsi.Calls);
         var e = Assert.Single(sink.All(), x => x.Trigger == SecondOpinion.DetectedTrigger);
         Assert.Equal(700310, e.Pid);
@@ -563,7 +564,6 @@ public sealed class AvSecondOpinionTests : IDisposable
         Assert.Contains("Microsoft Defender: not scanned", e.Message);
         Assert.Empty(launcher.Plans);
 
-        comp.RunExtendedAction(PlaybookAction.ScanWithAntivirus, Snap(700310, image));
-        Assert.Contains(sink.All(), x => x.Message.Contains("ScanWithAntivirus added nothing"));
+        Assert.False(opinion.OnPlaybookAction(Snap(700310, image)));
     }
 }

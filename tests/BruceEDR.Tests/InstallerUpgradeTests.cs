@@ -14,6 +14,51 @@ public class InstallerUpgradeTests
 {
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
 
+    [Theory]
+    [InlineData("Scout")]
+    [InlineData("Forwarder")]
+    [InlineData("AvBridge")]
+    public void Optional_Services_Share_Runtime_And_Install_On_Upgrade(string name)
+    {
+        var doc = Package();
+        var feature = doc.Descendants(Wix + "Feature").Single(x => Attr(x, "Id") == name);
+        Assert.Equal("Companions", Attr(feature.Parent!, "Id"));
+        Assert.Equal("2", Attr(feature, "Level"));
+        Assert.Equal("WIX_UPGRADE_DETECTED", Attr(feature.Element(Wix + "Level")!, "Condition"));
+        Assert.Equal("SharedRuntime", Attr(feature.Element(Wix + "ComponentGroupRef")!, "Id"));
+        Assert.Equal(4, feature.Elements(Wix + "ComponentRef").Count());
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom");
+        foreach (string verb in new[] { "Pause", "Resume" })
+        {
+            string id = verb + name + "Service";
+            string condition = Attr(actions.Single(x => Attr(x, "Action") == id), "Condition");
+            Assert.Contains("REINSTALL~=\"ALL\"", condition);
+            Assert.Contains("!" + name + "=3", condition);
+            Assert.Equal(condition, Attr(doc.Descendants(Wix + "SetProperty").Single(x => Attr(x, "Id") == id), "Condition"));
+        }
+        CheckRepairRollback(doc, "Rollback" + name + "Repair", "Pause" + name + "Service", "Resume" + name + "Service");
+        var install = actions.Single(x => Attr(x, "Action") == "Install" + name + "Service");
+        Assert.Equal("InstallFiles", Attr(install, "After"));
+        Assert.Contains("&" + name + "=3", Attr(install, "Condition"));
+        var remove = actions.Single(x => Attr(x, "Action") == "Remove" + name + "Service");
+        Assert.Equal("RemoveFiles", Attr(remove, "Before"));
+        Assert.Contains("&" + name + "=2", Attr(remove, "Condition"));
+        Assert.Equal("check", Attr(CustomAction(doc, "CheckScoutRemoval"), "Return"));
+    }
+
+    private static void CheckRepairRollback(XDocument doc, string rollback, string stop, string restore)
+    {
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom");
+        var undo = actions.Single(x => Attr(x, "Action") == rollback);
+        var pause = actions.Single(x => Attr(x, "Action") == stop);
+        XElement Command(string id) => doc.Descendants(Wix + "SetProperty").Single(x => Attr(x, "Id") == id);
+        Assert.Equal("rollback", Attr(CustomAction(doc, rollback), "Execute"));
+        Assert.Equal(stop, Attr(undo, "Before"));
+        Assert.Equal(Attr(pause, "Condition"), Attr(undo, "Condition"));
+        Assert.Equal(Attr(undo, "Condition"), Attr(Command(rollback), "Condition"));
+        Assert.Equal(Attr(Command(restore), "Value"), Attr(Command(rollback), "Value"));
+    }
+
     private static XDocument Package() => XDocument.Load(TeachingFixtures.RepoFile("installer", "Package.wxs"));
 
     private static string Attr(XElement e, string name) => (string?)e.Attribute(name) ?? "";
@@ -64,6 +109,7 @@ public class InstallerUpgradeTests
     {
         // The 3.7.2 VM check: a repair replaced the running service's files in use and asked for a restart.
         var doc = Package();
+        CheckRepairRollback(doc, "RollbackBruceRepair", "StopBruceForRepair", "RestoreBruceService");
         var action = CustomAction(doc, "StopBruceForRepair");
         Assert.Equal("deferred", Attr(action, "Execute"));
         Assert.Equal("no", Attr(action, "Impersonate"));
@@ -199,7 +245,7 @@ public class InstallerUpgradeTests
     public void The_Cleanup_Component_Is_Part_Of_The_Feature_And_Keyed_On_A_Registry_Value()
     {
         var doc = Package();
-        var feature = doc.Descendants(Wix + "Feature").Single(f => Attr(f, "Id") == "Main");
+        var feature = doc.Descendants(Wix + "Feature").Single(f => Attr(f, "Id") == "Core");
         Assert.Contains(feature.Elements(Wix + "ComponentRef"), r => Attr(r, "Id") == "ReplaceShippedContent");
 
         var component = doc.Descendants(Wix + "Component").Single(c => Attr(c, "Id") == "ReplaceShippedContent");

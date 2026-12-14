@@ -1,3 +1,5 @@
+using BruceEDR.AvBridgeExe;
+using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Hosting;
@@ -24,7 +26,7 @@ public sealed class DoctorTests : IDisposable
     }
 
     /// <summary>A PC in the state a fresh, correct install is in. Each test changes one thing.</summary>
-    private sealed class FakePc : IDoctorSystem
+    private sealed class FakePc : IDoctorSystem, IAvBridgeSystem
     {
         public bool IsElevated { get; set; } = true;
         public Version OsVersion { get; set; } = new(10, 0, 26100);
@@ -67,6 +69,8 @@ public sealed class DoctorTests : IDisposable
         public TimeSpan? HeartbeatAge(string path) => Heartbeat;
         public IReadOnlyList<string>? EtwSessions() => Sessions;
         public (bool Active, DateTime? SinceUtc, string? Problem) ScoutLockdown() => Lockdown;
+        public BruceEDR.Companions.CompanionStatusReading ScoutCompanionReading { get; set; } = new(BruceEDR.Companions.CompanionFreshness.Missing, null, null);
+        public BruceEDR.Companions.CompanionStatusReading ScoutCompanion() => ScoutCompanionReading;
         public SecurityProductReport SecurityProducts() => new(Products, ProductsNote, DateTime.UtcNow);
         public DoctorVendorList SecurityVendors(string file) { VendorsAskedFor = file; return Vendors; }
         public DoctorDefenderLog DefenderEventLog() => DefenderLog;
@@ -80,6 +84,13 @@ public sealed class DoctorTests : IDisposable
             };
         }
         public string? WebhookSecretProblem(WebhookConfig webhook) { SecretReads++; return SecretProblem; }
+        /// <summary>The Forwarder's status file: a correct install that sends to a SIEM has it running and connected.</summary>
+        public CompanionStatusReading Forwarder { get; set; } = ForwarderReading(CompanionFreshness.Fresh);
+        public CompanionStatusReading CompanionStatus(string name) => name == CompanionNames.Forwarder ? Forwarder : new(CompanionFreshness.Missing, null, null);
+        public static CompanionStatusReading ForwarderReading(CompanionFreshness freshness, string hub = "connected", string state = "running", string? problem = null)
+            => freshness is CompanionFreshness.Fresh or CompanionFreshness.Stale
+                ? new(freshness, new CompanionStatus { Name = "forwarder", Version = "3.9.0", State = state, Hub = hub, LastProblem = problem, WrittenUtc = DateTime.UtcNow }, null)
+                : new(freshness, null, freshness == CompanionFreshness.Missing ? null : "x");
         public (int Records, int PendingReview)? Suspensions { get; set; } = (0, 0);
         public (int Records, int PendingReview)? SuspensionRecords() => Suspensions;
         /// <summary>The three example rules the release ships, all loaded.</summary>
@@ -115,6 +126,12 @@ public sealed class DoctorTests : IDisposable
         return (exit, w.ToString());
     }
 
+    private List<DoctorFinding> BridgeFindings<T>(FakePc pc, string? config = null) where T : IAvBridgeCheck, new()
+    {
+        var c = Doctor.BuildContext(config ?? Config(), _dir, pc);
+        return new T().Run(new AvBridgeDoctorContext { Config = c.Config, ConfigPath = c.ConfigPath, ConfigExists = c.ConfigExists, System = pc }).ToList();
+    }
+
     private List<DoctorFinding> Findings<TCheck>(FakePc pc, string? config = null) where TCheck : IDoctorCheck, new()
         => new TCheck().Run(Doctor.BuildContext(config ?? Config(), _dir, pc)).ToList();
 
@@ -138,7 +155,7 @@ public sealed class DoctorTests : IDisposable
                      "Administrator rights", "Windows version", "Configuration", "Folders and permissions", "Service, watchdog and engine",
                      "Event tracing (ETW)", "Kernel driver (optional)", "Outputs (where events go)", "Control API", "Scout (exact-name tripwires)", "Disk space",
                      "Security products (antivirus)", "Security vendor list (programs containment leaves alone)",
-                     "Microsoft Defender detections (event log)", "Antivirus second opinion (file scanners)", "Sigma rules"
+                     "Antivirus bridge (second opinion, Microsoft Defender detections, VirusTotal)", "Sigma rules"
                  })
             Assert.Contains(heading, output);
         // The webhook is off in a fresh install, so there is no secret to speak of.
@@ -264,7 +281,8 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void The_shipped_list_has_each_check_once_and_is_one_line_per_check_in_the_source()
     {
-        Assert.Equal(18, Doctor.Checks.Count);
+        Assert.Equal(16, Doctor.Checks.Count);
+        Assert.Equal(3, AvBridgeDoctor.Checks.Count);
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.GetType()).Distinct().Count());
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.Title).Distinct().Count());
 
@@ -607,6 +625,46 @@ public sealed class DoctorTests : IDisposable
         Assert.DoesNotContain(both, f => f.Text.Contains("SECRET-IN-URL", StringComparison.Ordinal));
     }
 
+    private const string SyslogOn = "{ \"telemetry\": { \"syslog\": { \"enabled\": true, \"host\": \"10.0.0.5\", \"port\": 514, \"protocol\": \"udp\" } } }";
+
+    [Fact]
+    public void A_SIEM_output_that_is_on_while_the_Forwarder_is_not_running_is_a_warning_with_the_fix()
+    {
+        foreach (var freshness in new[] { CompanionFreshness.Missing, CompanionFreshness.Stale, CompanionFreshness.Damaged })
+        {
+            var pc = new FakePc { Forwarder = FakePc.ForwarderReading(freshness) };
+            var finding = Assert.Single(Findings<OutputsCheck>(pc, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning);
+            Assert.Contains("Forwarder", finding.Text);
+            Assert.Contains("nothing is being sent", finding.Text);
+            Assert.Contains("BruceEDR.Forwarder.exe --install", finding.Fix);
+        }
+    }
+
+    [Fact]
+    public void A_running_Forwarder_is_ok_and_one_that_reports_a_problem_or_has_lost_the_core_is_a_warning()
+    {
+        var ok = Findings<OutputsCheck>(new FakePc(), Config(SyslogOn));
+        Assert.Contains(ok, f => f.Level == DoctorLevel.Ok && f.Text.StartsWith("The Forwarder (version 3.9.0) is running", StringComparison.Ordinal));
+        Assert.DoesNotContain(ok, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
+
+        var failing = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, state: "degraded", problem: "syslog udp 10.0.0.5:514 is failing") };
+        Assert.Contains(Findings<OutputsCheck>(failing, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning && f.Text.Contains("is failing", StringComparison.Ordinal));
+
+        var noCore = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, hub: "retrying") };
+        Assert.Contains(Findings<OutputsCheck>(noCore, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning && f.Text.Contains("not connected to the core", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_Forwarder_is_not_mentioned_while_no_SIEM_output_is_on_and_an_unreadable_status_is_only_information()
+    {
+        var off = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Missing) };
+        Assert.DoesNotContain(Findings<OutputsCheck>(off), f => f.Text.Contains("Forwarder", StringComparison.Ordinal));
+
+        var unreadable = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Unreadable) };
+        var finding = Assert.Single(Findings<OutputsCheck>(unreadable, Config(SyslogOn)), f => f.Text.Contains("Forwarder", StringComparison.Ordinal));
+        Assert.Equal(DoctorLevel.Info, finding.Level);
+    }
+
     [Theory]
     [InlineData("", DoctorLevel.Problem)]
     [InlineData("siem.example/hook", DoctorLevel.Problem)]
@@ -665,6 +723,34 @@ public sealed class DoctorTests : IDisposable
             """));
         Assert.Contains(findings, f => f.Text.Contains("armed with 1 armed rule(s)", StringComparison.Ordinal) && f.Text.Contains("even while the response mode is monitor", StringComparison.Ordinal));
         Assert.Contains(findings, f => f.Level == DoctorLevel.Warning && f.Text.Contains("custom commands are allowed", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(BruceEDR.Companions.CompanionFreshness.Missing, DoctorLevel.Warning, "not installed", "add the feature 'Scout'")]
+    [InlineData(BruceEDR.Companions.CompanionFreshness.Stale, DoctorLevel.Warning, "is not running", "sc start BruceEDRScout")]
+    [InlineData(BruceEDR.Companions.CompanionFreshness.Fresh, DoctorLevel.Ok, "is running", "")]
+    public void Scout_that_is_configured_needs_its_companion_and_the_doctor_says_which_state_it_is_in_and_what_to_do(
+        BruceEDR.Companions.CompanionFreshness freshness, DoctorLevel level, string words, string fix)
+    {
+        var pc = new FakePc { ScoutCompanionReading = new BruceEDR.Companions.CompanionStatusReading(freshness, null, null) };
+        var findings = Findings<ScoutCheck>(pc, Config("""
+            { "scout": { "mode": "armed", "rules": [ { "id": "r1", "mode": "armed", "names": ["mimikatz.exe"], "steps": [ { "id": "s1", "action": "Log" } ] } ] } }
+            """));
+
+        var f = Assert.Single(findings, x => x.Text.Contains("Scout companion", StringComparison.Ordinal));
+        Assert.Equal(level, f.Level);
+        Assert.Contains(words, f.Text);
+        Assert.Contains(fix, f.Fix);
+        if (level == DoctorLevel.Warning) Assert.Contains("Scout is configured but the Scout companion", f.Text);
+    }
+
+    [Fact]
+    public void Scout_that_is_off_says_nothing_about_a_companion_it_does_not_need()
+    {
+        var pc = new FakePc();
+        Assert.DoesNotContain(Findings<ScoutCheck>(pc), f => f.Text.Contains("companion", StringComparison.Ordinal));
+        Assert.DoesNotContain(Findings<ScoutCheck>(pc, Config("""{ "scout": { "mode": "off", "rules": [ { "id": "r1", "mode": "armed", "names": ["a.exe"], "steps": [ { "id": "s1", "action": "Log" } ] } ] } }""")),
+            f => f.Text.Contains("companion", StringComparison.Ordinal));
     }
 
     // ------------------------------------------------------------------ disk
@@ -823,12 +909,12 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void A_readable_Defender_log_is_fine_and_names_the_score()
     {
-        var finding = Assert.Single(Findings<DefenderEventLogCheck>(new FakePc()));
+        var finding = Assert.Single(BridgeFindings<DefenderEventLogCheck>(new FakePc()));
         Assert.Equal(DoctorLevel.Ok, finding.Level);
         Assert.Contains("'Microsoft-Windows-Windows Defender/Operational' is there and can be read", finding.Text);
         Assert.Contains("+40 points", finding.Text);
 
-        var noScore = Assert.Single(Findings<DefenderEventLogCheck>(new FakePc(), Config("{ \"integrations\": { \"defenderEvents\": { \"score\": 0 } } }")));
+        var noScore = Assert.Single(BridgeFindings<DefenderEventLogCheck>(new FakePc(), Config("{ \"integrations\": { \"defenderEvents\": { \"score\": 0 } } }")));
         Assert.Contains("adds no points", noScore.Text);
     }
 
@@ -840,7 +926,7 @@ public sealed class DoctorTests : IDisposable
     [InlineData(DoctorLogState.Unknown, true, DoctorLevel.Info, "could not be told")]
     public void A_Defender_log_that_is_missing_is_quiet_and_one_that_is_off_or_closed_is_named(DoctorLogState state, bool elevated, DoctorLevel expected, string says)
     {
-        var finding = Assert.Single(Findings<DefenderEventLogCheck>(new FakePc { IsElevated = elevated, DefenderLog = new(state) }));
+        var finding = Assert.Single(BridgeFindings<DefenderEventLogCheck>(new FakePc { IsElevated = elevated, DefenderLog = new(state) }));
         Assert.Equal(expected, finding.Level);
         Assert.Contains(says, finding.Text);
     }
@@ -848,7 +934,7 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void Defender_events_switched_off_in_the_config_are_not_checked()
     {
-        var finding = Assert.Single(Findings<DefenderEventLogCheck>(new FakePc { DefenderLog = new(DoctorLogState.Disabled) },
+        var finding = Assert.Single(BridgeFindings<DefenderEventLogCheck>(new FakePc { DefenderLog = new(DoctorLogState.Disabled) },
             Config("{ \"integrations\": { \"defenderEvents\": { \"enabled\": false } } }")));
         Assert.Equal(DoctorLevel.Info, finding.Level);
         Assert.StartsWith("Not read: integrations.defenderEvents.enabled is false", finding.Text);
@@ -859,7 +945,7 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void Each_scanner_gets_a_line_and_scanners_that_can_answer_are_fine()
     {
-        var findings = Findings<ScannersCheck>(new FakePc());
+        var findings = BridgeFindings<ScannersCheck>(new FakePc());
 
         Assert.DoesNotContain(findings, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
         Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text.StartsWith("The second opinion is on", StringComparison.Ordinal) && f.Text.Contains("adds 50 points", StringComparison.Ordinal));
@@ -881,7 +967,7 @@ public sealed class DoctorTests : IDisposable
                 new() { Name = "Other", Kind = ScannerKinds.External, Enabled = false, Available = false, Detail = "Switched off ('enabled' is false)." },
             }
         };
-        var findings = Findings<ScannersCheck>(pc);
+        var findings = BridgeFindings<ScannersCheck>(pc);
 
         var warning = Assert.Single(findings, f => f.Level == DoctorLevel.Warning);
         Assert.StartsWith(@"The configured scanner ClamAV: C:\Tools\clamdscan.exe is refused", warning.Text);
@@ -903,11 +989,11 @@ public sealed class DoctorTests : IDisposable
                 new() { Name = "Microsoft Defender", Kind = ScannerKinds.Defender, Enabled = true, Available = false, Detail = "MpCmdRun.exe was not found." },
             }
         };
-        var asked = Assert.Single(Findings<ScannersCheck>(pc), f => f.Level == DoctorLevel.Warning);
+        var asked = Assert.Single(BridgeFindings<ScannersCheck>(pc), f => f.Level == DoctorLevel.Warning);
         Assert.StartsWith("No scanner can answer on this PC, so a verdict never gets a second opinion", asked.Text);
         Assert.Contains("\"off\"", asked.Fix);
 
-        var notAsked = Findings<ScannersCheck>(pc, Config("{ \"integrations\": { \"scan\": { \"secondOpinion\": \"off\" } } }"));
+        var notAsked = BridgeFindings<ScannersCheck>(pc, Config("{ \"integrations\": { \"scan\": { \"secondOpinion\": \"off\" } } }"));
         Assert.DoesNotContain(notAsked, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
         Assert.Contains(notAsked, f => f.Level == DoctorLevel.Info && f.Text.StartsWith("The second opinion is off", StringComparison.Ordinal));
     }
@@ -917,12 +1003,12 @@ public sealed class DoctorTests : IDisposable
     {
         string config = Config();
         var trusted = new FakePc();
-        Findings<ScannersCheck>(trusted, config);
+        BridgeFindings<ScannersCheck>(trusted, config);
         Assert.Null(trusted.ScannerRefusal);
 
         var open = new FakePc();
         open.Risks[config] = "can be changed by BUILTIN\\Users";
-        Findings<ScannersCheck>(open, config);
+        BridgeFindings<ScannersCheck>(open, config);
         Assert.Contains("is not protected (can be changed by BUILTIN\\Users), so no program it names is started", open.ScannerRefusal);
     }
 

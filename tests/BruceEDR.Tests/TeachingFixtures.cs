@@ -61,6 +61,8 @@ internal static class TeachingFixtures
             {
                 Clock = clock,
                 Tree = new ProcessTree(clock),
+                // A recorded pid can belong to an unrelated process on the replay machine.
+                ResolveProcessName = _ => null,
                 Beacons = new BeaconAnalyzer(clock),
                 Rules = rules is null ? null : new RuleEngine(rules)
             });

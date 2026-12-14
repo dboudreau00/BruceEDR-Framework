@@ -55,13 +55,11 @@ public sealed class BruceHostOptions
     public Action<Signal>? SignalObserver { get; init; }
 
     /// <summary>
-    /// Read Microsoft Defender's detections from its event log once the monitors are up (integrations.defenderEvents).
-    /// The function gives the points a detection adds to a process it is about, read per event. Null leaves it off.
+    /// What to say about Microsoft Defender's detections (integrations.defenderEvents). They are read by the antivirus bridge
+    /// companion since 3.9, not by the core: this gives the text from the bridge's status file, read each time it is asked.
+    /// Null reads as "off".
     /// </summary>
-    public Func<int>? DefenderEventScore { get; init; }
-
-    /// <summary>Test seam: where the Defender events come from. Null reads the live event log.</summary>
-    internal IDefenderEventSource? DefenderEventSource { get; init; }
+    public Func<string>? DefenderEventsText { get; init; }
 
     /// <summary>Test seam for the automatic, identity-checked suspend. Null uses <see cref="ResponseManager.SuspendProcess(int, ProcessIdentity)"/>.</summary>
     internal Func<int, ProcessIdentity, ActionResult>? SuspendProcess { get; init; }
@@ -227,7 +225,6 @@ public sealed class BruceHost : IDisposable
     private DnsMonitor? _dns;
     private AmsiMonitor? _amsi;
     private ProcessAccessMonitor? _procAccess;
-    private DefenderEventMonitor? _defender;
 
     private readonly BruceHostOptions _options;
     private readonly Playbook _playbook;
@@ -266,7 +263,7 @@ public sealed class BruceHost : IDisposable
     public IReadOnlyList<MonitorHealth> GetMonitorHealth()
     {
         var list = new List<MonitorHealth>();
-        foreach (IMonitorHealth? m in new IMonitorHealth?[] { _etw, _wmi, _registry, _dns, _amsi, _procAccess, _defender })
+        foreach (IMonitorHealth? m in new IMonitorHealth?[] { _etw, _wmi, _registry, _dns, _amsi, _procAccess })
         {
             if (m is null) continue;
             try { list.Add(m.Health); } catch { }
@@ -526,9 +523,6 @@ public sealed class BruceHost : IDisposable
             return false;
         }
         foreach (var gap in gaps) _log.Warn("limited monitoring: " + gap);
-        // After the check above: Defender's log is another product's findings, not a telemetry source of BruceEDR's
-        // own, so it never counts as "a monitor started" and its absence is never a coverage gap.
-        if (_options.DefenderEventScore is { } defenderScore) StartDefenderEvents(defenderScore);
         try { MonitorsStarted?.Invoke(); }
         catch (Exception ex) { _log.Error("after the monitors started", ex); }
         return true;
@@ -538,35 +532,15 @@ public sealed class BruceHost : IDisposable
     public Action? MonitorsStarted { get; set; }
 
     /// <summary>
-    /// What became of reading Microsoft Defender's detections: "off" (not configured, or the monitors are not
-    /// running), "reading", or "not available: ..." with the reason (no Defender log on this PC).
+    /// What became of reading Microsoft Defender's detections: "off" (not configured), "reading", or "not available: ..." with the
+    /// reason. The antivirus bridge companion reads the log; this is what its status file says (<see cref="BruceHostOptions.DefenderEventsText"/>).
     /// </summary>
-    public string DefenderEvents { get; private set; } = "off";
-
-    internal void StartDefenderEvents(Func<int> score)
+    public string DefenderEvents
     {
-        var monitor = new DefenderEventMonitor(ReportExternalDetection, _log, score, _options.DefenderEventSource);
-        try
+        get
         {
-            monitor.Start();
-            _defender = monitor;
-            DefenderEvents = "reading";
-            ActiveMonitors += ", DefenderEvents";
-            _log.Info("Microsoft Defender detections: reading its event log; each detection is sent to every sink");
-        }
-        catch (DefenderLogUnavailableException ex)
-        {
-            // Quiet on purpose: a PC with another antivirus, or none, is a normal PC.
-            monitor.Dispose();
-            DefenderEvents = "not available: " + ex.Message;
-            _log.Info($"Microsoft Defender detections: not available, {ex.Message}. Nothing else is affected.");
-        }
-        catch (Exception ex)
-        {
-            monitor.Dispose();
-            DefenderEvents = "not available: " + ex.Message;
-            _log.Warn($"Microsoft Defender detections: its event log could not be read ({ex.GetType().Name}: {ex.Message}). " +
-                      "BruceEDR's own monitoring is not affected.");
+            try { return _options.DefenderEventsText?.Invoke() ?? "off"; }
+            catch { return "off"; }
         }
     }
 
@@ -610,7 +584,6 @@ public sealed class BruceHost : IDisposable
         SafeDispose(ref _dns);
         SafeDispose(ref _amsi);
         SafeDispose(ref _procAccess);
-        SafeDispose(ref _defender);
 
         try { _signalQueue.CompleteAdding(); } catch { }
         try { _lifecycleQueue.CompleteAdding(); } catch { }
@@ -800,6 +773,19 @@ public sealed class BruceHost : IDisposable
             return ActionResult.Fail("agent is busy or shutting down; command not queued");
         return Wait(tcs.Task, ActionResult.Fail("The engine did not answer within 10 s; the action may still finish."));
     }
+
+    /// <summary>
+    /// The generation of the profile the engine follows under <paramref name="pid"/> when that process started at <paramref name="startedUtc"/>
+    /// (within the usual tolerance), else null: the engine does not follow the pid, or it belongs to another process now. A companion's
+    /// resume names the process this way, because a listing leaves out a process whose score is low.
+    /// </summary>
+    internal long? FollowedGeneration(int pid, DateTime startedUtc)
+        => Query<long?>(() =>
+        {
+            var snap = _engine.SnapshotOne(pid);
+            return snap is { StartSeen: true } && (snap.StartedUtc - startedUtc.ToUniversalTime()).Duration() <= ResponseManager.StartTolerance
+                ? snap.Generation : (long?)null;
+        }, null);
 
     /// <summary>The engine's profile of <paramref name="pid"/> when it is the process <paramref name="expected"/> names, else null.</summary>
     private ProfileSnapshot? ScoutSubject(int pid, ProcessIdentity expected)
@@ -1559,6 +1545,7 @@ public sealed class BruceHost : IDisposable
                             r.Message + "; WARNING: the outbound firewall block could not be " +
                             "removed, so this binary still has no network access");
                 }
+                if (r.Ok && !ended) _engine.MarkReleased(pid);
                 return r;
             }
             case ActionKind.Suspend:

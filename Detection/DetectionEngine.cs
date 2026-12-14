@@ -620,10 +620,18 @@ public sealed class DetectionEngine
         foreach (var p in _profiles.Values) EvaluateWatchlist(p, now);
     }
 
+    // Keep the verdict latch so the next signal does not immediately contain the process again.
+    internal void MarkReleased(int pid)
+    {
+        if (_profiles.TryGetValue(pid, out var p) && !p.ContainmentSkipped)
+            p.ReleasedByAnalyst = true;
+    }
+
     public bool SetSuspendedByAnalyst(int pid, bool value)
     {
         if (!_profiles.TryGetValue(pid, out var p)) return false;
         p.SuspendedByAnalyst = value;
+        if (value) p.ReleasedByAnalyst = false;
         return true;
     }
 
@@ -1948,7 +1956,11 @@ public sealed class DetectionEngine
 
         if (p.IncidentId.Length == 0) p.IncidentId = NewIncidentId(p, nowUtc);
         HashForVerdict(p);
-        if (v == Verdict.Quarantine) p.Contained = true;
+        if (v == Verdict.Quarantine)
+        {
+            p.Contained = true;
+            p.ReleasedByAnalyst = false;
+        }
         // Nothing is left to contain: the verdict is a report, and the row stays prunable.
         if (v == Verdict.Quarantine && p.Exited) p.ContainmentSkipped = true;
         p.ReportedTechniques = p.Techniques.Count;
@@ -1980,7 +1992,8 @@ public sealed class DetectionEngine
         ImagePath = p.ImagePath,
         Score = p.Score,
         Trusted = p.Trusted,
-        Contained = p.Contained,
+        Contained = p.Contained && !p.ReleasedByAnalyst,
+        ReleasedByAnalyst = p.ReleasedByAnalyst,
         SuspendedByAnalyst = p.SuspendedByAnalyst,
         Terminated = p.Terminated,
         Reasons = p.Reasons.ToArray(),

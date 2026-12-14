@@ -106,7 +106,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         OpenLabCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = LabTabIndex; });
         OpenExercisesCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; });
 
-        Samples = new SampleActionsViewModel(new SampleSource(() => _composition));
+        Samples = new SampleActionsViewModel(new SampleSource(configPath, () => _composition));
         Samples.Changed += CommandManager.InvalidateRequerySuggested;
         WatchlistEditor = new WatchlistViewModel(configPath);
         Scout = new ScoutViewModel(configPath)
@@ -666,8 +666,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// stay frozen with nothing left to release it. Offer to resume those first. Returns
     /// false when the operator chooses to keep monitoring.
     /// </summary>
-    public bool ConfirmLeavingFrozen(string title)
+    public bool ConfirmLeavingFrozen(string title) => ConfirmLeavingFrozen(title, out _);
+
+    private bool ConfirmLeavingFrozen(string title, out string reminder)
     {
+        reminder = string.Empty;
         var host = _host;
         if (host is null) return true;
         List<(int Pid, string Name, long Generation)> frozen;
@@ -683,6 +686,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex) { AppLog.Error("list suspended", ex); answered = false; frozen = new(); }
 
+        if (!answered) reminder = CleanupWording.SuspensionReminder(null);
         if (!answered && frozen.Count == 0)
         {
             var go = MessageBox.Show(
@@ -702,6 +706,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             "Cancel: keep monitoring.",
             title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
         if (answer == MessageBoxResult.Cancel) return false;
+        if (answered && answer == MessageBoxResult.No) reminder = CleanupWording.SuspensionReminder(frozen.Count);
         if (answer == MessageBoxResult.Yes)
         {
             // Resume verifies the process really runs again; whatever stayed frozen is reported
@@ -713,6 +718,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 AppLog.Info($"resume pid {pid} before stopping: {(r.Ok ? r.Message : "FAILED: " + r.Message)}");
                 if (!r.Ok) stillFrozen.Add($"pid {pid} {name}: {r.Message}");
             }
+            if (answered) reminder = CleanupWording.SuspensionReminder(stillFrozen.Count);
             if (stillFrozen.Count > 0)
                 MessageBox.Show(
                     "These processes could not be resumed and stay suspended after BruceEDR stops:\n\n" +
@@ -793,7 +799,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         IDisposable? comp = (IDisposable?)_composition ?? _replay;
         if (comp is null || _stopping) return;
         bool wasReplay = IsReplay;
-        if (!wasReplay && !ConfirmLeavingFrozen("Stop monitoring")) return;
+        string reminder = string.Empty;
+        if (!wasReplay && !ConfirmLeavingFrozen("Stop monitoring", out reminder)) return;
         _stopping = true;
         // Where the time goes when Stop or End replay feels slow: one line in the app log per stop, step by step.
         var stopClock = System.Diagnostics.Stopwatch.StartNew();
@@ -842,7 +849,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 _stopping = false;
                 Activity.RefreshSessions();
                 // True of this app. Whether the PC is being monitored is the service's answer, read fresh below.
-                Setup.Message = (wasReplay ? "Replay ended. " : "Stopped. ") + _serviceWatch.IdleSentence;
+                Setup.Message = (wasReplay ? "Replay ended. " : "Stopped. ") + _serviceWatch.IdleSentence + reminder;
                 _ = RefreshServiceWatchAsync();
                 // The set-up screen used to look the same whether the run was kept or lost.
                 if (comp is Composition stopped && stopped.LastSessionSaveError is { } notSaved)
@@ -1492,7 +1499,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // empty incidents.jsonl or SIEM must be able to see why.
             foreach (var p in stats.SinkProblems) lines.Add("Events are being lost: " + p + ".");
             DashboardHealth = !IsReplay && IsLive && _composition is { } comp
-                ? new DashboardHealth(BruceEDR.Response.SuspendLedger.Health, comp.ScanQueue, comp.Config.Integrations.Scan.ScansOnVerdict)
+                ? new DashboardHealth(BruceEDR.Response.SuspendLedger.Health, BruceEDR.Security.AvBridgeNotice.Queue(), comp.Config.Integrations.Scan.ScansOnVerdict)
                 : null;
             if (DashboardHealth?.RecoveryWarning is { } warning) lines.Add(warning);
             if (_coverageGaps.Count > 0)

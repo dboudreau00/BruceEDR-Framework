@@ -1,6 +1,6 @@
 # Scout: exact-name tripwires
 
-Scout is a small part of the BruceEDR agent that watches every process start for program names you
+Scout is a small program, `BruceEDR.Scout.exe`, that watches every process start for program names you
 list, such as `mimikatz.exe`, and runs a schedule of steps when one appears: tell the SIEM, freeze
 the program, collect evidence, end it, block it from starting again, cut the network, lock USB
 storage, and more, top to bottom like blocks in a calendar. It has its own switch, separate from
@@ -23,10 +23,21 @@ rights.
 - **It is not prevention.** Windows tells the agent about a new process about a second after it
   starts. A tool that does its work in under a second can finish before Scout sees it. Scout
   answers a start; the `BlockImage` step is what stops the *next* start of that name.
-- **It runs inside the agent.** The BruceEDR service, `BruceEDR.exe --console`, or the desktop
-  app's engine. It is not a second program. Only the **service** runs when nobody is signed in and
-  the app is closed: install the service to keep Scout watching. When no engine runs, the Scout tab
-  says **Scout is NOT watching**.
+- **It is a companion program.** Scout is not part of the core agent any more (see
+  `docs/COMPANIONS.md`). It is `BruceEDR.Scout.exe`, installed as the optional **Scout** feature of the
+  installer and run as the Windows service `BruceEDRScout` (or with `BruceEDR.Scout.exe --console` in
+  an elevated window). It starts the program-start watcher of its own (an event tracing session named
+  `BruceEDR-Scout`, with WMI as the fallback), so a core that is stopped, busy or in monitor mode does
+  not stop it, and it does not need the core to run. Only the **service** runs when nobody is signed
+  in: install it to keep Scout watching. When it is not running, the Scout tab says **Scout is NOT
+  watching**.
+- **Some steps need the core engine.** Suspend, end, triage, memory dump, the firewall block, the
+  vault and host isolation must stay consistent with the core's records (its recovery ledger, its
+  encrypted vault, the firewall rules `--cleanup` removes), so Scout asks the core to do them through
+  its local pipe. While the core is stopped, those steps report **needs the core engine** and the rest of
+  the schedule goes on. Everything else (cutting the network, locking USB storage, blocking a program,
+  power off, DNS, messages, sessions, your own command, the lockdown and the unlock) runs inside the
+  Scout program.
 - **Anyone can set it off.** Any user can rename `notepad.exe` to `mimikatz.exe` and start it. Every
   step must be safe to run at a moment someone else chooses. The cooldown and the hourly cap below
   bound how often.
@@ -69,7 +80,7 @@ An armed rule still runs as a dry run, with an error event and a line in the Sco
 | `scout.allowCustomCommands` | `false` | `RunCommand` also needs this, and a typed acknowledgement (below). |
 | `scout.cooldownSeconds` | `60` | After a rule fires, a new match of the same rule within this many seconds runs **only** the steps that act on the matched process (a second copy of the tool is still frozen and ended); its machine-wide, `Log`, `Notify`, `MessageUser` and `FlushDns` steps are skipped with "cooldown". One storm is one machine-wide sequence. 0 to 86400. |
 | `scout.maxHostActionRunsPerHour` | `3` | At most this many runs with a machine-wide step in any 60 minutes. Beyond it a run's machine-wide steps only show what they would do, its process steps still run, the run says "downgraded", and an error event is raised. The count is rebuilt from the run history at start, so a restart does not reset it. 1 to 20. |
-| `scout.loadStarterRules` | `false` | Also load `scout\starter-rules.json` beside the agent: example rules for tools whose only use is attack, every one a dry run. A starter rule whose id clashes with one of yours is skipped (yours wins). |
+| `scout.loadStarterRules` | `false` | Also load `scout\starter-rules.json` beside `BruceEDR.exe`: example rules for tools whose only use is attack, every one a dry run. A starter rule whose id clashes with one of yours is skipped (yours wins). |
 
 Matches wait in a queue of 16; at most 4 runs execute at once. A match that finds the queue full is
 dropped, and one error event a minute says how many were.
@@ -87,13 +98,13 @@ the rest are cancelled with "an earlier step failed". At most 20 steps per rule.
 
 A config reload that turns a rule off, removes it, lowers it to a dry run, or lowers `scout.mode`
 cancels its waiting steps. A reload that turns off `allowHostActions` or `allowCustomCommands` turns
-waiting steps of that kind into skips. Stopping the agent cancels every waiting step. What a
+waiting steps of that kind into skips. Stopping the Scout service cancels every waiting step. What a
 lockdown already changed stays changed.
 
 The validator warns about an order that cannot work: `CollectTriage` or `MemoryDump` after `Kill`
 (nothing left to read), `QuarantineImage` with no `Kill` before it (a running program's file cannot
 be moved), any step after `PowerOff`, a step after `LogOffUser` when the engine runs in the desktop
-app, a `FlushDns` without `recordCache` before `CollectTriage`, and a `MemoryDump` without a
+app (no longer possible: the engine is never in the app), a `FlushDns` without `recordCache` before `CollectTriage`, and a `MemoryDump` without a
 `Suspend` before it.
 
 ## Every action
@@ -253,8 +264,12 @@ unlock.
 **Unlock is a password.** Set it once with `BruceEDR.exe --scout-set-password` (at a prompt, never
 on the command line) or on the Scout tab; at least 12 characters; replacing it needs the current
 one. Unlock on the Scout tab, in the console with `scout unlock`, or with
-`BruceEDR.exe --scout-unlock` from an elevated console. Unlock does **not** need the engine or the
-network: it works with the service stopped, crashed or not installed. Wrong attempts wait longer
+`BruceEDR.exe --scout-unlock` (which runs `BruceEDR.Scout.exe --scout-unlock`) from an elevated
+console. Unlock does **not** need the Scout engine, the core or the network: it works with the Scout
+service stopped or crashed, and with the core stopped (the firewall isolation is then released by the
+Scout program itself). It does need the program `BruceEDR.Scout.exe` to be installed, because the
+code that puts the PC back lives there; if you removed the Scout feature while a lockdown was in
+force, add it again, or follow the manual recovery below. Wrong attempts wait longer
 each time (1 s, 2 s, 4 s, up to 5 minutes), and the count survives a new console. A right password
 undoes the changes last first, each on its own; any that fail stay listed as "unlock could not undo
 it" and the result says "partly unlocked". Unlock never comes through the control API.
@@ -266,12 +281,11 @@ Password now; a passkey or YubiKey as a second factor is planned. A YubiKey is a
 
 ### Undoing a lockdown without the password
 
-The owner of the machine must always be able to get it back. From an elevated prompt, stop the agent
+The owner of the machine must always be able to get it back. From an elevated prompt, stop Scout
 first so it does not put the changes back, then undo each kind the lockdown lists:
 
 ```powershell
-Stop-Service BruceEDR
-schtasks /Change /TN BruceEDRWatchdog /Disable
+Stop-Service BruceEDRScout
 # Network adapters NetworkCut disabled (the lockdown lists their names):
 Enable-NetAdapter -Name "Ethernet0" -Confirm:$false
 # or: netsh interface set interface name="Ethernet0" admin=enabled
@@ -289,7 +303,8 @@ reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Executi
 
 Then lift isolation with `BruceEDR.exe --cleanup` (it removes the isolation BruceEDR applied), delete
 `state.json` and `unlock.key` in `%ProgramData%\BruceEDR\scout` as an administrator, and start the
-service again (`schtasks /Change /TN BruceEDRWatchdog /Enable`, `Start-Service BruceEDR`).
+Scout service again (`Start-Service BruceEDRScout`). Stopping the service yourself is not a failure, so
+Windows does not restart it behind your back; a crash is, and Windows restarts it after 5 seconds.
 
 ### When a rule powers off at every boot
 
@@ -297,30 +312,29 @@ If a PowerOff rule (with the override on) catches a program that starts with Win
 can power off soon after every boot until the boot loop breaker holds it back. To stop it sooner:
 
 1. Start Windows in **Safe Mode** (hold Shift while choosing Restart, then Troubleshoot, Advanced
-   options, Startup Settings). The BruceEDR service does not run there.
-2. From an elevated prompt, disable the service, so it does not start at the next normal boot:
+   options, Startup Settings). The BruceEDR services do not run there.
+2. From an elevated prompt, disable the Scout service, so it does not start at the next normal boot:
 
    ```powershell
-   sc.exe config BruceEDR start= disabled
+   sc.exe config BruceEDRScout start= disabled
    ```
 
-   That is enough: the watchdog task cannot start a disabled service. (The Task Scheduler does not
-   run in Safe Mode, so `schtasks` fails there with "The network address is invalid".)
+   That is enough: Scout has no watchdog task, and Windows does not start a disabled service.
 
 3. Edit `bruce.config.json` (in the install folder) and set that rule's `mode` to `dryrun`, or
    `scout.mode` to `off`. Restart normally, then set the service back with
-   `sc.exe config BruceEDR start= auto`.
+   `sc.exe config BruceEDRScout start= delayed-auto`.
 
 Uninstalling BruceEDR in Safe Mode fails: the Windows Installer service does not run there. Disable
-the service instead, as above.
+the Scout service instead, as above.
 
 If Safe Mode cannot be reached, edit the config from another system: boot a Windows installer or
 recovery USB, open a command prompt (Shift+F10), and either edit `bruce.config.json` on the system
-drive with `notepad`, or turn the service off in the offline registry:
+drive with `notepad`, or turn the Scout service off in the offline registry:
 
 ```bat
 reg load HKLM\OfflineSystem D:\Windows\System32\config\SYSTEM
-reg add "HKLM\OfflineSystem\ControlSet001\Services\BruceEDR" /v Start /t REG_DWORD /d 4 /f
+reg add "HKLM\OfflineSystem\ControlSet001\Services\BruceEDRScout" /v Start /t REG_DWORD /d 4 /f
 reg unload HKLM\OfflineSystem
 ```
 
@@ -389,22 +403,30 @@ A `RunCommand` step, once custom commands are on and acknowledged, looks like th
 
 ## Commands
 
+Every command exists under both names, `BruceEDR.exe --scout-...` and `BruceEDR.Scout.exe --scout-...`,
+with the same exit codes. The ones that only read or write Scout's own files (the dry run, the password,
+the acknowledgements and the re-arm) run in whichever program you start, with the same code, so they work
+with no Scout companion installed. The unlock changes the PC, so `BruceEDR.exe --scout-unlock` runs
+`BruceEDR.Scout.exe --scout-unlock` on the same console and returns its exit code; with the program
+missing it says which installer feature to add and returns 2.
+
 | Command | What it does |
 | --- | --- |
 | `BruceEDR.exe --scout-test <rule-id or name>` | A dry run: the steps, in order, with their earliest start. Executes nothing, needs no administrator. Exit code 2 for an unknown rule or a name no rule watches. |
 | `BruceEDR.exe --scout-set-password` | Sets or replaces the unlock password at a prompt. Administrator. |
-| `BruceEDR.exe --scout-unlock` | Lists the lockdown and lifts it with the password, engine running or not. Administrator. |
+| `BruceEDR.exe --scout-unlock` | Lists the lockdown and lifts it with the password, with the Scout service stopped or running and with the core stopped or running. Administrator. |
 | `BruceEDR.exe --scout-ack-commands` | Shows the custom commands warning and records that you typed `RUN AS SYSTEM`. Administrator. |
 | `BruceEDR.exe --scout-ack-poweroff` | Shows the four PowerOff override consequences one at a time and records your yes to each. Administrator. |
 | `BruceEDR.exe --scout-rearm <rule-id>` | Lifts the boot loop breaker's hold on a rule's PowerOff. Administrator. |
 | console `scout status`, `scout test <name>`, `scout history`, `scout unlock` | The same, inside `BruceEDR.exe --console`. |
 
-The control API's `/api/v1/status` carries Scout's state, and `/api/v1/scout/test?name=<name>` dry-runs
+`BruceEDR.Scout.exe --doctor` checks that this PC is ready for Scout (config, Scout's folder, the lockdown record, the core's door) and starts nothing.
+The control API's `/api/v1/status` carries Scout's state, read from the status file the Scout program writes, and `/api/v1/scout/test?name=<name>` dry-runs
 every rule that watches a name. The control API can never arm, edit, acknowledge or unlock anything.
 
 ## Not in this version
 
-A passkey or YubiKey to unlock; matching by hash, path, signer or command line; wildcard names; a
-separate Scout process; unlocking remotely; Linux and macOS; a mode that proposes names; running
+A passkey or YubiKey to unlock; matching by hash, path, signer or command line; wildcard names;
+unlocking remotely; Linux and macOS; a mode that proposes names; running
 RunCommand under a reduced token or a virtual account; PowerShell 7 as an interpreter; blocking a
 program at the moment it is created (a kernel callback, AppLocker or WDAC).

@@ -1,4 +1,5 @@
 using System.Text;
+using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Security;
 using BruceEDR.Telemetry;
@@ -6,45 +7,45 @@ using BruceEDR.Telemetry;
 namespace BruceEDR.Scout;
 
 /// <summary>
-/// <see cref="IScoutService"/>. <see cref="ForEngine"/> belongs to a running engine; <see cref="Offline(string)"/> works with
-/// no engine in this process (the desktop app while the service owns the engine, and the unlock and password commands):
-/// it reads the config, the lockdown state and the history file, plans dry runs, and sets the password, acknowledges and
-/// unlocks through the same lockdown store, so an unlock never needs the engine or the network.
+/// <see cref="IScoutService"/> for a process with no Scout engine, which is every process of the core: the engine runs in
+/// <c>BruceEDR.Scout.exe</c> (docs/COMPANIONS.md). It reads the config, the lockdown state, the history file and the status file the
+/// companion writes, plans dry runs, and sets the password and the acknowledgements through the same stores, so none of that needs the
+/// companion to be running. An unlock changes the PC, which only the companion's code does: it is asked of
+/// <c>BruceEDR.Scout.exe --scout-unlock</c>, which works with its service stopped (the owner must always be able to get the PC back),
+/// and says which installer feature to add when the program is not there.
 /// </summary>
 public sealed class ScoutService : IScoutService
 {
-    private readonly ScoutEngine? _engine;
+    /// <summary>What an unlock does: the factor and the typed secret in, the answer out. The real one runs the companion's program.</summary>
+    internal delegate ScoutResult UnlockHandler(ScoutPaths paths, IUnlockFactor factor, string secret, string via, Action<BruceEvent> emit, Func<DateTime> now);
+
     private readonly string? _configPath;
     private readonly ScoutPaths _paths;
-    private readonly IScoutActuators? _actuators;
+    private readonly UnlockHandler _unlocker;
     private readonly IUnlockFactor _unlock;
     private readonly Action<BruceEvent> _emit;
     private readonly string _via;
     private readonly Func<DateTime> _now;
     private readonly string _installDirectory;
+    private readonly Func<CompanionStatusReading> _companion;
 
-    private ScoutService(ScoutEngine? engine, string? configPath, ScoutPaths paths, IScoutActuators? actuators, IUnlockFactor? unlock,
-        Action<BruceEvent> emit, string via, Func<DateTime>? now, string? installDirectory)
+    private ScoutService(string? configPath, ScoutPaths paths, UnlockHandler? unlocker, IUnlockFactor? unlock,
+        Action<BruceEvent> emit, string via, Func<DateTime>? now, string? installDirectory, Func<CompanionStatusReading>? companion)
     {
-        _engine = engine;
         _configPath = configPath;
         _paths = paths;
-        _actuators = actuators;
+        _unlocker = unlocker ?? CompanionUnlock.Run;
         _unlock = unlock ?? new PasswordUnlockFactor(paths);
         _emit = emit;
         _via = via;
         _now = now ?? (() => DateTime.UtcNow);
-        _installDirectory = installDirectory ?? AppContext.BaseDirectory;
+        _installDirectory = installDirectory ?? ScoutShared.InstallDirectory();
+        _companion = companion ?? (() => CompanionStatusFile.Read(CompanionNames.Scout));
     }
 
-    /// <summary>The service of a running engine.</summary>
-    public static ScoutService ForEngine(ScoutEngine engine, string via)
-        => new(engine, null, engine.Options.Paths, engine.Options.Actuators, engine.UnlockFactor, engine.Options.Emit, via,
-            engine.Options.Now, engine.Options.InstallDirectory);
-
     /// <summary>
-    /// The service with no engine in this process. Its events go to <c>events.jsonl</c> in the private Scout folder, which
-    /// a running engine forwards to the audit log and every sink; with no engine they stay there.
+    /// The service for the config at <paramref name="configPath"/>. Its events go to <c>events.jsonl</c> in the private Scout folder, which
+    /// the running companion forwards to the audit log and every sink; with none running they stay there.
     /// </summary>
     public static ScoutService Offline(string configPath)
         => Offline(configPath, ScoutPaths.Machine, null, null, "the desktop app");
@@ -52,14 +53,12 @@ public sealed class ScoutService : IScoutService
     /// <summary>Offline, naming the caller in its events ("BruceEDR.exe --scout-unlock").</summary>
     public static ScoutService Offline(string configPath, string via) => Offline(configPath, ScoutPaths.Machine, null, null, via);
 
-    internal static ScoutService Offline(string configPath, ScoutPaths paths, IScoutActuators? actuators, IUnlockFactor? unlock, string via,
-        Func<DateTime>? now = null, string? installDirectory = null)
+    internal static ScoutService Offline(string configPath, ScoutPaths paths, UnlockHandler? unlocker, IUnlockFactor? unlock, string via,
+        Func<DateTime>? now = null, string? installDirectory = null, Func<CompanionStatusReading>? companion = null, Action<BruceEvent>? emit = null)
     {
         var file = new ScoutEventFile(paths);
-        return new ScoutService(null, configPath, paths, actuators, unlock, file.Append, via, now, installDirectory);
+        return new ScoutService(configPath, paths, unlocker, unlock, emit ?? file.Append, via, now, installDirectory, companion);
     }
-
-    private IScoutActuators Actuators => _actuators ?? WindowsScoutActuators.ForOfflineUse();
 
     private BruceConfig LoadConfig()
     {
@@ -69,10 +68,9 @@ public sealed class ScoutService : IScoutService
 
     public ScoutStatus Status()
     {
-        if (_engine is not null) return _engine.Status();
         var cfg = LoadConfig();
         var statusFile = ReadStatusFile();
-        var lockdown = ScoutEngine.LockdownOf(new ScoutLockdownStore(_paths), statusFile?.Status?.Lockdown?.Drift ?? Array.Empty<string>());
+        var lockdown = ScoutShared.LockdownOf(new ScoutLockdownStore(_paths), statusFile?.Status?.Lockdown?.Drift ?? Array.Empty<string>());
         var issues = ScoutValidation.Validate(cfg.Scout, new ScoutValidationContext
         {
             IsolationAllowlistEmpty = (cfg.Response.IsolationAllowlist ?? Array.Empty<string>()).Length == 0, InstallDirectory = _installDirectory,
@@ -94,8 +92,7 @@ public sealed class ScoutService : IScoutService
         return new ScoutStatus
         {
             Watching = fresh && statusFile!.Status!.Watching,
-            NotWatchingReason = fresh ? statusFile!.Status!.NotWatchingReason
-                : "no engine is running: start monitoring in the desktop app, or install the BruceEDR service to keep Scout watching",
+            NotWatchingReason = fresh ? statusFile!.Status!.NotWatchingReason : NoEngineReason(),
             EngineHost = fresh ? statusFile!.Status!.EngineHost : "",
             Mode = ScoutValidation.CanonicalMode(cfg.Scout.Mode, ScoutModes.Off), AllowHostActions = cfg.Scout.AllowHostActions,
             ArmedRules = rules.Count(r => ScoutPlanner.EffectiveMode(cfg.Scout, r) == ScoutModes.Armed),
@@ -108,6 +105,18 @@ public sealed class ScoutService : IScoutService
             HostActionRunsLastHour = history.Count(r => now - r.TriggeredUtc < TimeSpan.FromHours(1) && ScoutHistoryStore.CountsAgainstCap(r)),
             MaxHostActionRunsPerHour = cfg.Scout.MaxHostActionRunsPerHour,
             Lockdown = lockdown, LastRun = history.FirstOrDefault(), UnlockRetryAfterSeconds = _unlock.RetryAfterSeconds(now), Problems = problems
+        };
+    }
+
+    /// <summary>Why nothing is watching, from what the companion's own status file says (never from asking Windows or the pipe).</summary>
+    private string NoEngineReason()
+    {
+        var reading = _companion();
+        return "no engine is running: " + reading.Freshness switch
+        {
+            CompanionFreshness.Missing => "the Scout companion (BruceEDR.Scout.exe) is not installed or has never run; run the BruceEDR installer again and add the Scout feature",
+            CompanionFreshness.Fresh => "the Scout companion is running but has not reported its state yet; wait half a minute",
+            _ => "the Scout companion (the BruceEDRScout service) is not running; start it, or check 'BruceEDR.Scout.exe --doctor'"
         };
     }
 
@@ -129,11 +138,10 @@ public sealed class ScoutService : IScoutService
     }
 
     public IReadOnlyList<ScoutRun> History(int max = 50)
-        => _engine is not null ? _engine.History(max) : new ScoutHistoryStore(_paths).Read(max);
+        => new ScoutHistoryStore(_paths).Read(max);
 
     public ScoutPlan Test(ScoutRuleConfig rule, ScoutConfig scout, string processName)
     {
-        if (_engine is not null) return _engine.Test(rule, scout, processName);
         var cfg = LoadConfig();
         var ctx = new ScoutGateContext
         {
@@ -144,12 +152,11 @@ public sealed class ScoutService : IScoutService
         var issues = ScoutValidation.Validate(new ScoutConfig { Mode = scout.Mode, AllowHostActions = scout.AllowHostActions, AllowCustomCommands = scout.AllowCustomCommands, Rules = new[] { rule } },
             new ScoutValidationContext { IsolationAllowlistEmpty = (cfg.Response.IsolationAllowlist ?? Array.Empty<string>()).Length == 0, InstallDirectory = _installDirectory });
         return ScoutPlanner.Plan(ctx, processName, issues,
-            s => ScoutEngine.DescribeCommand(s, rule, processName, ctx.Account, _installDirectory, _paths, ScoutCommandPath.MachineProblem));
+            s => ScoutShared.DescribeCommand(s, rule, processName, ctx.Account, _installDirectory, _paths, ScoutCommandPath.MachineProblem));
     }
 
     public IReadOnlyList<ScoutIssue> Validate(ScoutConfig scout)
     {
-        if (_engine is not null) return _engine.Validate(scout);
         var cfg = LoadConfig();
         return ScoutValidation.Validate(scout, new ScoutValidationContext
         {
@@ -170,7 +177,7 @@ public sealed class ScoutService : IScoutService
     public IReadOnlyList<ScoutRunningProcess> RunningMatches(ScoutRuleConfig rule, IScoutProcessReader? reader)
     {
         var names = new HashSet<string>(rule.Names ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-        return (reader ?? _engine?.Options.Processes ?? new WindowsProcessReader()).Running()
+        return (reader ?? new WindowsProcessReader()).Running()
             .Where(p => names.Contains(p.ImagePath is { Length: > 0 } path ? Path.GetFileName(path) : p.Name)).ToArray();
     }
 
@@ -191,9 +198,7 @@ public sealed class ScoutService : IScoutService
 
     public ScoutResult Unlock(string password)
     {
-        if (_engine is not null) return _engine.Lockdown.Unlock(_unlock, password, _via);
-        var manager = new ScoutLockdownManager(new ScoutLockdownStore(_paths), Actuators, _emit, _now);
-        return manager.Unlock(_unlock, password, _via);
+        return _unlocker(_paths, _unlock, password, _via, _emit, _now);
     }
 
     public ScoutResult AcknowledgeCustomCommands(string typedPhrase)

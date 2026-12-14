@@ -43,7 +43,7 @@ public sealed class OutputsTests : IDisposable
 
     // =============================================================== a loopback HTTP listener
 
-    private sealed class HttpCatcher : IDisposable
+    internal sealed class HttpCatcher : IDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly List<string> _requests = new();

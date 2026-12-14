@@ -652,7 +652,7 @@ public class GuiIntegrationsTests
     public void The_View_Model_Never_Touches_The_Machine_Itself_And_Runs_The_Source_Off_The_Calling_Thread()
     {
         string vm = Gui("ViewModels", "Status", "IntegrationsViewModel.cs");
-        foreach (var forbidden in new[] { "ForMachine", "OutputTest.Run", "SecurityVendors.Load", "ConfigLoader", "File.Exists", "File.Read", "File.Write", "Process.Start", "HttpClient" })
+        foreach (var forbidden in new[] { "ForMachine", "OutputTest.Run", "OutputTester", "SecurityVendors.Load", "ConfigLoader", "File.Exists", "File.Read", "File.Write", "Process.Start", "HttpClient" })
             Assert.DoesNotContain(forbidden, vm);
         Assert.Contains("await Task.Run(_source.Read)", vm);
         Assert.Contains("await Task.Run(() => _source.Scan(filePath, CancellationToken.None))", vm);
@@ -669,17 +669,23 @@ public class GuiIntegrationsTests
         string source = Gui("Services", "IntegrationsSource.cs");
         Assert.Contains("engine?.SecurityProducts?.Latest", source);
         Assert.Contains("SecurityProductProbe.ForMachine().Detect()", source);
-        Assert.Contains("engine?.Host.DefenderEvents", source);
-        Assert.Contains("if (engine?.Scans is { } running) return running;", source);
+        Assert.Contains("AvBridgeNotice.DefenderEvents", source);
+        Assert.Contains("BridgeCommand.Run<ScannerInfo[]>", source);
         Assert.Contains("SecurityVendors.Load(Resolve(sp.VendorsPath), KernelPolicy.WriteRisk, vendorProblems.Add)", source);
 
         // The test event, and the webhook's secret with it, goes where the config says: the trust check comes first.
         int trust = source.IndexOf("if (ConfigLoader.TrustProblem(_configPath) is { } trust)", StringComparison.Ordinal);
-        int run = source.IndexOf("OutputTest.Run(", StringComparison.Ordinal);
+        int run = source.IndexOf("OutputTest.RunViaForwarder(", StringComparison.Ordinal);
         Assert.True(trust > 0 && run > trust, "SendTestEvent must check the config's permissions before anything is sent");
-        Assert.Single(Regex.Matches(source, @"OutputTest\.Run\("));
+        Assert.Single(Regex.Matches(source, @"OutputTest\.RunViaForwarder\("));
+        // The sending is the Forwarder companion's: the app builds no syslog or webhook sink itself.
+        Assert.DoesNotContain("OutputSinks", source);
+        Assert.DoesNotContain("OutputTester", source);
         // External scanners named by a config a standard user can change are not started.
-        Assert.Contains("FileScanService.ForMachine(() => config.Integrations.Scan, () => refusal)", source);
+        Assert.Contains("BridgeCommand.Run<FileScanReport>", source);
+        var bridge = File.ReadAllText(TeachingFixtures.RepoFile("Companions", "BruceEDR.AvBridge", "Scan", "ScanCommandLine.cs"));
+        Assert.Contains("ConfigLoader.TrustProblem(configPath)", bridge);
+        Assert.Contains("FileScanService.ForMachine(() => cfg.Integrations.Scan, () => refusal)", bridge);
         // It never weakens another product and adds no second HTTP client.
         foreach (var forbidden in new[] { "HttpClient", "Add-MpPreference", "Set-MpPreference", "Process.Start", "Registry" })
             Assert.DoesNotContain(forbidden, source);

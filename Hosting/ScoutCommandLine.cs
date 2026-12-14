@@ -6,16 +6,19 @@ using BruceEDR.Scout;
 namespace BruceEDR.Hosting;
 
 /// <summary>
-/// The Scout commands of BruceEDR.exe. None of them starts the engine; the unlock and password commands work through
-/// the same lockdown store as the desktop app, so a lockdown can be lifted with the service stopped or not installed.
+/// The Scout commands of BruceEDR.exe. None of them starts an engine (Scout's engine is the companion <c>BruceEDR.Scout.exe</c>,
+/// docs/COMPANIONS.md). The ones that only read or write Scout's files (the dry run, the password, the acknowledgements and the
+/// re-arm) run here, through the offline service and the same stores as the desktop app, so they work with no companion installed;
+/// the companion's program runs the very same code for the same command. The unlock changes the PC, so it is passed to
+/// <c>BruceEDR.Scout.exe --scout-unlock</c>, which works with its service stopped.
 /// </summary>
 public static class ScoutCommandLine
 {
-    private const string NeedsAdmin =
+    internal const string NeedsAdmin =
         "This command changes BruceEDR's protected Scout folder, so it needs an elevated console: right-click the terminal, " +
         "choose 'Run as administrator', and run it again.";
 
-    private static bool Elevated()
+    internal static bool Elevated()
     {
         try { using var id = WindowsIdentity.GetCurrent(); return id.IsSystem || new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator); }
         catch { return false; }
@@ -26,14 +29,14 @@ public static class ScoutCommandLine
     /// steps and their earliest starts. Executes nothing and needs no administrator. 0, or 2 for an unknown rule or a
     /// name no rule watches.
     /// </summary>
-    public static int Test(string configPath, string value, TextWriter output)
+    public static int Test(string configPath, string value, TextWriter output, string program = "BruceEDR.exe")
     {
         var cfg = ConfigLoader.Load(configPath, strict: false);
         var rules = cfg.Scout.Rules.ToList();
         if (cfg.Scout.LoadStarterRules)
-            foreach (var s in ScoutEngine.LoadStarterRules(Path.Combine(AppContext.BaseDirectory, "scout", "starter-rules.json"), out _))
+            foreach (var s in ScoutShared.LoadStarterRules(Path.Combine(ScoutShared.InstallDirectory(), "scout", "starter-rules.json"), out _))
                 if (!rules.Any(r => string.Equals(r.Id?.Trim(), s.Id?.Trim(), StringComparison.OrdinalIgnoreCase))) rules.Add(s);
-        var service = ScoutService.Offline(configPath, "BruceEDR.exe --scout-test");
+        var service = ScoutService.Offline(configPath, program + " --scout-test");
         var byId = rules.FirstOrDefault(r => string.Equals(r.Id?.Trim(), value.Trim(), StringComparison.OrdinalIgnoreCase));
         var targets = byId is not null
             ? new[] { (Rule: byId, Name: byId.Names.FirstOrDefault() ?? "") }
@@ -59,10 +62,10 @@ public static class ScoutCommandLine
     }
 
     /// <summary>--scout-set-password: asks twice at a prompt that does not echo; asks for the current one when one is set.</summary>
-    public static int SetPassword(string configPath)
+    public static int SetPassword(string configPath, string program = "BruceEDR.exe")
     {
         if (!Elevated()) { Console.Error.WriteLine(NeedsAdmin); return 1; }
-        var service = ScoutService.Offline(configPath, "BruceEDR.exe --scout-set-password");
+        var service = ScoutService.Offline(configPath, program + " --scout-set-password");
         string? current = null;
         if (service.HasUnlockPassword) current = ReadSecret("Current unlock password: ");
         Console.WriteLine($"The new password must be at least {PasswordUnlockFactor.MinimumLength} characters. Keep it somewhere safe.");
@@ -78,28 +81,23 @@ public static class ScoutCommandLine
         return r.Ok ? 0 : 1;
     }
 
-    /// <summary>--scout-unlock: shows what the lockdown holds, asks for the password, and undoes it.</summary>
-    public static int Unlock(string configPath)
+    /// <summary>
+    /// --scout-unlock: runs <c>BruceEDR.Scout.exe --scout-unlock</c> on this console with the same arguments and returns its exit code.
+    /// It shows what the lockdown holds, asks for the password and undoes the changes; when the program is not installed it says which
+    /// installer feature to add and returns 2.
+    /// </summary>
+    public static int Unlock(string configPath, string[] args)
+        => Companions.CompanionPassThrough.Run(Companions.CompanionNames.Scout, PassArguments(args, configPath), Console.Out, Console.In);
+
+    /// <summary>The command line given to the companion: everything the user typed, and the config file when they named none.</summary>
+    internal static string[] PassArguments(string[] args, string configPath)
     {
-        if (!Elevated()) { Console.Error.WriteLine(NeedsAdmin); return 1; }
-        var service = ScoutService.Offline(configPath, "BruceEDR.exe --scout-unlock");
-        var status = service.Status();
-        if (status.Lockdown is null) { Console.WriteLine("This machine is not in a Scout lockdown. Nothing to unlock."); return 0; }
-        Console.WriteLine($"LOCKDOWN since {status.Lockdown.SinceUtc.ToLocalTime():yyyy-MM-dd HH:mm} by rule '{status.Lockdown.RuleId}':");
-        foreach (var c in status.Lockdown.Changes) Console.WriteLine("  - " + c);
-        Console.WriteLine(ScoutWarnings.UnlockIsNotABoundary);
-        if (status.UnlockRetryAfterSeconds > 0)
-        {
-            Console.Error.WriteLine($"Too many wrong passwords. Wait {status.UnlockRetryAfterSeconds} s and try again.");
-            return 1;
-        }
-        var r = service.Unlock(ReadSecret("Unlock password: "));
-        (r.Ok ? Console.Out : Console.Error).WriteLine(r.Message);
-        return r.Ok ? 0 : 1;
+        bool named = args.Any(a => string.Equals(a, "--config", StringComparison.OrdinalIgnoreCase));
+        return named ? args : args.Concat(new[] { "--config", configPath }).ToArray();
     }
 
     /// <summary>--scout-ack-commands: prints the warning word for word and records the acknowledgement on the exact phrase.</summary>
-    public static int AcknowledgeCommands(string configPath)
+    public static int AcknowledgeCommands(string configPath, string program = "BruceEDR.exe")
     {
         if (!Elevated()) { Console.Error.WriteLine(NeedsAdmin); return 1; }
         Console.WriteLine(ScoutWarnings.CustomCommands);
@@ -107,14 +105,14 @@ public static class ScoutCommandLine
         Console.WriteLine("Under the BruceEDR service a command runs as SYSTEM; under the desktop app, as the signed-in administrator.");
         Console.Write($"Type {ScoutWarnings.CustomCommandsPhrase} to continue (anything else cancels): ");
         string typed = Console.ReadLine() ?? "";
-        var r = ScoutService.Offline(configPath, "BruceEDR.exe --scout-ack-commands").AcknowledgeCustomCommands(typed);
+        var r = ScoutService.Offline(configPath, program + " --scout-ack-commands").AcknowledgeCustomCommands(typed);
         (r.Ok ? Console.Out : Console.Error).WriteLine(r.Message);
         if (r.Ok) Console.WriteLine("This does not switch custom commands on: set scout.allowCustomCommands in bruce.config.json for that.");
         return r.Ok ? 0 : 1;
     }
 
     /// <summary>--scout-ack-poweroff: the four consequences, one at a time, each answered "yes".</summary>
-    public static int AcknowledgePowerOff(string configPath)
+    public static int AcknowledgePowerOff(string configPath, string program = "BruceEDR.exe")
     {
         if (!Elevated()) { Console.Error.WriteLine(NeedsAdmin); return 1; }
         var cfg = ConfigLoader.Load(configPath, strict: false);
@@ -129,22 +127,22 @@ public static class ScoutCommandLine
             if (!yes) { Console.Error.WriteLine("Cancelled; nothing was recorded."); return 1; }
             ticked.Add(true);
         }
-        var r = ScoutService.Offline(configPath, "BruceEDR.exe --scout-ack-poweroff").AcknowledgePowerOff(ticked);
+        var r = ScoutService.Offline(configPath, program + " --scout-ack-poweroff").AcknowledgePowerOff(ticked);
         (r.Ok ? Console.Out : Console.Error).WriteLine(r.Message);
         return r.Ok ? 0 : 1;
     }
 
     /// <summary>--scout-rearm &lt;rule&gt;: lifts the boot loop breaker's hold on the rule's PowerOff.</summary>
-    public static int Rearm(string configPath, string rule)
+    public static int Rearm(string configPath, string rule, string program = "BruceEDR.exe")
     {
         if (!Elevated()) { Console.Error.WriteLine(NeedsAdmin); return 1; }
-        var r = ScoutService.Offline(configPath, "BruceEDR.exe --scout-rearm").RearmPowerOff(rule);
+        var r = ScoutService.Offline(configPath, program + " --scout-rearm").RearmPowerOff(rule);
         (r.Ok ? Console.Out : Console.Error).WriteLine(r.Message);
         return r.Ok ? 0 : 1;
     }
 
     /// <summary>Reads a line without echoing it. The secret stays in this process only.</summary>
-    internal static string ReadSecret(string prompt)
+    public static string ReadSecret(string prompt)
     {
         Console.Write(prompt);
         if (Console.IsInputRedirected) return Console.ReadLine() ?? "";

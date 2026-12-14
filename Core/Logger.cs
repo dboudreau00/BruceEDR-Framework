@@ -95,6 +95,16 @@ public sealed class Logger
         Emit(detail with { Level = warning ? "WARN" : "INFO", Category = "detection" });
     }
 
+    /// <summary>
+    /// An event a companion program sent through the hub (docs/COMPANIONS.md), written to every sink exactly as it is, with its
+    /// own level and category. The console echo is one budgeted line naming the companion.
+    /// </summary>
+    internal void Forward(BruceEvent e)
+    {
+        WriteLine(ConsoleColor.DarkGray, $"[{e.Source}] {e.Message}");
+        Emit(e);
+    }
+
     /// <summary>A system warning: something the agent relies on has stopped working and an operator should look.</summary>
     public void Warn(string message)
     {

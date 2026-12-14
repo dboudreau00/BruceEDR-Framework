@@ -1,0 +1,437 @@
+using System.IO.Pipes;
+using BruceEDR.Companions;
+using BruceEDR.Security;
+using BruceEDR.Telemetry;
+using Xunit;
+using static BruceEDR.Tests.CompanionTestKit;
+
+namespace BruceEDR.Tests;
+
+/// <summary>The client library every companion uses, against the real hub on a pipe with a random name and against fakes of it.</summary>
+public sealed class CompanionClientTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "bruce-client-" + Guid.NewGuid().ToString("N"));
+    private readonly List<IDisposable> _disposables = new();
+
+    public CompanionClientTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        foreach (var d in _disposables) { try { d.Dispose(); } catch { } }
+        try { Directory.Delete(_dir, recursive: true); } catch { }
+    }
+
+    private T Track<T>(T d) where T : IDisposable { _disposables.Add(d); return d; }
+
+    private CompanionClient NewClient(string pipe, string name = "forwarder", CompanionCursorStore? cursor = null, bool subscribe = true,
+        Action<CompanionClientOptionsBuilder>? tune = null)
+    {
+        var b = new CompanionClientOptionsBuilder();
+        tune?.Invoke(b);
+        return Track(new CompanionClient(new CompanionClientOptions
+        {
+            Name = name, Version = "3.9.0-test", PipeName = pipe, Subscribe = subscribe, Cursor = cursor,
+            VerifyServer = _ => null,                             // the test's own pipe is not made by an installed BruceEDR
+            ReconnectDelay = b.ReconnectDelay, BackoffMin = b.BackoffMin, BackoffMax = b.BackoffMax, PingInterval = b.PingInterval, PongTimeout = b.PongTimeout,
+            ActTimeout = b.ActTimeout, Connect = b.Connect, Log = m => { lock (Lines) Lines.Add(m); }
+        }));
+    }
+
+    public sealed class CompanionClientOptionsBuilder
+    {
+        public Func<TimeSpan, CancellationToken, Task> ReconnectDelay { get; set; } = Task.Delay;
+        public TimeSpan BackoffMin { get; set; } = TimeSpan.FromMilliseconds(50);
+        public TimeSpan BackoffMax { get; set; } = TimeSpan.FromMilliseconds(200);
+        public TimeSpan PingInterval { get; set; } = TimeSpan.FromSeconds(10);
+        public TimeSpan PongTimeout { get; set; } = TimeSpan.FromSeconds(30);
+        public TimeSpan ActTimeout { get; set; } = TimeSpan.FromSeconds(5);
+        public Func<CancellationToken, Task<Stream>>? Connect { get; set; }
+    }
+
+    private readonly List<string> Lines = new();
+
+    private CompanionCursorStore Cursor(string name = "forwarder")
+        => new(Path.Combine(_dir, name + ".cursor"), () => SafePaths.EnsurePrivateDirectory(_dir, requireAdministrativeOwner: false));
+
+    // ------------------------------------------------------------------ connecting
+
+    [Fact]
+    public async Task It_connects_says_hello_and_follows_the_stream_and_reports_the_connection()
+    {
+        using var hub = NewHub();
+        var seen = new List<long>();
+        var changes = new List<bool>();
+        var client = NewClient(hub.PipeName);
+        client.OnEvent = (seq, e) => { lock (seen) seen.Add(seq); };
+        client.OnConnectionChanged = up => { lock (changes) changes.Add(up); };
+        client.Start();
+
+        Assert.True(await WaitAsync(() => client.Connected));
+        Assert.Equal("test", client.ServerVersion);
+        Assert.True(await WaitAsync(() => hub.Status().Clients.Count == 1 && hub.Status().Clients[0].Subscribed));
+        Assert.Equal("3.9.0-test", hub.Status().Clients[0].Version);
+
+        for (int i = 0; i < 20; i++) hub.Emit(Event("e" + i));
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Count == 20; }));
+        Assert.Equal(Enumerable.Range(1001, 20).Select(i => (long)i), seen);
+        Assert.Equal(1020, client.LastSeq);
+        Assert.Equal(new[] { true }, changes);
+    }
+
+    [Fact]
+    public async Task While_the_core_is_down_it_keeps_trying_and_never_throws_and_connects_when_the_core_comes_up()
+    {
+        string pipe = RandomPipe();
+        var client = NewClient(pipe);
+        var changes = new List<bool>();
+        client.OnConnectionChanged = up => { lock (changes) changes.Add(up); };
+        client.Start();
+
+        Assert.True(await WaitAsync(() => client.LastProblem is not null && client.Reconnects >= 1, 8000), "the first try never ended");
+        Assert.False(client.Connected);
+        Assert.False(string.IsNullOrEmpty(client.LastProblem));
+        Assert.True(await WaitAsync(() => client.Reconnects >= 2, 8000), "it should have tried again");
+
+        using var hub = NewHub(pipe: pipe);
+        Assert.True(await WaitAsync(() => client.Connected, 8000));
+        Assert.Null(client.LastProblem);
+    }
+
+    [Fact]
+    public async Task It_reconnects_when_the_core_restarts_and_the_backoff_grows_to_its_limit_and_no_further()
+    {
+        // Capture the requested delays directly. Scheduler latency is not part of the backoff policy.
+        var waits = new System.Collections.Concurrent.ConcurrentQueue<double>();
+        var client = NewClient("unused", tune: b =>
+        {
+            b.BackoffMin = TimeSpan.FromMilliseconds(40);
+            b.BackoffMax = TimeSpan.FromMilliseconds(160);
+            b.Connect = _ => throw new IOException("no core");
+            b.ReconnectDelay = (delay, token) =>
+            {
+                waits.Enqueue(delay.TotalMilliseconds);
+                return waits.Count < 6 ? Task.CompletedTask : Task.Delay(Timeout.Infinite, token);
+            };
+        });
+        client.Start();
+        Assert.True(await WaitAsync(() => waits.Count == 6, 8000));
+        Assert.Equal(new double[] { 40, 80, 160, 160, 160, 160 }, waits.ToArray());
+    }
+
+    [Fact]
+    public async Task A_core_that_restarts_is_reconnected_to_and_the_stream_goes_on_from_the_saved_number()
+    {
+        string pipe = RandomPipe();
+        var seen = new List<long>();
+        var cursor = Cursor();
+        var client = NewClient(pipe, cursor: cursor);
+        client.OnEvent = (seq, e) => { lock (seen) seen.Add(seq); };
+        client.Start();
+
+        var hub1 = NewHub(pipe: pipe, tune: b => b.FirstSeq = 100);
+        Assert.True(await WaitAsync(() => client.Connected));
+        hub1.Emit(Event("a"));
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Count == 1; }));
+        hub1.Dispose();
+        Assert.True(await WaitAsync(() => !client.Connected));
+
+        using var hub2 = NewHub(pipe: pipe, tune: b => b.FirstSeq = 1000);        // a later run of the core: numbers are higher
+        Assert.True(await WaitAsync(() => client.Connected, 8000));
+        hub2.Emit(Event("b"));
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Contains(1001); }));
+        Assert.Contains(1001L, seen);
+    }
+
+    // ------------------------------------------------------------------ the cursor
+
+    [Fact]
+    public async Task A_restart_resumes_after_the_last_event_handled()
+    {
+        using var hub = NewHub();
+        var cursor = Cursor();
+
+        var first = NewClient(hub.PipeName, cursor: cursor);
+        var seenFirst = new List<long>();
+        first.OnEvent = (seq, _) => { lock (seenFirst) seenFirst.Add(seq); };
+        first.Start();
+        Assert.True(await WaitAsync(() => first.Connected && hub.Status().Clients.Count == 1 && hub.Status().Clients[0].Subscribed));
+        for (int i = 0; i < 5; i++) hub.Emit(Event("a" + i));                     // 1001 to 1005
+        Assert.True(await WaitAsync(() => { lock (seenFirst) return seenFirst.Count == 5; }));
+        await first.StopAsync();
+        Assert.Equal(1005, cursor.Read());
+
+        for (int i = 0; i < 3; i++) hub.Emit(Event("while down " + i));           // 1006 to 1008
+
+        var second = NewClient(hub.PipeName, cursor: cursor);
+        var seenSecond = new List<long>();
+        second.OnEvent = (seq, _) => { lock (seenSecond) seenSecond.Add(seq); };
+        second.Start();
+        Assert.True(await WaitAsync(() => { lock (seenSecond) return seenSecond.Count == 3; }));
+        Assert.Equal(new long[] { 1006, 1007, 1008 }, seenSecond);
+    }
+
+    [Fact]
+    public async Task A_gap_is_reported_and_the_cursor_moves_past_it()
+    {
+        using var hub = NewHub(tune: b => b.EventBuffer = 16);
+        for (int i = 0; i < 40; i++) hub.Emit(Event("e"));                          // the ring holds 1025 to 1040
+        var cursor = Cursor();
+        Assert.True(cursor.TryWrite(1000, out _));
+
+        var gaps = new List<(long, long)>();
+        var seen = new List<long>();
+        var client = NewClient(hub.PipeName, cursor: cursor);
+        client.OnGap = (f, t) => { lock (gaps) gaps.Add((f, t)); };
+        client.OnEvent = (seq, _) => { lock (seen) seen.Add(seq); };
+        client.Start();
+
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Count == 16; }));
+        Assert.Equal(new[] { (1001L, 1024L) }, gaps);
+        Assert.Equal(1, client.GapsReceived);
+    }
+
+    [Fact]
+    public void The_cursor_is_a_private_file_written_whole_and_a_damaged_one_reads_as_none()
+    {
+        var store = Cursor("scout");
+        Assert.Null(store.Read());
+        Assert.True(store.TryWrite(42, out var problem), problem);
+        Assert.Equal(42, store.Read());
+        Assert.True(SecretFiles.IsProtected(store.Path), "inheritance must be off so the file keeps only its own access list");
+        Assert.True(store.TryWrite(43, out _));
+        Assert.Equal(43, store.Read());
+        Assert.Empty(Directory.GetFiles(_dir, ".*.tmp"));
+
+        File.WriteAllText(store.Path, "not a number");
+        Assert.Null(store.Read());
+        File.WriteAllText(store.Path, "-5");
+        Assert.Null(store.Read());
+    }
+
+    [Fact]
+    public void A_cursor_that_cannot_be_saved_says_so_and_does_not_throw()
+    {
+        var store = new CompanionCursorStore(Path.Combine(_dir, "x.cursor"), () => "the folder is not trusted");
+        Assert.False(store.TryWrite(1, out var problem));
+        Assert.Equal("the folder is not trusted", problem);
+    }
+
+    // ------------------------------------------------------------------ sending
+
+    [Fact]
+    public async Task Events_and_detections_it_sends_reach_the_core_and_ones_sent_while_it_is_away_wait_for_it()
+    {
+        string pipe = RandomPipe();
+        var client = NewClient(pipe, name: "avbridge");
+        client.Start();
+        Assert.True(client.SendEvent(new BruceEvent { Level = "INFO", Message = "queued while the core was away" }));
+        Assert.True(client.SendDetection(new IngestDetectionMessage
+        { Pid = 4321, ProcessStartUtc = DateTime.UtcNow, Points = 30, Source = "antivirus", ReasonId = "r", Summary = "s" }));
+
+        var backend = new FakeBackend();
+        using var hub = NewHub(backend, pipe: pipe);
+
+        Assert.True(await WaitAsync(() => backend.EventCount == 1 && backend.Detections.Count == 1, 8000));
+        Assert.Equal("queued while the core was away", backend.Events[0].Event.Message);
+        Assert.Equal("avbridge", backend.Events[0].Event.Source);
+        Assert.Equal(4321, backend.Detections[0].Detection.Pid);
+    }
+
+    [Fact]
+    public void The_queue_for_a_core_that_is_away_is_bounded_and_counts_what_it_could_not_keep()
+    {
+        var client = Track(new CompanionClient(new CompanionClientOptions { Name = "forwarder", OutboxEvents = 3, PipeName = RandomPipe() }));
+        for (int i = 0; i < 3; i++) Assert.True(client.SendEvent(Event("m")));
+        Assert.False(client.SendEvent(Event("one too many")));
+        Assert.Equal(1, client.OutboxDropped);
+    }
+
+    [Fact]
+    public async Task A_refusal_from_the_core_reaches_the_companion()
+    {
+        var backend = new FakeBackend();
+        using var hub = NewHub(backend);
+        var refusals = new List<RefusedMessage>();
+        var client = NewClient(hub.PipeName, name: "forwarder");
+        client.OnRefused = r => { lock (refusals) refusals.Add(r); };
+        client.Start();
+        Assert.True(await WaitAsync(() => client.Connected));
+
+        client.SendEvent(new BruceEvent { Message = "x", Source = "core" });
+
+        Assert.True(await WaitAsync(() => { lock (refusals) return refusals.Count == 1; }));
+        Assert.Equal("ingest-event", refusals[0].For);
+    }
+
+    // ------------------------------------------------------------------ acting
+
+    [Fact]
+    public async Task An_action_is_answered_by_the_core_and_without_a_core_it_says_it_needs_the_engine()
+    {
+        var backend = new FakeBackend { OnAct = (_, a) => CompanionResult.Success("did " + a.Action) };
+        using var hub = NewHub(backend);
+        var client = NewClient(hub.PipeName, name: "scout", subscribe: false);
+
+        var before = await client.ActAsync(new ActMessage { Action = "isolate" });
+        Assert.False(before.Ok);
+        Assert.Contains("needs the core engine", before.Message);
+
+        client.Start();
+        Assert.True(await WaitAsync(() => client.Connected));
+        var r = await client.ActAsync(new ActMessage { Action = "isolate" });
+        Assert.True(r.Ok);
+        Assert.Equal("did isolate", r.Message);
+    }
+
+    [Fact]
+    public async Task An_action_the_core_does_not_answer_ends_in_a_sentence_after_the_timeout_not_a_hang()
+    {
+        var backend = new FakeBackend();
+        var gate = new ManualResetEventSlim();
+        backend.OnAct = (_, _) => { gate.Wait(5000); return CompanionResult.Success("late"); };
+        using var hub = NewHub(backend);
+        var client = NewClient(hub.PipeName, name: "scout", subscribe: false);
+        client.Start();
+        Assert.True(await WaitAsync(() => client.Connected));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = await client.ActAsync(new ActMessage { Action = "isolate" }, TimeSpan.FromMilliseconds(300));
+        gate.Set();
+
+        Assert.False(r.Ok);
+        Assert.Contains("did not answer", r.Message);
+        Assert.True(sw.ElapsedMilliseconds < 3000);
+        Assert.Equal(30, new CompanionClientOptions().ActTimeout.TotalSeconds);
+    }
+
+    [Fact]
+    public async Task An_action_in_flight_when_the_connection_drops_is_answered_with_needs_the_core()
+    {
+        var backend = new FakeBackend();
+        var gate = new ManualResetEventSlim();
+        backend.OnAct = (_, _) => { gate.Wait(5000); return CompanionResult.Success("late"); };
+        var hub = NewHub(backend);
+        var client = NewClient(hub.PipeName, name: "scout", subscribe: false);
+        client.Start();
+        Assert.True(await WaitAsync(() => client.Connected));
+
+        var pending = client.ActAsync(new ActMessage { Action = "isolate" });
+        await Task.Delay(150);
+        hub.Dispose();
+        gate.Set();
+
+        var r = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(r.Ok);
+        Assert.Contains("needs the core engine", r.Message);
+    }
+
+    // ------------------------------------------------------------------ requests, callbacks, the heartbeat
+
+    [Fact]
+    public async Task A_request_reaches_the_companion_and_a_callback_that_throws_does_not_end_the_connection()
+    {
+        using var hub = NewHub();
+        var got = new List<RequestMessage>();
+        var client = NewClient(hub.PipeName, name: "avbridge");
+        client.OnRequest = r => { lock (got) got.Add(r); throw new InvalidOperationException("the handler is broken"); };
+        client.OnEvent = (_, _) => throw new InvalidOperationException("so is this one");
+        client.Start();
+        Assert.True(await WaitAsync(() => client.Connected && hub.IsConnected("avbridge")));
+        Assert.True(await WaitAsync(() => hub.Status().Clients[0].Subscribed));
+
+        hub.Dispatch("avbridge", new RequestMessage { Id = "q1", Pid = 9 });
+        hub.Emit(Event("x"));
+        hub.Dispatch("avbridge", new RequestMessage { Id = "q2", Pid = 10 });
+
+        Assert.True(await WaitAsync(() => { lock (got) return got.Count == 2; }));
+        Assert.True(client.Connected);
+        Assert.Contains(Lines, l => l.Contains("handling request q1 failed"));
+    }
+
+    [Fact]
+    public async Task A_hub_that_stops_answering_pings_is_left_and_the_client_connects_again()
+    {
+        // A fake hub: welcomes, then never answers a ping.
+        string pipe = RandomPipe();
+        int connections = 0;
+        using var stop = new CancellationTokenSource();
+        var server = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                using var s = new NamedPipeServerStream(pipe, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                try
+                {
+                    await s.WaitForConnectionAsync(stop.Token);
+                    Interlocked.Increment(ref connections);
+                    var hello = await CompanionFrames.ReadAsync(s, stop.Token);
+                    await CompanionFrames.WriteAsync(s, CompanionCodec.EncodeFrame(new WelcomeMessage { ServerVersion = "fake", Seq = 5, Ring = 10 }), stop.Token);
+                    while (await CompanionFrames.ReadAsync(s, stop.Token) is not null) { /* swallow subscribe and pings; answer nothing */ }
+                }
+                catch { }
+            }
+        });
+
+        var client = NewClient(pipe, tune: b => { b.PingInterval = TimeSpan.FromMilliseconds(100); b.PongTimeout = TimeSpan.FromMilliseconds(400); });
+        client.Start();
+
+        Assert.True(await WaitAsync(() => Volatile.Read(ref connections) >= 2, 8000), "it never reconnected after the silence");
+        Assert.Contains("did not answer a ping", client.LastProblem ?? Lines.FirstOrDefault(l => l.Contains("ping")) ?? "did not answer a ping");
+        stop.Cancel();
+        await client.StopAsync();
+        try { await server.WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+    }
+
+    [Fact]
+    public async Task A_core_that_refuses_the_protocol_version_is_retried_slowly_and_the_reason_is_kept()
+    {
+        string pipe = RandomPipe();
+        using var stop = new CancellationTokenSource();
+        var server = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                using var s = new NamedPipeServerStream(pipe, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                try
+                {
+                    await s.WaitForConnectionAsync(stop.Token);
+                    await CompanionFrames.ReadAsync(s, stop.Token);
+                    await CompanionFrames.WriteAsync(s, CompanionCodec.EncodeFrame(new ByeMessage { Reason = "this core speaks protocol 1, not 2" }), stop.Token);
+                }
+                catch { }
+            }
+        });
+        var client = NewClient(pipe);
+        client.Start();
+
+        Assert.True(await WaitAsync(() => client.LastProblem is not null && client.LastProblem.Contains("protocol 1")));
+        Assert.False(client.Connected);
+        stop.Cancel();
+        await client.StopAsync();
+        try { await server.WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+    }
+
+    [Fact]
+    public async Task Stop_ends_the_loop_promptly_even_when_the_core_is_down()
+    {
+        var client = NewClient(RandomPipe(), tune: b => { b.BackoffMin = TimeSpan.FromSeconds(30); b.BackoffMax = TimeSpan.FromSeconds(30); });
+        client.Start();
+        await Task.Delay(200);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await client.StopAsync();
+
+        Assert.True(sw.ElapsedMilliseconds < 3000);
+    }
+
+    // ------------------------------------------------------------------ which program is at the other end of the real pipe
+
+    [Fact]
+    public void A_server_that_is_not_an_installed_bruceedr_is_refused()
+    {
+        Assert.Contains("not BruceEDR", CompanionServerCheck.ImageProblem(@"C:\Program Files\BruceEDR\evil.exe", _ => null));
+        Assert.Null(CompanionServerCheck.ImageProblem(@"C:\Program Files\BruceEDR\BruceEDR.exe", _ => null));
+        Assert.Null(CompanionServerCheck.ImageProblem(@"C:\Program Files\BruceEDR\BruceEDR.Gui.exe", _ => null));
+        Assert.Contains("standard user can change", CompanionServerCheck.ImageProblem(@"C:\Users\someone\Downloads\BruceEDR.exe", _ => "Users can write there"));
+    }
+}

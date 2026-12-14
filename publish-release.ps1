@@ -120,6 +120,28 @@ Copy-Item (Join-Path $root "docs") (Join-Path $stage "docs") -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "integrations") | Out-Null
 Copy-Item (Join-Path $root "integrations/siem") (Join-Path $stage "integrations/siem") -Recurse -Force
 
+# All three apphosts share the same win-x64 runtime. Only runtime assets and
+# companion entrypoints belong here. The sole config lives beside the core.
+$companions = Join-Path $stage "companions"
+New-Item -ItemType Directory -Path $companions -Force | Out-Null
+foreach ($unit in "Scout","Forwarder","AvBridge") {
+    $project = Join-Path $root "Companions/BruceEDR.$unit/BruceEDR.$unit.csproj"
+    $publish = Join-Path $artifacts "_publish-$unit"
+    if (Test-Path $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
+    dotnet publish $project -c Release -r $Rid --self-contained true -p:PublishSingleFile=false -p:DebugType=none "-p:Version=$Version" -o $publish
+    if ($LASTEXITCODE -ne 0) { throw "Could not publish $unit" }
+    foreach ($f in Get-ChildItem -LiteralPath $publish -File) {
+        if ($f.Name -in 'BruceEDR.exe','createdump.exe','bruce.config.json','BruceEDR.runtimeconfig.json','BruceEDR.deps.json') { continue }
+        if ($f.Extension -notin '.dll','.exe' -and $f.Name -notmatch '^BruceEDR\.(Scout|Forwarder|AvBridge)\.(runtimeconfig|deps)\.json$') { continue }
+        $target = Join-Path $companions $f.Name
+        if (Test-Path $target) {
+            if ((Get-FileHash $target).Hash -ne (Get-FileHash $f.FullName).Hash) { throw "Conflicting runtime file $target" }
+        } else { Copy-Item -LiteralPath $f.FullName -Destination $target }
+    }
+    Remove-Item -LiteralPath $publish -Recurse -Force
+}
+Copy-Item "$root/installer/Companions.txt" "$companions/README.txt"
+
 # 4b) Gate the release on the packaged content actually working. This runs the shipped
 #     exe against the shipped rules and scenarios, so a rule pack that got left out of the
 #     zip fails the build rather than the user's first run.
@@ -164,6 +186,11 @@ dotnet build "$root/installer/BruceEDR.Installer.wixproj" -c Release --nologo --
 if ($LASTEXITCODE -ne 0) { throw "msi build failed" }
 Copy-Item (Join-Path $msiOut "$name.msi") $msi -Force
 
+foreach ($package in $zip,$msi) {
+    $growth = (Get-Item $package).Length - 106168320
+    Write-Host ("{0} grows by {1:N1} MiB over the 3.8.0 MSI" -f $package, ($growth / 1MB))
+    if ($growth -gt 60MB) { throw "Companion package growth exceeds 60 MiB" }
+}
 # cleanup intermediate publish dirs
 Remove-Item $conOut,$guiOut,$msiOut -Recurse -Force -ErrorAction SilentlyContinue
 

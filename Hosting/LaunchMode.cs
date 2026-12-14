@@ -117,7 +117,7 @@ public static class LaunchModes
     private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
     /// <summary>Commands whose value may be left out: --exercise alone plays the whole set, --exercise 3 one incident.</summary>
     private static readonly string[] CommandsWithOptionalValue = { "--exercise" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json" };
     private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service" };
 
     /// <summary>

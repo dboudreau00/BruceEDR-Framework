@@ -1,9 +1,9 @@
 using BruceEDR.Api;
+using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Monitoring;
 using BruceEDR.Security;
-using BruceEDR.Security.Scan;
 
 namespace BruceEDR.Hosting;
 
@@ -104,6 +104,8 @@ public interface IDoctorSystem
     int EtwSessionLimit { get; }
     /// <summary>Whether a Scout lockdown is recorded, and since when; Problem is set when the record cannot be read.</summary>
     (bool Active, DateTime? SinceUtc, string? Problem) ScoutLockdown();
+    /// <summary>Whether the Scout companion (BruceEDR.Scout.exe) is running, from the status file it writes. Reads one file; asks nothing.</summary>
+    BruceEDR.Companions.CompanionStatusReading ScoutCompanion() => BruceEDR.Companions.CompanionStatusFile.Read(BruceEDR.Companions.CompanionNames.Scout);
     /// <summary>The antivirus products Windows reports, and their state. Asks Windows; changes nothing about any product.</summary>
     SecurityProductReport SecurityProducts();
     /// <summary>
@@ -111,18 +113,14 @@ public interface IDoctorSystem
     /// and every reason a file or an entry was left out.
     /// </summary>
     DoctorVendorList SecurityVendors(string file);
-    /// <summary>Whether Microsoft Defender's Operational event log is there to read. No event is read and none is written.</summary>
-    DoctorDefenderLog DefenderEventLog();
-    /// <summary>
-    /// Each file scanner of <paramref name="scan"/> and whether it could answer now. No file is scanned and no
-    /// scanner program is run. <paramref name="externalRefusal"/> is why configured scanners must not be used, or null.
-    /// </summary>
-    IReadOnlyList<ScannerInfo> Scanners(ScanConfig scan, string? externalRefusal);
     /// <summary>
     /// Why the secret the webhook is configured to send cannot be read, in the words the agent logs; null when it can
     /// be read or none is asked for. The secret itself never leaves this call.
     /// </summary>
     string? WebhookSecretProblem(WebhookConfig webhook);
+
+    /// <summary>What the status file of the companion <paramref name="name"/> says: fresh, stale, missing or damaged. Reads one small file.</summary>
+    CompanionStatusReading CompanionStatus(string name) => CompanionStatusFile.Read(name);
 
     /// <summary>The record of processes BruceEDR suspended: (records, waiting for a manual check), or null when it cannot be read from here.</summary>
     (int Records, int PendingReview)? SuspensionRecords();
@@ -181,11 +179,9 @@ public static class Doctor
         new DriverCheck(),
         new SecurityProductsCheck(),
         new SecurityVendorsCheck(),
-        new DefenderEventLogCheck(),
-        new ScannersCheck(),
+        new AvBridgeCheck(),
         new OutputsCheck(),
         new WebhookSecretCheck(),
-        new SamplesCheck(),
         new ControlApiCheck(),
         new ScoutCheck(),
         new DiskSpaceCheck(),
@@ -730,9 +726,40 @@ internal sealed class OutputsCheck : IDoctorCheck
             else
                 yield return DoctorFinding.Ok($"The webhook is on and sends to {uri.Host}. The doctor sends nothing, so it does not know whether it answers.");
         }
+        // Since 3.9 the core sends nothing to a SIEM itself: the Forwarder companion does (BruceEDR.Forwarder.exe --doctor checks its side).
+        if (any)
+            foreach (var finding in ForwarderFindings(c.System.CompanionStatus(CompanionNames.Forwarder)))
+                yield return finding;
         if (!any)
             yield return DoctorFinding.Info("No SIEM output is on (syslog and webhook are off): events stay on this PC, in the incident log and the Windows event log.",
                 "To send them to a SIEM, see telemetry.syslog and telemetry.webhook in bruce.config.json.");
+    }
+
+    internal static IEnumerable<DoctorFinding> ForwarderFindings(CompanionStatusReading forwarder)
+    {
+        if (forwarder.Running && forwarder.Status is { } s)
+        {
+            if (s.State == CompanionStates.Degraded || !string.IsNullOrWhiteSpace(s.LastProblem))
+                yield return DoctorFinding.Warning($"The Forwarder is running but reports a problem: {s.LastProblem}",
+                    "BruceEDR.Forwarder.exe --doctor says what to fix; BruceEDR.exe --test-outputs sends a test event.");
+            else if (s.Hub != "connected")
+                yield return DoctorFinding.Warning("The Forwarder is running but is not connected to the core, so it receives no events to send.",
+                    "Start BruceEDR (the core): the Forwarder connects by itself within 30 seconds.");
+            else
+                yield return DoctorFinding.Ok($"The Forwarder (version {s.Version}) is running and connected to the core: it sends the events to the outputs above.");
+            yield break;
+        }
+        string state = forwarder.Freshness switch
+        {
+            CompanionFreshness.Missing => "is not installed, or it has never run",
+            CompanionFreshness.Stale => "is not running now",
+            CompanionFreshness.Unreadable => "has a status file this account cannot read (run the doctor as administrator to see it)",
+            _ => "has a damaged status file",
+        };
+        yield return forwarder.Freshness == CompanionFreshness.Unreadable
+            ? DoctorFinding.Info($"The Forwarder {state}.", "Run BruceEDR.exe --doctor from an administrator prompt.")
+            : DoctorFinding.Warning($"A SIEM output is on, but the Forwarder companion {state}. Since 3.9 the core does not send to syslog or a webhook itself, so nothing is being sent.",
+                "Add the Forwarder feature with the BruceEDR installer, or run BruceEDR.Forwarder.exe --install from an administrator prompt (docs/COMPANIONS.md).");
     }
 }
 
@@ -793,8 +820,24 @@ internal sealed class ScoutCheck : IDoctorCheck
         else
             yield return DoctorFinding.Ok("Scout is off (the default).");
 
+        // Scout's engine is the companion program, not the core: rules that are on do nothing while it is not running.
+        bool configured = (string.Equals(mode, ScoutModes.Armed, StringComparison.OrdinalIgnoreCase) || string.Equals(mode, ScoutModes.DryRun, StringComparison.OrdinalIgnoreCase)) &&
+                          scout.Rules.Any(r => !string.Equals(r.Mode?.Trim(), ScoutModes.Off, StringComparison.OrdinalIgnoreCase));
+        if (configured)
+        {
+            var companion = c.System.ScoutCompanion();
+            if (companion.Running)
+                yield return DoctorFinding.Ok("The Scout companion (BruceEDR.Scout.exe) is running, so the rules above are being watched.");
+            else if (companion.Freshness == BruceEDR.Companions.CompanionFreshness.Missing)
+                yield return DoctorFinding.Warning("Scout is configured but the Scout companion is not installed or has never run, so no rule can fire.",
+                    "Run the BruceEDR installer again and add the feature 'Scout' under Companions, or run BruceEDR.Scout.exe --install as administrator.");
+            else
+                yield return DoctorFinding.Warning("Scout is configured but the Scout companion is not running, so no rule can fire.",
+                    "Start it with 'sc start BruceEDRScout' (BruceEDR.Scout.exe --doctor says what it needs), or run BruceEDR.Scout.exe --console.");
+        }
+
         if (scout.AllowCustomCommands)
-            yield return DoctorFinding.Warning("Scout custom commands are allowed. A RunCommand step runs with BruceEDR's own rights (SYSTEM under the service).",
+            yield return DoctorFinding.Warning("Scout custom commands are allowed. A RunCommand step runs with BruceEDR's own rights (SYSTEM under the Scout service).",
                 "Turn scout.allowCustomCommands off unless you use RunCommand steps you wrote yourself.");
 
         var (active, since, problem) = c.System.ScoutLockdown();
@@ -804,7 +847,7 @@ internal sealed class ScoutCheck : IDoctorCheck
         else if (active)
             yield return DoctorFinding.Warning(
                 $"A Scout lockdown is in place{(since is { } s ? $" since {s.ToLocalTime():yyyy-MM-dd HH:mm}" : "")}: a rule cut something off (network, USB storage or a program) and it stays that way until it is lifted.",
-                "BruceEDR.exe --scout-unlock, as administrator, with the unlock password (or the Scout tab in the app).");
+                "BruceEDR.exe --scout-unlock (it runs BruceEDR.Scout.exe), as administrator, with the unlock password (or the Scout tab in the app).");
     }
 }
 
@@ -949,105 +992,62 @@ internal sealed class SecurityVendorsCheck : IDoctorCheck
 }
 
 /// <summary>
-/// Microsoft Defender's own detections are read from its Operational event log while BruceEDR monitors. A PC
-/// without that log (Defender removed, another antivirus in its place) is not a fault.
+/// Since 3.9 the antivirus second opinion, Microsoft Defender's detections and VirusTotal are the antivirus bridge companion's, not the
+/// core's. This check reads the bridge's status file (and the config) and says whether what is switched on is being done. Not having
+/// the bridge is a normal install of the core alone, so it is a note, not a warning, unless the bridge ran before and stopped, or
+/// VirusTotal was switched on by hand. <c>BruceEDR.AvBridge.exe --doctor</c> checks the scanners, the Defender log and the keys.
 /// </summary>
-internal sealed class DefenderEventLogCheck : IDoctorCheck
+internal sealed class AvBridgeCheck : IDoctorCheck
 {
-    public string Title => "Microsoft Defender detections (event log)";
+    public string Title => "Antivirus bridge (second opinion, Microsoft Defender detections, VirusTotal)";
 
     public IEnumerable<DoctorFinding> Run(DoctorContext c)
     {
-        var cfg = c.Config.Integrations.DefenderEvents;
-        if (!cfg.Enabled)
+        var i = c.Config.Integrations;
+        var wanted = AvBridgeNotice.Wanted(i);
+        bool virusTotal = i.Samples.VirusTotal.Enabled;
+        var bridge = c.System.CompanionStatus(CompanionNames.AvBridge);
+
+        if (bridge.Running && bridge.Status is { } s)
         {
-            yield return DoctorFinding.Info("Not read: integrations.defenderEvents.enabled is false, so Microsoft Defender's detections do not reach BruceEDR's outputs.");
+            if (s.State == CompanionStates.Degraded || !string.IsNullOrWhiteSpace(s.LastProblem))
+                yield return DoctorFinding.Warning($"The antivirus bridge is running but reports a problem: {s.LastProblem}",
+                    "BruceEDR.AvBridge.exe --doctor says what to fix.");
+            else if (s.Hub != "connected")
+                yield return DoctorFinding.Warning("The antivirus bridge is running but is not connected to the core, so it receives no verdicts to ask about.",
+                    "Start BruceEDR (the core): the bridge connects by itself within 30 seconds.");
+            else
+                yield return DoctorFinding.Ok($"The antivirus bridge (version {s.Version}) is running and connected to the core. {Describe(s)}");
             yield break;
         }
 
-        const string log = DefenderEventParser.LogName;
-        var state = c.System.DefenderEventLog();
-        string because = state.Detail.Length > 0 ? " (" + state.Detail + ")" : "";
-        switch (state.State)
+        if (wanted.Count == 0 && !virusTotal)
         {
-            case DoctorLogState.Readable:
-                yield return DoctorFinding.Ok(
-                    $"The event log '{log}' is there and can be read. While BruceEDR monitors, each Microsoft Defender detection goes to every output" +
-                    (cfg.Score > 0 ? $", and a process the detection names gets +{cfg.Score} points." : "; integrations.defenderEvents.score is 0, so it is reported and adds no points."));
-                break;
-            case DoctorLogState.NotFound:
-                yield return DoctorFinding.Info(
-                    $"This PC has no '{log}' event log: Microsoft Defender is not installed, or another antivirus replaced it. BruceEDR runs without it; the detections of a third-party antivirus are not read.");
-                break;
-            case DoctorLogState.Disabled:
-                yield return DoctorFinding.Warning(
-                    $"The event log '{log}' exists but is switched off, so Microsoft Defender's detections are not written to it and BruceEDR cannot pass them on.",
-                    "Event Viewer > Applications and Services Logs > Microsoft > Windows > Windows Defender > Operational > Enable Log. BruceEDR does not change it for you.");
-                break;
-            case DoctorLogState.Denied when !c.System.IsElevated:
-                yield return DoctorFinding.Info($"The event log '{log}' could not be read without administrator rights{because}. The service runs as SYSTEM and can read it.");
-                break;
-            case DoctorLogState.Denied:
-                yield return DoctorFinding.Warning($"The event log '{log}' may not be read by this account{because}, so Microsoft Defender's detections would not reach BruceEDR.",
-                    "Check the log's permissions in Event Viewer, or set integrations.defenderEvents.enabled to false if you do not want them.");
-                break;
-            default:
-                yield return DoctorFinding.Info($"Whether the event log '{log}' can be read could not be told{because}. When monitoring starts, the log says whether Defender's detections are being read.");
-                break;
+            yield return DoctorFinding.Info("The antivirus second opinion, Microsoft Defender's detections and VirusTotal are all switched off, so nothing needs the antivirus bridge.");
+            yield break;
         }
-    }
-}
-
-/// <summary>
-/// The file scanners behind the antivirus second opinion, <c>--scan</c> and the ScanWithAntivirus playbook action:
-/// which are switched on, and which could answer on this PC now. No file is scanned.
-/// </summary>
-internal sealed class ScannersCheck : IDoctorCheck
-{
-    internal const string ScanningDoc = "docs/AV_SCANNING.md";
-
-    public string Title => "Antivirus second opinion (file scanners)";
-
-    public IEnumerable<DoctorFinding> Run(DoctorContext c)
-    {
-        var scan = c.Config.Integrations.Scan;
-        // The config names scanner programs. The agent starts none of them from a config a standard user can change.
-        string? refusal = c.ConfigExists && c.System.WriteRisk(c.ConfigPath) is { } risk
-            ? $"the config that names this scanner is not protected ({risk}), so no program it names is started"
-            : null;
-        var scanners = c.System.Scanners(scan, refusal);
-        int ready = scanners.Count(s => s.Enabled && s.Available);
-
-        yield return scan.ScansOnVerdict
-            ? DoctorFinding.Ok($"The second opinion is on: when a verdict is raised, the program is scanned once by the scanners below, and a detection adds {scan.DetectedScore} points. A clean scan takes nothing away.")
-            : DoctorFinding.Info("The second opinion is off (integrations.scan.secondOpinion). The scanners below still answer BruceEDR.exe --scan <file> and the ScanWithAntivirus playbook action.");
-
-        foreach (var s in scanners)
+        string what = string.Join(", ", wanted.Concat(virusTotal && !wanted.Any(w => w.Contains("VirusTotal")) ? new[] { "VirusTotal" } : Array.Empty<string>()));
+        string state = bridge.Freshness switch
         {
-            string line = $"{s.Name}: {s.Detail}";
-            if (!s.Enabled)
-                yield return DoctorFinding.Info(line);
-            else if (s.Available)
-                yield return DoctorFinding.Ok(line);
-            else if (s.Kind == ScannerKinds.External)
-                yield return DoctorFinding.Warning($"The configured scanner {line} It is switched on and cannot be used, so it will never answer.",
-                    $"Correct its entry under integrations.scan.scanners (the program must be a full path where only administrators can write; see {ScanningDoc}), or set its \"enabled\" to false.");
-            else
-                // AMSI without a provider, or no MpCmdRun.exe: normal on a PC whose antivirus does not offer them.
-                yield return DoctorFinding.Info(line);
-        }
-
-        if (ready == 0)
-        {
-            const string none = "No scanner can answer on this PC";
-            const string fix = "Turn on an antivirus with real-time protection (most register an AMSI provider), or add a command line scanner such as ClamAV under integrations.scan.scanners";
-            yield return scan.ScansOnVerdict
-                ? DoctorFinding.Warning($"{none}, so a verdict never gets a second opinion although integrations.scan.secondOpinion asks for one.",
-                    $"{fix} ({ScanningDoc}), or set integrations.scan.secondOpinion to \"off\".")
-                : DoctorFinding.Info($"{none}, so BruceEDR.exe --scan would say 'not scanned'.", $"{fix} ({ScanningDoc}).");
-        }
+            CompanionFreshness.Missing => "is not installed, or it has never run",
+            CompanionFreshness.Stale => "is not running now",
+            CompanionFreshness.Unreadable => "has a status file this account cannot read (run the doctor as administrator to see it)",
+            _ => "has a damaged status file",
+        };
+        string text = $"The config asks for {what}, but the antivirus bridge companion {state}. Since 3.9 the core does none of it itself.";
+        if (bridge.Freshness == CompanionFreshness.Unreadable)
+            yield return DoctorFinding.Info(text, "Run BruceEDR.exe --doctor from an administrator prompt.");
+        else if (bridge.Freshness == CompanionFreshness.Missing && !virusTotal)
+            yield return DoctorFinding.Info(text, AvBridgeNotice.Fix);
         else
-            yield return DoctorFinding.Info($"{ready} scanner(s) can answer. This check scanned nothing.", "To try them on a file: BruceEDR.exe --scan <file>");
+            yield return DoctorFinding.Warning(text, AvBridgeNotice.Fix);
+    }
+
+    private static string Describe(CompanionStatus s)
+    {
+        var parts = new[] { ("second opinion", AvBridgeNotice.Part(s.Detail, AvBridgeNotice.ScanPart)), ("Microsoft Defender", AvBridgeNotice.Part(s.Detail, AvBridgeNotice.DefenderPart)),
+            ("VirusTotal", AvBridgeNotice.Part(s.Detail, AvBridgeNotice.SamplesPart)) };
+        return string.Join("; ", parts.Where(p => p.Item2 is not null).Select(p => $"{p.Item1}: {p.Item2}"));
     }
 }
 

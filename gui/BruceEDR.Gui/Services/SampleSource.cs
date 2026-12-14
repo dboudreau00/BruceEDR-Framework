@@ -1,4 +1,7 @@
 using BruceEDR.Configuration;
+using BruceEDR.Companions;
+using System.IO;
+using System.Text.Json;
 using BruceEDR.Gui.ViewModels;
 using BruceEDR.Hosting;
 using BruceEDR.Security.Samples;
@@ -6,18 +9,35 @@ using BruceEDR.Security.Scan;
 
 namespace BruceEDR.Gui.Services;
 
-/// <summary>
-/// The dashboard's sample actions (see <see cref="SampleActionsViewModel"/>), sent through the sample service of the
-/// engine running in this app, so a result is recorded on the incident, reaches every sink and can add points. With no
-/// engine there is nothing to act for and every call refuses.
-/// </summary>
+internal static class BridgeCommand
+{
+    internal static bool Installed => CompanionPassThrough.Find(CompanionNames.AvBridge, AppContext.BaseDirectory) != null;
+
+    internal static T Run<T>(string config, params string[] arguments)
+    {
+        using var output = new StringWriter();
+        var args = arguments.Concat(new[] { "--config", config, "--json" }).ToArray();
+        CompanionPassThrough.Run(CompanionNames.AvBridge, args, output, TextReader.Null);
+        try
+        {
+            return JsonSerializer.Deserialize<T>(output.ToString(), new JsonSerializerOptions(JsonSerializerDefaults.Web))
+                ?? throw new InvalidOperationException("The antivirus bridge returned no result.");
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("No usable response from the antivirus bridge. Check the AvBridge installation and permissions.");
+        }
+    }
+}
+
 internal sealed class SampleSource : ISampleSource
 {
     private readonly Func<Composition?> _engine;
 
-    public SampleSource(Func<Composition?> engine) => _engine = engine;
+    private readonly string _config;
+    public SampleSource(string config, Func<Composition?> engine) => (_config, _engine) = (config, engine);
 
-    public SamplesConfig? Config() => _engine() is { Samples: not null } engine ? engine.Config.Integrations.Samples : null;
+    public SamplesConfig? Config() => BridgeCommand.Installed && _engine() is { } engine ? engine.Config.Integrations.Samples : null;
 
     public (string Sha256, long Bytes)? Inspect(string path, long maxBytes)
     {
@@ -27,21 +47,27 @@ internal sealed class SampleSource : ISampleSource
     }
 
     public Task<SampleReport> LookupAsync(SampleSubject subject, Action<string> say)
-    {
-        var samples = _engine()?.Samples ?? throw new InvalidOperationException("no engine runs in this app");
-        AppLog.Info($"sample lookup: VirusTotal, SHA-256 {subject.Sha256}, pid {subject.Pid}");
-        return Task.Run(() => samples.LookupAsync(SampleService.VirusTotal, subject, SampleActionsViewModel.StartedBy + $" ({Account()})", say));
-    }
+        => Task.Run(() => Request(subject, "--lookup", subject.Sha256));
 
     public Task<SampleReport> SubmitAsync(SampleService service, SampleSubject subject, Action<string> say)
-    {
-        var samples = _engine()?.Samples ?? throw new InvalidOperationException("no engine runs in this app");
-        AppLog.Info($"sample upload: {SampleServices.Name(service)}, {subject.FilePath}, SHA-256 {subject.Sha256}, confirmed in the dialog");
-        return Task.Run(() => samples.SubmitAsync(service, subject, SampleActionsViewModel.StartedBy + $" ({Account()}), confirmed in the dialog", say));
-    }
+        => service != SampleService.VirusTotal ? throw new InvalidOperationException("Service unavailable.")
+         : Task.Run(() => Request(subject, "--submit", subject.FilePath, "--service", "virustotal", "--yes",
+             "--confirmed-sha256", subject.Sha256));
 
-    private static string Account()
+    private SampleReport Request(SampleSubject subject, params string[] args)
     {
-        try { return Environment.UserDomainName + "\\" + Environment.UserName; } catch { return "unknown account"; }
+        if (_engine() is null) throw new InvalidOperationException("No engine runs in this app.");
+        var r = BridgeCommand.Run<JsonElement>(_config, args);
+        string Text(string name) => r.GetProperty(name).GetString() ?? "";
+        if (!Enum.TryParse<SampleOutcome>(Text("state").Replace("-", ""), true, out var outcome))
+            throw new InvalidOperationException("Unknown reply from the antivirus bridge.");
+        return new SampleReport
+        {
+            Service = SampleService.VirusTotal, Sha256 = subject.Sha256, Outcome = outcome,
+            Malicious = r.GetProperty("detections").GetInt32(), Suspicious = r.GetProperty("suspicious").GetInt32(),
+            Answered = r.GetProperty("engines").GetInt32(), Label = Text("label"), Link = Text("link"),
+            Detail = Text("message"), Uploaded = r.GetProperty("uploaded").GetBoolean(),
+            PointsAdded = r.GetProperty("pointsAdded").GetInt32()
+        };
     }
 }

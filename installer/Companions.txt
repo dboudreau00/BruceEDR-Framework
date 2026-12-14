@@ -1,0 +1,11 @@
+Keep this folder together beside BruceEDR.exe. All three programs share a runtime.
+Scout watches for process starts. Forwarder delivers SIEM events.
+AvBridge provides antivirus scans, Defender events and optional sample services.
+Copy the package to a protected location such as Program Files before installing services.
+From an administrator prompt in this folder, install only the services you need.
+BruceEDR.Scout.exe --install
+BruceEDR.Forwarder.exe --install
+BruceEDR.AvBridge.exe --install
+Use --status or --doctor to check each program. Replace --install with --uninstall to remove a service.
+Run BruceEDR.Scout.exe --scout-unlock before removing Scout if a lockdown is active.
+For MSI installations use the installer to change the features.

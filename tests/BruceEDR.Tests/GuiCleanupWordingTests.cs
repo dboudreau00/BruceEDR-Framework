@@ -80,6 +80,11 @@ public class GuiCleanupWordingTests
     [Fact]
     public void A_Crash_Or_A_Stop_Points_At_Cleanup_And_No_Longer_Sends_People_To_Resource_Monitor()
     {
+        Assert.Equal("", CleanupWording.SuspensionReminder(0));
+        Assert.Contains("1 process was left suspended", CleanupWording.SuspensionReminder(1));
+        Assert.Contains("2 processes were left suspended", CleanupWording.SuspensionReminder(2));
+        Assert.Contains("may still be suspended", CleanupWording.SuspensionReminder(null));
+        Assert.Contains(CleanupWording.AfterStop, CleanupWording.SuspensionReminder(2));
         Assert.Contains("BruceEDR.exe --cleanup", CleanupWording.AfterStop);
         Assert.Contains("Settings, \"" + CleanupWording.ActionName + "\"", CleanupWording.AfterStop);
         Assert.Contains("once BruceEDR has stopped", CleanupWording.AfterStop);      // cleanup resumes nothing while an engine runs

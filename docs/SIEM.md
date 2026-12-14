@@ -15,10 +15,27 @@ shipped content are checked by tests against what the agent really emits
 ([how](../integrations/siem/README.md)), but only your SIEM can prove the last step. That is what
 step 4 of every recipe is for.
 
+## Who sends the events
+
+Since 3.9 the syslog and webhook outputs are sent by the **Forwarder**, a small program of its own
+(`BruceEDR.Forwarder.exe`, the Windows service `BruceEDRForwarder`) that the installer offers as the
+feature "Forwarder". The core agent writes the incident file and the audit chain and nothing else; it
+hands every event it logs to the Forwarder over a local pipe (see [COMPANIONS.md](COMPANIONS.md)). So:
+
+- To send events to a SIEM, install the Forwarder feature, or run `BruceEDR.Forwarder.exe --install`
+  from an administrator prompt. Without it nothing leaves the PC, and the agent says so once when it
+  starts (and `BruceEDR.exe --doctor` warns) if an output is switched on.
+- The settings below are the same `bruce.config.json` settings as before. The Forwarder reads them
+  itself and applies a change a few seconds after you save the file, with no restart.
+- It keeps its place: if the Forwarder was stopped for a while it asks the agent for the events it
+  missed and sends them, and it says in an event when the agent had already forgotten some.
+- `BruceEDR.exe --test-outputs` and `--set-webhook-secret` still work: they run the Forwarder's own
+  commands. `BruceEDR.Forwarder.exe --status` and `--doctor` say how it is doing.
+
 ## The three choices
 
-All of them are under `telemetry` in `bruce.config.json`. A change to any of them needs a restart of
-the agent (the service, or the console agent); the agent says so when it reloads the file.
+All of them are under `telemetry` in `bruce.config.json`. The Forwarder picks up a change to any of
+them by itself; its log (`C:\ProgramData\BruceEDR\companions\logs\forwarder.log`) says when it did.
 
 **1. The format: what one event looks like.**
 
@@ -113,7 +130,7 @@ a token never goes in it. BruceEDR refuses a header that looks like a credential
 
 What BruceEDR does with the secret:
 
-- It reads the file once, when the agent starts. After replacing the secret, restart the agent.
+- It reads the file when the Forwarder starts and again whenever the file changes, so after replacing the secret there is nothing to restart.
 - It refuses a secret file that other users can read or change, or that is reached through a link,
   and then sends nothing to the webhook rather than sending without the header.
 - It never writes the secret to a log, an event, the output's name or an error message, and removes
@@ -164,7 +181,7 @@ Route: the webhook to Splunk's HTTP Event Collector (HEC).
    (`bruceedr:native`, or `bruceedr:` plus whatever `format` is; `hecSourcetype` overrides it).
    `hecIndex` empty leaves the index to the token's default. See
    [the envelope samples](../integrations/siem/samples/splunk-hec-native.jsonl).
-4. **Check.** Restart the agent, run `--test-outputs`, then search Splunk:
+4. **Check.** Wait a few seconds for the Forwarder to pick up the change, run `--test-outputs`, then search Splunk:
 
    ```text
    sourcetype=bruceedr:native "bruce-output-test-"
@@ -222,7 +239,7 @@ Route: the webhook straight into an Elasticsearch data stream, in ECS format.
    ```
 
    Each event is one `POST /logs-bruceedr.detection-default/_doc`; Elasticsearch answers 201.
-4. **Check.** Restart the agent, run `--test-outputs`, then in Kibana create a data view for
+4. **Check.** Wait a few seconds for the Forwarder to pick up the change, run `--test-outputs`, then in Kibana create a data view for
    `logs-bruceedr.detection-*` and search:
 
    ```text
@@ -267,7 +284,7 @@ Microsoft's design.
    Across a network you do not control, set up TLS on the forwarder's syslog daemon as Microsoft's
    prerequisites describe, and use `"protocol": "tls"` with port 6514 here
    ([TLS settings](../integrations/siem/generic-syslog.md)).
-4. **Check.** Restart the agent, run `--test-outputs`, wait a few minutes for ingestion, then in
+4. **Check.** Wait a few seconds for the Forwarder to pick up the change, run `--test-outputs`, wait a few minutes for ingestion, then in
    Logs:
 
    ```text

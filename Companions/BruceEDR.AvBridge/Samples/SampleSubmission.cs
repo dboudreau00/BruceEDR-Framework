@@ -2,59 +2,24 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using BruceEDR.Api;
 using BruceEDR.Configuration;
-using BruceEDR.Core;
 using BruceEDR.Security.Scan;
 using BruceEDR.Telemetry;
 
 namespace BruceEDR.Security.Samples;
 
-/// <summary>What a lookup or an upload is about: a hash, and where known the file and the process it belongs to.</summary>
-public sealed record SampleSubject
-{
-    /// <summary>Upper-case hex. Required for a lookup; for an upload, the hash the person confirmed.</summary>
-    public string Sha256 { get; init; } = "";
-    /// <summary>The file, for an upload and for the record; "" for a bare hash.</summary>
-    public string FilePath { get; init; } = "";
-    public int Pid { get; init; }
-    public long Generation { get; init; }
-    public string ProcessName { get; init; } = "";
-    public string IncidentId { get; init; } = "";
-    public int Score { get; init; }
-    public int ParentPid { get; init; }
-    public DateTime? ProcessStartUtc { get; init; }
-
-    public static SampleSubject From(ProfileSnapshot s, string sha256) => new()
-    {
-        Sha256 = sha256, FilePath = s.ImagePath, Pid = s.Pid, Generation = s.Generation, ProcessName = s.ProcessName,
-        IncidentId = s.IncidentId, Score = s.Score, ParentPid = s.ParentPid, ProcessStartUtc = s.StartSeen ? s.StartedUtc : null,
-    };
-}
-
-/// <summary>A service's state as the Integrations page and the doctor show it.</summary>
-public enum SampleServiceState
-{
-    /// <summary>Switched off in the config: nothing is sent.</summary>
-    Off,
-    /// <summary>Switched on, and the key cannot be read (the problem says why): nothing is sent.</summary>
-    NoKey,
-    /// <summary>Switched on with a readable, private key.</summary>
-    Ready,
-    /// <summary>This version cannot reach the service at all (UnpacMe).</summary>
-    NotAvailable,
-}
 
 /// <summary>What <see cref="SampleSubmission"/> needs from its host. Tests fill it with fakes.</summary>
 public sealed class SampleSubmissionOptions
 {
     /// <summary>The current <c>integrations.samples</c>.</summary>
     public required Func<SamplesConfig> Config { get; init; }
-    /// <summary>Sends one event to every sink.</summary>
+    /// <summary>Sends one event to the core, which logs it through every sink.</summary>
     public required Action<BruceEvent> Emit { get; init; }
     /// <summary>
-    /// Adds points to a process: pid, profile generation, source, label, points. The host's antivirus path
-    /// (<see cref="BruceHost.ReportAntivirusDetection"/>), which scores a process once. Null where there is no engine.
+    /// Adds points to a process: the subject, the source, the label, the points. The bridge sends it to the core as an ingest-detection,
+    /// which scores a process once, and only when pid and start time still match. Null for a command line request, which scores nothing.
     /// </summary>
-    public Action<int, long, string, string, int>? ReportDetection { get; init; }
+    public Action<SampleSubject, string, string, int>? ReportDetection { get; init; }
     /// <summary>The transport. Null builds the one <see cref="ApiClient"/> with <see cref="VirusTotalApi.Policy"/>; tests pass a fake.</summary>
     public IApiClient? Api { get; init; }
     /// <summary>The key of a service, or null with the reason. Null reads it with <see cref="SampleKeys.Read(SampleService, SamplesConfig, out string?, Func{string, string?}?, Func{string, string?}?)"/>.</summary>
@@ -98,10 +63,10 @@ public sealed class SampleSubmission : IDisposable
     private readonly IApiClient _api;
     private readonly bool _ownsApi;
     private readonly SampleRateLimiter _limiter;
-    private readonly BlockingCollection<ProfileSnapshot> _queue = new(MaxQueued);
+    private readonly BlockingCollection<ScanSubject> _queue = new(MaxQueued);
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
-    private readonly HashSet<(int Pid, long Generation)> _asked = new();
+    private readonly HashSet<(int Pid, long StartTicks)> _asked = new();
     private readonly Dictionary<string, (SampleReport Report, DateTime At)> _cache = new(StringComparer.OrdinalIgnoreCase);
     private Thread? _worker;
     private long _dropped;
@@ -333,7 +298,7 @@ public sealed class SampleSubmission : IDisposable
     /// lookupOnVerdict is true and this process was not asked about yet. Called on the detection thread: it only looks
     /// at the snapshot and queues.
     /// </summary>
-    public bool OnVerdict(ProfileSnapshot snapshot)
+    public bool OnVerdict(ScanSubject snapshot)
     {
         SamplesConfig cfg;
         try { cfg = _o.Config(); } catch { return false; }
@@ -341,7 +306,7 @@ public sealed class SampleSubmission : IDisposable
         var s = snapshot;
         if (s is null || s.Pid <= 0 || _queue.IsAddingCompleted) return false;
         if (string.IsNullOrEmpty(s.ImagePath) || !Path.IsPathFullyQualified(s.ImagePath)) return false;
-        var key = (s.Pid, s.Generation);
+        var key = s.Key;
         lock (_gate)
         {
             if (_asked.Count >= MaxRemembered) _asked.Clear();
@@ -380,7 +345,7 @@ public sealed class SampleSubmission : IDisposable
         while (_queue.TryTake(out var s)) HandleVerdict(s);
     }
 
-    private void HandleVerdict(ProfileSnapshot s)
+    private void HandleVerdict(ScanSubject s)
     {
         try
         {
@@ -408,7 +373,7 @@ public sealed class SampleSubmission : IDisposable
                 }
             }
             if (report.Outcome is SampleOutcome.Refused or SampleOutcome.Failed)
-                lock (_gate) _asked.Remove((s.Pid, s.Generation));   // the next verdict for this process may ask again
+                lock (_gate) _asked.Remove(s.Key);   // the next verdict for this process may ask again
             Record(report, subject, ByVerdict, upload: false,
                 note: cached is null ? "" : " This is the answer from an earlier lookup of the same file content; it was not asked again.");
         }
@@ -438,7 +403,7 @@ public sealed class SampleSubmission : IDisposable
         {
             points = cfg.VirusTotal.DetectedScore;
             string label = report.Label.Length > 0 ? report.Label : report.Families.FirstOrDefault() ?? "malicious";
-            try { add(subject.Pid, subject.Generation, $"VirusTotal ({report.Malicious} of {report.Answered} engines)", label, points); }
+            try { add(subject, $"VirusTotal ({report.Malicious} of {report.Answered} engines)", label, points); }
             catch { points = 0; }
         }
         report = report with { PointsAdded = points };

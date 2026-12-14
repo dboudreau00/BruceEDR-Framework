@@ -87,7 +87,8 @@ verdict, the trigger and an immutable `ProfileSnapshot` that any thread may read
 
 **7. The screens and the sinks read snapshots.** The dashboard, the process map, incident triage
 and the console read `ProfileSnapshot`s; the log writes `incidents.jsonl` and the tamper-evident
-`audit.log`, and the syslog and webhook sinks forward the same events to a SIEM.
+`audit.log`, and the Forwarder companion, which follows the same events over the hub, sends them to a SIEM
+through its syslog and webhook sinks (`docs/COMPANIONS.md`).
 
 ## A pid names a process only while it runs
 
@@ -185,5 +186,5 @@ the process is ended.
 | process lineage and pid reuse | `Core/ProcessTree.cs` |
 | the order of the response, and why | `Core/BruceHost.cs` (`OnVerdict`), `Response/ResponseManager.cs` |
 | what is never contained | `Response/ContainmentGuard.cs`, `safe-processes/README.md` |
-| Scout, the exact-name tripwires that act on their own switch | [SCOUT.md](SCOUT.md), `Scout/ScoutEngine.cs` (`Observe`, the dispatcher and the runners), `Core/BruceHost.cs` (`ScoutAct`) |
+| Scout, the exact-name tripwires that act on their own switch | [SCOUT.md](SCOUT.md), `Companions/BruceEDR.Scout/ScoutEngine.cs` (`Observe`, the dispatcher and the runners; Scout runs as its own program, see [COMPANIONS.md](COMPANIONS.md)), `Core/BruceHost.cs` (`ScoutAct`) |
 | how incidents are explained | `Assistant/Triage.cs`, [TRIAGE_PERSONA_INSTRUCTIONS.md](TRIAGE_PERSONA_INSTRUCTIONS.md) |

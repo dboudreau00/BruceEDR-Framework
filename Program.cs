@@ -132,11 +132,12 @@ if (mode == LaunchMode.Doctor)
     return rc;
 }
 
-// Scout commands. None starts the engine; the dry run needs no administrator, the others say so when they do.
+// Scout commands. None starts an engine (Scout's is the companion BruceEDR.Scout.exe). The dry run needs no administrator, the others
+// say so when they do. The ones that only read or write Scout's files run here; the unlock is passed to the companion's program.
 if (mode == LaunchMode.ScoutTest)
     return ScoutCommandLine.Test(configPath, LaunchModes.Value(args, "--scout-test") ?? "", Console.Out);
 if (mode == LaunchMode.ScoutSetPassword) { int rc = ScoutCommandLine.SetPassword(configPath); WaitForKeyIfOwnConsole(); return rc; }
-if (mode == LaunchMode.ScoutUnlock) { int rc = ScoutCommandLine.Unlock(configPath); WaitForKeyIfOwnConsole(); return rc; }
+if (mode == LaunchMode.ScoutUnlock) { int rc = ScoutCommandLine.Unlock(configPath, args); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutAckCommands) { int rc = ScoutCommandLine.AcknowledgeCommands(configPath); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutAckPowerOff) { int rc = ScoutCommandLine.AcknowledgePowerOff(configPath); WaitForKeyIfOwnConsole(); return rc; }
 if (mode == LaunchMode.ScoutRearm) { int rc = ScoutCommandLine.Rearm(configPath, LaunchModes.Value(args, "--scout-rearm") ?? ""); WaitForKeyIfOwnConsole(); return rc; }
@@ -148,29 +149,36 @@ if (mode == LaunchMode.SecurityProducts)
     WaitForKeyIfOwnConsole();
     return rc;
 }
-// Ask the installed antivirus about one file (integrations.scan). Starts no engine and no monitor, changes nothing.
-// Exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed.
-if (mode == LaunchMode.Scan)
-    return BruceEDR.Security.Scan.ScanCommandLine.Run(configPath, LaunchModes.Value(args, "--scan") ?? "", Console.Out);
-// Output commands. Neither starts the engine. --test-outputs is the one command that sends anything: one marked
-// test event to each output the config switches on.
-if (mode == LaunchMode.TestOutputs) { int rc = OutputsCommandLine.Test(configPath, Console.Out); WaitForKeyIfOwnConsole(); return rc; }
-if (mode == LaunchMode.SetWebhookSecret) { int rc = OutputsCommandLine.SetWebhookSecret(); WaitForKeyIfOwnConsole(); return rc; }
+// Output commands. Both belong to the Forwarder companion since 3.9 and keep working here: the core runs BruceEDR.Forwarder.exe
+// with the same arguments on this console and returns its exit code, or says which installer feature to add.
+// --test-outputs is the one command that sends anything: one marked test event to each output the config switches on.
+if (mode is LaunchMode.TestOutputs or LaunchMode.SetWebhookSecret)
+{
+    var forwarded = args.Any(a => string.Equals(a, "--config", StringComparison.OrdinalIgnoreCase)) ? args : args.Concat(new[] { "--config", configPath }).ToArray();
+    int rc = BruceEDR.Companions.CompanionPassThrough.Run(BruceEDR.Companions.CompanionNames.Forwarder, forwarded, Console.Out, Console.In);
+    WaitForKeyIfOwnConsole();
+    return rc;
+}
 // Turn a Windows event recording into a replay scenario. Reads one file and writes one new file; starts no engine.
 if (mode == LaunchMode.ConvertReplay)
 {
     var (recording, scenarioOut) = LaunchModes.TwoValues(args, "--convert-replay");
     return ReplayConvert.Run(recording, scenarioOut, Console.Out);
 }
-// Sample commands (integrations.samples). None starts the engine. --lookup sends a SHA-256 only; --submit sends one file after
-// a confirmation, and only when allowUpload is on.
-if (mode == LaunchMode.SetVirusTotalKey) { int rc = SamplesCommandLine.SetKey(BruceEDR.Security.Samples.SampleService.VirusTotal); WaitForKeyIfOwnConsole(); return rc; }
-if (mode == LaunchMode.SetUnpacMeKey) { int rc = SamplesCommandLine.SetKey(BruceEDR.Security.Samples.SampleService.UnpacMe); WaitForKeyIfOwnConsole(); return rc; }
-if (mode == LaunchMode.Lookup)
-    return SamplesCommandLine.Lookup(configPath, LaunchModes.Value(args, "--lookup") ?? "", LaunchModes.Value(args, "--service"), Console.Out);
-if (mode == LaunchMode.Submit)
-    return SamplesCommandLine.Submit(configPath, LaunchModes.Value(args, "--submit") ?? "", LaunchModes.Value(args, "--service"),
-        args.Any(a => string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase)), Console.Out, Console.In);
+// The antivirus commands belong to the antivirus bridge companion since 3.9 and keep working here: the core runs
+// BruceEDR.AvBridge.exe with the same arguments on this console and returns its exit code (0 nothing found, 3 detected, 2 not
+// scanned or not sent), or says which installer feature to add.
+//   --scan <file>        ask the installed antivirus about one file (integrations.scan); changes nothing
+//   --lookup <file|sha256>   look one SHA-256 up at VirusTotal; sends the hash only
+//   --submit <file> --service <name>   upload one file after a confirmation, when allowUpload is on
+//   --set-virustotal-key, --set-unpacme-key   store a key where only SYSTEM and Administrators can read it
+if (mode is LaunchMode.Scan or LaunchMode.SetVirusTotalKey or LaunchMode.SetUnpacMeKey or LaunchMode.Lookup or LaunchMode.Submit)
+{
+    var forwarded = args.Any(a => string.Equals(a, "--config", StringComparison.OrdinalIgnoreCase)) ? args : args.Concat(new[] { "--config", configPath }).ToArray();
+    int rc = BruceEDR.Companions.CompanionPassThrough.Run(BruceEDR.Companions.CompanionNames.AvBridge, forwarded, Console.Out, Console.In);
+    if (mode is LaunchMode.SetVirusTotalKey or LaunchMode.SetUnpacMeKey) WaitForKeyIfOwnConsole();
+    return rc;
+}
 
 // Running under the SCM -> Windows Service host (no interactive console).
 if (mode == LaunchMode.Service)
@@ -483,7 +491,7 @@ static void PrintUsage()
         "                                  (exit code 1 only when a rule file cannot be read at all)\n" +
         "  BruceEDR.exe --scout-test <rule-id|name>   Scout dry run: the steps and times that would run; executes nothing (no admin)\n" +
         "  BruceEDR.exe --scout-set-password          set or replace the Scout unlock password at a prompt (admin)\n" +
-        "  BruceEDR.exe --scout-unlock                lift a Scout lockdown with the unlock password, engine running or not (admin)\n" +
+        "  BruceEDR.exe --scout-unlock                lift a Scout lockdown with the unlock password, through BruceEDR.Scout.exe (admin)\n" +
         "  BruceEDR.exe --scout-ack-commands          read the custom commands warning and type the phrase (admin)\n" +
         "  BruceEDR.exe --scout-ack-poweroff          accept the four PowerOff override consequences, one at a time (admin)\n" +
         "  BruceEDR.exe --scout-rearm <rule-id>       lift the boot loop breaker's hold on a rule's PowerOff (admin)\n" +

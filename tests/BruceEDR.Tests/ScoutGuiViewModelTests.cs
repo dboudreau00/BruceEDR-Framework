@@ -967,7 +967,7 @@ public class ScoutGuiViewModelTests
         Assert.Equal("SCOUT: NOT WATCHING", vm.StatusBarText);
         Assert.Equal("watch", vm.StatusLevel);
         Assert.DoesNotContain("ARMED", vm.StatusBarText);
-        Assert.Equal("NOT watching: no engine is running. Start monitoring or install the service.", vm.HeaderText);
+        Assert.Equal("NOT watching: no engine is running. Start the Scout companion or add Scout in the installer.", vm.HeaderText);
         Assert.True(vm.HeaderIsAlert);
         Assert.Equal("Scout is NOT watching", vm.TrayLine);
 
@@ -982,7 +982,7 @@ public class ScoutGuiViewModelTests
         using var env = new Env();
         env.Service.StatusValue = new ScoutStatus { Watching = true, EngineHost = "the BruceEDR service (SYSTEM)" };
         env.Vm.RefreshStatus();
-        Assert.Equal("Scout runs in the BruceEDR service.", env.Vm.HeaderText);
+        Assert.Equal("Scout runs in the BruceEDRScout service.", env.Vm.HeaderText);
 
         env.Service.StatusValue = new ScoutStatus { Watching = true, EngineHost = "this app (administrator)" };
         env.Vm.RefreshStatus();

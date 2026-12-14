@@ -71,9 +71,9 @@ public sealed class DoctorSystemTests : IDisposable
         Assert.NotNull(products.Products);
         Assert.All(products.Products, p => Assert.False(string.IsNullOrWhiteSpace(p.Name)));
 
-        Assert.True(Enum.IsDefined(_pc.DefenderEventLog().State));
+        Assert.True(Enum.IsDefined(new BruceEDR.AvBridgeExe.WindowsAvBridgeSystem().DefenderEventLog().State));
 
-        var scanners = _pc.Scanners(new BruceEDR.Configuration.ScanConfig(), externalRefusal: null);
+        var scanners = new BruceEDR.AvBridgeExe.WindowsAvBridgeSystem().Scanners(new BruceEDR.Configuration.ScanConfig(), externalRefusal: null);
         Assert.Equal(new[] { "AMSI", "Microsoft Defender" }, scanners.Select(s => s.Name));
         Assert.All(scanners, s => Assert.False(string.IsNullOrWhiteSpace(s.Detail)));
     }

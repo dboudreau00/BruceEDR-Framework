@@ -143,6 +143,10 @@
       "unpacMe": { "enabled": false, "keyFile": "", "keyEnv": "", "allowUpload": false, "maxUploadBytes": 33554432 }
     }
   },
+  "companions": {
+    "hub": { "enabled": true },
+    "eventBuffer": 20000
+  },
   "service": {
     "serviceName": "BruceEDR",
     "heartbeatPath": "C:\\ProgramData\\BruceEDR\\heartbeat",

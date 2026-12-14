@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using BruceEDR.Activity;
 using BruceEDR.Analysis;
 using BruceEDR.Api;
+using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Detection;
@@ -72,10 +73,13 @@ public sealed partial class Composition : IDisposable
     /// <summary>Safety policy governing every outbound API Studio request.</summary>
     public ApiSafetyPolicy ApiPolicy { get; private set; }
 
-    /// <summary>Scout, this engine's exact-name tripwires (docs/SCOUT.md). What the desktop app, the console and the control API ask.</summary>
+    /// <summary>
+    /// Scout (docs/SCOUT.md), as the core sees it: what the desktop app, the console and the control API ask. The tripwire engine is not
+    /// in this process: it runs in the Scout companion (<c>BruceEDR.Scout.exe</c>), and this reads the files it leaves (its status, its
+    /// run history, the lockdown) and the config. The core builds no Scout engine and acts on nothing for Scout except what the
+    /// companion asks through the hub.
+    /// </summary>
     public IScoutService Scout { get; private set; } = null!;
-    /// <summary>The engine behind <see cref="Scout"/>.</summary>
-    internal ScoutEngine ScoutEngine { get; private set; } = null!;
 
     /// <summary>
     /// The antivirus products on this PC as this engine last saw them (<c>Latest</c>), refreshed in the background
@@ -160,6 +164,8 @@ public sealed partial class Composition : IDisposable
         SuspendLedger.UseMachineFile();
         var log = comp.Log;
         SuspendLedger.ProblemReported = note => log.Warn("suspended processes: " + note);
+        // Only a real engine opens the pipe the companion programs use; the test seam below never does.
+        comp.StartCompanionHub();
         // A crash leaves the processes it froze suspended, and Windows restarts the service within seconds: say so where
         // the operator and the SIEM look, because nothing else on screen points at them.
         if (SuspendLedger.Health is { } h && (h.Records > 0 || h.Problem is not null))
@@ -184,10 +190,9 @@ public sealed partial class Composition : IDisposable
             if (trustProblem(configPath) is { } trust)
                 throw new EngineStartRefusedException(ConfigTrustRefusal(configPath, trust));
             var comp = Build(configPath, extraSink);
-            // Only an engine that may start monitors asks the installed antivirus (integrations.scan). The config was
-            // just checked, so its scanner entries are an administrator's.
-            comp.StartAntivirusScanning(BruceEDR.Security.Scan.FileScanService.ForMachine(() => comp.Config.Integrations.Scan));
-            comp.StartSampleLookups();
+            // The antivirus second opinion, Microsoft Defender's events and VirusTotal are the AvBridge companion's since 3.9: it
+            // follows the hub's event stream. The core only says what it reads about it from its status file.
+            comp.LogAvBridgeNotice();
             comp._engineGuard = guard;
             comp.Host.EngineGuard = guard;
             comp.ConfigTrustCheck = trustProblem;
@@ -238,11 +243,21 @@ public sealed partial class Composition : IDisposable
         // What the sinks say while they are being built (a log file that cannot be opened, an audit chain that
         // failed its check) goes to the event feed rather than only to a console nobody is watching.
         log.SetSink(extraSink is null ? events : new CompositeSink(new IEventSink[] { events, extraSink }));
-        var sink = BuildSink(cfg.Telemetry, log, extraSink, events, out var auditSink);
+        // The door to the companion programs joins the sinks, so every event is numbered and streamed to them. It opens its pipe
+        // only when the engine starts (StartCompanionHub), so a replay or a test that builds a composition opens nothing.
+        var companionHub = cfg.Companions.Hub.Enabled
+            ? new CompanionHub(new CompanionHubOptions
+            {
+                ServerVersion = CompanionProtocol.ProductVersion(typeof(Composition).Assembly), EventBuffer = cfg.Companions.EventBuffer,
+                Log = log.Info, Warn = log.Warn
+            })
+            : null;
+        var sink = BuildSink(cfg.Telemetry, log, extraSink, events, companionHub, out var auditSink);
         log.SetSink(sink);
         WatchSinks(sink, log);
         LogConfigIssues(log, cfg);
         foreach (var line in early) log.Warn(line);
+        ForwarderNotice.Log(cfg.Telemetry, log.Info);
 
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
         if (!cfg.Allowlist.CheckRevocation)
@@ -339,31 +354,16 @@ public sealed partial class Composition : IDisposable
             ProcessCreated = ContainmentGuard.CreatedUtc
         });
 
-        // Scout is built before the host because it is part of the observer chain; the host is handed to it after.
-        BruceHost? hostRef = null;
+        // Scout's engine is the Scout companion (docs/COMPANIONS.md). What stays here are the steps it asks the hub for that must
+        // keep the engine's own records: the memory dump, the firewall block and the vault.
         Composition? compRef = null;
         var scoutPaths = ScoutPaths.Machine;
-        bool inApp = InDesktopApp();
-        string engineHost = ScoutEngineHost(inApp);
-        var scoutBridge = new ScoutHostBridge
+        var scoutActions = new ScoutProcessActions(new ScoutHostBridge
         {
-            HostAct = (kind, pid, identity, runId) => hostRef?.ScoutAct(kind, pid, identity, runId) ?? ActionResult.Fail("the engine is not running"),
             RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
-            CollectTriage = m => compRef?.ScoutTriage(m) ?? ActionResult.Fail("the engine is not running"),
-            Vault = vault, Verifier = verifier, Isolation = isolation, Paths = scoutPaths, InDesktopApp = inApp, EngineHost = engineHost
-        };
-        var scout = new ScoutEngine(new ScoutEngineOptions
-        {
-            Actuators = new WindowsScoutActuators(scoutBridge),
-            Paths = scoutPaths,
-            Emit = e => EmitScout(log, e),
-            Processes = new WindowsProcessReader(),
-            CommandFiles = new WindowsCommandFiles(),
-            EngineHost = engineHost,
-            EngineInDesktopApp = inApp,
-            NotWatchingReason = () => hostRef is null ? "no engine is running" : !hostRef.EngineAlive ? "the engine stopped"
-                : hostRef.NotMonitoringReason() is { } why ? "the process monitors are not running: " + why : null
-        }, cfg.Scout, cfg.Response);
+            Vault = vault, Verifier = verifier, Paths = scoutPaths
+        });
+        var scoutService = ScoutService.Offline(configPath, "the core engine");
 
         var hostOptions = new BruceHostOptions
         {
@@ -375,27 +375,20 @@ public sealed partial class Composition : IDisposable
             Playbook = playbook,
             Metrics = new BruceMetrics(clock),
             RefuseContainment = pid => ContainmentGuard.Refusal(pid, safeProcesses, securityVendors),
-            SignalObserver = ObserverChain(log, activity.Observe, scout.Observe),
+            SignalObserver = ObserverChain(log, activity.Observe),
             // Read through the composition so a config reload changes the score; whether the log is read at all is
             // decided at start, like every other monitor.
-            DefenderEventScore = cfg.Integrations.DefenderEvents.Enabled
-                ? () => (compRef?.Config ?? cfg).Integrations.DefenderEvents.Score
-                : null
+            DefenderEventsText = () => AvBridgeNotice.DefenderEvents((compRef?.Config ?? cfg).Integrations.DefenderEvents.Enabled)
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
-        hostRef = host;
-        host.ScoutStatus = scout.Status;
+        host.ScoutStatus = CachedScoutStatus(scoutService.Status, TimeSpan.FromSeconds(5));
         // The look at the installed antivirus runs with the monitors, in the background: a composition built for a
         // test or a replay never asks Windows anything.
         var securityProducts = cfg.Integrations.SecurityProducts.Detect
             ? new SecurityProductWatch(SecurityProductProbe.ForMachine(), log.Info, log.Warn)
             : null;
         if (securityProducts is not null) host.SecurityProducts = () => securityProducts.Latest;
-        host.MonitorsStarted = () =>
-        {
-            scout.StartWatching();
-            securityProducts?.Start();
-        };
+        host.MonitorsStarted = () => securityProducts?.Start();
 
         var apiPolicy = BuildApiPolicy(cfg.Api.Studio);
 
@@ -409,9 +402,10 @@ public sealed partial class Composition : IDisposable
         };
 
         compRef = comp;
+        comp.CompanionHub = companionHub;
+        comp.HostActuators = scoutActions;
         comp.SecurityProducts = securityProducts;
-        comp.ScoutEngine = scout;
-        comp.Scout = ScoutService.ForEngine(scout, inApp ? "the desktop app" : "the console or service");
+        comp.Scout = scoutService;
         host.ExtendedAction = comp.RunExtendedAction;
         host.ImageAnalyzer = deps.AnalyzeImage;
         host.SinkProblems = comp.SinkProblems;
@@ -452,27 +446,27 @@ public sealed partial class Composition : IDisposable
         };
     }
 
-    private static void EmitScout(Logger log, BruceEvent e)
+    /// <summary>
+    /// The host's stats are read on a timer and must answer quickly, and Scout's state now comes from files (its status file, the run
+    /// history, the lockdown record and the config) instead of from an engine in this process. So the answer is kept for
+    /// <paramref name="ttl"/>; a failure is not kept.
+    /// </summary>
+    internal static Func<ScoutStatus> CachedScoutStatus(Func<ScoutStatus> read, TimeSpan ttl, Func<long>? millis = null)
     {
-        switch (e.Level)
+        millis ??= () => Environment.TickCount64;
+        var gate = new object();
+        ScoutStatus? last = null;
+        long at = 0;
+        return () =>
         {
-            case "ERROR": log.Error(e.Message); break;
-            case "WARN": log.Warn(e.Message); break;
-            case "INFO": log.Info(e.Message); break;
-            default: log.Action(e); break;
-        }
-    }
-
-    /// <summary>True when the engine runs inside BruceEDR.Gui.exe.</summary>
-    private static bool InDesktopApp()
-        => string.Equals(System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name, "BruceEDR.Gui", StringComparison.OrdinalIgnoreCase);
-
-    private static string ScoutEngineHost(bool inApp)
-    {
-        bool system;
-        try { using var id = System.Security.Principal.WindowsIdentity.GetCurrent(); system = id.IsSystem; }
-        catch { system = false; }
-        return system ? ScoutEngineHosts.Service : inApp ? ScoutEngineHosts.App : ScoutEngineHosts.Console;
+            lock (gate)
+            {
+                if (last is not null && millis() - at < ttl.TotalMilliseconds) return last;
+                last = read();
+                at = millis();
+                return last;
+            }
+        };
     }
 
     /// <summary>Scout's CollectTriage step: the forensic package of the matched process, exactly as the playbook action writes it.</summary>
@@ -1005,7 +999,7 @@ public sealed partial class Composition : IDisposable
             !p.First.Stores.SequenceEqual(p.Second.Stores, StringComparer.OrdinalIgnoreCase));
 
     private static CompositeSink BuildSink(TelemetryConfig t, Logger log, IEventSink? extra,
-        RingBufferSink events, out AuditLogSink? audit)
+        RingBufferSink events, IEventSink? companions, out AuditLogSink? audit)
     {
         audit = null;
         // The wire format applies to the file/syslog/webhook sinks so BruceEDR can be
@@ -1045,13 +1039,12 @@ public sealed partial class Composition : IDisposable
         }
         catch (Exception ex) { log.Error("audit log unavailable; audit sink disabled", ex); }
 
-        // Built by the same code as BruceEDR.exe --test-outputs, so the test sends what the agent sends.
-        if (t.Syslog.Enabled)
-            sinks.Add(OutputSinks.Syslog(t.Syslog, formatter));
-        if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url))
-            sinks.Add(OutputSinks.Webhook(t.Webhook, formatter));
+        // The syslog and webhook outputs are the Forwarder companion's: it follows the hub's event stream and sends what
+        // BuildSink's file sink writes, in the same format. The core builds no network sink (ForwarderNotice says so when one is on).
 
         sinks.Add(events);
+        if (companions is not null)
+            sinks.Add(companions);
         if (extra is not null)
             sinks.Add(extra);
 
@@ -1114,9 +1107,6 @@ public sealed partial class Composition : IDisposable
             // throws, the agent must not be left enforcing, isolating or kernel-blocking on a
             // setting the file no longer has.
             Host.SetMonitorOnly(!next.Response.IsEnforcing);
-            // Scout's switches are safety switches too: a disarm must never wait behind a failed rules reload.
-            try { ScoutEngine.Apply(next.Scout, next.Response); }
-            catch (Exception ex) { Log.Error("scout reload", ex); }
             if (next.Response.AllowPlaybookIsolation != _allowPlaybookIsolation)
                 Log.Info(next.Response.AllowPlaybookIsolation
                     ? "response.allowPlaybookIsolation ENABLED live: playbook IsolateHost actions will now run"
@@ -1181,6 +1171,8 @@ public sealed partial class Composition : IDisposable
             var pending = RestartRequiredChanges(Config, next);
             if (pending.Count > 0)
                 Log.Info("note: change takes effect after restart: " + string.Join(", ", pending));
+            // The syslog and webhook outputs are the Forwarder's; say so again if the new config wants one and none runs.
+            ForwarderNotice.Log(next.Telemetry, Log.Info);
 
             Config = next;
         }
@@ -1265,14 +1257,7 @@ public sealed partial class Composition : IDisposable
         Text("telemetry.format", ot.Format, nt.Format);
         Text("telemetry.jsonlPath", ot.JsonlPath, nt.JsonlPath);
         Text("telemetry.auditPath", ot.AuditPath, nt.AuditPath);
-        Flag("telemetry.syslog.enabled", ot.Syslog.Enabled, nt.Syslog.Enabled);
-        Text("telemetry.syslog.host", ot.Syslog.Host, nt.Syslog.Host);
-        Number("telemetry.syslog.port", ot.Syslog.Port, nt.Syslog.Port);
-        Text("telemetry.syslog.protocol", ot.Syslog.Protocol, nt.Syslog.Protocol);
-        Text("telemetry.syslog.appName", ot.Syslog.AppName, nt.Syslog.AppName);
-        Flag("telemetry.webhook.enabled", ot.Webhook.Enabled, nt.Webhook.Enabled);
-        Text("telemetry.webhook.url", ot.Webhook.Url, nt.Webhook.Url);
-        foreach (var name in OutputSinks.RestartRequiredChanges(ot, nt)) changed.Add(name);
+        // telemetry.syslog and telemetry.webhook are the Forwarder's: it reads them itself and applies a change without a restart.
 
         var oi = old.Intel; var ni = next.Intel;
         // Turning intel OFF does take effect (the reload installs an empty feed); turning it
@@ -1284,6 +1269,8 @@ public sealed partial class Composition : IDisposable
         Flag("response.useEncryptedVault", orr.UseEncryptedVault, nr.UseEncryptedVault);
         Text("response.quarantineVaultPath", orr.QuarantineVaultPath, nr.QuarantineVaultPath);
         Text("response.playbookPath", orr.PlaybookPath, nr.PlaybookPath);
+        Flag("companions.hub.enabled", old.Companions.Hub.Enabled, next.Companions.Hub.Enabled);
+        Number("companions.eventBuffer", old.Companions.EventBuffer, next.Companions.EventBuffer);
 
         var oc = old.Api.Control; var nc = next.Api.Control;
         Flag("api.enableSurfaceInventory", old.Api.EnableSurfaceInventory, next.Api.EnableSurfaceInventory);
@@ -1324,47 +1311,7 @@ public sealed partial class Composition : IDisposable
             });
     }
 
-    /// <summary>
-    /// The scanners of <c>integrations.scan</c> as this engine uses them: <c>Describe()</c> lists each one and whether it
-    /// can answer now. Null in a composition built without monitors (tests, replay), which never asks an antivirus.
-    /// </summary>
-    public BruceEDR.Security.Scan.FileScanService? Scans { get; private set; }
     public IReadOnlyList<string> ForwardingWarnings => _sink.ShutdownWarnings;
-
-    private BruceEDR.Security.Scan.SecondOpinion? _secondOpinion;
-    public (int Pending, long Dropped)? ScanQueue =>
-        _secondOpinion is { } queue ? (queue.Pending, queue.Dropped) : null;
-
-    /// <summary>
-    /// Wires the antivirus second opinion to the host: every verdict queues a scan on the second opinion's own thread,
-    /// and a detection comes back to the detection thread as points. Tests pass a service made of fakes.
-    /// </summary>
-    internal void StartAntivirusScanning(BruceEDR.Security.Scan.FileScanService scans, bool background = true)
-    {
-        Scans = scans;
-        var opinion = new BruceEDR.Security.Scan.SecondOpinion(new BruceEDR.Security.Scan.SecondOpinionOptions
-        {
-            Config = () => Config.Integrations.Scan,
-            Scan = scans.Scan,
-            Emit = Log.Action,
-            ReportDetection = (pid, generation, scanner, threat, points) => Host.ReportAntivirusDetection(pid, generation, scanner, threat, points),
-            Background = background
-        });
-        _secondOpinion = opinion;
-        Host.VerdictObserver = s => opinion.OnVerdict(s);
-        try
-        {
-            var scan = Config.Integrations.Scan;
-            var ready = scans.Describe().Where(d => d.Available).Select(d => d.Name).ToArray();
-            Log.Info("antivirus scanning (integrations.scan): " +
-                     (scan.ScansOnVerdict ? "a process that reaches a verdict has its program file scanned once" : "no scan on a verdict (secondOpinion is off)") +
-                     "; scanners that can answer now: " + (ready.Length == 0 ? "none" : string.Join(", ", ready)));
-        }
-        catch (Exception ex) { Log.Error("antivirus scanning: the scanners could not be listed", ex); }
-    }
-
-    /// <summary>Test seam: runs the scans queued so far on the calling thread (a second opinion built with background off).</summary>
-    internal void RunPendingAntivirusScans() => _secondOpinion?.RunPending();
 
     /// <summary>Runs playbook actions the host does not implement itself. Response worker thread.</summary>
     internal void RunExtendedAction(PlaybookAction action, ProfileSnapshot snapshot)
@@ -1373,12 +1320,8 @@ public sealed partial class Composition : IDisposable
         {
             case PlaybookAction.ScanWithAntivirus:
             {
-                // Only queued here: the scan runs on the second opinion's thread, so the rest of the response is not held up.
-                if (_secondOpinion is not { } opinion)
-                    Log.Action($"pid {snapshot.Pid}: ScanWithAntivirus skipped; this engine was built without antivirus scanning");
-                else if (!opinion.OnPlaybookAction(snapshot))
-                    Log.Action($"pid {snapshot.Pid}: ScanWithAntivirus added nothing; this process was already scanned or queued for a scan, " +
-                               "its program file has no full path, or the scan queue is full");
+                // Handed to the antivirus bridge, which scans on its own thread: the rest of the response is not held up.
+                SendScanRequest(snapshot);
                 break;
             }
             case PlaybookAction.IsolateHost:
@@ -1462,6 +1405,8 @@ public sealed partial class Composition : IDisposable
         SaveSession();
         try { _configWatcher?.Dispose(); } catch { }
         try { _control?.Dispose(); } catch { }
+        // Before the engine and the sinks go: a companion in the middle of an action gets its answer or a goodbye, not a broken pipe.
+        try { CompanionHub?.Dispose(); } catch { }
         try { _kernel?.Dispose(); } catch { }
         try
         {
@@ -1470,10 +1415,7 @@ public sealed partial class Composition : IDisposable
             if (held > 0) Log.Info($"kernel: {held} refusal(s) after the last one logged were not logged one by one");
         }
         catch { }
-        try { ScoutEngine?.Dispose(); } catch { }
         try { SecurityProducts?.Dispose(); } catch { }
-        try { _secondOpinion?.Dispose(); } catch { }
-        try { Samples?.Dispose(); } catch { }
         try { Host.Dispose(); } catch { }
         try { _sink.Dispose(); } catch { }
         try { Vault?.Dispose(); } catch { }

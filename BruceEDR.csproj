@@ -44,6 +44,14 @@
     <EmbeddedResource Remove="tests/**/*" />
   </ItemGroup>
 
+  <!-- The companion programs are their own projects, one folder each under Companions/BruceEDR.*. The core's own hub, client and
+       runner code sits in Companions/ itself, so only those project folders are kept out of this compilation. -->
+  <ItemGroup>
+    <Compile Remove="Companions/BruceEDR.*/**" />
+    <None Remove="Companions/BruceEDR.*/**" />
+    <EmbeddedResource Remove="Companions/BruceEDR.*/**" />
+  </ItemGroup>
+
   <!-- The WPF GUI is its own project under gui/; keep it out of the console build. -->
   <ItemGroup>
     <Compile Remove="gui/**/*.cs" />
@@ -70,6 +78,11 @@
   <ItemGroup>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>BruceEDR.Tests</_Parameter1>
+    </AssemblyAttribute>
+    <!-- The Scout companion is the other half of what used to be one program (its engine, its lockdown and its actuators use the
+         core's file stores, JSON shape and private-file helpers). Only this companion; the others are built without it. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>BruceEDR.Scout</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>
 

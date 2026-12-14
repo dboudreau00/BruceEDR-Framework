@@ -57,6 +57,30 @@ public sealed class SampleSubmissionTests : IDisposable
         => "{\"error\":{\"code\":\"" + code + "\",\"message\":\"" + message + "\"}}";
 
     /// <summary>A sample service on fakes: the transport, the clock, the waits, the key and the engine are the test's.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Bridge_Json_Upload_Requires_Both_Consent_And_Unchanged_Content(bool confirmed)
+    {
+        var rig = new Rig();
+        rig.Config.VirusTotal.AllowUpload = true;
+        string file = Path.GetTempFileName();
+        try
+        {
+            System.IO.File.WriteAllText(file, "harmless fixture");
+            var output = new StringWriter();
+            int code = BruceEDR.Hosting.SamplesCommandLine.Submit(rig.Samples, rig.Config, SampleService.VirusTotal,
+                file, confirmed, output, TextReader.Null, json: true, confirmedHash: confirmed ? new string('0', 64) : null);
+            Assert.Equal(2, code);
+            using var reply = System.Text.Json.JsonDocument.Parse(output.ToString());
+            Assert.Equal("refused", reply.RootElement.GetProperty("state").GetString());
+            Assert.Contains(confirmed ? "changed" : "confirmation", reply.RootElement.GetProperty("message").GetString());
+            Assert.Empty(rig.Api.Requests);
+            Assert.DoesNotContain(Key, output.ToString());
+        }
+        finally { System.IO.File.Delete(file); rig.Samples.Dispose(); }
+    }
+
     private sealed class Rig
     {
         public SamplesConfig Config = new() { VirusTotal = new VirusTotalConfig { Enabled = true } };
@@ -78,7 +102,7 @@ public sealed class SampleSubmissionTests : IDisposable
             {
                 Config = () => Config,
                 Emit = e => { lock (Events) Events.Add(e); },
-                ReportDetection = (pid, gen, source, label, points) => Reported.Add((pid, gen, source, label, points)),
+                ReportDetection = (subject, source, label, points) => Reported.Add((subject.Pid, subject.Generation, source, label, points)),
                 Api = Api,
                 Key = (_, _) => { KeyReads++; return KeyAnswer; },
                 Now = () => Now,
@@ -582,7 +606,7 @@ public sealed class SampleSubmissionTests : IDisposable
         {
             Config = () => config,
             Emit = log.Action,
-            ReportDetection = (pid, gen, source, label, points) => host.ReportAntivirusDetection(pid, gen, source, label, points),
+            ReportDetection = (subject, source, label, points) => host.ReportAntivirusDetection(subject.Pid, subject.ProcessStartUtc!.Value.Ticks, source, label, points),
             Api = new RecordingApiClient(answer),
             Key = (_, _) => (Key, null),
         });

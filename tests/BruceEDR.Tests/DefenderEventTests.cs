@@ -242,6 +242,12 @@ public sealed class DefenderEventTests : IDisposable
         public DateTime UtcNow { get; set; } = T0;
     }
 
+    private static DefenderEventOutput Output(RecordingSink sink)
+    {
+        var log = new Logger(sink, TextWriter.Null, null);
+        return new() { Finding = log.Finding, Info = log.Info, Warn = log.Warn, ErrorLine = log.Error };
+    }
+
     private static (DefenderEventMonitor Monitor, FakeSource Source, RecordingSink Sink, List<ExternalDetection> Reported, ManualClock Clock)
         NewMonitor(int score = 40)
     {
@@ -249,7 +255,7 @@ public sealed class DefenderEventTests : IDisposable
         var sink = new RecordingSink();
         var reported = new List<ExternalDetection>();
         var clock = new ManualClock();
-        var monitor = new DefenderEventMonitor(reported.Add, new Logger(sink, TextWriter.Null, null), () => score, source, clock);
+        var monitor = new DefenderEventMonitor(reported.Add, Output(sink), () => score, source, clock);
         return (monitor, source, sink, reported, clock);
     }
 
@@ -387,7 +393,7 @@ public sealed class DefenderEventTests : IDisposable
         Assert.Equal(MonitorState.Down, monitor.Health.State);
         Assert.False(monitor.Health.Core);   // never decides whether the agent is monitoring
         Assert.Contains("was not reopened after 3 attempts", monitor.Health.Problem);
-        Assert.Contains(sink.Events, e => e.Level == "ERROR" && e.Message.Contains("detections are not read until BruceEDR is stopped and started again"));
+        Assert.Contains(sink.Events, e => e.Level == "ERROR" && e.Message.Contains("detections are not read until the antivirus bridge opens the log again"));
     }
 
     [Fact]
@@ -410,11 +416,12 @@ public sealed class DefenderEventTests : IDisposable
         var host = NewHost(sink, source);
         host.Start();
 
-        host.StartDefenderEvents(() => 40);
+        using var bridge = new DefenderEventMonitor(host.ReportExternalDetection, Output(sink), () => 40, source);
+        var failure = Assert.Throws<DefenderLogUnavailableException>(() => bridge.Start());
+        Assert.Contains("no Microsoft Defender", failure.Message);
 
         Assert.StartsWith("not available: this PC has no Microsoft Defender event log", host.DefenderEvents);
         Assert.StartsWith("not available", host.StatsSnapshot().DefenderEvents);
-        Assert.Contains(sink.Events, e => e.Level == "INFO" && e.Message.StartsWith("Microsoft Defender detections: not available"));
         Assert.DoesNotContain(sink.Events, e => e.Level is "WARN" or "ERROR");
         Assert.DoesNotContain(host.GetMonitorHealth(), h => h.Name == DefenderEventMonitor.HealthName);
         Assert.Empty(host.CoverageGaps);
@@ -429,14 +436,13 @@ public sealed class DefenderEventTests : IDisposable
         var host = NewHost(sink, source);
         host.Start();
 
-        host.StartDefenderEvents(() => 40);
+        using var bridge = new DefenderEventMonitor(host.ReportExternalDetection, Output(sink), () => 40, source);
+        bridge.Start();
 
-        Assert.Equal("reading", host.DefenderEvents);
-        Assert.Contains("DefenderEvents", host.ActiveMonitors);
-        var health = Assert.Single(host.GetMonitorHealth(), h => h.Name == DefenderEventMonitor.HealthName);
-        Assert.True(health.Alive);
-        Assert.False(health.Core);
-
+        Assert.DoesNotContain("DefenderEvents", host.ActiveMonitors);
+        Assert.True(bridge.Health.Alive);
+        Assert.False(bridge.Health.Core);
+        bridge.Dispose();
         host.Stop();
         Assert.Equal(1, source.Disposed);
     }
@@ -458,7 +464,8 @@ public sealed class DefenderEventTests : IDisposable
         var source = new FakeSource();
         var host = NewHost(sink, source);
         host.Start();
-        host.StartDefenderEvents(() => 40);
+        using var bridge = new DefenderEventMonitor(host.ReportExternalDetection, Output(sink), () => 40, source);
+        bridge.Start();
         const int pid = 777_401;   // invented: no such process exists
 
         host.Submit(new Signal { Kind = SignalKind.ProcessStart, Pid = pid, ProcessName = "invoice.exe", ImagePath = Dropped, TimestampUtc = DateTime.UtcNow });
@@ -482,7 +489,8 @@ public sealed class DefenderEventTests : IDisposable
         var source = new FakeSource();
         var host = NewHost(sink, source);
         host.Start();
-        host.StartDefenderEvents(() => 40);
+        using var bridge = new DefenderEventMonitor(host.ReportExternalDetection, Output(sink), () => 40, source);
+        bridge.Start();
         const int pid = 777_402;
 
         host.Submit(new Signal { Kind = SignalKind.ProcessStart, Pid = pid, ProcessName = "other.exe", ImagePath = @"C:\Tools\other.exe", TimestampUtc = DateTime.UtcNow });
@@ -634,7 +642,7 @@ public sealed class DefenderEventTests : IDisposable
             EnableExtendedMonitors = false,
             MonitorOnly = true,
             RefuseContainment = _ => null,
-            DefenderEventSource = source,
+            DefenderEventsText = () => source is FakeSource { Fails: not null } ? "not available: this PC has no Microsoft Defender event log" : "off",
         });
         _hosts.Add(host);
         return host;
