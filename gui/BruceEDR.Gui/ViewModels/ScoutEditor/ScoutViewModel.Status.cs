@@ -209,6 +209,7 @@ public sealed partial class ScoutViewModel
         get
         {
             if (_service is null) return NotAvailableText;
+            if (_status.NotWatchingReason == ScoutStatus.OffReason) return "Scout is off. Choose Dry run or Armed and save to start watching.";
             if (!_status.Watching)
             {
                 string reason = string.IsNullOrWhiteSpace(_status.NotWatchingReason) ? "no engine is running" : _status.NotWatchingReason.TrimEnd('.');
@@ -224,7 +225,7 @@ public sealed partial class ScoutViewModel
         }
     }
 
-    public bool HeaderIsAlert => _service is null || !_status.Watching;
+    public bool HeaderIsAlert => _service is null || (!_status.Watching && _status.NotWatchingReason != ScoutStatus.OffReason);
 
     /// <summary>What Scout does not do, said where the rules are, so a first-time reader does not think a rule is a guarantee.</summary>
     public string HonestyText
@@ -244,7 +245,7 @@ public sealed partial class ScoutViewModel
         get
         {
             if (_service is null) return "SCOUT: not in this build";
-            if (!_status.Watching) return "SCOUT: NOT WATCHING" + Invalid;
+            if (HeaderIsAlert) return "SCOUT: NOT WATCHING" + Invalid;
             string core = _status.Mode switch
             {
                 ScoutModes.Off => "SCOUT: off",
@@ -266,7 +267,7 @@ public sealed partial class ScoutViewModel
         get
         {
             if (_service is null) return "plain";
-            if (!_status.Watching) return "watch";
+            if (HeaderIsAlert) return "watch";
             return _status.Mode switch
             {
                 ScoutModes.Armed when _status.ArmedRules > 0 => "ember",

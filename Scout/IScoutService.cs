@@ -83,6 +83,7 @@ public static class ScoutEngineHosts
 
 public sealed record ScoutStatus
 {
+    public const string OffReason = "Scout is off";
     /// <summary>
     /// True only while an engine with Scout runs and a process-start monitor is alive. False means no rule can fire, whatever
     /// the modes say, and <see cref="NotWatchingReason"/> says why.
