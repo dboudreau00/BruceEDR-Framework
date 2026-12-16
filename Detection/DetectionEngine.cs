@@ -1146,15 +1146,20 @@ public sealed class DetectionEngine
             // console clients: the system's own plumbing. Only a verified component is let off, not a
             // name; a process injected into the component is scored on the injector.
             if (PlatformOf(p).Length > 0) return;
-            // A multi-process program setting up a copy of itself (chrome.exe and its renderers). A
-            // parent writing into a child of another image is how hollowing starts, and still scores.
+            // A multi-process program setting up a copy of itself (chrome.exe and its renderers), or a
+            // program managing a child of another file its own publisher signed (an updater, a compiler a
+            // build starts, a test host). A parent writing into a child another publisher signed, or none,
+            // is how hollowing starts, and still scores.
             if (IsOwnHelper(p, s.TargetPid)) return;
-            // Once per target and for a few targets. Per event, an antivirus or a network monitor
-            // that opens every process with full rights reached thousands of points in minutes.
-            if (p.ChangedTargets.Count >= MaxChangedTargets || p.ChangedTargets.Contains(s.TargetPid)) return;
             // Security, monitoring and overlay software opens other processes for a living. Signed and
             // installed where only administrators write, or run protected: not scored for it.
             if (StandingOf(p).Installed) return;
+            // From here this handle is one the rule scores (or would, past the cap below): the target's own
+            // parent can no longer call it only its business.
+            MarkChangedBy(s.TargetPid, p);
+            // Once per target and for a few targets. Per event, an antivirus or a network monitor
+            // that opens every process with full rights reached thousands of points in minutes.
+            if (p.ChangedTargets.Count >= MaxChangedTargets || p.ChangedTargets.Contains(s.TargetPid)) return;
             p.ChangedTargets.Add(s.TargetPid);
             Score(p, 25, $"Opened pid {s.TargetPid} with injection-capable rights (mask 0x{s.DesiredAccess:X})",
                   "builtin-cross-process-access", Tech("T1055"), s.TimestampUtc);
@@ -1169,15 +1174,20 @@ public sealed class DetectionEngine
 
     /// <summary>
     /// True when <paramref name="targetPid"/> is a process this one started (or one of their children)
-    /// running the same image: a browser, an Electron app or any multi-process program and its helpers.
-    /// The opener must have been running when the helper started, or the pid is a later tenant's.
+    /// running the same image: a browser, an Electron app or any multi-process program and its helpers;
+    /// or a child this one started directly whose file the same publisher signed, with a valid signature on
+    /// both (an updater, the compiler a build starts, a test host). The opener must have been running when the
+    /// helper started, or the pid is a later tenant's. A process another program has since opened with rights
+    /// that change it (<see cref="MarkChangedBy"/>) is nobody's own helper any more.
     /// </summary>
     private bool IsOwnHelper(ThreatProfile p, int targetPid)
     {
         var tree = _deps.Tree;
         if (tree is null || targetPid == p.Pid || !OwnsPid(p)) return false;
         var target = tree.Get(targetPid);
-        if (target is null || !SameImage(p, target)) return false;
+        if (target is null) return false;
+        if (ChangedByAnother(target, p.Pid)) return false;
+        if (!SameImage(p, target)) return IsOwnSignedChild(p, target);
         var chain = new List<ProcessNode>(8) { target };
         chain.AddRange(tree.Ancestors(targetPid, maxDepth: 8));
         foreach (var node in chain)
@@ -1186,6 +1196,55 @@ public sealed class DetectionEngine
             return !p.StartSeen || p.StartedUtc <= node.StartUtc;
         }
         return IsSiblingHelper(p, target);
+    }
+
+    /// <summary>
+    /// A child this process started itself (the tree's parent, started after it) whose image carries a valid signature
+    /// from the same publisher as its own. Not by name: an unsigned child, or one another publisher signed (cmd.exe,
+    /// svchost.exe under a per-user program), is not excused.
+    /// </summary>
+    private bool IsOwnSignedChild(ThreatProfile p, ProcessNode child)
+    {
+        if (child.ParentPid != p.Pid || child.Exited) return false;
+        if (p.StartSeen && p.StartedUtc > child.StartUtc) return false;
+        if (NodeProfile(child) is not { } c) return false;
+        var mine = StandingOf(p);
+        var its = StandingOf(c);
+        return mine.Signed && its.Signed && mine.Publisher.Length > 0 &&
+               string.Equals(mine.Publisher, its.Publisher, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The live profile of the process a tree node describes, or null when the pid now holds another process.</summary>
+    private ThreatProfile? NodeProfile(ProcessNode node)
+    {
+        if (!_profiles.TryGetValue(node.Pid, out var c) || c.Exited) return null;
+        if (c.StartSeen && (c.StartedUtc - node.StartUtc).Duration() > CreationSlack) return null;
+        return c;
+    }
+
+    private const string ChangedByKey = "changed-by:";
+
+    /// <summary>
+    /// <paramref name="opener"/>, a program the cross-process rule scores (not a Windows component, not installed
+    /// security software, not the target's own parent managing it), opened <paramref name="targetPid"/> with rights that
+    /// write into it or start a thread in it. Remembered on the target, so that the target's parent cannot excuse its own
+    /// handles to it as managing its helper from now on.
+    /// </summary>
+    private void MarkChangedBy(int targetPid, ThreatProfile opener)
+    {
+        if (_deps.Tree?.Get(targetPid) is not { } node || NodeProfile(node) is not { } target) return;
+        target.FiredOnce.Add(ChangedByKey + opener.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>True when a program other than <paramref name="openerPid"/> has opened the node's process with rights that change it.</summary>
+    private bool ChangedByAnother(ProcessNode node, int openerPid)
+    {
+        if (NodeProfile(node) is not { } target) return false;
+        string self = ChangedByKey + openerPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var key in target.FiredOnce)
+            if (key.StartsWith(ChangedByKey, StringComparison.Ordinal) && !string.Equals(key, self, StringComparison.Ordinal))
+                return true;
+        return false;
     }
 
     /// <summary>
@@ -1203,8 +1262,22 @@ public sealed class DetectionEngine
         if (me is null || me.ParentPid <= 0 || me.ParentPid != target.ParentPid || me.ParentPid == target.Pid) return false;
         var parent = tree!.Get(me.ParentPid);
         if (parent is null || parent.StartUtc > me.StartUtc || parent.StartUtc > target.StartUtc) return false;
-        if (!SameFile(p.ImagePath, target.ImagePath) || !SameFile(p.ImagePath, parent.ImagePath)) return false;
+        if (!Path.IsPathFullyQualified(p.ImagePath)) StandingOf(p);   // the opener's own full path, as for the others
+        if (!SameFile(p.ImagePath, FullImageOf(target)) || !SameFile(p.ImagePath, FullImageOf(parent))) return false;
         return StandingOf(p).Signed;
+    }
+
+    /// <summary>
+    /// The full path of the file a tree node runs. The kernel's process start names only the file ("Discord.exe"), so on a
+    /// live machine the tree holds names; the full path is the one the process's own profile learned (from its main image
+    /// load, or from the signature lookup). "" when it is not known: then nothing is the same file.
+    /// </summary>
+    private string FullImageOf(ProcessNode node)
+    {
+        if (Path.IsPathFullyQualified(node.ImagePath)) return node.ImagePath;
+        if (NodeProfile(node) is not { } profile) return "";
+        if (!Path.IsPathFullyQualified(profile.ImagePath)) StandingOf(profile);
+        return Path.IsPathFullyQualified(profile.ImagePath) ? profile.ImagePath : "";
     }
 
     private bool SignedByTrustedPublisher(ThreatProfile p)

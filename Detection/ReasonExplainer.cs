@@ -212,7 +212,7 @@ public static class BuiltinRuleText
         ["builtin-cross-process-access"] = E(
             "Opened another process with injection-capable rights",
             "The program opened a different process with rights that let it write code or data into it, which is how process injection starts. Counted once per target and for a few targets only.",
-            "Debuggers, overlays, game anti-cheat and security tools do this. A program setting up its own helper processes is not scored."),
+            "Debuggers, overlays, game anti-cheat and security tools do this. A program setting up its own helper processes is not scored: copies of its own file, or a child it started whose file its own publisher signed, unless another program has opened that child with the same rights."),
 
         ["builtin-obfuscated-script"] = E(
             "Obfuscated script content seen by AMSI",
