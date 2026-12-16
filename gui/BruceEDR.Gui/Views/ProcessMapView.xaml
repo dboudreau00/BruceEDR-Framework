@@ -215,7 +215,7 @@
                                     <StackPanel>
                                         <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Title}" TextWrapping="Wrap"/>
                                         <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Mist}" Margin="0,3,0,0"/>
-                                        <Border Margin="0,10,0,0" HorizontalAlignment="Left" CornerRadius="10" Padding="9,2" BorderThickness="1"
+                                        <Border Margin="0,10,0,0" HorizontalAlignment="Left" CornerRadius="3" Padding="9,2" BorderThickness="1"
                                                 Background="{Binding Level, Converter={StaticResource LevelDim}}"
                                                 BorderBrush="{Binding Level, Converter={StaticResource LevelBrush}}"
                                                 Visibility="{Binding HasScore, Converter={StaticResource BoolToVis}}">

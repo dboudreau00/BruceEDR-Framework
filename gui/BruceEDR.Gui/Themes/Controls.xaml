@@ -470,7 +470,7 @@
                                                    Foreground="{StaticResource Brush.Paper}"/>
                                     </Border>
                                 </StackPanel>
-                                <Border x:Name="badge" Grid.Column="2" CornerRadius="8.5" MinWidth="20" Height="17" Padding="6,0"
+                                <Border x:Name="badge" Grid.Column="2" CornerRadius="3" MinWidth="20" Height="17" Padding="6,0"
                                         Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}"
                                         BorderThickness="1" VerticalAlignment="Center">
                                     <TextBlock x:Name="badgeText" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -835,7 +835,7 @@
 
     <!-- ============================ Pills ============================ -->
     <Style x:Key="Pill" TargetType="Border">
-        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="CornerRadius" Value="3"/>
         <Setter Property="Padding" Value="8,2"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="HorizontalAlignment" Value="Left"/>

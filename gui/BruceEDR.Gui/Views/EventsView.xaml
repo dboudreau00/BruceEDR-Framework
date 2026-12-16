@@ -119,7 +119,7 @@
                     </TextBlock>
                 </Border>
                 <Border Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D" BorderThickness="1"
-                        CornerRadius="10" Padding="8,2" Margin="8,4,0,0" VerticalAlignment="Center"
+                        CornerRadius="3" Padding="8,2" Margin="8,4,0,0" VerticalAlignment="Center"
                         Visibility="{Binding IsPaused, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="PAUSED" Style="{StaticResource Pill.Text}" Foreground="{StaticResource Brush.Watch}"/>
                 </Border>

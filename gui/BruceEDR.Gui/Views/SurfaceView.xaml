@@ -282,7 +282,7 @@
                                                 <ProgressBar Style="{StaticResource BarFill}" Width="46" Value="{Binding Share, Mode=OneWay}"/>
                                             </StackPanel>
                                             <Border Grid.Column="7" Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D"
-                                                    BorderThickness="1" CornerRadius="10" Padding="7,1.5" HorizontalAlignment="Left"
+                                                    BorderThickness="1" CornerRadius="3" Padding="7,1.5" HorizontalAlignment="Left"
                                                     VerticalAlignment="Center"
                                                     Visibility="{Binding Beaconing, Converter={StaticResource BoolToVis}}">
                                                 <StackPanel Orientation="Horizontal">
