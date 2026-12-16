@@ -34,6 +34,12 @@ public static class ConfigLimits
 
     /// <summary>A port a service without elevated rights may open, up to the last one.</summary>
     public static readonly (int Min, int Max) ControlPort = (1024, 65535);
+
+    /// <summary>The mass-rename check: documents in the burst, its window, the note's folders, and how far apart recovery being switched off may be.</summary>
+    public static readonly (int Min, int Max) MassRenameMinFiles = (3, 500);
+    public static readonly (int Min, int Max) MassRenameWindowSeconds = (5, 3600);
+    public static readonly (int Min, int Max) RansomNoteMinFolders = (2, 64);
+    public static readonly (int Min, int Max) RecoveryInhibitedWindowSeconds = (60, 86400);
 }
 
 public sealed class BruceConfig
@@ -164,6 +170,10 @@ public sealed class BruceConfig
         Detection.MaxTrackedProcesses = Within(Detection.MaxTrackedProcesses, ConfigLimits.MaxTrackedProcesses, "detection.maxTrackedProcesses");
         Detection.BeaconScore = Within(Detection.BeaconScore, ConfigLimits.Score, "detection.beaconScore");
         Detection.DgaScore = Within(Detection.DgaScore, ConfigLimits.Score, "detection.dgaScore");
+        Detection.MassRenameMinFiles = Within(Detection.MassRenameMinFiles, ConfigLimits.MassRenameMinFiles, "detection.massRenameMinFiles");
+        Detection.MassRenameWindowSeconds = Within(Detection.MassRenameWindowSeconds, ConfigLimits.MassRenameWindowSeconds, "detection.massRenameWindowSeconds");
+        Detection.RansomNoteMinFolders = Within(Detection.RansomNoteMinFolders, ConfigLimits.RansomNoteMinFolders, "detection.ransomNoteMinFolders");
+        Detection.RecoveryInhibitedWindowSeconds = Within(Detection.RecoveryInhibitedWindowSeconds, ConfigLimits.RecoveryInhibitedWindowSeconds, "detection.recoveryInhibitedWindowSeconds");
         Intel.HitScore = Within(Intel.HitScore, ConfigLimits.Score, "intel.hitScore");
         // "null" in the file would otherwise reach the policy builder as a null array.
         Detection.KernelExemptStores ??= Array.Empty<string>();
@@ -408,6 +418,18 @@ public sealed class DetectionConfig
 
     /// <summary>Hard cap on tracked process profiles, so telemetry floods cannot exhaust memory.</summary>
     public int MaxTrackedProcesses { get; set; } = 16384;
+
+    /// <summary>
+    /// The mass-rename check (ransomware encrypting the user's documents): how many documents under a user folder one
+    /// program must rename, or replace with a copy under a new extension, within <see cref="MassRenameWindowSeconds"/>,
+    /// before it looks for a new extension on them or the same note in <see cref="RansomNoteMinFolders"/> folders.
+    /// Read when monitoring starts.
+    /// </summary>
+    public int MassRenameMinFiles { get; set; } = 10;
+    public int MassRenameWindowSeconds { get; set; } = 60;
+    public int RansomNoteMinFolders { get; set; } = 3;
+    /// <summary>How far apart switching off Windows recovery and a mass rename by the same program (or the one that started it) count as one attack.</summary>
+    public int RecoveryInhibitedWindowSeconds { get; set; } = 3600;
 }
 
 /// <summary>One detection.kernelTrustedImages entry.</summary>

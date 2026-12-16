@@ -85,10 +85,12 @@ are orange and drip. Click one for its story: who made it, who ran it, who delet
 **Process map** (`Ctrl+2`): lit nodes are the ones the engine scored.
 
 **The lesson is what is not lit.** Only `syshelper.exe` is scored. The script host, the dropper,
-the `cmd.exe` that removes it, the self-deleting updater and the six renamed documents add nothing,
-because no rule describes them. A detection list is a list of what somebody thought of. Ask: what
-would I have to see to catch each of these, and would a monitor report it? (The renames are the
-interesting case: [FIRST_RULE.md](FIRST_RULE.md) comes back to them.)
+the `cmd.exe` that removes it and the self-deleting updater add nothing, because no rule describes
+them. The six renamed documents add nothing either: the built-in mass-rename check starts at ten of
+the user's documents in a minute. A detection list is a list of what somebody thought of, and every
+threshold is a line someone drew. Ask: what would I have to see to catch each of these, and would a
+monitor report it? (The renames are the interesting case: [FIRST_RULE.md](FIRST_RULE.md) comes back
+to them.)
 
 **A false positive for this stop.** Installers that delete themselves after a reboot, and updaters
 that replace their own file, melt too. A melt on its own proves nothing; a melt after a program

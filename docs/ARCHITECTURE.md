@@ -168,7 +168,12 @@ the process is ended.
 - **One host.** There is no fleet view and no central policy.
 - **Telemetry limits.** It sees what ETW reports, plus a driver that is lab-only. From ETW a rename
   arrives with the old name only, so a rule cannot see what a file was renamed to; there is no live
-  pipe monitor; file contents are not inspected.
+  pipe monitor; file contents are not inspected. The built-in mass-rename check
+  (`Detection/FileBurstAnalyzer.cs`), which looks for ransomware encrypting the user's documents,
+  works around the missing name: it counts the renames by one program, learns the new extension
+  when the program opens the renamed file or writes a copy beside it, and otherwise counts the same
+  note left in each folder. Writes are not reported, so a document encrypted in place under its own
+  name is not seen.
 - **A score is a hypothesis.** Reasons are added up, not proved. A built-in check and a rule that
   describe the same behaviour on the same event are counted once (the heavier one scores, and a rule
   wins a tie because it quotes the evidence), and a repeated behaviour is capped per target, but two

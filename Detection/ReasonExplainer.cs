@@ -159,6 +159,16 @@ public static class BuiltinRuleText
             "BruceEDR's driver (a file-system minifilter) stopped the process from opening a guarded store. Nothing was read, but the attempt shows what the process was after, so it scores a little less than a successful read. It needs the optional kernel driver, which is not part of the release.",
             "A program installed for one user (a chat app, a wallet) can be refused its own store until it is exempted with detection.kernelExemptStores."),
 
+        ["builtin-mass-rename"] = E(
+            "Renamed many of the user's documents at once",
+            "One program renamed, or replaced with a copy under a new name, many documents in the user's folders within a minute, and either gave them an extension no document type uses (.locked, .enc) or left the same note in their folders. That is what ransomware does while it encrypts. By the time this fires the first documents are already gone: isolate the machine, stop the program, and look for what it did before (shadow copies deleted, a Defender exclusion).",
+            "A user encrypting their own files with a file-encryption tool, or a tool that bulk renames documents to a new extension on purpose. Backups to .bak, safe saves, the Recycle Bin, photo organisers and downloads are not counted."),
+
+        ["builtin-ransomware-chain"] = E(
+            "Renamed documents after Windows recovery was switched off",
+            "The program that renamed the user's documents, or a program it started, also deleted the shadow copies, the backup catalog or switched off boot repair (the commands named in the reason) shortly before or after. Taking away the way back and then encrypting is the ransomware pattern, so together they reach the contain score although each alone only warns.",
+            "An administrator clearing old backups and then running a bulk rename to a new extension from the same script."),
+
         ["builtin-run-key"] = E(
             "Wrote an autostart registry key",
             "A value was written to a Run key or the Startup folder setting, so the program starts again at sign-in. Persistence is how an attack survives a reboot. Look at the value's data: the file it starts, where that file lives and who wrote the value.",

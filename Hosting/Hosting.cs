@@ -515,7 +515,11 @@ public sealed partial class Composition : IDisposable
         EnableDomainAnalysis = cfg.Detection.EnableDomainAnalysis,
         IntelHitScore = cfg.Intel.HitScore,
         MaxTrackedProcesses = cfg.Detection.MaxTrackedProcesses,
-        OwnFolders = OwnFolders(cfg)
+        OwnFolders = OwnFolders(cfg),
+        MassRenameMinFiles = cfg.Detection.MassRenameMinFiles,
+        MassRenameWindow = TimeSpan.FromSeconds(cfg.Detection.MassRenameWindowSeconds),
+        RansomNoteMinFolders = cfg.Detection.RansomNoteMinFolders,
+        RecoveryInhibitedWindow = TimeSpan.FromSeconds(cfg.Detection.RecoveryInhibitedWindowSeconds)
     };
 
     /// <summary>Where BruceEDR writes its own files: archives there are never scored as staging (see EngineOptions.OwnFolders).</summary>
