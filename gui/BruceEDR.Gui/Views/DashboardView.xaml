@@ -310,7 +310,7 @@
                     <TextBlock DockPanel.Dock="Right" Text="&#xE83D;" Style="{StaticResource Icon}" Margin="12,0,8,0" AutomationProperties.Name="Antivirus queue"/>
                     <TextBlock Text="&#xE823;" Style="{StaticResource Icon}" Margin="0,0,8,0" AutomationProperties.Name="Process recovery"/>
                     <TextBlock VerticalAlignment="Center" Text="{Binding DashboardHealth.RecoveryText}" TextTrimming="CharacterEllipsis"
-                               ToolTip="Saved process identities for cleanup. Some processes may have exited."/>
+                               ToolTip="{Binding DashboardHealth.RecoveryTip}"/>
                 </DockPanel>
             </Border>
 

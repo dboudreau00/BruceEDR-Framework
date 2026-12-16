@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using BruceEDR.Configuration;
+using BruceEDR.Response;
 
 namespace BruceEDR.Gui.ViewModels;
 
@@ -41,8 +42,14 @@ public sealed record ServiceWatchSettings(string ServiceName, string HeartbeatPa
         string file = heartbeat.Length > 0 ? Path.GetFileName(heartbeat) : "heartbeat";
         string fallback = Path.Combine(baseDirectory, "state", file.Length > 0 ? file : "heartbeat");
         int stale = Math.Max(cfg.Service.WatchdogStaleSeconds, Math.Max(1, cfg.Service.HeartbeatIntervalSeconds) * 3);
-        return new ServiceWatchSettings(name, heartbeat, fallback, stale, Rooted(cfg.Telemetry.JsonlPath, baseDirectory));
+        return new ServiceWatchSettings(name, heartbeat, fallback, stale, Rooted(cfg.Telemetry.JsonlPath, baseDirectory))
+        {
+            ScansOnVerdict = cfg.Integrations.Scan.ScansOnVerdict,
+        };
     }
+
+    /// <summary>Whether the config asks for an antivirus scan on every verdict, for the Dashboard's queue line.</summary>
+    public bool ScansOnVerdict { get; init; }
 
     /// <summary>What is used when the config cannot be read: the shipped defaults.</summary>
     public static ServiceWatchSettings Default(string baseDirectory) => From(new BruceConfig(), baseDirectory);
@@ -64,6 +71,9 @@ public sealed record ServiceWatchState(ServiceWatchKind Kind, string ServiceName
 {
     public bool ServiceRunning => Kind != ServiceWatchKind.NotRunning;
     public bool HasDetail => Detail.Length > 0;
+
+    /// <summary>The Dashboard's health row while the service runs (suspensions on record, the antivirus queue); null while it does not.</summary>
+    public DashboardHealth? Health { get; init; }
     /// <summary>True when there is an events file to point at (the service runs and the config names one).</summary>
     public bool CanShowEvents => ServiceRunning && EventsPath.Length > 0;
 
@@ -120,8 +130,11 @@ public static class ServiceWatch
             s.EventsPath);
     }
 
-    /// <summary>Asks the probe and reads the heartbeat. Reads only; safe to call from any thread.</summary>
-    public static ServiceWatchState Read(ServiceWatchSettings s, IServiceProbe probe, DateTimeOffset now)
+    /// <summary>
+    /// Asks the probe and reads the heartbeat, and while the service runs, the Dashboard's health row through
+    /// <paramref name="health"/> (null leaves it out). Reads only; safe to call from any thread.
+    /// </summary>
+    public static ServiceWatchState Read(ServiceWatchSettings s, IServiceProbe probe, DateTimeOffset now, Func<DashboardHealth>? health = null)
     {
         bool running;
         try { running = probe.IsRunning(s.ServiceName); }
@@ -131,8 +144,27 @@ public static class ServiceWatch
         // still lie in the one it does not use.
         var ages = new[] { HeartbeatAge(s.HeartbeatPath, now), HeartbeatAge(s.FallbackHeartbeatPath, now) };
         TimeSpan? age = ages.Where(a => a is not null).OrderBy(a => a!.Value).FirstOrDefault();
-        return Describe(true, age, s);
+        var state = Describe(true, age, s);
+        if (health is null) return state;
+        DashboardHealth row;
+        // A record that cannot be read is said on the row, never shown as "0 suspensions on record".
+        try { row = health(); }
+        catch (Exception) { row = ServiceHealth(null, null, s.ScansOnVerdict); }
+        return state with { Health = row };
     }
+
+    /// <summary>What the row says when the record of suspended processes cannot be read from this app.</summary>
+    public const string UnreadableRecord = "The record of suspended processes could not be read from this app.";
+
+    /// <summary>
+    /// The Dashboard's health row while the service is the engine (issue 88). It used to come only from this app's own engine, so
+    /// with the service monitoring the Dashboard said nothing about suspensions on record, even when some existed. The service keeps
+    /// the same record (suspended.json under ProgramData) and the antivirus bridge's queue is the same whoever the engine is, so both
+    /// are read from their files: <paramref name="record"/> is null when the record cannot be read from here, and the row says so.
+    /// </summary>
+    public static DashboardHealth ServiceHealth((int Records, int PendingReview)? record, (int Pending, long Dropped)? queue, bool automatic)
+        => new(record is { } r ? new RecoveryHealth(r.Records, r.PendingReview, null) : new RecoveryHealth(0, 0, UnreadableRecord),
+               queue, automatic);
 
     /// <summary>
     /// How long ago the heartbeat was written: the Unix time the file holds, or the file's own write time when the content
