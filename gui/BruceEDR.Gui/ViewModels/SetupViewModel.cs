@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using BruceEDR.Configuration;
 using BruceEDR.Detection;
+using BruceEDR.Education;
 using BruceEDR.Gui.Services;
 using BruceEDR.Replay;
 using BruceEDR.Security;
@@ -22,7 +23,9 @@ public sealed class ScenarioInfo
     public string Description { get; }
     public int Signals { get; }
     public TimeSpan Duration { get; }
-    public bool IsBenign => Name.Contains("benign", StringComparison.OrdinalIgnoreCase);
+    /// <summary>True for the education false-positive control, which is a benign trace though its name does not say so.</summary>
+    public bool IsControl { get; init; }
+    public bool IsBenign => IsControl || Name.Contains("benign", StringComparison.OrdinalIgnoreCase);
     public string Kind => IsBenign ? "BENIGN" : "ATTACK";
     public string Facts => $"{Signals} signals · {FormatDuration(Duration)} recorded · plays in about " +
                            $"{FormatDuration(TimeSpan.FromSeconds(Duration.TotalSeconds / Hosting.ReplaySession.SpeedFor(Duration)))}";
@@ -647,6 +650,9 @@ public sealed class SetupViewModel : ViewModelBase
     public ScenarioInfo? SelectedScenario { get => _selectedScenario; set => Set(ref _selectedScenario, value); }
     public bool HasScenarios => Scenarios.Count > 0;
 
+    private static bool IsEducationIncident(string path)
+        => string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "education", StringComparison.OrdinalIgnoreCase);
+
     private void LoadScenarios()
     {
         var found = new List<ScenarioInfo>();
@@ -655,18 +661,19 @@ public sealed class SetupViewModel : ViewModelBase
             string dir = Path.Combine(AppContext.BaseDirectory, "Replay", "scenarios");
             if (Directory.Exists(dir))
                 // .jsonl scenarios, and Windows event recordings (.evtx, Sysmon .xml, .json or .zip exports) put beside them.
-                foreach (var file in ReplayLoader.FindIn(dir))
+                foreach (var file in ReplayLoader.FindShipped(dir))
                 {
                     try
                     {
                         var t = ReplayLoader.LoadScenario(file);
-                        if (t.Events.Count > 0) found.Add(new ScenarioInfo(file, t.Name, t.Description, t.Events.Count, t.Duration));
+                        if (t.Events.Count > 0) found.Add(new ScenarioInfo(file, t.Name, t.Description, t.Events.Count, t.Duration) { IsControl = IsEducationIncident(file) && ExerciseCatalog.Load(file, out _)?.Info.FalsePositive == true });
                     }
                     catch { }
                 }
         }
         catch { }
-        Scenarios = found.OrderBy(s => s.IsBenign).ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        // The shipped scenarios first, then the education incidents in their own folder; benign ones last within each group.
+        Scenarios = found.OrderBy(s => IsEducationIncident(s.Path)).ThenBy(s => s.IsBenign).ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         SelectedScenario = Scenarios.FirstOrDefault(s => s.Name == _selectedScenario?.Name) ?? Scenarios.FirstOrDefault();
         OnPropertyChanged(nameof(Scenarios));
         OnPropertyChanged(nameof(HasScenarios));

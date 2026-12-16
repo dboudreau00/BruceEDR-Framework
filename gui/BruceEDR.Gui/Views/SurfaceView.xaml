@@ -76,7 +76,7 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,14">
-            <TextBlock Text="API surface" Style="{StaticResource Text.Display}" VerticalAlignment="Center"/>
+            <Label Content="API surface" Tag="&#xE71B;" Style="{StaticResource Page.Heading}" VerticalAlignment="Center"/>
             <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center"
                     ToolTip="Save the filtered endpoint list as CSV" Command="{Binding ExportSurfaceCommand}">
                 <StackPanel Orientation="Horizontal">
@@ -282,7 +282,7 @@
                                                 <ProgressBar Style="{StaticResource BarFill}" Width="46" Value="{Binding Share, Mode=OneWay}"/>
                                             </StackPanel>
                                             <Border Grid.Column="7" Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D"
-                                                    BorderThickness="1" CornerRadius="10" Padding="7,1.5" HorizontalAlignment="Left"
+                                                    BorderThickness="1" CornerRadius="3" Padding="7,1.5" HorizontalAlignment="Left"
                                                     VerticalAlignment="Center"
                                                     Visibility="{Binding Beaconing, Converter={StaticResource BoolToVis}}">
                                                 <StackPanel Orientation="Horizontal">

@@ -63,7 +63,7 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
-                                <Setter TargetName="bd" Property="Background" Value="#0F7C6CFF"/>
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
                                 <Setter TargetName="ring" Property="Stroke" Value="{StaticResource Brush.Accent}"/>
                                 <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
                             </Trigger>
@@ -91,7 +91,7 @@
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
-                                <Setter TargetName="bd" Property="Background" Value="#0F7C6CFF"/>
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -437,7 +437,7 @@
                                                 <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
                                                            Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"
                                                            Margin="0,0,64,0"/>
-                                                <Border x:Name="kind" HorizontalAlignment="Right" CornerRadius="9" Padding="7,0.5" BorderThickness="1"
+                                                <Border x:Name="kind" HorizontalAlignment="Right" CornerRadius="3" Padding="7,0.5" BorderThickness="1"
                                                         Background="{StaticResource Brush.ThreatDim}" BorderBrush="#4DF2555A">
                                                     <TextBlock x:Name="kindText" Text="{Binding Kind}" Style="{StaticResource Pill.Text}" FontSize="8.5"
                                                                Foreground="{StaticResource Brush.Threat}"/>

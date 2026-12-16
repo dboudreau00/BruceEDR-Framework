@@ -62,7 +62,7 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,14">
-            <TextBlock Text="Network map" Style="{StaticResource Text.Display}" VerticalAlignment="Center"/>
+            <Label Content="Network map" Tag="&#xE909;" Style="{StaticResource Page.Heading}" VerticalAlignment="Center"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Border Style="{StaticResource Pill}" Margin="0,0,6,0">
                     <TextBlock Style="{StaticResource Pill.Text}">
@@ -116,7 +116,7 @@
                             <TextBlock DockPanel.Dock="Left" Text="&#xE946;" Style="{StaticResource Icon}" FontSize="11"
                                        Foreground="{StaticResource Brush.Faint}" Margin="0,0,8,0" VerticalAlignment="Top"/>
                             <TextBlock TextWrapping="Wrap" FontSize="10.5" Foreground="{StaticResource Brush.Faint}"
-                                       Text="Markers show where each address block is registered (offline RIR data), not where the host is. CDNs and anycast land in the wrong place. Never attribute from this alone."/>
+                                       Text="Markers show where address blocks are registered. The host can be elsewhere, especially with a CDN or anycast. Verify its location separately."/>
                         </DockPanel>
                     </Border>
 

@@ -436,7 +436,7 @@
             </Grid.RowDefinitions>
 
             <Grid Grid.Row="0" Margin="0,0,0,14">
-                <TextBlock Text="Incident triage" Style="{StaticResource Text.Display}" VerticalAlignment="Center"/>
+                <Label Content="Incident triage" Tag="&#xE945;" Style="{StaticResource Page.Heading}" VerticalAlignment="Center"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBlock Text="READER" Style="{StaticResource Eyebrow}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <ListBox Style="{StaticResource Reader.List}" ItemsSource="{Binding PersonaOptions}"

@@ -112,14 +112,14 @@
 
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="Live events" Style="{StaticResource Text.Display}"/>
+                <Label Content="Live events" Tag="&#xE81C;" Style="{StaticResource Page.Heading}"/>
                 <Border Style="{StaticResource Pill}" Margin="12,4,0,0">
                     <TextBlock Style="{StaticResource Pill.Text}">
                         <Run Text="{Binding TotalEvents, Mode=OneWay}"/><Run Text=" total"/>
                     </TextBlock>
                 </Border>
                 <Border Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D" BorderThickness="1"
-                        CornerRadius="10" Padding="8,2" Margin="8,4,0,0" VerticalAlignment="Center"
+                        CornerRadius="3" Padding="8,2" Margin="8,4,0,0" VerticalAlignment="Center"
                         Visibility="{Binding IsPaused, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="PAUSED" Style="{StaticResource Pill.Text}" Foreground="{StaticResource Brush.Watch}"/>
                 </Border>

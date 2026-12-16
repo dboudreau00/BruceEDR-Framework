@@ -70,41 +70,37 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="Process map" Style="{StaticResource Text.Display}"/>
+            <WrapPanel>
+                <Label Content="Process map" Tag="&#xE8CE;" Style="{StaticResource Page.Heading}"/>
                 <Border Style="{StaticResource Pill}" Margin="12,4,0,0" Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding Summary}" Style="{StaticResource Pill.Text}"/>
                 </Border>
-            </StackPanel>
-            <TextBlock Text="Who started what. Anything flagged, or that made or removed a file, is lit up." Style="{StaticResource Text.Body}"
+            </WrapPanel>
+            <TextBlock Text="Follow parent and child processes. Highlights show flagged activity and file changes." TextWrapping="Wrap" Style="{StaticResource Text.Body}"
                        Foreground="{StaticResource Brush.Faint}" Margin="0,4,0,0"/>
         </StackPanel>
 
         <v:SourceBar Grid.Row="1" DataContext="{Binding Hub}" Margin="0,0,0,12"/>
 
         <!-- Toolbar -->
-        <Grid Grid.Row="2" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Orientation="Horizontal">
+        <WrapPanel Grid.Row="2" Margin="0,0,0,6">
+            <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
                 <TextBlock Text="SHOW" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <Button Content="Flagged" Tag="Flagged" Style="{StaticResource FilterChip}" ToolTip="What the engine scored, what made or removed a file, and the lineage around them"/>
                 <Button Content="Running" Tag="Live" Style="{StaticResource FilterChip}" ToolTip="Processes that have not ended"/>
                 <Button Content="Everything" Tag="All" Style="{StaticResource FilterChip}" ToolTip="Every process seen. Busy branches start folded."/>
-                <Border Width="1" Height="18" Background="{StaticResource Brush.Line}" Margin="8,0,14,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
                 <TextBlock Text="LAYOUT" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per process, indented under its parent. Stays readable however deep the chain."/>
                 <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
                 <Button Content="Radial" Tag="radial" Style="{StaticResource LayoutChip}" ToolTip="A mind map, with this computer in the middle. Drawn as an outline above 300 nodes."/>
             </StackPanel>
-
-            <TextBox Grid.Column="1" Style="{StaticResource Input.Search}" MaxWidth="250" Height="30"
+            <TextBox Style="{StaticResource Input.Search}" Width="228" Height="30" Margin="0,0,0,6"
                      AutomationProperties.Name="Search processes by name, command line, path or ID"
                      Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
                      ToolTip="A name, part of a command line or path, or a pid"/>
-        </Grid>
+        </WrapPanel>
 
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
@@ -219,7 +215,7 @@
                                     <StackPanel>
                                         <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Title}" TextWrapping="Wrap"/>
                                         <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Mist}" Margin="0,3,0,0"/>
-                                        <Border Margin="0,10,0,0" HorizontalAlignment="Left" CornerRadius="10" Padding="9,2" BorderThickness="1"
+                                        <Border Margin="0,10,0,0" HorizontalAlignment="Left" CornerRadius="3" Padding="9,2" BorderThickness="1"
                                                 Background="{Binding Level, Converter={StaticResource LevelDim}}"
                                                 BorderBrush="{Binding Level, Converter={StaticResource LevelBrush}}"
                                                 Visibility="{Binding HasScore, Converter={StaticResource BoolToVis}}">

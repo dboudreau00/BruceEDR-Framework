@@ -363,7 +363,7 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Scout" Style="{StaticResource Text.Display}"/>
+                            <Label Content="Scout" Tag="&#xE721;" Style="{StaticResource Page.Heading}"/>
                             <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="13" Margin="10,4,0,0" Cursor="Help"
                                        Foreground="{StaticResource Brush.Faint}"
                                        ToolTip="Scout watches for exact program names and runs the steps you list, in order, when one starts. It has its own switch: it can act while the rest of BruceEDR is in monitor mode."/>

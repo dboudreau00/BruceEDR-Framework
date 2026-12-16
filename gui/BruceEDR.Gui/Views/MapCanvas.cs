@@ -760,7 +760,7 @@ public sealed class MapCanvas : FrameworkElement
 
         if (n.Melt) DrawDrips(dc, r, now, ink);
 
-        double radius = n.Kind == MapKind.Root ? 25 : n.Kind == MapKind.Group ? 13 : 10;
+        double radius = n.Kind == MapKind.Root ? 8 : n.Kind == MapKind.Group ? 6 : 5;
         var fill = new LinearGradientBrush(
             n.Kind is MapKind.Root or MapKind.Group
                 ? Color.FromArgb(0xFF, (byte)(0x12 + ink.Color.R / 24), (byte)(0x14 + ink.Color.G / 24), (byte)(0x22 + ink.Color.B / 20))
@@ -790,7 +790,7 @@ public sealed class MapCanvas : FrameworkElement
         if (n.Kind == MapKind.File)
         {
             var tag = new Rect(r.X + 8, midY - 10, 30, 20);
-            dc.DrawRoundedRectangle(ink.Disc, null, tag, 5, 5);
+            dc.DrawRoundedRectangle(ink.Disc, null, tag, 3, 3);
             v.Mark.SetForegroundBrush(ink.Core);
             dc.DrawText(v.Mark, new Point(tag.X + (tag.Width - v.Mark.Width) / 2, midY - v.Mark.Height / 2));
             textX = tag.Right + 8;
@@ -821,7 +821,7 @@ public sealed class MapCanvas : FrameworkElement
             double bw = v.Badge.Width + 12;
             var br = new Rect(r.Right - bw - 8, midY - 9, bw, 18);
             bool fold = n.Collapsed && n.Hidden > 0;
-            dc.DrawRoundedRectangle(fold ? FoldFill : ink.Disc, fold ? SelectPen : null, br, 9, 9);
+            dc.DrawRoundedRectangle(fold ? FoldFill : ink.Disc, fold ? SelectPen : null, br, 3, 3);
             v.Badge.SetForegroundBrush(fold ? Paper : ink.Core);
             dc.DrawText(v.Badge, new Point(br.X + 6, br.Y + (br.Height - v.Badge.Height) / 2));
         }

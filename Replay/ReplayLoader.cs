@@ -29,6 +29,18 @@ public static class ReplayLoader
         return files;
     }
 
+    /// <summary>
+    /// The replays that ship beside the agent: the scenarios in <paramref name="directory"/>, then the education incidents in
+    /// its <c>education</c> folder (the desktop app lists both). A missing folder is skipped.
+    /// </summary>
+    public static string[] FindShipped(string directory)
+    {
+        var files = FindIn(directory).ToList();
+        string education = Path.Combine(directory, "education");
+        if (Directory.Exists(education)) files.AddRange(FindIn(education));
+        return files.ToArray();
+    }
+
     /// <summary>True when the file is a Windows event recording rather than a BruceEDR scenario.</summary>
     public static bool IsWindowsEventRecording(string path)
         => WindowsEventReplay.IsEventFile(path) ||

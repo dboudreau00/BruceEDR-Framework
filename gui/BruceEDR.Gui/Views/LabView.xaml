@@ -69,10 +69,10 @@
 
     <!-- DataContext is MainViewModel.Lab (LabViewModel, ViewModels/Learn/LabViewModel.cs), set where MainWindow.xaml places this view. -->
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,20,22,16">
-        <StackPanel MaxWidth="980" HorizontalAlignment="Left">
+        <StackPanel MaxWidth="980" HorizontalAlignment="Stretch">
 
             <Grid Margin="0,0,0,6">
-                <TextBlock Text="Detection lab" Style="{StaticResource Text.Display}"/>
+                <Label Content="Detection lab" Tag="&#xE943;" Style="{StaticResource Page.Heading}"/>
                 <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OpenConsole_Click"
                         ToolTip="A separate window that shows every event of the replay as it plays: time, process, what happened, the rules that scored, the score and the verdict."
                         AutomationProperties.Name="Open the live console">
@@ -83,14 +83,14 @@
                 </Button>
             </Grid>
             <TextBlock Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,14"
-                       Text="Replay a recorded attack or a scenario through BruceEDR's real engine, with the rules you choose, and see which rules fired on which process, which steps scored and what was missed. Then save the run as a scenario, so the detection becomes a test. Nothing runs on this PC: it is a replay, and no pid in the file is looked up here."/>
+                       Text="Test rules against a recording. Replay never runs recorded programs or looks up their process IDs on this PC."/>
 
             <!-- 1. the file -->
             <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                         <Border Style="{StaticResource StepNumber}"><TextBlock Text="1" Style="{StaticResource StepText}"/></Border>
-                        <TextBlock Text="The recording" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                        <TextBlock Text="Choose a recording" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <Button Style="{StaticResource Btn.Primary}" Click="PickFile_Click" IsEnabled="{Binding CanPickFile}"
@@ -105,7 +105,7 @@
                                 AutomationProperties.Name="Open the detection lab guide">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                                <TextBlock Text="Guide: docs/DETECTION_LAB.md"/>
+                                <TextBlock Text="Lab guide"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -115,7 +115,8 @@
                                Visibility="{Binding FileDescription, Converter={StaticResource NonEmptyToVis}}"/>
 
                     <StackPanel Visibility="{Binding HasFile, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="WHAT THE FILE HELD" Style="{StaticResource FieldLabel}"/>
+                        <TextBlock Text="FILE DETAILS" Style="{StaticResource FieldLabel}"
+                                   Visibility="{Binding HasFileNotes, Converter={StaticResource BoolToVis}}"/>
                         <ItemsControl ItemsSource="{Binding FileNotes}" Focusable="False">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -143,7 +144,7 @@
                 <StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                         <Border Style="{StaticResource StepNumber}"><TextBlock Text="2" Style="{StaticResource StepText}"/></Border>
-                        <TextBlock Text="The rules" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                        <TextBlock Text="Select a rule set" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
                     </StackPanel>
                     <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" HorizontalAlignment="Left" MinWidth="320"
                               ItemsSource="{Binding RuleChoices}" SelectedItem="{Binding SelectedRuleChoice, Mode=TwoWay}" DisplayMemberPath="Label"
@@ -165,16 +166,16 @@
                         <Button Style="{StaticResource Btn.Subtle}" Click="PickSigma_Click" IsEnabled="{Binding CanPickFile}" Margin="0,0,8,6"
                                 ToolTip="Try Sigma rules from another folder (a SigmaHQ download, your own). They score only this replay; the agent reads only its own folder."
                                 AutomationProperties.Name="Use Sigma rules from another folder">
-                            <TextBlock Text="Use another Sigma folder..."/>
+                            <TextBlock Text="Choose Sigma folder..."/>
                         </Button>
                         <Button Style="{StaticResource Btn.Subtle}" Command="{Binding UseConfiguredSigmaCommand}" Margin="0,0,8,6"
                                 AutomationProperties.Name="Go back to the Sigma folder the config names">
-                            <TextBlock Text="Back to the config's Sigma folder"/>
+                            <TextBlock Text="Use configured folder"/>
                         </Button>
                         <Button Style="{StaticResource Btn.Subtle}" Command="{Binding ReloadRulesCommand}" Margin="0,0,8,6"
                                 ToolTip="Read the rule packs and the Sigma rules again, after you changed a rule."
                                 AutomationProperties.Name="Read the rules again">
-                            <TextBlock Text="Read the rules again"/>
+                            <TextBlock Text="Reload rules"/>
                         </Button>
                     </WrapPanel>
                     <Expander Header="Every Sigma rule: loaded, or left out and why" Foreground="{StaticResource Brush.Mist}" FontSize="11.5" Margin="0,6,0,0">
