@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using BruceEDR.Configuration;
 using BruceEDR.Detection;
+using BruceEDR.Education;
 using BruceEDR.Gui.Services;
 using BruceEDR.Replay;
 using BruceEDR.Security;
@@ -22,7 +23,9 @@ public sealed class ScenarioInfo
     public string Description { get; }
     public int Signals { get; }
     public TimeSpan Duration { get; }
-    public bool IsBenign => Name.Contains("benign", StringComparison.OrdinalIgnoreCase);
+    /// <summary>True for the education false-positive control, which is a benign trace though its name does not say so.</summary>
+    public bool IsControl { get; init; }
+    public bool IsBenign => IsControl || Name.Contains("benign", StringComparison.OrdinalIgnoreCase);
     public string Kind => IsBenign ? "BENIGN" : "ATTACK";
     public string Facts => $"{Signals} signals · {FormatDuration(Duration)} recorded · plays in about " +
                            $"{FormatDuration(TimeSpan.FromSeconds(Duration.TotalSeconds / Hosting.ReplaySession.SpeedFor(Duration)))}";
@@ -663,7 +666,7 @@ public sealed class SetupViewModel : ViewModelBase
                     try
                     {
                         var t = ReplayLoader.LoadScenario(file);
-                        if (t.Events.Count > 0) found.Add(new ScenarioInfo(file, t.Name, t.Description, t.Events.Count, t.Duration));
+                        if (t.Events.Count > 0) found.Add(new ScenarioInfo(file, t.Name, t.Description, t.Events.Count, t.Duration) { IsControl = IsEducationIncident(file) && ExerciseCatalog.Load(file, out _)?.Info.FalsePositive == true });
                     }
                     catch { }
                 }
