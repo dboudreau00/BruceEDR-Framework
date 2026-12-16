@@ -22,6 +22,8 @@ A new MSI install defaults to core only. Upgrading from 3.8.0 selects all three 
 
 In the feature tree select the services you need. For a silent install with Scout alone, pass `ADDLOCAL=Core,Scout`. The other feature names are `Forwarder` and `AvBridge`. To remove only Scout, run the MSI in maintenance mode with `REMOVE=Scout`. First run `BruceEDR.exe --scout-unlock` if a lockdown is active. Keep the Scout executable installed until unlock succeeds. All services can be stopped during unlock.
 
+While a lockdown is in force the installer refuses to remove Scout, alone or with the rest of BruceEDR, and changes nothing. The wizard shows an error that names the unlock command with its full path (`"C:\Program Files\BruceEDR\companions\BruceEDR.Scout.exe" --scout-unlock`); a silent run ends with exit code 1603 and the same text in its log. The installer can only see the lockdown record when it runs with administrator rights, because the record is in Scout's protected folder. Started from a window without them, it still refuses, a step later, but shows only the general "ended prematurely" page, and the reason is in the log (`msiexec ... /l*v <log file>`). Start it from an administrator prompt to see the reason at once.
+
 The companions share one runtime in the companions directory. Removing the last companion removes that runtime. Forwarder reloads the webhook secret after `--set-webhook-secret` without a restart.
 
 ## The door: a local pipe

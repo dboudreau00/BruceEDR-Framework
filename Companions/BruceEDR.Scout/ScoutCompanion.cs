@@ -287,8 +287,13 @@ public sealed class ScoutCompanion : ICompanion
         return Task.FromResult(ScoutCommandDispatch.Run(args, output, input, context.ConfigPath));
     }
 
-    internal static int CheckRemoval(ScoutPaths paths, TextWriter output)
+    /// <summary>
+    /// The installer's last check before it removes Scout (<c>--lockdown-active</c>, run as SYSTEM): 0 when no lockdown record exists, 1 when
+    /// one does, 2 when that cannot be told. The line goes to the installer's log, so it names the unlock command with its real path.
+    /// </summary>
+    internal static int CheckRemoval(ScoutPaths paths, TextWriter output, string? program = null)
     {
+        string unlock = $"\"{program ?? Environment.ProcessPath ?? "BruceEDR.Scout.exe"}\" --scout-unlock";
         try
         {
             if (paths.FolderProblem() is { } problem) throw new IOException(problem);
@@ -298,13 +303,15 @@ public sealed class ScoutCompanion : ICompanion
                 // File.Exists also returns false for access errors. Only a missing file is safe.
                 try { _ = File.GetAttributes(paths.State); }
                 catch (FileNotFoundException) { return 0; }
-                output.WriteLine("Scout has unfinished lockdown state. Run BruceEDR.Scout.exe --scout-unlock before removing Scout.");
+                output.WriteLine($"Scout has unfinished lockdown state ({paths.State}), so Scout is not removed and nothing was changed. " +
+                                 $"As administrator, run {unlock}, then remove Scout again.");
                 return 1;
             });
         }
         catch (Exception ex)
         {
-            output.WriteLine($"Cannot verify Scout lockdown state ({ex.Message}). Resolve the error before removing Scout.");
+            output.WriteLine($"Cannot verify Scout lockdown state ({ex.Message}), so Scout is not removed. Resolve the error before removing Scout; " +
+                             $"if a lockdown is in force, run {unlock} first.");
             return 2;
         }
     }

@@ -258,6 +258,30 @@ public sealed class ScoutCompanionTests : IDisposable
     }
 
     [Fact]
+    public void The_installers_last_check_names_the_lockdown_record_and_the_unlock_command_with_its_path_and_fails_closed()
+    {
+        const string Exe = @"C:\Program Files\BruceEDR\companions\BruceEDR.Scout.exe";
+        var paths = NewPaths();
+        var clean = new StringWriter();
+        Assert.Equal(0, ScoutCompanion.CheckRemoval(paths, clean, Exe));
+        Assert.Equal("", clean.ToString());
+
+        File.WriteAllText(paths.State, "{}");
+        var locked = new StringWriter();
+        Assert.Equal(1, ScoutCompanion.CheckRemoval(paths, locked, Exe));
+        Assert.Contains(paths.State, locked.ToString());
+        Assert.Contains("\"" + Exe + "\" --scout-unlock", locked.ToString());
+        Assert.Contains("not removed", locked.ToString());
+
+        // A folder that cannot be trusted is a doubt, and a doubt refuses the removal too.
+        var bad = new ScoutPaths(Path.Combine(_dir, "bad"), "Local\\BruceEDR-Scout-Test-" + Guid.NewGuid().ToString("N"), _ => "owned by a standard user");
+        var doubt = new StringWriter();
+        Assert.Equal(2, ScoutCompanion.CheckRemoval(bad, doubt, Exe));
+        Assert.Contains("owned by a standard user", doubt.ToString());
+        Assert.Contains("not removed", doubt.ToString());
+    }
+
+    [Fact]
     public void Every_Scout_command_name_is_known_to_the_Scout_program_with_the_exit_codes_it_always_had()
     {
         string config = Path.Combine(_dir, "bruce.config.json");
