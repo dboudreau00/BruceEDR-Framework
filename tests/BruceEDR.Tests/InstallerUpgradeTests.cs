@@ -302,6 +302,35 @@ public class InstallerUpgradeTests
             Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "CheckScoutRemoval"), "Value"));
     }
 
+    // ------------------------------------------------------------ #103: an upgrade keeps a stopped companion stopped
+
+    [Theory]
+    [InlineData("Scout")]
+    [InlineData("Forwarder")]
+    [InlineData("AvBridge")]
+    public void An_upgrade_has_the_old_version_record_whether_the_service_ran_and_the_new_one_read_it(string name)
+    {
+        var doc = Package();
+        XElement Set(string id) => doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id);
+
+        // The removal half runs in the version being replaced, the install half in the new one (CompanionServiceInstaller).
+        Assert.EndsWith($"BruceEDR.{name}.exe\" --uninstall [BruceUpgradeUninstallArg]", Attr(Set("Remove" + name + "Service"), "Value"));
+        Assert.EndsWith($"BruceEDR.{name}.exe\" --install [BruceUpgradeInstallArg]", Attr(Set("Install" + name + "Service"), "Value"));
+
+        var remember = Set("BruceUpgradeUninstallArg");
+        Assert.Equal("--remember-for-upgrade", Attr(remember, "Value"));
+        Assert.Equal("UPGRADINGPRODUCTCODE", Attr(remember, "Condition"));     // only when an upgrade removes this version
+        var read = Set("BruceUpgradeInstallArg");
+        Assert.Equal("--after-upgrade", Attr(read, "Value"));
+        Assert.Equal("WIX_UPGRADE_DETECTED", Attr(read, "Condition"));          // a fresh install and a feature added later start the service
+        foreach (var arg in new[] { remember, read })
+        {
+            Assert.Equal("execute", Attr(arg, "Sequence"));
+            Assert.Equal("CostFinalize", Attr(arg, "After"));                    // set before the commands that use them are put together
+            Assert.Contains(Attr(arg, "Id"), char.IsLower);                       // private: a command line cannot add words to a SYSTEM command
+        }
+    }
+
     // ------------------------------------------------------------ things XML itself rejects
 
     [Fact]

@@ -109,6 +109,8 @@ public sealed class CompanionRunnerEnvironment
     public Func<bool> IsElevated { get; init; } = DefaultIsElevated;
     public Func<bool> RunningAsService { get; init; } = () => WindowsServiceHelpers.IsWindowsService();
     public CompanionServiceInstaller.ToolRunner? ServiceTool { get; init; }
+    /// <summary>Where a repair or an upgrade remembers whether the service ran. Null is the registry (<see cref="RegistryServiceMemory"/>).</summary>
+    public ICompanionServiceMemory? ServiceMemory { get; init; }
     /// <summary>The path of this program, for <c>--install</c>.</summary>
     public string ExePath { get; init; } = Environment.ProcessPath ?? "";
     /// <summary>The folder a default config path is looked for in.</summary>
@@ -165,20 +167,23 @@ public static class CompanionRunner
             using var hub = new CompanionClient(new CompanionClientOptions { Name = d.Name, Version = version, Subscribe = false });
             return await companion.DoctorAsync(env.Out, Context(CancellationToken.None, hub)).ConfigureAwait(false);
         }
+        // The installer's own words: --pause-for-repair and --resume-after-repair around a repair, --remember-for-upgrade with the
+        // --uninstall of the version an upgrade replaces and --after-upgrade with the new version's --install (CompanionServiceInstaller).
+        CompanionServiceInstaller Installer() => new(env.Out, env.Error, env.ServiceTool, memory: env.ServiceMemory);
         if (Has("--pause-for-repair") || Has("--resume-after-repair"))
         {
             if (!env.IsElevated()) return 1;
-            return new CompanionServiceInstaller(env.Out, env.Error, env.ServiceTool).Repair(d, Has("--resume-after-repair"));
+            return Installer().Repair(d, Has("--resume-after-repair"));
         }
         if (Has("--install"))
         {
             if (!env.IsElevated()) { env.Error.WriteLine("Run as Administrator (creating a service needs it)."); return 1; }
-            return new CompanionServiceInstaller(env.Out, env.Error, env.ServiceTool).Install(d, env.ExePath, configPath);
+            return Installer().Install(d, env.ExePath, configPath, afterUpgrade: Has("--after-upgrade"));
         }
         if (Has("--uninstall"))
         {
             if (!env.IsElevated()) { env.Error.WriteLine("Run as Administrator (removing a service needs it)."); return 1; }
-            return new CompanionServiceInstaller(env.Out, env.Error, env.ServiceTool).Uninstall(d);
+            return Installer().Uninstall(d, rememberForUpgrade: Has("--remember-for-upgrade"));
         }
 
         bool asService = env.RunningAsService();

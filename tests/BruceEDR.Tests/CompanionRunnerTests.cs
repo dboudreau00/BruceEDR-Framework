@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using BruceEDR.Companions;
 using Xunit;
@@ -397,6 +399,213 @@ public sealed class CompanionRunnerTests : IDisposable
 
         var missing = new CompanionServiceInstaller(new StringWriter(), new StringWriter(), (tool, args) => args[0] == "delete" ? (1060, "") : (1060, ""));
         Assert.Equal(0, missing.Uninstall(new FakeCompanion().Descriptor));
+    }
+
+    // ------------------------------------------------------------------ #103: a repair or an upgrade keeps a stopped service stopped
+
+    /// <summary>The service manager as sc.exe sees it: one service, absent (null), stopped (1) or running (4).</summary>
+    private sealed class FakeScm
+    {
+        public int? State;
+        public readonly List<string> Calls = new();
+
+        public (int, string) Run(string tool, string[] args)
+        {
+            Calls.Add(args[0]);
+            switch (args[0])
+            {
+                case "query":
+                case "queryex":
+                    return State is null ? (1060, "") : (0, $"SERVICE_NAME: BruceEDRScout\n        TYPE               : 10  WIN32_OWN_PROCESS\n        STATE              : {State}  {(State == 4 ? "RUNNING" : "STOPPED")}\n");
+                case "create": State = 1; return (0, "");
+                case "start": if (State == 4) return (1056, ""); State = 4; return (0, "");
+                case "stop": State = 1; return (0, "");
+                case "delete": State = null; return (0, "");
+                default: return (0, "");
+            }
+        }
+    }
+
+    /// <summary>The registry key in memory. <see cref="Broken"/> makes every read fail, as a key that cannot be trusted does.</summary>
+    private sealed class FakeMemory : ICompanionServiceMemory
+    {
+        public readonly Dictionary<string, object> Values = new();
+        public bool Broken;
+        public object? Read(string name) => Broken ? throw new UnauthorizedAccessException("can be changed by a standard user") : Values.GetValueOrDefault(name);
+        public void Write(string name, object value) => Values[name] = value;
+        public void Delete(string name) => Values.Remove(name);
+    }
+
+    private const string InstalledExe = @"C:\Program Files\BruceEDR\companions\BruceEDR.Scout.exe";
+    private const string InstalledConfig = @"C:\Program Files\BruceEDR\bruce.config.json";
+    private static readonly string Record = CompanionServiceInstaller.UpgradeRecordName(new FakeCompanion().Descriptor);
+
+    private static CompanionServiceInstaller Installer(FakeScm scm, FakeMemory memory, StringWriter output, DateTime? now = null)
+        => new(output, new StringWriter(), scm.Run, memory: memory, utcNow: now is null ? null : () => now.Value);
+
+    [Theory]
+    [InlineData(1, false)]      // the administrator had stopped it: the upgrade leaves it stopped
+    [InlineData(4, true)]       // it was running: the upgrade starts it again
+    public void An_upgrade_keeps_a_stopped_companion_stopped_and_starts_a_running_one_and_the_record_is_used_once(int before, bool runsAfter)
+    {
+        var d = new FakeCompanion().Descriptor;
+        var scm = new FakeScm { State = before };
+        var memory = new FakeMemory();
+
+        // The version being replaced, as the upgrade removes it.
+        var removal = new StringWriter();
+        Assert.Equal(0, Installer(scm, memory, removal).Uninstall(d, rememberForUpgrade: true));
+        Assert.Null(scm.State);
+        Assert.StartsWith(runsAfter ? "running " : "stopped ", (string)memory.Values[Record]);
+        Assert.Contains($"was {(runsAfter ? "running" : "stopped")}", removal.ToString());
+
+        // The new version, once its files are in place.
+        scm.Calls.Clear();
+        var install = new StringWriter();
+        Assert.Equal(0, Installer(scm, memory, install).Install(d, InstalledExe, InstalledConfig, afterUpgrade: true));
+        Assert.Equal(runsAfter ? 4 : 1, scm.State);
+        Assert.Equal(runsAfter, scm.Calls.Contains("start"));
+        if (!runsAfter) Assert.Contains("left stopped, as it was before the upgrade", install.ToString());
+        Assert.False(memory.Values.ContainsKey(Record));                                    // read once
+
+        // The record is gone, so a second install after an upgrade starts the service.
+        scm.State = null;
+        var again = new StringWriter();
+        Assert.Equal(0, Installer(scm, memory, again).Install(d, InstalledExe, InstalledConfig, afterUpgrade: true));
+        Assert.Equal(4, scm.State);
+        Assert.Contains("No record", again.ToString());
+    }
+
+    [Fact]
+    public void A_fresh_install_or_a_feature_added_later_starts_the_service_and_drops_any_record_left_behind()
+    {
+        var d = new FakeCompanion().Descriptor;
+        var scm = new FakeScm();
+        var memory = new FakeMemory();
+        memory.Values[Record] = "stopped " + DateTime.UtcNow.ToString("O");     // left by an upgrade that did not install this feature
+
+        Assert.Equal(0, Installer(scm, memory, new StringWriter()).Install(d, InstalledExe, InstalledConfig));
+
+        Assert.Equal(4, scm.State);
+        Assert.Contains("start", scm.Calls);
+        Assert.Empty(memory.Values);
+        // A plain uninstall (a removal, not an upgrade) records nothing.
+        Assert.Equal(0, Installer(scm, memory, new StringWriter()).Uninstall(d));
+        Assert.Empty(memory.Values);
+    }
+
+    [Theory]
+    [InlineData("missing", "No record")]
+    [InlineData("broken", "could not be read")]
+    [InlineData("old", "not from this upgrade")]
+    [InlineData("future", "not from this upgrade")]
+    [InlineData("garbage", "not understood")]
+    [InlineData("number", "not understood")]
+    public void After_an_upgrade_anything_but_a_fresh_record_of_a_stopped_service_starts_it_and_says_why(string kind, string said)
+    {
+        var d = new FakeCompanion().Descriptor;
+        var now = new DateTime(2026, 12, 16, 4, 40, 0, DateTimeKind.Utc);
+        var scm = new FakeScm();
+        var memory = new FakeMemory();
+        switch (kind)
+        {
+            case "broken": memory.Values[Record] = "stopped " + now.ToString("O"); memory.Broken = true; break;
+            case "old": memory.Values[Record] = "stopped " + now.AddHours(-2).ToString("O"); break;
+            case "future": memory.Values[Record] = "stopped " + now.AddHours(2).ToString("O"); break;
+            case "garbage": memory.Values[Record] = "paused " + now.ToString("O"); break;
+            case "number": memory.Values[Record] = 0; break;
+        }
+        var output = new StringWriter();
+
+        Assert.Equal(0, Installer(scm, memory, output, now).Install(d, InstalledExe, InstalledConfig, afterUpgrade: true));
+
+        Assert.Equal(4, scm.State);
+        Assert.Contains(said, output.ToString());
+        Assert.False(memory.Values.ContainsKey(Record));
+        // The same record within the hour keeps it stopped: the checks above are what made the difference.
+        memory.Broken = false;
+        memory.Values[Record] = "stopped " + now.AddMinutes(-3).ToString("O");
+        scm.State = null;
+        Assert.Equal(0, Installer(scm, memory, new StringWriter(), now).Install(d, InstalledExe, InstalledConfig, afterUpgrade: true));
+        Assert.Equal(1, scm.State);
+    }
+
+    [Fact]
+    public void A_repair_still_remembers_only_a_running_service_and_resumes_it_once()
+    {
+        var d = new FakeCompanion().Descriptor;
+        var memory = new FakeMemory();
+
+        var running = new FakeScm { State = 4 };
+        Assert.Equal(0, Installer(running, memory, new StringWriter()).Repair(d, resume: false));
+        Assert.Equal(1, running.State);
+        Assert.Equal(1, memory.Values[d.ServiceName]);
+        Assert.Equal(0, Installer(running, memory, new StringWriter()).Repair(d, resume: true));
+        Assert.Equal(4, running.State);
+        Assert.Empty(memory.Values);                                                      // consumed
+        Assert.Equal(0, Installer(running, memory, new StringWriter()).Repair(d, resume: true));   // a rollback after it starts nothing more
+
+        var stopped = new FakeScm { State = 1 };
+        Assert.Equal(0, Installer(stopped, memory, new StringWriter()).Repair(d, resume: false));
+        Assert.Empty(memory.Values);
+        Assert.Equal(0, Installer(stopped, memory, new StringWriter()).Repair(d, resume: true));
+        Assert.Equal(1, stopped.State);
+        Assert.DoesNotContain("start", stopped.Calls);
+
+        // A record that cannot be read or trusted does not keep a security service stopped.
+        var output = new StringWriter();
+        memory.Broken = true;
+        Assert.Equal(0, Installer(stopped, memory, output).Repair(d, resume: true));
+        Assert.Equal(4, stopped.State);
+        Assert.Contains("could not be read", output.ToString());
+    }
+
+    [Fact]
+    public async Task The_installer_words_reach_the_service_commands_through_the_runner()
+    {
+        var scm = new FakeScm { State = 1 };
+        var memory = new FakeMemory();
+        CompanionRunnerEnvironment Env2() => new()
+        {
+            Out = new StringWriter(), Error = new StringWriter(), In = new StringReader(""), Paths = _paths, PipeName = RandomPipe(), VerifyServer = _ => null,
+            IsElevated = () => true, RunningAsService = () => false, ServiceTool = scm.Run, ServiceMemory = memory, ExePath = InstalledExe,
+            BaseDirectory = _dir, Version = "3.9.3"
+        };
+
+        Assert.Equal(0, await CompanionRunner.Run(new[] { "--uninstall", "--remember-for-upgrade" }, new FakeCompanion(), Env2()));
+        Assert.StartsWith("stopped ", (string)memory.Values[Record]);
+        Assert.Equal(0, await CompanionRunner.Run(new[] { "--install", "--after-upgrade", "--config", InstalledConfig }, new FakeCompanion(), Env2()));
+        Assert.Equal(1, scm.State);
+        Assert.Empty(memory.Values);
+        scm.State = null;
+        Assert.Equal(0, await CompanionRunner.Run(new[] { "--install", "--config", InstalledConfig }, new FakeCompanion(), Env2()));
+        Assert.Equal(4, scm.State);
+    }
+
+    [Fact]
+    public void The_record_is_trusted_only_when_SYSTEM_and_Administrators_alone_own_and_can_change_its_key()
+    {
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var creatorOwner = new SecurityIdentifier(WellKnownSidType.CreatorOwnerSid, null);
+        RegistrySecurity Key(SecurityIdentifier owner, RegistryRights usersRights)
+        {
+            var s = new RegistrySecurity();
+            s.SetOwner(owner);
+            s.AddAccessRule(new(system, RegistryRights.FullControl, AccessControlType.Allow));
+            s.AddAccessRule(new(admins, RegistryRights.FullControl, AccessControlType.Allow));
+            s.AddAccessRule(new(users, usersRights, AccessControlType.Allow));
+            s.AddAccessRule(new(creatorOwner, RegistryRights.FullControl, InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly, AccessControlType.Allow));
+            return s;
+        }
+
+        // What HKLM\SOFTWARE hands down: standard users read, SYSTEM and Administrators change.
+        Assert.Null(RegistryServiceMemory.WriteProblem(Key(system, RegistryRights.ReadKey)));
+        Assert.Null(RegistryServiceMemory.WriteProblem(Key(admins, RegistryRights.ReadKey)));
+        Assert.Contains("can be changed by " + users.Value, RegistryServiceMemory.WriteProblem(Key(system, RegistryRights.ReadKey | RegistryRights.SetValue)));
+        Assert.Contains("is owned by " + users.Value, RegistryServiceMemory.WriteProblem(Key(users, RegistryRights.ReadKey)));
+        Assert.Equal(@"SOFTWARE\BruceEDR\Repair", RegistryServiceMemory.KeyPath);
     }
 
     // ------------------------------------------------------------------ the old command names

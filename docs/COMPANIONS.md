@@ -26,6 +26,8 @@ While a lockdown is in force the installer refuses to remove Scout, alone or wit
 
 The companions share one runtime in the companions directory. Removing the last companion removes that runtime. Forwarder reloads the webhook secret after `--set-webhook-secret` without a restart.
 
+**A companion service you stopped stays stopped through a repair or an upgrade.** Both take the services away and put them back, and both remember first whether each one was running: a service that was stopped is set up again and left stopped, and the installer's log says so (`installed and left stopped, as it was before the upgrade`). A fresh install, and a feature added later, always start the service. So does any doubt: an upgrade from 3.9.2 or earlier (those versions keep no record, so their stopped services are started again), or a record that cannot be read, is not from this upgrade, or is not understood. A security service comes back unless it is known that you stopped it. The record is a value under `HKLM\SOFTWARE\BruceEDR\Repair`, which only SYSTEM and Administrators can change; it is read once and believed for one hour. A stopped service still starts again at the next boot, because it is set to start automatically. To keep a companion off for good, remove its feature.
+
 ## The door: a local pipe
 
 The core opens one named pipe, `\\.\pipe\BruceEDR.Companions`, when its engine starts, and closes it when the engine stops.
