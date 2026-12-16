@@ -716,6 +716,12 @@ public sealed class CompanionHubTests
         var bye = await c.ReadUntilAsync("bye");
         Assert.Contains("stopping", bye!.Value.GetProperty("reason").GetString());
         await stopping;
+
+        // Once the hub has stopped, the status still says what the companion had been handed (a stop that looks at the
+        // status before the hand-over reports events as lost that were delivered).
+        var after = hub.Status();
+        var gone = Assert.Single(after.Clients);
+        Assert.Equal(after.Seq, gone.LastSentSeq);
     }
 
     [Fact]

@@ -263,6 +263,13 @@ public sealed class CompanionHub : IEventSink
 
     // ------------------------------------------------------------------ status
 
+    private static CompanionClientStatus StatusOf(Client c) => new(c.Name, c.Version, c.Pid, c.ConnectedUtc,
+        c.Subscribed, Interlocked.Read(ref c.LastSent), Interlocked.Read(ref c.EventsSent), Interlocked.Read(ref c.EventsDropped),
+        Interlocked.Read(ref c.Gaps), Interlocked.Read(ref c.IngestedEvents), Interlocked.Read(ref c.IngestDropped),
+        Interlocked.Read(ref c.Refused), Interlocked.Read(ref c.Detections), Interlocked.Read(ref c.Acts));
+
+    private readonly System.Collections.Concurrent.ConcurrentBag<CompanionClientStatus> _departed = new();
+
     public CompanionHubStatus Status()
     {
         long seq; int count;
@@ -271,12 +278,13 @@ public sealed class CompanionHub : IEventSink
             seq = _last;
             count = (int)Math.Min(_capacity, _last - _base);
         }
-        var clients = _clients.Where(c => c.Registered).Select(c => new CompanionClientStatus(c.Name, c.Version, c.Pid, c.ConnectedUtc,
-            c.Subscribed, Interlocked.Read(ref c.LastSent), Interlocked.Read(ref c.EventsSent), Interlocked.Read(ref c.EventsDropped),
-            Interlocked.Read(ref c.Gaps), Interlocked.Read(ref c.IngestedEvents), Interlocked.Read(ref c.IngestDropped),
-            Interlocked.Read(ref c.Refused), Interlocked.Read(ref c.Detections), Interlocked.Read(ref c.Acts))).ToArray();
+        var clients = _clients.Where(c => c.Registered).Select(StatusOf).ToList();
+        // A companion that said goodbye while the hub was stopping is already gone from the list: what it had been handed by then
+        // still counts (the stop hands it the events that were left before it says bye).
+        foreach (var d in _departed)
+            if (clients.All(x => x.Name != d.Name)) clients.Add(d);
         return new CompanionHubStatus(_running, _pipeName, _problem, seq, count, _capacity,
-            Interlocked.Read(ref _accepted), Interlocked.Read(ref _refused), clients);
+            Interlocked.Read(ref _accepted), Interlocked.Read(ref _refused), clients.ToArray());
     }
 
     // ------------------------------------------------------------------ accepting
@@ -477,6 +485,7 @@ public sealed class CompanionHub : IEventSink
 
     private void Unregister(Client c)
     {
+        if (!_running && c.Registered) _departed.Add(StatusOf(c));
         lock (_clientsGate) _clients = _clients.Where(x => x != c).ToArray();
     }
 

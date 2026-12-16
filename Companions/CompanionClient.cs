@@ -116,6 +116,7 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
     private long _lastFlushMillis;
     private volatile bool _connected;
     private int _disposed;
+    private long _outboxQueued, _outboxWritten;
     private long _outboxDropped, _reconnects, _eventsReceived, _gapsReceived;
     private readonly LogBackoff _refusals;
 
@@ -334,7 +335,10 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         try
         {
             await foreach (var frame in _outbox.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
                 await WriteAsync(stream, frame, ct).ConfigureAwait(false);
+                Interlocked.Increment(ref _outboxWritten);
+            }
         }
         catch { /* the session is ending; the read loop reports why */ }
     }
@@ -451,7 +455,7 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         {
             using var doc = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(e, Json.Compact));
             var frame = CompanionCodec.EncodeFrame(new IngestEventMessage { Event = doc.RootElement.Clone() });
-            if (_outbox.Writer.TryWrite(frame)) return true;
+            if (_outbox.Writer.TryWrite(frame)) { Interlocked.Increment(ref _outboxQueued); return true; }
         }
         catch { /* falls through to the count */ }
         Interlocked.Increment(ref _outboxDropped);
@@ -465,15 +469,17 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
     public async Task FlushAsync(TimeSpan max)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        bool waited = false;
-        while (sw.Elapsed < max && Connected && _outbox.Reader.Count > 0) { waited = true; await Task.Delay(10).ConfigureAwait(false); }
-        if (waited && Connected) await Task.Delay(100).ConfigureAwait(false);   // the last frame is out of the queue but may still be on its way
+        long target = Interlocked.Read(ref _outboxQueued);
+        // Until the writer has put every frame queued so far on the pipe (counted when the write returns, not when the frame leaves
+        // the queue: a frame taken off the queue is not yet sent).
+        while (sw.Elapsed < max && Connected && Interlocked.Read(ref _outboxWritten) < target) await Task.Delay(10).ConfigureAwait(false);
+        if (Connected && Interlocked.Read(ref _outboxWritten) >= target && target > 0) await Task.Delay(100).ConfigureAwait(false);   // written, not yet read by the core
     }
 
         /// <summary>Reports a detection (the antivirus bridge). The core scores the process once, and only when pid and start time match. False when it could not be queued.</summary>
     public bool SendDetection(IngestDetectionMessage detection)
     {
-        if (_outbox.Writer.TryWrite(CompanionCodec.EncodeFrame(detection))) return true;
+        if (_outbox.Writer.TryWrite(CompanionCodec.EncodeFrame(detection))) { Interlocked.Increment(ref _outboxQueued); return true; }
         Interlocked.Increment(ref _outboxDropped);
         return false;
     }

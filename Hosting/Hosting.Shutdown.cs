@@ -18,15 +18,18 @@ public sealed partial class Composition
     {
         var hub = CompanionHub;
         if (hub is null) return;
-        CompanionHubStatus? before = null;
-        try { if (hub.Listening) before = hub.Status(); } catch { }
+        bool listening = false;
+        try { listening = hub.Listening; } catch { }
         try { hub.Dispose(); } catch { }
-        if (before is null) return;
+        if (!listening) return;
         try
         {
-            long last = hub.Status().Seq;
-            Log.Info(HubStopLine(before, last));
-            foreach (var record in UndeliveredAtStop(before, last)) Host.AddShutdownRecord(record);
+            // After the stop: it hands a companion the events it had not had before it says goodbye, so what each one had been
+            // handed is only known once the goodbyes are said (taken before, every stop looked like events had been lost).
+            var after = hub.Status();
+            long last = after.Seq;
+            Log.Info(HubStopLine(after, last));
+            foreach (var record in UndeliveredAtStop(after, last)) Host.AddShutdownRecord(record);
         }
         catch (Exception ex) { Log.Error("companion hub: what was not handed over at the stop could not be recorded", ex); }
     }
@@ -49,7 +52,7 @@ public sealed partial class Composition
 
     /// <summary>
     /// One record for each companion that follows the event stream and had not been handed every event up to <paramref name="last"/>,
-    /// the number of the last event of this run. <paramref name="before"/> is the hub's status just before it stopped. A count is
+    /// the number of the last event of this run. <paramref name="before"/> is the hub's status after it stopped, with the companions that had said goodbye. A count is
     /// "up to": the events a companion sent itself are never handed back to it, and the last ones may have gone out as it closed.
     /// A companion that had been handed nothing yet is left out: where it started to follow the stream is not known here.
     /// </summary>
