@@ -8,7 +8,8 @@ namespace BruceEDR.Hosting;
 public sealed partial class Composition
 {
     /// <summary>
-    /// Closes the companion hub, before the engine and the sinks go, and tells the incident file which events a companion that
+    /// Closes the companion hub, before the engine and the sinks go, and tells the incident file the number of the last event of
+    /// this run (<see cref="HubStopLine"/>) and which events a companion that
     /// follows the stream had not been handed by then (#90): the Forwarder had not sent them to the SIEM, the antivirus bridge had
     /// not given their verdicts a second opinion. The records are written by the host's stop, with its own, so they are counted in
     /// its "shutdown complete" line and bound by the same time limit. The hub stops first, so none of this reaches a companion.
@@ -23,9 +24,27 @@ public sealed partial class Composition
         if (before is null) return;
         try
         {
-            foreach (var record in UndeliveredAtStop(before, hub.Status().Seq)) Host.AddShutdownRecord(record);
+            long last = hub.Status().Seq;
+            Log.Info(HubStopLine(before, last));
+            foreach (var record in UndeliveredAtStop(before, last)) Host.AddShutdownRecord(record);
         }
         catch (Exception ex) { Log.Error("companion hub: what was not handed over at the stop could not be recorded", ex); }
+    }
+
+    /// <summary>
+    /// The number of the last event of this run and how far each companion that follows the stream had been handed it. With the
+    /// next run's first number (<see cref="StartCompanionHub"/>) it tells which numbers of a gap reported after a restart were events.
+    /// </summary>
+    internal static string HubStopLine(CompanionHubStatus before, long last)
+    {
+        var followers = before.Clients.Where(c => c.Subscribed).ToList();
+        string handed = followers.Count == 0
+            ? "no companion was following the event stream"
+            : string.Join("; ", followers.Select(c =>
+                c.LastSentSeq >= last ? $"the {CompanionLabel(c.Name)} had been handed every event"
+                : c.LastSentSeq > 0 ? $"the {CompanionLabel(c.Name)} had been handed events up to number {c.LastSentSeq}"
+                : $"the {CompanionLabel(c.Name)} had been handed none since it connected"));
+        return $"companion hub stopped after event number {last}: {handed}";
     }
 
     /// <summary>

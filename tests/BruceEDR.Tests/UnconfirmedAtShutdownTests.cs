@@ -393,6 +393,9 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
             Assert.Contains("may not have reached the SIEM", record.Message);
             Assert.Contains("unconfirmed=1", Assert.Single(sink.All(), IsLastLine).Message);
             Assert.Contains("\"Trigger\":\"unconfirmed at shutdown\"", File.ReadAllText(Path.Combine(_dir, "incidents.jsonl")));
+            // The run's last number and how far the Forwarder got, in the words a gap after the restart can be checked against.
+            Assert.Contains(sink.All(), e => e.Level == "INFO" &&
+                e.Message == $"companion hub stopped after event number {last}: the Forwarder had been handed events up to number {handed}");
         }
         finally { comp.Dispose(); }
     }
@@ -412,13 +415,74 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
             Assert.True(await WaitAsync(() => Forwarder(comp) is not null));
             comp.Log.Info("the last event of the run");
             Assert.True(await WaitAsync(() => Forwarder(comp)?.LastSentSeq == comp.CompanionHub!.Status().Seq));
+            long last = comp.CompanionHub!.Status().Seq;
 
             comp.Dispose();
 
             Assert.DoesNotContain(sink.All(), IsRecord);
             Assert.Contains("unconfirmed=0", Assert.Single(sink.All(), IsLastLine).Message);
+            Assert.Contains(sink.All(), e => e.Message == $"companion hub stopped after event number {last}: the Forwarder had been handed every event");
         }
         finally { comp.Dispose(); }
+    }
+
+    // ------------------------------------------------------------------ reading a gap after a restart
+
+    [Fact]
+    public async Task The_first_number_of_a_run_is_in_the_incident_file_so_the_gap_a_companion_reports_after_a_restart_can_be_read()
+    {
+        var sink = new RecordingSink();
+        var comp = BuildComposition(sink);
+        try
+        {
+            string pipe = RandomPipe();
+            Assert.True(comp.StartCompanionHub(pipe));
+            var start = Assert.Single(sink.All(), e => e.Message.StartsWith("companion hub: the events of this run are numbered from ", StringComparison.Ordinal));
+            long first = long.Parse(System.Text.RegularExpressions.Regex.Match(start.Message, @"numbered from (\d+)\.").Groups[1].Value);
+            Assert.Contains($"reports a gap ending at {first - 1}", start.Message);
+            Assert.Contains($"numbered from {first}.", File.ReadAllText(Path.Combine(_dir, "incidents.jsonl")));
+
+            // The number is exact: the first event a companion can be handed in this run carries it.
+            using var fromTheStart = await RawClient.HelloAsync(pipe, CompanionNames.AvBridge);
+            Assert.NotNull(await fromTheStart.ReadUntilAsync(CompanionMessageTypes.Welcome));
+            await fromTheStart.SendAsync(new SubscribeMessage { SinceSeq = first - 1 });
+            var firstEvent = await fromTheStart.ReadUntilAsync(CompanionMessageTypes.Event);
+            Assert.Equal(first, firstEvent!.Value.GetProperty("seq").GetInt64());
+
+            // A Forwarder that last handled an event of the run before, as after a restart of the core: its gap ends where the line says.
+            using var afterRestart = await RawClient.HelloAsync(pipe, CompanionNames.Forwarder);
+            Assert.NotNull(await afterRestart.ReadUntilAsync(CompanionMessageTypes.Welcome));
+            await afterRestart.SendAsync(new SubscribeMessage { SinceSeq = first - 100 });
+            var gap = await afterRestart.ReadUntilAsync(CompanionMessageTypes.Gap);
+            Assert.Equal(first - 99, gap!.Value.GetProperty("from").GetInt64());
+            Assert.Equal(first - 1, gap.Value.GetProperty("to").GetInt64());
+        }
+        finally { comp.Dispose(); }
+    }
+
+    [Fact]
+    public void The_stop_line_says_how_far_each_companion_that_follows_the_stream_was_handed_it()
+    {
+        static CompanionClientStatus Client(string name, bool subscribed, long lastSent)
+            => new(name, "3.9.3", 4242, DateTime.UtcNow, subscribed, lastSent, 0, 0, 0, 0, 0, 0, 0, 0);
+        var status = new CompanionHubStatus(true, "pipe", null, 2000, 10, 100, 3, 0, new[]
+        {
+            Client(CompanionNames.Forwarder, true, 2000),
+            Client(CompanionNames.AvBridge, true, 1990),
+            Client(CompanionNames.Scout, false, 0)                          // Scout does not follow the stream
+        });
+
+        Assert.Equal("companion hub stopped after event number 2000: the Forwarder had been handed every event; " +
+                     "the antivirus bridge had been handed events up to number 1990",
+            Composition.HubStopLine(status, 2000));
+        var record = Assert.Single(Composition.UndeliveredAtStop(status, 2000));
+        Assert.Contains("Events numbered 1991 to 2000 (up to 10) had not been handed to the antivirus bridge", record.Message);
+        Assert.Contains("the verdicts among them may have had no antivirus second opinion", record.Message);
+
+        var nobody = status with { Clients = new[] { Client(CompanionNames.Scout, false, 0) } };
+        Assert.Equal("companion hub stopped after event number 2000: no companion was following the event stream",
+            Composition.HubStopLine(nobody, 2000));
+        Assert.Empty(Composition.UndeliveredAtStop(nobody, 2000));
     }
 }
 

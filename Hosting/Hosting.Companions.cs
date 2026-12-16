@@ -34,6 +34,14 @@ public sealed partial class Composition
             ReleaseIsolation = () => Isolation.Release()
         });
         if (pipeName is not null) hub.UsePipeName(pipeName);
-        return hub.Start();
+        // The hub numbers this run's events from the clock and numbers nothing before it listens. A companion that was running
+        // across a restart reports the numbers between its last event and this run as a gap; this line, with the run before's
+        // "companion hub stopped" line, says which of them were events (docs/COMPANIONS.md).
+        long first = hub.Status().Seq + 1;
+        if (!hub.Start()) return false;
+        Log.Info($"companion hub: the events of this run are numbered from {first}. A companion that was running across a restart " +
+                 $"reports a gap ending at {first - 1}; of that gap, only the numbers up to the last one in the run before's " +
+                 "\"companion hub stopped\" line were events.");
+        return true;
     }
 }
