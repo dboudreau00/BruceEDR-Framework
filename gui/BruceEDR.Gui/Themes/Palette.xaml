@@ -23,8 +23,8 @@
 
     <!-- Text tiers (ps-text-*) -->
     <Color x:Key="Paper">#E8ECF5</Color>      <!-- primary -->
-    <Color x:Key="Mist">#99A2B8</Color>       <!-- secondary -->
-    <Color x:Key="Faint">#8994AD</Color>      <!-- muted / labels -->
+    <Color x:Key="Mist">#AFB9D1</Color>       <!-- secondary -->
+    <Color x:Key="Faint">#98A4BF</Color>      <!-- muted / labels -->
 
     <!-- Semantic state colours (ps-state-*); Dim = 12% fills for badges -->
     <Color x:Key="Safe">#34D399</Color>
@@ -78,9 +78,9 @@
     <FontFamily x:Key="Font.Icon">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
     <sys:Double x:Key="Size.Display">24</sys:Double>
-    <sys:Double x:Key="Size.Title">13.5</sys:Double>
+    <sys:Double x:Key="Size.Title">14</sys:Double>
     <sys:Double x:Key="Size.Body">12.5</sys:Double>
-    <sys:Double x:Key="Size.Label">10.5</sys:Double>
+    <sys:Double x:Key="Size.Label">11</sys:Double>
     <sys:Double x:Key="Size.Data">12</sys:Double>
     <sys:Double x:Key="Size.DataSmall">11</sys:Double>
 
@@ -122,12 +122,47 @@
 
     <!-- Shared shapes (ps-radius-*) -->
     <CornerRadius x:Key="Radius.Card">12</CornerRadius>
-    <CornerRadius x:Key="Radius.Control">4</CornerRadius>
-    <CornerRadius x:Key="Radius.Chip">4</CornerRadius>
+    <CornerRadius x:Key="Radius.Control">7</CornerRadius>
+    <CornerRadius x:Key="Radius.Chip">6</CornerRadius>
+
+    <SolidColorBrush x:Key="Brush.SelectionText" Color="#C4BBFF"/>
+    <LinearGradientBrush x:Key="Brush.Selection" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Offset="0" Color="#302955"/>
+        <GradientStop Offset="1" Color="#1C1C36"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Brush.Surface" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Offset="0" Color="#151A29"/>
+        <GradientStop Offset="1" Color="{StaticResource Panel}"/>
+    </LinearGradientBrush>
+
+    <!-- Match the section glyph in the rail. Expose just the title to screen readers. -->
+    <Style x:Key="Page.Heading" TargetType="Label">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Content, RelativeSource={RelativeSource Self}}"/>
+        <Setter Property="AutomationProperties.HeadingLevel" Value="Level1"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Label">
+                    <StackPanel Orientation="Horizontal">
+                        <Border Width="32" Height="32" CornerRadius="9" Margin="0,0,10,0"
+                                Background="{StaticResource Brush.Selection}" BorderThickness="1"
+                                BorderBrush="{StaticResource Brush.AccentLine}">
+                            <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontFamily="{StaticResource Font.Icon}"
+                                       Foreground="{StaticResource Brush.SelectionText}" FontSize="16"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Style="{StaticResource Text.Display}"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <!-- Card container -->
     <Style x:Key="Card" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource Brush.Panel}"/>
+        <Setter Property="Background" Value="{StaticResource Brush.Surface}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="{StaticResource Radius.Card}"/>

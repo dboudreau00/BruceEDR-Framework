@@ -70,13 +70,13 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="File map" Style="{StaticResource Text.Display}"/>
+            <WrapPanel>
+                <Label Content="File map" Tag="&#xE8A5;" Style="{StaticResource Page.Heading}"/>
                 <Border Style="{StaticResource Pill}" Margin="12,4,0,0" Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding Summary}" Style="{StaticResource Pill.Text}"/>
                 </Border>
-            </StackPanel>
-            <TextBlock Text="What was made, run, moved and deleted. A program that removes itself after it runs is said to melt, and drips." Style="{StaticResource Text.Body}"
+            </WrapPanel>
+            <TextBlock Text="See which programs created, moved or deleted files. Orange marks files that ran and then deleted themselves." TextWrapping="Wrap" Style="{StaticResource Text.Body}"
                        Foreground="{StaticResource Brush.Faint}" Margin="0,4,0,0"/>
         </StackPanel>
 
@@ -85,12 +85,10 @@
         <!-- What is worth looking at first -->
         <Border Grid.Row="2" Margin="0,0,0,12" Padding="14,10" CornerRadius="8" Background="{StaticResource Brush.EmberDim}" BorderBrush="#66FF8A3D" BorderThickness="1"
                 Visibility="{Binding HasMelted, Converter={StaticResource BoolToVis}}">
-            <StackPanel Orientation="Horizontal">
-                <Ellipse Width="9" Height="9" Fill="{StaticResource Brush.Ember}" Margin="0,0,10,0"/>
-                <TextBlock Text="{Binding MeltedBanner}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" Foreground="{StaticResource Brush.Ember}" VerticalAlignment="Center"/>
-                <TextBlock Text="  The ones highlighted in orange below. Click one to see who made it, ran it and deleted it." Style="{StaticResource Text.Body}"
-                           Foreground="{StaticResource Brush.Mist}" VerticalAlignment="Center"/>
-            </StackPanel>
+            <TextBlock TextWrapping="Wrap" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}">
+                <Run Text="{Binding MeltedBanner, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource Brush.Ember}"/>
+                <Run Text="Select an orange entry to see which programs created, ran and deleted it."/>
+            </TextBlock>
         </Border>
 
         <!-- Toolbar -->
@@ -99,36 +97,43 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <Grid Grid.Row="0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal">
+            <WrapPanel Grid.Row="0">
+                <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
                     <TextBlock Text="GROUP BY" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <Button Content="What happened" Tag="Operation" Style="{StaticResource GroupChip}" ToolTip="Melted, deleted, renamed, created"/>
                     <Button Content="Program" Tag="Process" Style="{StaticResource GroupChip}" ToolTip="Under the program that ran or changed it"/>
                     <Button Content="Folder" Tag="Folder" Style="{StaticResource GroupChip}" ToolTip="Under the folder it is in"/>
-                    <Border Width="1" Height="18" Background="{StaticResource Brush.Line}" Margin="8,0,14,0"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
                     <TextBlock Text="LAYOUT" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
                     <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per file, indented under its group. The most compact."/>
                     <Button Content="Radial" Tag="radial" Style="{StaticResource LayoutChip}" ToolTip="A mind map, with the files of the run in the middle. Drawn as an outline above 300 nodes."/>
                 </StackPanel>
-                <TextBox Grid.Column="2" Style="{StaticResource Input.Search}" Width="250" Height="30" HorizontalAlignment="Right"
+                <TextBox Style="{StaticResource Input.Search}" Width="228" Height="30" Margin="0,0,0,6" AutomationProperties.Name="Search files by path or name"
                          Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" ToolTip="Part of a path or a file name"/>
-            </Grid>
+            </WrapPanel>
 
-            <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,10,0,0">
+            <DockPanel Grid.Row="1" Margin="0,4,0,0">
                 <TextBlock Text="SHOW" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <ToggleButton DockPanel.Dock="Right" VerticalAlignment="Center" Content="{Binding NoiseLabel}" Style="{StaticResource Chip.Toggle}" IsChecked="{Binding ShowNoise, Mode=TwoWay}"
+                              ToolTip="Browser caches and other folders that change constantly. Hidden so they do not bury the rest."/>
+                <Border DockPanel.Dock="Bottom" HorizontalAlignment="Left" Margin="0,4,0,0" CornerRadius="12" Padding="10,0,4,0" Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1"
+                        Visibility="{Binding HasFocus, Converter={StaticResource BoolToVis}}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" AutomationProperties.Name="Show all files" Content="&#xE711;" Style="{StaticResource Btn.Icon}" Width="24" Height="24" Margin="4,0,0,0" Command="{Binding ClearFocusCommand}" ToolTip="Show all files again" Background="Transparent" BorderThickness="0"/>
+                        <TextBlock TextTrimming="CharacterEllipsis" Style="{StaticResource Text.Body}" VerticalAlignment="Center" FontSize="11.5">
+                            <Run Text="Only files touched by "/><Run Text="{Binding FocusName, Mode=OneWay}" FontWeight="SemiBold"/>
+                        </TextBlock>
+                    </DockPanel>
+                </Border>
                 <ItemsControl ItemsSource="{Binding Chips}">
                     <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <ToggleButton Style="{StaticResource Chip.Toggle}" Margin="0,0,6,0" IsChecked="{Binding IsOn, Mode=OneWay}"
+                            <ToggleButton Style="{StaticResource Chip.Toggle}" Margin="0,2,6,2" IsChecked="{Binding IsOn, Mode=OneWay}"
                                           Command="{Binding DataContext.ToggleChipCommand, ElementName=Root}" CommandParameter="{Binding}">
                                 <StackPanel Orientation="Horizontal">
                                     <Ellipse Width="7" Height="7" Margin="0,0,8,0" Fill="{Binding Level, Converter={StaticResource LevelBrush}}"/>
@@ -139,19 +144,7 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <Border Width="1" Height="18" Background="{StaticResource Brush.Line}" Margin="4,0,10,0"/>
-                <ToggleButton Content="{Binding NoiseLabel}" Style="{StaticResource Chip.Toggle}" IsChecked="{Binding ShowNoise, Mode=TwoWay}"
-                              ToolTip="Browser caches and other folders that change constantly. Hidden so they do not bury the rest."/>
-                <Border Margin="12,0,0,0" CornerRadius="12" Padding="10,0,4,0" Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1"
-                        Visibility="{Binding HasFocus, Converter={StaticResource BoolToVis}}">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Style="{StaticResource Text.Body}" VerticalAlignment="Center" FontSize="11.5">
-                            <Run Text="Only files touched by "/><Run Text="{Binding FocusName, Mode=OneWay}" FontWeight="SemiBold"/>
-                        </TextBlock>
-                        <Button Content="&#xE711;" Style="{StaticResource Btn.Icon}" Width="24" Height="24" Margin="4,0,0,0" Command="{Binding ClearFocusCommand}" ToolTip="Show all files again" Background="Transparent" BorderThickness="0"/>
-                    </StackPanel>
-                </Border>
-            </WrapPanel>
+            </DockPanel>
         </Grid>
 
         <Grid Grid.Row="4">

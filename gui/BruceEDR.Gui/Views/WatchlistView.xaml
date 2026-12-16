@@ -44,7 +44,7 @@
 
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="Watchlist" Style="{StaticResource Text.Display}"/>
+                <Label Content="Watchlist" Tag="&#xE7B3;" Style="{StaticResource Page.Heading}"/>
                 <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="13" Margin="10,4,0,0" Cursor="Help"
                            Foreground="{StaticResource Brush.Faint}"
                            ToolTip="Your own detections. A contain-on-sight entry overrides a trusted signature."/>

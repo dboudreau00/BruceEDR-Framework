@@ -142,6 +142,7 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
 
     private string _fileName = "";
     public string FileName { get => _fileName; private set { if (Set(ref _fileName, value)) OnPropertyChanged(nameof(HasFile)); } }
+    public bool HasFileNotes => FileNotes.Count != 0;
     public bool HasFile => _file is not null;
 
     private string _fileLine = "Pick a recording (.evtx, a Sysmon .xml export, a Security-Datasets .json or .zip) or a BruceEDR scenario (.jsonl).";
@@ -183,6 +184,7 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
             FileLevel = s.Events.Count == 0 ? "threat" : loaded.Warnings.Count > 0 ? "watch" : "safe";
             FileDescription = s.Description;
             Replace(FileNotes, loaded.Notes);
+            OnPropertyChanged(nameof(HasFileNotes));
             Replace(FileWarnings, loaded.Warnings.Take(MaxRows));
             FileWarningsLine = loaded.Warnings.Count == 0 ? ""
                 : $"{Count(loaded.Warnings.Count, "line")} of the file could not be used as it is. Each is an event the replay leaves out" +
@@ -361,7 +363,6 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
         var ct = _cts.Token;
         IsRunning = true;
         ClearResult();
-        Progress = 0;
         RunLine = $"Replaying {Count(total, "signal")}...";
         Feed.Restart($"Lab replay of {FileName} with {ruleWords}, {_selectedPace.Label.ToLowerInvariant()}.");
 
@@ -452,6 +453,8 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
         _result = null;
         _resultScenario = null;
         HasResult = false;
+        Progress = 0;
+        RunLine = "";
         ResultHeadline = "";
         RulesFired.Clear();
         ScoredSteps.Clear();
@@ -527,11 +530,16 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
         }
 
         string name = System.IO.Path.GetFileNameWithoutExtension(path);
+        // Old imported recordings can carry the conversion hint even after reopening as JSONL.
+        const string hint = "It asserts nothing until expectations are added by hand (see docs/DETECTION_LAB.md).";
+        string description = _resultScenario.Description;
+        if (description.EndsWith(hint, StringComparison.Ordinal))
+            description = description[..^hint.Length].TrimEnd();
         var scenario = _resultScenario with
         {
             Name = name,
             Expect = expect,
-            Description = _resultScenario.Description.Length > 0 ? _resultScenario.Description : $"Exported from the Lab: {FileName}, replayed with {_resultRules}."
+            Description = description.Length > 0 ? description : $"Exported from the Lab: {FileName}, replayed with {_resultRules}."
         };
         bool sigmaFired = _result.Findings.Any(f => IsSigma(f.RuleId) && f.Points > 0);
         var header = new List<string>

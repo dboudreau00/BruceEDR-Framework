@@ -66,7 +66,17 @@ public class GuiFirstRunTests
     {
         var doc = XDocument.Parse(Gui("Views", "FileMapView.xaml"));
         var show = doc.Descendants(Wpf + "TextBlock").First(t => (string?)t.Attribute("Text") == "SHOW");
-        Assert.Equal("WrapPanel", show.Parent!.Name.LocalName);
+        // An outer WrapPanel gives its ItemsControl infinite width. Check the panel that lays out the chips.
+        var chips = doc.Descendants(Wpf + "ItemsControl").Single(t => (string?)t.Attribute("ItemsSource") == "{Binding Chips}");
+        Assert.Equal("DockPanel", show.Parent!.Name.LocalName);
+        Assert.Same(chips, show.Parent.Elements().Last());
+        Assert.Single(chips.Descendants(Wpf + "ItemsPanelTemplate").Elements(Wpf + "WrapPanel"));
+        foreach (var file in new[] { "FileMapView.xaml", "ProcessMapView.xaml" })
+        {
+            var search = XDocument.Parse(Gui("Views", file)).Descendants(Wpf + "TextBox")
+                .Single(t => (string?)t.Attribute("Style") == "{StaticResource Input.Search}");
+            Assert.Equal("WrapPanel", search.Parent!.Name.LocalName);
+        }
     }
 
     [Fact]

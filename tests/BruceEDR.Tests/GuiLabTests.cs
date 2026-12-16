@@ -245,6 +245,32 @@ public sealed class GuiLabTests
         Assert.Null(source.WrittenTo);
     }
 
+    [Fact]
+    public async Task A_new_file_resets_the_previous_run_and_export_drops_the_import_hint()
+    {
+        var (vm, source) = await Loaded();
+        using var view = vm;
+        await vm.RunAsync();
+        Assert.NotEmpty(vm.RunLine);
+        Assert.True(vm.HasFileNotes);
+        var next = Clearing() with
+        {
+            Description = "Imported recording. It asserts nothing until expectations are added by hand (see docs/DETECTION_LAB.md)."
+        };
+        source.File = new ReplayFile(next, Array.Empty<string>(), Array.Empty<string>());
+        await vm.LoadFileAsync("next.jsonl");
+        Assert.False(vm.HasFileNotes);
+        Assert.Empty(vm.RunLine);
+        Assert.Equal(0, vm.Progress);
+        Assert.False(vm.HasResult);
+        await vm.RunAsync();
+        await vm.ExportAsync("checked.jsonl");
+        var parsed = TraceFormat.Parse(source.Written!, "checked", out var warnings);
+        Assert.Empty(warnings);
+        Assert.NotEmpty(parsed.Expect);
+        Assert.Equal("Imported recording.", parsed.Description);
+    }
+
     // -------------------------------------------------------------- export
 
     [Fact]

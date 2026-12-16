@@ -116,7 +116,7 @@
         <StackPanel MaxWidth="980">
 
             <Grid Margin="0,0,0,6">
-                <TextBlock Text="Exercises" Style="{StaticResource Text.Display}"/>
+                <Label Content="Exercises" Tag="&#xE7BE;" Style="{StaticResource Page.Heading}"/>
                 <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OpenConsole_Click"
                         ToolTip="A separate window that streams every event, rule hit, score change and verdict as the exercise plays."
                         AutomationProperties.Name="Open the live console">

@@ -63,7 +63,7 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
-                                <Setter TargetName="bd" Property="Background" Value="#0F7C6CFF"/>
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
                                 <Setter TargetName="ring" Property="Stroke" Value="{StaticResource Brush.Accent}"/>
                                 <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
                             </Trigger>
@@ -91,7 +91,7 @@
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
-                                <Setter TargetName="bd" Property="Background" Value="#0F7C6CFF"/>
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

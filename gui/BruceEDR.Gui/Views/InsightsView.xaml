@@ -66,7 +66,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
-            <TextBlock Text="Insights" Style="{StaticResource Text.Display}"/>
+            <Label Content="Insights" Tag="&#xE9D2;" Style="{StaticResource Page.Heading}"/>
             <TextBlock Text="The same activity as the maps, as charts. Open an earlier session to compare it with now." Style="{StaticResource Text.Body}"
                        Foreground="{StaticResource Brush.Faint}" Margin="0,4,0,0"/>
         </StackPanel>

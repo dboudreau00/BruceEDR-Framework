@@ -76,7 +76,7 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,14">
-            <TextBlock Text="API surface" Style="{StaticResource Text.Display}" VerticalAlignment="Center"/>
+            <Label Content="API surface" Tag="&#xE71B;" Style="{StaticResource Page.Heading}" VerticalAlignment="Center"/>
             <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center"
                     ToolTip="Save the filtered endpoint list as CSV" Command="{Binding ExportSurfaceCommand}">
                 <StackPanel Orientation="Horizontal">

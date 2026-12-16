@@ -42,7 +42,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal">
                     <Button Style="{StaticResource ConsoleButton}" Command="{Binding PauseCommand}"
-                            ToolTip="Pause stands the window still; new lines wait and show when you resume. The run itself goes on."
+                            ToolTip="Pause scrolling and buffer new lines until you resume. The replay keeps running."
                             AutomationProperties.Name="Pause or resume the console">
                         <TextBlock Text="{Binding PauseLabel}"/>
                     </Button>
@@ -62,7 +62,7 @@
                         <TextBlock Text="Clear"/>
                     </Button>
                 </StackPanel>
-                <TextBlock Grid.Column="1" Text="{Binding Status}" Style="{StaticResource Text.Body}" FontSize="11.5"
+                <TextBlock Grid.Column="1" ToolTip="{Binding Status}" Text="{Binding Status}" Style="{StaticResource Text.Body}" FontSize="11.5"
                            Foreground="{StaticResource Brush.Faint}" VerticalAlignment="Center" HorizontalAlignment="Right"
                            TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
             </Grid>
