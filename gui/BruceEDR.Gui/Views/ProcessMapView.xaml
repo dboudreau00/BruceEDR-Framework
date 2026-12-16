@@ -249,7 +249,7 @@
 
                                 <StackPanel Visibility="{Binding HasImage, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="PROGRAM" Style="{StaticResource Section}"/>
-                                    <TextBox Text="{Binding Image, Mode=OneWay}" Style="{StaticResource Readout}"/>
+                                    <TextBox Text="{Binding Image, Mode=OneWay}" Style="{StaticResource Readout}" AutomationProperties.Name="Program"/>
                                 </StackPanel>
 
                                 <StackPanel Visibility="{Binding HasSignature, Converter={StaticResource BoolToVis}}">
@@ -264,7 +264,7 @@
                                                 Command="{Binding DataContext.CopyCommandLineCommand, ElementName=Root}"/>
                                     </Grid>
                                     <Border Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1" CornerRadius="6" Padding="10,8">
-                                        <TextBox Text="{Binding CommandLine, Mode=OneWay}" Style="{StaticResource Readout}"/>
+                                        <TextBox Text="{Binding CommandLine, Mode=OneWay}" Style="{StaticResource Readout}" AutomationProperties.Name="Command line"/>
                                     </Border>
                                 </StackPanel>
 

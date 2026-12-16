@@ -433,6 +433,8 @@
         <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+        <!-- The tooltip is the item's shortcut (Ctrl+4): a screen reader says it as the shortcut, not only as help text. -->
+        <Setter Property="AutomationProperties.AcceleratorKey" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TabItem">

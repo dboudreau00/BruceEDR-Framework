@@ -273,4 +273,87 @@ public class GuiUsabilityTests
         }
         Assert.Contains("\"ended\" =>", Gui("Views", "Charts.cs"));
     }
+
+    // ------------------------------------------------------------ issue 105: what a screen reader can find
+
+    private static readonly XNamespace X = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    private static IEnumerable<(string File, XDocument Doc)> Screens()
+    {
+        string views = Path.GetDirectoryName(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "DashboardView.xaml"))!;
+        foreach (var path in Directory.GetFiles(views, "*.xaml").OrderBy(p => p, StringComparer.Ordinal))
+            yield return (Path.GetFileName(path), XDocument.Parse(File.ReadAllText(path)));
+        yield return ("MainWindow.xaml", XDocument.Parse(Gui("MainWindow.xaml")));
+    }
+
+    private static bool HasName(XElement e)
+        => e.Attribute("AutomationProperties.Name") is not null || e.Element(Wpf + "AutomationProperties.Name") is not null;
+
+    [Fact]
+    public void Every_Page_Has_A_Heading_A_Screen_Reader_Can_Jump_To()
+    {
+        // The shared page title is a level 1 heading named after the page.
+        var palette = XDocument.Parse(Gui("Themes", "Palette.xaml"));
+        var heading = palette.Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Page.Heading");
+        string? Setter(string property) => (string?)heading.Elements(Wpf + "Setter").SingleOrDefault(s => (string?)s.Attribute("Property") == property)?.Attribute("Value");
+        Assert.Equal("Level1", Setter("AutomationProperties.HeadingLevel"));
+        Assert.Equal("{Binding Content, RelativeSource={RelativeSource Self}}", Setter("AutomationProperties.Name"));
+
+        // Every page of the rail but the Dashboard carries it once.
+        foreach (var view in new[] { "TriageView", "ProcessMapView", "FileMapView", "EventsView", "InsightsView", "SurfaceView", "MapView",
+                                     "LabView", "ExercisesView", "WatchlistView", "ScoutView", "CoverageView", "IntegrationsView", "SettingsView" })
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(Gui("Views", view + ".xaml"), @"Style=""\{StaticResource Page\.Heading\}"""));
+
+        // The Dashboard has no title: its headline (both sizes of it) is the heading, and its two cards are below it.
+        var dash = XDocument.Parse(Gui("Views", "DashboardView.xaml"));
+        var headlines = dash.Descendants(Wpf + "TextBlock").Where(t => (string?)t.Attribute("Text") == "{Binding StatusText}").ToList();
+        Assert.Equal(2, headlines.Count);
+        Assert.All(headlines, t => Assert.Equal("Level1", (string?)t.Attribute("AutomationProperties.HeadingLevel")));
+        foreach (var card in new[] { "Activity", "Process verdicts" })
+            Assert.Equal("Level2", (string?)dash.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == card).Attribute("AutomationProperties.HeadingLevel"));
+
+        var setup = XDocument.Parse(Gui("Views", "SetupView.xaml"));
+        Assert.Equal("Level1", (string?)setup.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == "Set up BruceEDR").Attribute("AutomationProperties.HeadingLevel"));
+
+        // Settings is the longest page: each of its sections is a level 2 heading.
+        var settings = XDocument.Parse(Gui("Views", "SettingsView.xaml"));
+        foreach (var section in new[] { "Response", "Detection", "Trusted publishers", "Alert forwarding", "Kernel enforcement", "Interface", "Assistant" })
+            Assert.Equal("Level2", (string?)settings.Descendants(Wpf + "TextBlock")
+                .Single(t => (string?)t.Attribute("Text") == section && (string?)t.Attribute("Style") == "{StaticResource Text.Title}")
+                .Attribute("AutomationProperties.HeadingLevel"));
+    }
+
+    [Fact]
+    public void Every_Button_Without_Words_And_Every_Text_Box_Has_A_Name_A_Screen_Reader_Can_Say()
+    {
+        // A style may name the button itself (the triage Play button says Play or Pause).
+        var namingStyles = Screens().SelectMany(s => s.Doc.Descendants(Wpf + "Style"))
+            .Where(st => st.Elements(Wpf + "Setter").Any(x => (string?)x.Attribute("Property") == "AutomationProperties.Name"))
+            .Select(st => "{StaticResource " + (string?)st.Attribute(X + "Key") + "}").ToHashSet();
+        static bool Glyph(string? text) => text is { Length: 1 } && text[0] >= '' && text[0] <= '';
+        static bool Words(XElement button)
+        {
+            string? content = (string?)button.Attribute("Content");
+            if (content is not null) return !Glyph(content);
+            return button.Descendants(Wpf + "TextBlock").Any(t => t.Attribute("Text") is { } a && !Glyph(a.Value))
+                || button.Descendants(Wpf + "Run").Any(r => r.Attribute("Text") is not null);
+        }
+
+        var missing = new List<string>();
+        foreach (var (file, doc) in Screens())
+        {
+            foreach (var b in doc.Descendants().Where(e => e.Name == Wpf + "Button" || e.Name == Wpf + "ToggleButton" || e.Name == Wpf + "RepeatButton"))
+                if (!HasName(b) && !namingStyles.Contains((string?)b.Attribute("Style") ?? "") && !Words(b))
+                    missing.Add($"{file}: {b.Name.LocalName} {(string?)b.Attribute("Command") ?? (string?)b.Attribute("ToolTip")}");
+            foreach (var box in doc.Descendants().Where(e => e.Name == Wpf + "TextBox" || e.Name == Wpf + "PasswordBox" || e.Name == Wpf + "ComboBox"))
+                if (!HasName(box) && box.Attribute("AutomationProperties.LabeledBy") is null)
+                    missing.Add($"{file}: {box.Name.LocalName} {(string?)box.Attribute("Text")}");
+        }
+        Assert.True(missing.Count == 0, "Controls a screen reader can only call \"button\" or \"edit\":\n  " + string.Join("\n  ", missing));
+
+        // The rail's tabs say their shortcut as a shortcut, not only as help text.
+        var nav = XDocument.Parse(Gui("Themes", "Controls.xaml")).Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Nav.Item");
+        Assert.Equal("{Binding ToolTip, RelativeSource={RelativeSource Self}}",
+            (string?)nav.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "AutomationProperties.AcceleratorKey").Attribute("Value"));
+    }
 }

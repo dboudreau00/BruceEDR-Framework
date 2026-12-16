@@ -164,7 +164,7 @@
                         </Border>
                     </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="Set up BruceEDR" Style="{StaticResource Text.Display}" FontSize="26"/>
+                        <TextBlock Text="Set up BruceEDR" Style="{StaticResource Text.Display}" FontSize="26" AutomationProperties.HeadingLevel="Level1"/>
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                             <Ellipse Width="7" Height="7" Fill="{StaticResource Brush.Faint}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                             <TextBlock Text="{Binding Setup.SetupHeadline}" Style="{StaticResource Text.Body}"

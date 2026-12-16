@@ -479,8 +479,8 @@
                                     <TextBlock Text="{Binding UnlockNote}" Style="{StaticResource Cap}"/>
                                 </StackPanel>
                                 <Button Grid.Column="1" Style="{StaticResource Btn.Subtle}" Margin="14,0,0,0" VerticalAlignment="Top"
-                                        Command="{Binding OpenSetPasswordCommand}">
-                                    <TextBlock>
+                                        Command="{Binding OpenSetPasswordCommand}" AutomationProperties.Name="{Binding Text, ElementName=PasswordButtonText}">
+                                    <TextBlock x:Name="PasswordButtonText">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Text" Value="Change password"/>

@@ -232,7 +232,7 @@
                                 </Border>
 
                                 <TextBlock Text="PATH" Style="{StaticResource Section}"/>
-                                <TextBox Text="{Binding Path, Mode=OneWay}" Style="{StaticResource Readout}"/>
+                                <TextBox Text="{Binding Path, Mode=OneWay}" Style="{StaticResource Readout}" AutomationProperties.Name="Path"/>
 
                                 <TextBlock Text="WHAT HAPPENED TO IT" Style="{StaticResource Section}"/>
                                 <ItemsControl ItemsSource="{Binding Story}">

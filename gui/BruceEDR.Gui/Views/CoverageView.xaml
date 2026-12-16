@@ -305,7 +305,14 @@
                                             <DataTemplate>
                                                 <Button Style="{StaticResource MatrixCell}" ToolTip="{Binding Tooltip}"
                                                         Command="{Binding DataContext.OpenUrlCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        CommandParameter="{Binding Url}"/>
+                                                        CommandParameter="{Binding Url}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0} {1}">
+                                                            <Binding Path="Id"/>
+                                                            <Binding Path="Name"/>
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </Button>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
@@ -376,7 +383,9 @@
                                     <Button Grid.Column="4" Content="&#xE8A7;" Style="{StaticResource Btn.Icon}" Width="26" Height="24"
                                             FontSize="10" ToolTip="Open the MITRE ATT&amp;CK page"
                                             Command="{Binding DataContext.OpenUrlCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding Url}"/>
+                                            CommandParameter="{Binding Url}">
+                                        <AutomationProperties.Name><Binding Path="Id" StringFormat="Open the MITRE ATT&amp;CK page for {0}"/></AutomationProperties.Name>
+                                    </Button>
                                 </Grid>
                             </Border>
                         </DataTemplate>
