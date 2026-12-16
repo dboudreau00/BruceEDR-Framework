@@ -223,7 +223,8 @@ public sealed class GuiLearnViewTextTests
     public void The_window_builds_the_pages_with_their_real_sources_fills_them_when_opened_and_the_setup_screen_opens_them()
     {
         string vm = Gui("ViewModels", "MainViewModel.cs");
-        Assert.Contains("Lab = new LabViewModel(new LabSource(configPath), a => _dispatcher.BeginInvoke(a));", vm);
+        // The logger is handed in so the Lab's Stop writes its timing line to the app log (#98).
+        Assert.Contains("Lab = new LabViewModel(new LabSource(configPath), a => _dispatcher.BeginInvoke(a), log: AppLog.Info);", vm);
         Assert.Contains("Exercises = new ExercisesViewModel(new ExerciseSource(), a => _dispatcher.BeginInvoke(a));", vm);
         Assert.Contains("if (value == LabTabIndex) _ = Lab.EnsureRulesAsync();", vm);
         Assert.Contains("if (value == ExercisesTabIndex) _ = Exercises.EnsureLoadedAsync();", vm);
