@@ -113,4 +113,18 @@ public sealed class InstallerLsassTests
         Assert.DoesNotContain("msiexec", File.ReadAllText(TeachingFixtures.RepoFile("Detection", "DetectionEngine.cs")), StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("msiexec", File.ReadAllText(TeachingFixtures.RepoFile("rules", "detection", "10-credential-access.json")), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void The_console_line_says_the_counted_score_and_the_verdict_score_when_a_discount_made_them_differ()
+    {
+        ProfileSnapshot Snap(bool trusted) => new()
+        {
+            Pid = 6484, ProcessName = "msiexec.exe", ImagePath = Msiexec, Score = 80, PeakScore = 80, Trusted = trusted,
+            TrustDiscount = trusted ? 30 : 0, Contained = false, SuspendedByAnalyst = false, Terminated = false, Reasons = Array.Empty<string>(), StagedArchives = Array.Empty<string>(),
+            FirstSeenUtc = DateTime.UtcNow, LastUpdatedUtc = DateTime.UtcNow, StartedUtc = DateTime.UtcNow, StartSeen = true,
+        };
+
+        Assert.Equal("80 (verdict 50, after the trusted-signer discount of 30)", Logger.ScoreText(Snap(true)));
+        Assert.Equal("80", Logger.ScoreText(Snap(false)));
+    }
 }
