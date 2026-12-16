@@ -287,6 +287,83 @@ public sealed class CompanionRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refused_pipe_server_is_in_the_companion_log_once_with_its_reason_not_at_every_try()
+    {
+        // The 3.9.2 lab test: with powershell.exe squatting the pipe's name, the status file said why the companion did not connect and
+        // its log said nothing.
+        var c = new FakeCompanion();
+        using var stop = new CancellationTokenSource();
+        using var impostorStop = new CancellationTokenSource();
+        string pipe = RandomPipe();
+        int connections = 0;
+        var impostor = Task.Run(async () =>
+        {
+            while (!impostorStop.IsCancellationRequested)
+            {
+                try
+                {
+                    using var s = new System.IO.Pipes.NamedPipeServerStream(pipe, System.IO.Pipes.PipeDirection.InOut, 4,
+                        System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+                    await s.WaitForConnectionAsync(impostorStop.Token);
+                    Interlocked.Increment(ref connections);
+                }
+                catch { }
+            }
+        });
+        var env = new CompanionRunnerEnvironment
+        {
+            Out = new StringWriter(), Error = new StringWriter(), In = new StringReader(""), Paths = _paths, PipeName = pipe,
+            VerifyServer = _ => "the pipe's server is 'powershell.exe', not BruceEDR", IsElevated = () => true, RunningAsService = () => false,
+            BaseDirectory = _dir, ConsoleStop = stop.Token, StatusInterval = TimeSpan.FromMilliseconds(100), Version = "3.9.3"
+        };
+
+        var run = CompanionRunner.Run(new[] { "--console" }, c, env);
+        Assert.True(await WaitAsync(() => Volatile.Read(ref connections) >= 3, 20000), "the companion did not try three times");
+        Assert.True(await WaitAsync(() => CompanionStatusFile.Read(_paths, "scout").Status?.LastProblem?.Contains("'powershell.exe', not BruceEDR") == true, 8000));
+        stop.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        impostorStop.Cancel();
+        try { await impostor.WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
+
+        var lines = File.ReadAllLines(_paths.LogFile("scout")).Where(l => l.Contains("refused the pipe")).ToArray();
+        string line = Assert.Single(lines);
+        Assert.Contains(" WARN ", line);
+        Assert.Contains($"refused the pipe '{pipe}': the pipe's server is 'powershell.exe', not BruceEDR", line);
+        Assert.Contains("at most once every 1 h", line);
+    }
+
+    [Fact]
+    public void A_problem_that_goes_on_is_logged_at_once_then_after_waits_that_double_up_to_their_cap_and_at_once_after_a_reset()
+    {
+        long now = 0;
+        var backoff = new LogBackoff(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), () => now);
+        var at = new List<long>();
+        var held = new List<long>();
+        for (now = 0; now <= 20 * 60_000; now += 2000)                    // the Forwarder looks every 2 seconds
+            if (backoff.ShouldLog(out long h)) { at.Add(now / 1000); held.Add(h); }
+
+        Assert.Equal(new long[] { 0, 60, 180, 420, 720, 1020 }, at);       // then +1 min, +2, +4, and every 5 min (the cap)
+        Assert.Equal(new long[] { 0, 29, 59, 119, 149, 149 }, held);       // the lines in between, counted
+        Assert.Equal(TimeSpan.FromMinutes(5), backoff.NextWait);
+
+        backoff.Reset();
+        Assert.True(backoff.ShouldLog(out long none));
+        Assert.Equal(0, none);
+        Assert.Equal(TimeSpan.FromMinutes(1), backoff.NextWait);
+
+        var hourly = new LogBackoff(TimeSpan.FromHours(1), TimeSpan.FromHours(1), () => now);
+        Assert.True(hourly.ShouldLog(out _));
+        now += 3_599_000;
+        Assert.False(hourly.ShouldLog(out _));
+        now += 1000;
+        Assert.True(hourly.ShouldLog(out long once));
+        Assert.Equal(1, once);
+        Assert.Equal("1 h", LogBackoff.Describe(hourly.NextWait));
+        Assert.Equal("2 min", LogBackoff.Describe(TimeSpan.FromMinutes(2)));
+        Assert.Equal("30 s", LogBackoff.Describe(TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
     public async Task A_companion_that_cannot_start_ends_with_a_failing_code_and_says_why()
     {
         var c = new FakeCompanion { OnStart = _ => throw new InvalidOperationException("the config is not trusted") };

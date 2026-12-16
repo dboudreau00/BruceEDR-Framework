@@ -51,7 +51,10 @@ PC and no ordinary user can open it**:
 - the first instance is made so that it fails when the name is already taken. A program that made a pipe of that name first
   (a standard user can) does not get joined: the hub says "the pipe name is already in use" and stays closed;
 - a companion, for its part, connects only to a server that is `BruceEDR.exe` or `BruceEDR.Gui.exe` in a folder that standard
-  users cannot change, and connects at the "identification" level so that the server could never act as the companion.
+  users cannot change, and connects at the "identification" level so that the server could never act as the companion. When it
+  refuses a server, its status file gives the reason at every try, and its log says it at once (a `WARN` line such as
+  `refused the pipe 'BruceEDR.Companions': the pipe's server is 'powershell.exe', not BruceEDR`) and then at most once an hour
+  while it goes on. Once it has reached the core again, a later refusal is logged at once.
 
 The pipe is deliberately not the control API (`api.control`). That API is for outside automation over HTTP, is off by
 default, and uses a token. The pipe has no token and no network side: the access list is the whole of its access control.
@@ -216,7 +219,8 @@ the same bounded queue of 4,096 events, which drops and counts what does not fit
   secret file) changes. A relative path in the config means beside `BruceEDR.exe`, not beside the Forwarder.
 - Its status file shows `received`, `syslogSent`, `syslogFailed`, `syslogDropped`, `webhookSent`, `webhookFailed`, `webhookDropped`,
   `queueDepth` and `gaps`, and the last problem of an output. When an output starts failing, or works again, it says so once in an event
-  that the core logs.
+  that the core logs. Its own log says it at once too, and then, while the output keeps failing, again after 1 minute, 2, 4 and so on
+  up to once an hour, instead of every 2 seconds; the status file keeps the latest count of lost events all the time.
 - `--test-outputs [--json]` and `--set-webhook-secret` are its own commands; `BruceEDR.exe` runs them for you. `--doctor` checks the
   config, the secret file's permissions and the connection to the core, and sends nothing.
 - With `companions.hub.enabled` false, or the core not running, it has nothing to send. When the core is back it asks for what it missed.

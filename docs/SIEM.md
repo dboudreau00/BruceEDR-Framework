@@ -391,7 +391,10 @@ syslog-ng and Graylog.
 - No output is acknowledged end to end. BruceEDR knows what the transport tells it: an HTTP status,
   a refused connection, a refused certificate. An output that starts failing is one `ERROR` event in
   the agent's log and incident file, and is listed under `sinkProblems` in the
-  [control API](CONTROL_API.md)'s status until it works again.
+  [control API](CONTROL_API.md)'s status until it works again. The Forwarder's own log
+  (`forwarder.log`) says it at once and then, while it keeps failing, again after 1 minute, 2, 4 and
+  so on, at most once an hour; its status file (`BruceEDR.Forwarder.exe --status`) has the latest
+  count of lost events all the time.
 - Events are sent one at a time, in order, each with a 10 second limit. A slow receiver slows the
   queue, never detection.
 - Syslog over TLS does not present a client certificate.
