@@ -335,6 +335,12 @@ public sealed class ThreatProfile
     /// <summary>Rule ids that have already fired, so a repeat cannot re-score.</summary>
     public readonly HashSet<string> FiredOnce = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The points that a valid signature does not take away: switching off Windows recovery (shadow copies, the backup catalog,
+    /// boot repair). The tools for it are signed by Microsoft, so a discount for the signer would hide every such command.
+    /// </summary>
+    public int UndiscountedPoints;
+
     public DateTime? SuspiciousSpawnUtc;
     public DateTime? CredentialAccessUtc;
     public DateTime? ArchiveStagedUtc;

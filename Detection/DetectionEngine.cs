@@ -1919,10 +1919,14 @@ public sealed class DetectionEngine
         // processes and its own scheduled tasks is its job. Containment refused them already.
         if (points > 0 && (p.Allowed || StandingOf(p).Protected)) return;
         p.Add(points, reason, ruleId, techniques, nowUtc);
-        // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check.
+        // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check. Its
+        // points are not taken away again for a trusted signer: vssadmin, wbadmin and bcdedit are all signed by Microsoft.
         if (points > 0 && !string.Equals(ruleId, RansomwareChainRuleId, StringComparison.Ordinal) &&
             techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase))
+        {
+            p.UndiscountedPoints += points;
             RecoveryInhibited(p, nowUtc);
+        }
     }
 
     /// <summary>
@@ -2126,7 +2130,7 @@ public sealed class DetectionEngine
         // the whole cushion on a process whose first signal scored 0 (the normal
         // ProcessStart-first case), leaving all later scoring undiscounted -> a trusted
         // app could be quarantined. Evaluating an effective score each time fixes that.
-        int eff = p.Trusted ? Math.Max(0, p.Score - _trustDiscount) : p.Score;
+        int eff = VerdictScoreOf(p);
 
         Verdict v = eff >= _quarantine ? Verdict.Quarantine
                   : eff >= _warn ? Verdict.Warn
@@ -2209,6 +2213,13 @@ public sealed class DetectionEngine
     private string NewIncidentId(ThreatProfile p, DateTime nowUtc)
         => $"BR-{nowUtc:yyyyMMdd}-{++_incidentCounter:D5}-{p.Pid}";
 
+    /// <summary>
+    /// The score a verdict is decided on: a trusted signer's discount comes off, but never below what the recovery-inhibit rules
+    /// gave (a valid signature is no evidence that deleting the shadow copies is innocent).
+    /// </summary>
+    private int VerdictScoreOf(ThreatProfile p)
+        => p.Trusted ? Math.Max(Math.Max(0, p.Score - _trustDiscount), Math.Min(p.Score, p.UndiscountedPoints)) : p.Score;
+
     private ProfileSnapshot ToSnapshot(ThreatProfile p) => new()
     {
         Pid = p.Pid,
@@ -2217,7 +2228,7 @@ public sealed class DetectionEngine
         Score = p.Score,
         Trusted = p.Trusted,
         // The discount Decide takes off, so the number the verdict used travels with the snapshot (see VerdictScore).
-        TrustDiscount = p.Trusted ? _trustDiscount : 0,
+        TrustDiscount = Math.Max(0, p.Score - VerdictScoreOf(p)),
         Contained = p.Contained && !p.ReleasedByAnalyst,
         ReleasedByAnalyst = p.ReleasedByAnalyst,
         SuspendedByAnalyst = p.SuspendedByAnalyst,

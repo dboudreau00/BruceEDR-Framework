@@ -46,7 +46,7 @@ public sealed class RansomwareDetectionTests
         public bool Scored(int pid, string rule) => Of(pid).ReasonLog.Any(r => r.RuleId == rule);
     }
 
-    private static Rig Make(bool rules = true, int warn = 40, int contain = 70, EngineOptions? options = null)
+    private static Rig Make(bool rules = true, int warn = 40, int contain = 70, EngineOptions? options = null, Func<int, bool>? trusted = null)
     {
         var clock = new ManualClock(T0);
         var opt = options ?? new EngineOptions();
@@ -60,7 +60,7 @@ public sealed class RansomwareDetectionTests
             RansomNoteMinFolders = opt.RansomNoteMinFolders,
             RecoveryInhibitedWindow = opt.RecoveryInhibitedWindow,
         };
-        var engine = new DetectionEngine(opt, _ => false, new EngineDependencies
+        var engine = new DetectionEngine(opt, trusted ?? (_ => false), new EngineDependencies
         {
             Clock = clock,
             Tree = new ProcessTree(clock),
@@ -165,6 +165,28 @@ public sealed class RansomwareDetectionTests
             ScriptText = "$c = Get-WmiObject Win32_ShadowCopy\r\n$c | ForEach-Object { $_.Delete() }"
         });
         Assert.Equal(50, rig.Points(4400, ShadowRule));
+    }
+
+    [Fact]
+    public void A_trusted_signer_does_not_hide_switching_off_recovery_but_still_discounts_everything_else()
+    {
+        // vssadmin, wbadmin and bcdedit are signed by Microsoft: the signer's discount must not bring their 50 points below the warn line.
+        var rig = Make(trusted: _ => true);
+        rig.Feed(Start(4600, 4000, "vssadmin.exe", "vssadmin.exe delete shadows /all /quiet", 1, image: @"C:\Windows\System32\vssadmin.exe"));
+        var verdict = Assert.Single(rig.Verdicts);
+        Assert.Equal(Verdict.Warn, verdict.Verdict);
+        var snapshot = rig.Of(4600);
+        Assert.True(snapshot.Trusted);
+        Assert.Equal(50, snapshot.Score);
+        Assert.Equal(50, snapshot.VerdictScore);
+
+        // A trusted program that only renames documents keeps its discount: 50 less 30 is under the warn line.
+        var renamer = Make(rules: false, trusted: _ => true);
+        StartEncryptor(renamer);
+        for (int i = 0; i < 12; i++) renamer.Feed(Rename(Encryptor, Doc(i), Doc(i) + ".locked", 10 + i * 0.5));
+        Assert.True(renamer.Scored(Encryptor, MassRename));
+        Assert.Empty(renamer.Verdicts);
+        Assert.Equal(20, renamer.Of(Encryptor).VerdictScore);
     }
 
     // ================================================================ the mass-rename check
