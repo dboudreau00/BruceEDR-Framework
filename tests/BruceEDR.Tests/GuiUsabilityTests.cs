@@ -274,6 +274,38 @@ public class GuiUsabilityTests
         Assert.Contains("\"ended\" =>", Gui("Views", "Charts.cs"));
     }
 
+    // ------------------------------------------------------------ issue 105: Ctrl+K takes fast typing
+
+    [Fact]
+    public void The_Page_Finder_Has_The_Box_Focused_From_The_First_Key_And_Enter_Opens_What_The_Box_Says()
+    {
+        // Once, with very fast typing, letters and the Enter were lost. Keys typed right after Ctrl+K reach the finder as soon as it
+        // is active, which can be before Loaded, where the box used to get the focus.
+        var window = XDocument.Parse(Gui("Views", "PageFinder.xaml")).Root!;
+        Assert.Equal("{Binding ElementName=Query}", (string?)window.Attribute("FocusManager.FocusedElement"));
+        Assert.Equal("OnText", (string?)window.Attribute("PreviewTextInput"));
+        Assert.Equal("OnKey", (string?)window.Attribute("PreviewKeyDown"));
+        Assert.Equal("Query", (string?)window.Descendants(Wpf + "TextBox").Single().Attribute(X + "Name"));
+
+        string code = Gui("Views", "PageFinder.xaml.cs");
+        Assert.Contains("Activated += (_, _) => FocusQuery();", code);
+        Assert.Contains("Loaded += (_, _) => FocusQuery();", code);
+
+        // Text that lands anywhere else in the window goes into the box, after what is already there.
+        string text = After(code, "private void OnText(");
+        text = text[..text.IndexOf("\n    }", StringComparison.Ordinal)];
+        Assert.Contains("if (Query.IsKeyboardFocusWithin", text);
+        Assert.Contains("Query.AppendText(e.Text);", text);
+        Assert.Contains("e.Handled = true;", text);
+
+        // Enter filters again when the chosen row does not match the box, then opens the first match, never a stale one.
+        string enter = After(code, "case Key.Enter:");
+        enter = enter[..enter.IndexOf("break;", StringComparison.Ordinal)];
+        Assert.Contains("if (Results.SelectedItem is not Entry chosen || !Matches(chosen, Query.Text)) RefreshResults();", enter);
+        Assert.True(enter.IndexOf("RefreshResults()", StringComparison.Ordinal) < enter.IndexOf("DialogResult = true", StringComparison.Ordinal));
+        Assert.Contains("_pages.Where(p => Matches(p, query))", code);   // one rule for the list and for Enter
+    }
+
     // ------------------------------------------------------------ issue 105: what a screen reader can find
 
     private static readonly XNamespace X = "http://schemas.microsoft.com/winfx/2006/xaml";
