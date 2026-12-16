@@ -222,6 +222,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _scoutTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _scoutTimer.Tick += (_, _) => { _ = Scout.RefreshStatusAsync(); _ = RefreshServiceWatchAsync(); };
         _scoutTimer.Tick += (_, _) => PollIntegrations();
+        // Settings' "stop it first" line goes when the engine that blocked Clean up stops (issue 89).
+        _scoutTimer.Tick += (_, _) => Settings.RefreshCleanupBusy();
         _scoutTimer.Start();
         _ = RefreshServiceWatchAsync();
 
