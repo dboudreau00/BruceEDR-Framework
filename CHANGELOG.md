@@ -4,10 +4,10 @@ All notable changes to BruceEDR. This project follows [Semantic Versioning](http
 
 ## [3.9.2] - 2026-12-15
 
-- Tags and badges are squared instead of rounded capsules across the desktop app. A test fails when a small tag gets a large corner radius again.
+- Tags and badges are squared instead of rounded capsules across the desktop app, including the Process map and File map nodes and their badges, which are drawn in code. The "AI" tag beside Incident triage is gone. Tests fail when a small tag gets a large corner radius again.
 - Press Ctrl+K to find a page by name. Page headings and selected rows share one treatment, text contrast is higher, and focus rings are clearer.
 - The File map and Process map filters wrap in a small window instead of running off the edge (#92).
-- The set-up page's replay list includes the ten education incidents (#95).
+- The set-up page's replay list includes the ten education incidents (#95), and the false-positive control among them is labelled BENIGN, not ATTACK.
 - The Detection lab clears the previous run's progress line when a file is chosen, hides the empty notes heading, and drops the conversion hint from saved scenarios (#97). Its Stop button writes the same `stop timings:` style line to the app log as the main app (#98).
 
 ## [3.9.1] - 2026-12-13

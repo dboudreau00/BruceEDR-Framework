@@ -87,4 +87,42 @@ public class GuiShapeTests
         }
         Assert.True(offenders.Count == 0, "capsule tags (use the Pill style or a radius of 4 or less): " + string.Join("; ", offenders));
     }
+
+    [Fact]
+    public void The_Drawn_Map_Nodes_And_Badges_Are_Not_Capsules()
+    {
+        // The maps are drawn in code, so the XAML test above cannot see them. Every rounded rectangle there keeps a small
+        // radius, except the hover card, which is a card.
+        string file = TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "MapCanvas.cs");
+        var offenders = new List<string>();
+        var call = new System.Text.RegularExpressions.Regex(@"DrawRoundedRectangle\(.*,\s*(?<rect>\w+),\s*(?<x>[\w.+ ]+),\s*(?<y>[\w.+ ]+)\);");
+        var lines = File.ReadAllLines(file);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var m = call.Match(lines[i]);
+            if (!m.Success || m.Groups["rect"].Value == "card") continue;
+            if (double.TryParse(m.Groups["x"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var r) && r >= CapsuleFrom)
+                offenders.Add($"MapCanvas.cs:{i + 1} radius {r}");
+        }
+        Assert.True(offenders.Count == 0, "capsule shapes on the map: " + string.Join("; ", offenders));
+
+        string text = File.ReadAllText(file);
+        var radius = System.Text.RegularExpressions.Regex.Match(text, @"double radius = n\.Kind == MapKind\.Root \? (\d+) : n\.Kind == MapKind\.Group \? (\d+) : (\d+);");
+        Assert.True(radius.Success, "the node radius line moved: update this test");
+        foreach (System.Text.RegularExpressions.Group g in radius.Groups.Values.Skip(1))
+            Assert.True(double.Parse(g.Value, CultureInfo.InvariantCulture) < CapsuleFrom, "map node radius " + g.Value);
+    }
+
+    [Fact]
+    public void No_Nav_Item_Carries_An_AI_Tag_And_The_Control_Replay_Is_Labelled_Benign()
+    {
+        string main = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "MainWindow.xaml"));
+        Assert.DoesNotContain("Nav.Flag=\"AI\"", main);
+
+        // The education false-positive control is a benign trace though its name does not say so: the set-up list tags it
+        // BENIGN from the exercise file, not from the name.
+        string vm = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "SetupViewModel.cs"));
+        Assert.Contains("IsControl = IsEducationIncident(file) && ExerciseCatalog.Load(file, out _)?.Info.FalsePositive == true", vm);
+        Assert.Contains("IsBenign => IsControl ||", vm);
+    }
 }

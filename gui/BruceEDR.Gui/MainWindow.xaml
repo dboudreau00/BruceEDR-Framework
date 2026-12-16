@@ -227,7 +227,7 @@
                     SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
             <!-- INVESTIGATE: what happened, step by step -->
             <TabItem Header="Incident triage" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+1"
-                     v:Nav.Section="INVESTIGATE" v:Nav.Icon="&#xE945;" v:Nav.Flag="AI">
+                     v:Nav.Section="INVESTIGATE" v:Nav.Icon="&#xE945;">
                 <v:TriageView DataContext="{Binding Triage}"/>
             </TabItem>
             <TabItem Header="Process map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+2"
