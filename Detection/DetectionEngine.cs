@@ -2215,10 +2215,11 @@ public sealed class DetectionEngine
 
     /// <summary>
     /// The score a verdict is decided on: a trusted signer's discount comes off, but never below what the recovery-inhibit rules
-    /// gave (a valid signature is no evidence that deleting the shadow copies is innocent).
+    /// gave (a valid signature is no evidence that deleting the shadow copies is innocent). A program that has set off the
+    /// ransomware chain (it, or one it started, switched off recovery and it renamed the documents) gets no discount at all.
     /// </summary>
     private int VerdictScoreOf(ThreatProfile p)
-        => p.Trusted ? Math.Max(Math.Max(0, p.Score - _trustDiscount), Math.Min(p.Score, p.UndiscountedPoints)) : p.Score;
+        => !p.Trusted || p.FiredOnce.Contains(RansomwareChainRuleId) ? p.Score : Math.Max(Math.Max(0, p.Score - _trustDiscount), Math.Min(p.Score, p.UndiscountedPoints));
 
     private ProfileSnapshot ToSnapshot(ThreatProfile p) => new()
     {

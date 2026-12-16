@@ -187,6 +187,16 @@ public sealed class RansomwareDetectionTests
         Assert.True(renamer.Scored(Encryptor, MassRename));
         Assert.Empty(renamer.Verdicts);
         Assert.Equal(20, renamer.Of(Encryptor).VerdictScore);
+
+        // The documents are renamed by a trusted program whose child switched off recovery: the program has none of those points
+        // itself, and the chain still contains it, the signer does not save it.
+        var chain = Make(trusted: _ => true);
+        chain.Feed(Start(Encryptor, 4000, "powershell.exe", "powershell.exe -NoProfile -File run.ps1", 1, image: @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"));
+        chain.Feed(Start(7101, Encryptor, "vssadmin.exe", "vssadmin.exe delete shadows /all /quiet", 2, image: @"C:\Windows\System32\vssadmin.exe"));
+        for (int i = 0; i < 12; i++) chain.Feed(Rename(Encryptor, Doc(i), Doc(i) + ".locked", 10 + i * 0.5));
+        Assert.True(chain.Scored(Encryptor, Chain));
+        Assert.Contains(chain.Verdicts, v => v.Verdict == Verdict.Quarantine && v.Snapshot.Pid == Encryptor);
+        Assert.Equal(chain.Of(Encryptor).Score, chain.Of(Encryptor).VerdictScore);
     }
 
     // ================================================================ the mass-rename check
