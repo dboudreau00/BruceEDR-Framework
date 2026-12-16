@@ -135,4 +135,26 @@ public sealed class OwnChildAccessTests
         sim.Open(4100, 4200, FullAccess);                                  // the parent's next handle to it
         Assert.Equal(25, sim.Score(4100));
     }
+
+    [Fact]
+    public void A_tool_that_opens_every_process_voids_the_excuse_only_for_the_few_handles_it_is_scored_for()
+    {
+        // An unsigned monitoring tool opens all five helpers with full rights. It is scored for three (the per-process cap),
+        // and only those three are no longer the parent's own business: the parent's handles to the other two stay excused.
+        var sim = new Sim(Aggressive);
+        var standing = SignedUser("Discord Inc.", Discord);
+        sim.Start(6228, 4664, "Discord.exe", Discord, standing);
+        int[] helpers = { 9601, 9602, 9603, 9604, 9605 };
+        foreach (int h in helpers) sim.Start(h, 6228, "Discord.exe", Discord, standing, "Discord.exe --type=renderer");
+        const string Tool = @"C:\Users\lab\Downloads\procmon-lite.exe";
+        sim.Start(7300, 4664, "procmon-lite.exe", Tool, Unsigned(false, Tool));
+        foreach (int h in helpers) sim.Open(7300, h, FullAccess);
+        Assert.Equal(75, sim.Score(7300));
+
+        sim.Open(6228, 9604, FullAccess);
+        sim.Open(6228, 9605, FullAccess);
+        Assert.Equal(0, sim.Score(6228));
+        sim.Open(6228, 9601, FullAccess);
+        Assert.Equal(25, sim.Score(6228));
+    }
 }

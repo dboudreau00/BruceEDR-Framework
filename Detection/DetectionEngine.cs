@@ -1154,13 +1154,14 @@ public sealed class DetectionEngine
             // Security, monitoring and overlay software opens other processes for a living. Signed and
             // installed where only administrators write, or run protected: not scored for it.
             if (StandingOf(p).Installed) return;
-            // From here this handle is one the rule scores (or would, past the cap below): the target's own
-            // parent can no longer call it only its business.
-            MarkChangedBy(s.TargetPid, p);
             // Once per target and for a few targets. Per event, an antivirus or a network monitor
             // that opens every process with full rights reached thousands of points in minutes.
             if (p.ChangedTargets.Count >= MaxChangedTargets || p.ChangedTargets.Contains(s.TargetPid)) return;
             p.ChangedTargets.Add(s.TargetPid);
+            // This handle scores as injection: the target's own parent can no longer call its handles to it the
+            // management of its helper. Only scored handles count, so one tool that opens everything voids the
+            // excuse for its few scored targets, not for every process on the machine.
+            MarkChangedBy(s.TargetPid, p);
             Score(p, 25, $"Opened pid {s.TargetPid} with injection-capable rights (mask 0x{s.DesiredAccess:X})",
                   "builtin-cross-process-access", Tech("T1055"), s.TimestampUtc);
         }
@@ -1225,10 +1226,10 @@ public sealed class DetectionEngine
     private const string ChangedByKey = "changed-by:";
 
     /// <summary>
-    /// <paramref name="opener"/>, a program the cross-process rule scores (not a Windows component, not installed
-    /// security software, not the target's own parent managing it), opened <paramref name="targetPid"/> with rights that
-    /// write into it or start a thread in it. Remembered on the target, so that the target's parent cannot excuse its own
-    /// handles to it as managing its helper from now on.
+    /// <paramref name="opener"/> was just scored for opening <paramref name="targetPid"/> with rights that write into it
+    /// or start a thread in it (it is not a Windows component, not installed security software, not the target's own
+    /// parent managing it, and within its cap of targets). Remembered on the target, so that the target's parent cannot
+    /// excuse its own handles to it as managing its helper from now on.
     /// </summary>
     private void MarkChangedBy(int targetPid, ThreatProfile opener)
     {
