@@ -313,7 +313,20 @@ One event in the `native` format, exactly as it arrives (this is a line of
 ```
 
 `Level` is `INFO`, `WARN`, `QUARANTINE` (a contain verdict), `ACTION` or `ERROR`. `IncidentId` ties
-together every event about one process. Check it: `BruceEDR.exe --test-outputs` sends one marked
+together every event about one process.
+
+When BruceEDR stops with work it had not finished or confirmed, it writes one `WARN` line for each
+piece, with `Trigger` `unconfirmed at shutdown` and what it knew in `Pid`, `Process`, `IncidentId`,
+`Reasons` and `Message`: containment still waiting for its turn or cut off while it ran, an action an
+analyst or Scout asked for that had not started, a detection that came in too late to be scored, and
+events the Forwarder or the antivirus bridge had not been handed yet. The next start writes one for
+each process whose release (resume) a crashed run began and never finished. The last line of a run,
+`shutdown complete.`, counts them (`unconfirmed=`) and the signals that were never looked at
+(`signalsNotScored=`). The lines of a stop are written after the link to the companions has closed,
+so they are in `incidents.jsonl` and the audit log but are not sent to a SIEM. Nothing else about the
+format changed: a reader that does not know this trigger reads them as any other `WARN`.
+
+Check it: `BruceEDR.exe --test-outputs` sends one marked
 test event and prints the status your receiver answered with.
 Everything else, the secret's rules included: [SIEM.md](SIEM.md).
 

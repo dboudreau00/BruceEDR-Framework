@@ -20,15 +20,26 @@ public partial class PageFinder : Window
         InitializeComponent();
         TitleBar.UseAppColours(this);
         RefreshResults();
-        Loaded += (_, _) => Query.Focus();
+        // Keys typed straight after Ctrl+K wait for this window and reach it as soon as it is active, which can be before Loaded
+        // (issue 105: with very fast typing, letters and the Enter were lost once). The box is the window's focused element from
+        // the start (the XAML), and takes the focus again whenever the window becomes active.
+        Activated += (_, _) => FocusQuery();
+        Loaded += (_, _) => FocusQuery();
     }
+
+    private void FocusQuery()
+    {
+        if (!Query.IsKeyboardFocused) Query.Focus();
+    }
+
+    private static bool Matches(Entry page, string query) => page.Title.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private void Filter(object sender, TextChangedEventArgs e) => RefreshResults();
 
     private void RefreshResults()
     {
-        var query = Query.Text.Trim();
-        Results.ItemsSource = _pages.Where(p => p.Title.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var query = Query.Text;
+        Results.ItemsSource = _pages.Where(p => Matches(p, query)).ToArray();
         Select(0);
     }
 
@@ -39,12 +50,24 @@ public partial class PageFinder : Window
         Results.ScrollIntoView(Results.SelectedItem);
     }
 
+    /// <summary>Typing anywhere in the window (the list after a click, the window itself) types into the box.</summary>
+    private void OnText(object sender, TextCompositionEventArgs e)
+    {
+        if (Query.IsKeyboardFocusWithin || string.IsNullOrEmpty(e.Text) || char.IsControl(e.Text[0])) return;
+        Query.Focus();
+        Query.AppendText(e.Text);
+        Query.CaretIndex = Query.Text.Length;
+        e.Handled = true;
+    }
+
     private void OnKey(object sender, KeyEventArgs e)
     {
         switch (e.Key)
         {
             case Key.Escape: DialogResult = false; break;
             case Key.Enter:
+                // Enter opens what the box says now: a list that has not caught up with the box is filtered again first.
+                if (Results.SelectedItem is not Entry chosen || !Matches(chosen, Query.Text)) RefreshResults();
                 if (Destination != null) DialogResult = true;
                 break;
             case Key.Down when Query.IsKeyboardFocused: Select(Results.SelectedIndex + 1); break;

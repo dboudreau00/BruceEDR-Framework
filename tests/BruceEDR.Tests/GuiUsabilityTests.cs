@@ -41,6 +41,38 @@ public class GuiUsabilityTests
     }
 
     [Fact]
+    public void On_A_Short_Rail_The_Status_Box_Gives_Its_Room_To_The_Tabs_And_The_List_Ends_At_A_Line()
+    {
+        // Issue 105: at 150 % on a 1600 x 900 screen the last tab that fit ("Detection lab") was cut in half right at the status
+        // box and read as hidden behind it. The rail is about 510 to 545 px tall there and about 570 px in a 1000 x 634 window;
+        // the default 1240 x 780 window (about 715) and a maximised 1366 x 768 laptop window (about 670) keep the full box.
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var doc = XDocument.Parse(Gui("Themes", "Controls.xaml"));
+        var styles = doc.Root!.Elements().ToList();
+        var rail = styles.First(s => (string?)s.Attribute(x + "Key") == "Nav.Rail");
+        var dock = rail.Descendants(Wpf + "DockPanel").First();
+
+        var bottom = dock.Elements(Wpf + "Border").Single(b => (string?)b.Attribute("DockPanel.Dock") == "Bottom");
+        Assert.Equal("0,1,0,0", (string?)bottom.Attribute("BorderThickness"));          // a line between the list and the box
+        Assert.Equal("ScrollViewer", dock.Elements().Last().Name.LocalName);             // the list takes what is left, and scrolls
+        var texts = bottom.Descendants(Wpf + "TextBlock").ToList();
+        foreach (var bound in new[] { "{Binding RailDetail}", "{Binding AppVersion}" })
+            Assert.Equal("{StaticResource Nav.ShortHidden}", (string?)texts.Single(t => (string?)t.Attribute("Text") == bound).Attribute("Style"));
+        Assert.Null(texts.Single(t => (string?)t.Attribute("Text") == "{Binding RailStatus}").Attribute("Style"));   // the status itself stays
+        Assert.Contains(bottom.Descendants(Wpf + "Setter"),                                                             // and the version is a hover away
+            s => (string?)s.Attribute("Property") == "ToolTip" && (string?)s.Attribute("Value") == "{Binding AppVersion}");
+
+        var hidden = styles.Single(s => (string?)s.Attribute(x + "Key") == "Nav.ShortHidden");
+        var trigger = hidden.Descendants(Wpf + "DataTrigger").Single();
+        Assert.Equal("{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=DockPanel}, Converter={StaticResource Nav.Short}, ConverterParameter=620}",
+            (string?)trigger.Attribute("Binding"));
+        Assert.Equal("Collapsed", (string?)trigger.Element(Wpf + "Setter")!.Attribute("Value"));
+        // The converter is declared in this dictionary, before anything uses it, so the template never looks for it elsewhere.
+        int converter = styles.FindIndex(e => e.Name.LocalName == "LessThanConverter" && (string?)e.Attribute(x + "Key") == "Nav.Short");
+        Assert.True(converter >= 0 && converter < styles.IndexOf(hidden) && converter < styles.IndexOf(rail));
+    }
+
+    [Fact]
     public void The_Selected_Tab_Scrolls_Itself_Into_View()
     {
         // Ctrl+, and the jumps from other screens select a tab the scroll area may have moved off screen.
@@ -240,5 +272,143 @@ public class GuiUsabilityTests
             Assert.Contains("Value=\"ended\"", body);
         }
         Assert.Contains("\"ended\" =>", Gui("Views", "Charts.cs"));
+    }
+
+    // ------------------------------------------------------------ issue 105: the map's note never covers the map
+
+    [Theory]
+    [InlineData("FileMapView.xaml")]
+    [InlineData("ProcessMapView.xaml")]
+    public void The_Maps_Note_Sits_In_A_Row_Above_The_Map_Not_Over_It(string view)
+    {
+        // In a 1000 x 634 window the File map's centre node was drawn under the orange note ("No melted, deleted or renamed files
+        // here"): the note lay over the map in the same cell. Above it, the map fits itself to the space that is left.
+        XNamespace v = "clr-namespace:BruceEDR.Gui.Views";
+        var doc = XDocument.Parse(Gui("Views", view));
+        var map = doc.Descendants(v + "MapCanvas").Single();
+        var note = doc.Descendants(Wpf + "Border").Single(b => (string?)b.Attribute("Visibility") == "{Binding HasNote, Converter={StaticResource BoolToVis}}");
+        var grid = map.Parent!;
+        Assert.Same(grid, note.Parent);
+        var rows = grid.Element(Wpf + "Grid.RowDefinitions")!.Elements(Wpf + "RowDefinition").Select(r => (string?)r.Attribute("Height") ?? "*").ToList();
+        int Row(XElement e) => int.Parse((string?)e.Attribute("Grid.Row") ?? "0");
+        Assert.True(Row(note) < Row(map), "the note's row is above the map's");
+        Assert.Equal("Auto", rows[Row(note)]);                       // it takes no room when there is no note
+        Assert.Equal("*", rows[Row(map)]);
+        Assert.Null(map.Attribute("Grid.RowSpan"));
+    }
+
+    // ------------------------------------------------------------ issue 105: Ctrl+K takes fast typing
+
+    [Fact]
+    public void The_Page_Finder_Has_The_Box_Focused_From_The_First_Key_And_Enter_Opens_What_The_Box_Says()
+    {
+        // Once, with very fast typing, letters and the Enter were lost. Keys typed right after Ctrl+K reach the finder as soon as it
+        // is active, which can be before Loaded, where the box used to get the focus.
+        var window = XDocument.Parse(Gui("Views", "PageFinder.xaml")).Root!;
+        Assert.Equal("{Binding ElementName=Query}", (string?)window.Attribute("FocusManager.FocusedElement"));
+        Assert.Equal("OnText", (string?)window.Attribute("PreviewTextInput"));
+        Assert.Equal("OnKey", (string?)window.Attribute("PreviewKeyDown"));
+        Assert.Equal("Query", (string?)window.Descendants(Wpf + "TextBox").Single().Attribute(X + "Name"));
+
+        string code = Gui("Views", "PageFinder.xaml.cs");
+        Assert.Contains("Activated += (_, _) => FocusQuery();", code);
+        Assert.Contains("Loaded += (_, _) => FocusQuery();", code);
+
+        // Text that lands anywhere else in the window goes into the box, after what is already there.
+        string text = After(code, "private void OnText(");
+        text = text[..text.IndexOf("\n    }", StringComparison.Ordinal)];
+        Assert.Contains("if (Query.IsKeyboardFocusWithin", text);
+        Assert.Contains("Query.AppendText(e.Text);", text);
+        Assert.Contains("e.Handled = true;", text);
+
+        // Enter filters again when the chosen row does not match the box, then opens the first match, never a stale one.
+        string enter = After(code, "case Key.Enter:");
+        enter = enter[..enter.IndexOf("break;", StringComparison.Ordinal)];
+        Assert.Contains("if (Results.SelectedItem is not Entry chosen || !Matches(chosen, Query.Text)) RefreshResults();", enter);
+        Assert.True(enter.IndexOf("RefreshResults()", StringComparison.Ordinal) < enter.IndexOf("DialogResult = true", StringComparison.Ordinal));
+        Assert.Contains("_pages.Where(p => Matches(p, query))", code);   // one rule for the list and for Enter
+    }
+
+    // ------------------------------------------------------------ issue 105: what a screen reader can find
+
+    private static readonly XNamespace X = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    private static IEnumerable<(string File, XDocument Doc)> Screens()
+    {
+        string views = Path.GetDirectoryName(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "DashboardView.xaml"))!;
+        foreach (var path in Directory.GetFiles(views, "*.xaml").OrderBy(p => p, StringComparer.Ordinal))
+            yield return (Path.GetFileName(path), XDocument.Parse(File.ReadAllText(path)));
+        yield return ("MainWindow.xaml", XDocument.Parse(Gui("MainWindow.xaml")));
+    }
+
+    private static bool HasName(XElement e)
+        => e.Attribute("AutomationProperties.Name") is not null || e.Element(Wpf + "AutomationProperties.Name") is not null;
+
+    [Fact]
+    public void Every_Page_Has_A_Heading_A_Screen_Reader_Can_Jump_To()
+    {
+        // The shared page title is a level 1 heading named after the page.
+        var palette = XDocument.Parse(Gui("Themes", "Palette.xaml"));
+        var heading = palette.Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Page.Heading");
+        string? Setter(string property) => (string?)heading.Elements(Wpf + "Setter").SingleOrDefault(s => (string?)s.Attribute("Property") == property)?.Attribute("Value");
+        Assert.Equal("Level1", Setter("AutomationProperties.HeadingLevel"));
+        Assert.Equal("{Binding Content, RelativeSource={RelativeSource Self}}", Setter("AutomationProperties.Name"));
+
+        // Every page of the rail but the Dashboard carries it once.
+        foreach (var view in new[] { "TriageView", "ProcessMapView", "FileMapView", "EventsView", "InsightsView", "SurfaceView", "MapView",
+                                     "LabView", "ExercisesView", "WatchlistView", "ScoutView", "CoverageView", "IntegrationsView", "SettingsView" })
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(Gui("Views", view + ".xaml"), @"Style=""\{StaticResource Page\.Heading\}"""));
+
+        // The Dashboard has no title: its headline (both sizes of it) is the heading, and its two cards are below it.
+        var dash = XDocument.Parse(Gui("Views", "DashboardView.xaml"));
+        var headlines = dash.Descendants(Wpf + "TextBlock").Where(t => (string?)t.Attribute("Text") == "{Binding StatusText}").ToList();
+        Assert.Equal(2, headlines.Count);
+        Assert.All(headlines, t => Assert.Equal("Level1", (string?)t.Attribute("AutomationProperties.HeadingLevel")));
+        foreach (var card in new[] { "Activity", "Process verdicts" })
+            Assert.Equal("Level2", (string?)dash.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == card).Attribute("AutomationProperties.HeadingLevel"));
+
+        var setup = XDocument.Parse(Gui("Views", "SetupView.xaml"));
+        Assert.Equal("Level1", (string?)setup.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == "Set up BruceEDR").Attribute("AutomationProperties.HeadingLevel"));
+
+        // Settings is the longest page: each of its sections is a level 2 heading.
+        var settings = XDocument.Parse(Gui("Views", "SettingsView.xaml"));
+        foreach (var section in new[] { "Response", "Detection", "Trusted publishers", "Alert forwarding", "Kernel enforcement", "Interface", "Assistant" })
+            Assert.Equal("Level2", (string?)settings.Descendants(Wpf + "TextBlock")
+                .Single(t => (string?)t.Attribute("Text") == section && (string?)t.Attribute("Style") == "{StaticResource Text.Title}")
+                .Attribute("AutomationProperties.HeadingLevel"));
+    }
+
+    [Fact]
+    public void Every_Button_Without_Words_And_Every_Text_Box_Has_A_Name_A_Screen_Reader_Can_Say()
+    {
+        // A style may name the button itself (the triage Play button says Play or Pause).
+        var namingStyles = Screens().SelectMany(s => s.Doc.Descendants(Wpf + "Style"))
+            .Where(st => st.Elements(Wpf + "Setter").Any(x => (string?)x.Attribute("Property") == "AutomationProperties.Name"))
+            .Select(st => "{StaticResource " + (string?)st.Attribute(X + "Key") + "}").ToHashSet();
+        static bool Glyph(string? text) => text is { Length: 1 } && text[0] >= '' && text[0] <= '';
+        static bool Words(XElement button)
+        {
+            string? content = (string?)button.Attribute("Content");
+            if (content is not null) return !Glyph(content);
+            return button.Descendants(Wpf + "TextBlock").Any(t => t.Attribute("Text") is { } a && !Glyph(a.Value))
+                || button.Descendants(Wpf + "Run").Any(r => r.Attribute("Text") is not null);
+        }
+
+        var missing = new List<string>();
+        foreach (var (file, doc) in Screens())
+        {
+            foreach (var b in doc.Descendants().Where(e => e.Name == Wpf + "Button" || e.Name == Wpf + "ToggleButton" || e.Name == Wpf + "RepeatButton"))
+                if (!HasName(b) && !namingStyles.Contains((string?)b.Attribute("Style") ?? "") && !Words(b))
+                    missing.Add($"{file}: {b.Name.LocalName} {(string?)b.Attribute("Command") ?? (string?)b.Attribute("ToolTip")}");
+            foreach (var box in doc.Descendants().Where(e => e.Name == Wpf + "TextBox" || e.Name == Wpf + "PasswordBox" || e.Name == Wpf + "ComboBox"))
+                if (!HasName(box) && box.Attribute("AutomationProperties.LabeledBy") is null)
+                    missing.Add($"{file}: {box.Name.LocalName} {(string?)box.Attribute("Text")}");
+        }
+        Assert.True(missing.Count == 0, "Controls a screen reader can only call \"button\" or \"edit\":\n  " + string.Join("\n  ", missing));
+
+        // The rail's tabs say their shortcut as a shortcut, not only as help text.
+        var nav = XDocument.Parse(Gui("Themes", "Controls.xaml")).Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Nav.Item");
+        Assert.Equal("{Binding ToolTip, RelativeSource={RelativeSource Self}}",
+            (string?)nav.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "AutomationProperties.AcceleratorKey").Attribute("Value"));
     }
 }

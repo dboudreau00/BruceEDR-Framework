@@ -93,7 +93,7 @@ instantly and gives the same report every time.
 | 7 | Credential dumping from LSASS | intermediate | Built-in tools dumping credentials; once the dump exists, isolate and reset, killing the tool is too late. |
 | 8 | Lateral movement through a remote service | advanced | Administrators' tools in an attacker's hands; this PC is a stepping stone to a server. |
 | 9 | Data staging and exfiltration | intermediate | Gather, pack with a password, upload, delete: cut the network before the upload finishes. |
-| 10 | Ransomware renaming the user's documents | advanced | The warning is the preparation; the encryption itself scores nothing here. You have about a minute. |
+| 10 | Ransomware renaming the user's documents | advanced | The warning is the preparation. The encryption is caught too, as a mass rename, but only after ten documents are lost. You have about a minute. |
 
 Each incident file (`Replay/scenarios/education/*.jsonl`) also states what to notice, the right containment, what a
 security team would have done, and its recovery targets with the reasoning behind them. The report prints all of it.
@@ -203,7 +203,10 @@ only, and no real names or secrets.
 ## Limits
 
 - The incidents are synthesised, not captured: they prove the rules fire on the stated signals, not that a live
-  monitor would see them. The ransomware incident shows a real gap on purpose: mass renames score nothing.
+  monitor would see them. In the ransomware incident the renames carry their new names, as a replay or the folder
+  watcher gives them; a live rename event names only the old file, so on a live machine the mass-rename check learns
+  the new extension when the program opens the renamed file or writes a copy beside it, or counts the ransom notes
+  instead. A program that encrypts a document in place and keeps its name is not seen at all.
 - The metrics are simulated. Restore times and recovery targets are stated by each scenario, not measured.
 - A right containment ends the attack in the replay; a wrong one changes nothing. There is no partial containment.
 - The verification code detects casual edits only (see above).

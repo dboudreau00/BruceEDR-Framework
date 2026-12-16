@@ -20,8 +20,9 @@ internal sealed class WindowsServiceProbe : IServiceProbe
 
 /// <summary>
 /// Reads what the BruceEDR service is doing for the window that runs no engine of its own (see <see cref="ServiceWatch"/>).
-/// The config is read again only when the file has changed, so a poll every few seconds costs one service query and one small
-/// file read. It starts nothing, stops nothing and writes nothing.
+/// The config is read again only when the file has changed, so a poll every few seconds costs one service query and a few small
+/// file reads (the heartbeat, and while the service runs the suspension record and the antivirus bridge's status). It starts
+/// nothing, stops nothing and writes nothing.
 /// </summary>
 internal sealed class ServiceWatcher
 {
@@ -33,10 +34,16 @@ internal sealed class ServiceWatcher
 
     public ServiceWatcher(string configPath) => _configPath = configPath;
 
-    /// <summary>The state now. Safe on any thread; never throws.</summary>
+    /// <summary>The state now, with the Dashboard's health row while the service runs. Safe on any thread; never throws.</summary>
     public ServiceWatchState Read()
     {
-        try { return ServiceWatch.Read(Settings(), _probe, DateTimeOffset.UtcNow); }
+        try
+        {
+            var s = Settings();
+            // Both are read-only file reads: the record of suspended processes and the antivirus bridge's status file.
+            return ServiceWatch.Read(s, _probe, DateTimeOffset.UtcNow,
+                () => ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict));
+        }
         catch (Exception ex)
         {
             AppLog.Error("service state", ex);

@@ -57,7 +57,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
         ToggleExpandCommand = Cmd(p => { if (p is ScoutStepRow r) r.IsExpanded = !r.IsExpanded; });
         TestCommand = Cmd(RunTest, () => Editable && _selected is not null);
         SaveCommand = Cmd(() => Save(), () => Editable);
-        ReloadCommand = Cmd(() => { if (LoadFromDisk()) Say("Reloaded from disk.", good: true); }, () => !IsModalOpen);
+        ReloadCommand = Cmd(Reload, () => !IsModalOpen);
         ToggleHistoryCommand = Cmd(p => { if (p is ScoutRunRow r) r.IsExpanded = !r.IsExpanded; });
 
         ConfirmArmCommand = Cmd(() => ConfirmArm(), () => PendingArm is not null);
@@ -318,6 +318,15 @@ public sealed partial class ScoutViewModel : ScoutObservable
     }
 
     // -------------------------------------------------------------- reading and writing the file
+    /// <summary>Reload from disk: the editor shows what the file holds, and says so when that threw away edits that were not saved.</summary>
+    private void Reload()
+    {
+        bool discarded = _dirty;
+        if (!LoadFromDisk()) return;
+        if (discarded) Say("Reloaded from disk. The changes that were not saved were discarded: the editor now shows what bruce.config.json holds.");
+        else Say("Reloaded from disk.", good: true);
+    }
+
     /// <summary>Reads the Scout section of the config file into the editor, dropping unsaved edits. False (with a message) when the file cannot be read.</summary>
     public bool LoadFromDisk()
     {
@@ -351,7 +360,9 @@ public sealed partial class ScoutViewModel : ScoutObservable
             Rules.Clear();
             foreach (var r in sc.Rules ?? Array.Empty<ScoutRuleConfig>())
                 if (r is not null) Rules.Add(Wire(new ScoutRuleRow(r)));
-            _selected = null;
+            // Through the setter, so the screen hears it: a rule the file does not hold stayed in the editor when the file had no
+            // rule left to select, because the selection was cleared behind the setter's back and null to null raised nothing (issue 79).
+            SelectedRule = null;
             SelectedRule = Rules.FirstOrDefault(r => string.Equals(r.Id, keepSelectedId, StringComparison.OrdinalIgnoreCase))
                            ?? Rules.FirstOrDefault();
             PopulateAllPickers();

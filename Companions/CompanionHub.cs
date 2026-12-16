@@ -263,6 +263,13 @@ public sealed class CompanionHub : IEventSink
 
     // ------------------------------------------------------------------ status
 
+    private static CompanionClientStatus StatusOf(Client c) => new(c.Name, c.Version, c.Pid, c.ConnectedUtc,
+        c.Subscribed, Interlocked.Read(ref c.LastSent), Interlocked.Read(ref c.EventsSent), Interlocked.Read(ref c.EventsDropped),
+        Interlocked.Read(ref c.Gaps), Interlocked.Read(ref c.IngestedEvents), Interlocked.Read(ref c.IngestDropped),
+        Interlocked.Read(ref c.Refused), Interlocked.Read(ref c.Detections), Interlocked.Read(ref c.Acts));
+
+    private readonly System.Collections.Concurrent.ConcurrentBag<CompanionClientStatus> _departed = new();
+
     public CompanionHubStatus Status()
     {
         long seq; int count;
@@ -271,12 +278,13 @@ public sealed class CompanionHub : IEventSink
             seq = _last;
             count = (int)Math.Min(_capacity, _last - _base);
         }
-        var clients = _clients.Where(c => c.Registered).Select(c => new CompanionClientStatus(c.Name, c.Version, c.Pid, c.ConnectedUtc,
-            c.Subscribed, Interlocked.Read(ref c.LastSent), Interlocked.Read(ref c.EventsSent), Interlocked.Read(ref c.EventsDropped),
-            Interlocked.Read(ref c.Gaps), Interlocked.Read(ref c.IngestedEvents), Interlocked.Read(ref c.IngestDropped),
-            Interlocked.Read(ref c.Refused), Interlocked.Read(ref c.Detections), Interlocked.Read(ref c.Acts))).ToArray();
+        var clients = _clients.Where(c => c.Registered).Select(StatusOf).ToList();
+        // A companion that said goodbye while the hub was stopping is already gone from the list: what it had been handed by then
+        // still counts (the stop hands it the events that were left before it says bye).
+        foreach (var d in _departed)
+            if (clients.All(x => x.Name != d.Name)) clients.Add(d);
         return new CompanionHubStatus(_running, _pipeName, _problem, seq, count, _capacity,
-            Interlocked.Read(ref _accepted), Interlocked.Read(ref _refused), clients);
+            Interlocked.Read(ref _accepted), Interlocked.Read(ref _refused), clients.ToArray());
     }
 
     // ------------------------------------------------------------------ accepting
@@ -477,6 +485,7 @@ public sealed class CompanionHub : IEventSink
 
     private void Unregister(Client c)
     {
+        if (!_running && c.Registered) _departed.Add(StatusOf(c));
         lock (_clientsGate) _clients = _clients.Where(x => x != c).ToArray();
     }
 
@@ -535,6 +544,9 @@ public sealed class CompanionHub : IEventSink
                 bool wroteAny = false;
                 while (c.Control.Reader.TryRead(out var control))
                 {
+                    // The core is stopping: hand over the events still waiting before saying goodbye, so the companion's
+                    // last event is the core's last event and a restart gap starts where the core really stopped.
+                    if (ReferenceEquals(control, c.ByeFrame) && !_running && c.Subscribed) await DrainEventsBeforeBye(c).ConfigureAwait(false);
                     await WriteAsync(c, control).ConfigureAwait(false);
                     wroteAny = true;
                     if (ReferenceEquals(control, c.ByeFrame)) { EndClient(c, c.ByeReason ?? "closing"); return; }
@@ -572,6 +584,20 @@ public sealed class CompanionHub : IEventSink
         finally
         {
             if (c.ByeReason is { } reason && c.Disposed == 0) EndClient(c, reason);
+        }
+    }
+
+    /// <summary>Sends the events a client has not had yet, for at most 700 ms (the stop waits one second for the goodbyes).</summary>
+    private async Task DrainEventsBeforeBye(Client c)
+    {
+        var limit = Stopwatch.StartNew();
+        while (limit.ElapsedMilliseconds < 700 && NextEvent(c, out var frame, out var gapFrame, out long sentSeq))
+        {
+            if (gapFrame is not null) await WriteAsync(c, gapFrame).ConfigureAwait(false);
+            if (frame is null) continue;
+            await WriteAsync(c, frame).ConfigureAwait(false);
+            Interlocked.Increment(ref c.EventsSent);
+            Interlocked.Exchange(ref c.LastSent, sentSeq);
         }
     }
 

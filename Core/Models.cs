@@ -189,6 +189,16 @@ public sealed record ProfileSnapshot
     public required string ImagePath { get; init; }
     public required int Score { get; init; }
     public required bool Trusted { get; init; }
+
+    /// <summary>
+    /// The points the verdict takes off <see cref="Score"/> because a trusted publisher signed the image: the reason listed
+    /// as "[-N] Signed by a trusted publisher". 0 for a program nobody trusted. <see cref="Score"/> is what was counted.
+    /// </summary>
+    public int TrustDiscount { get; init; }
+
+    /// <summary>The score the verdict was decided on: <see cref="Score"/> less <see cref="TrustDiscount"/>, never below zero.</summary>
+    public int VerdictScore => Math.Max(0, Score - Math.Max(0, TrustDiscount));
+
     public required bool Contained { get; init; }
     public required bool SuspendedByAnalyst { get; init; }
     public bool ReleasedByAnalyst { get; init; }
@@ -324,6 +334,12 @@ public sealed class ThreatProfile
     public readonly HashSet<string> Techniques = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Rule ids that have already fired, so a repeat cannot re-score.</summary>
     public readonly HashSet<string> FiredOnce = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The points that a valid signature does not take away: switching off Windows recovery (shadow copies, the backup catalog,
+    /// boot repair). The tools for it are signed by Microsoft, so a discount for the signer would hide every such command.
+    /// </summary>
+    public int UndiscountedPoints;
 
     public DateTime? SuspiciousSpawnUtc;
     public DateTime? CredentialAccessUtc;

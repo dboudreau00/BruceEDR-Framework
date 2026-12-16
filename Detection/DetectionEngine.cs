@@ -40,6 +40,21 @@ public sealed class EngineOptions
     /// </summary>
     public IReadOnlyList<string> OwnFolders { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// The mass-rename check (<see cref="FileBurstAnalyzer"/>): how many of the user's documents one process must rename,
+    /// or replace with a copy under a new extension, inside <see cref="MassRenameWindow"/> before it looks for a new
+    /// extension or a ransom note.
+    /// </summary>
+    public int MassRenameMinFiles { get; init; } = 10;
+    public TimeSpan MassRenameWindow { get; init; } = TimeSpan.FromSeconds(60);
+    /// <summary>In how many folders the same note must be left to count as a ransom note.</summary>
+    public int RansomNoteMinFolders { get; init; } = 3;
+    /// <summary>
+    /// How far apart switching off Windows recovery (deleting shadow copies, the backup catalog, boot repair) and a mass
+    /// rename by the same program, or the program that started the one that did it, still count as one attack.
+    /// </summary>
+    public TimeSpan RecoveryInhibitedWindow { get; init; } = TimeSpan.FromHours(1);
+
     // NOTE: the watchlist's "alert on every hit" policy deliberately does NOT live here.
     // EngineOptions is captured once at construction, so a setting parked here could never
     // be changed by a config reload. It rides on the compiled Watchlist instead.
@@ -238,6 +253,12 @@ public sealed class DetectionEngine
     private DateTime _lastPrune;
     private long _incidentCounter;
 
+    // The mass-rename check's state, per process and bounded (see FileBurstAnalyzer), and the verdicts it raised on a
+    // process other than the one whose signal is being read (a parent whose child deleted the shadow copies after the
+    // parent had renamed the documents). Ingest hands them out with the signal's own.
+    private readonly FileBurstAnalyzer _bursts;
+    private readonly List<DetectionResult> _sideResults = new();
+
     // pid -> image name for ProcessAccess targets. Cleared for a pid on its start/stop so
     // a recycled pid is re-resolved rather than answered from a dead process's name.
     private readonly Dictionary<int, string> _targetNames = new();
@@ -278,6 +299,7 @@ public sealed class DetectionEngine
         _clock = deps.Clock;
         _isTrusted = isTrusted;
         _lastPrune = _clock.UtcNow;
+        _bursts = new FileBurstAnalyzer(opt.MassRenameMinFiles, opt.MassRenameWindow, opt.RansomNoteMinFolders, opt.RecoveryInhibitedWindow);
         Apply(opt.WarnThreshold, opt.QuarantineThreshold,
               (int)opt.CorrelationWindow.TotalSeconds, opt.TrustDiscount);
     }
@@ -301,6 +323,7 @@ public sealed class DetectionEngine
     public IReadOnlyList<DetectionResult> Ingest(Signal s)
     {
         var results = new List<DetectionResult>();
+        _sideResults.Clear();
         MaybePrune();
 
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
@@ -362,6 +385,7 @@ public sealed class DetectionEngine
                 Retire(s.Pid);
                 _deps.Beacons?.Forget(s.Pid);
                 _deps.Surface?.Retire(s.Pid);
+                _bursts.Forget(s.Pid);
             }
             _targetNames.Remove(s.Pid);
             _deps.Tree?.OnStart(s.Pid, s.ParentPid, s.ProcessName, s.ImagePath, s.CommandLine, s.TimestampUtc);
@@ -403,6 +427,7 @@ public sealed class DetectionEngine
             {
                 Retire(s.Pid);
                 _deps.Beacons?.Forget(s.Pid);
+                _bursts.Forget(s.Pid);
             }
             bool made = !_profiles.ContainsKey(s.Pid);
             p = GetOrAdd(s.Pid, s.TimestampUtc);
@@ -472,6 +497,7 @@ public sealed class DetectionEngine
         // so that one observation that both describe is counted once (see EvaluateDeclarativeRules).
         _held.Clear();
         _holding = p;
+        _current = p;
         try
         {
             switch (s.Kind)
@@ -479,6 +505,8 @@ public sealed class DetectionEngine
                 case SignalKind.ProcessStart:   RuleProcessStart(p, s); break;
                 case SignalKind.ImageLoad:      RuleImageLoad(p, s);    break;
                 case SignalKind.FileCreate:     RuleFileCreate(p, s);   break;
+                case SignalKind.FileRename:     RuleFileRename(p, s);   break;
+                case SignalKind.FileDelete:     RuleFileDelete(p, s);   break;
                 case SignalKind.NetworkConnect: RuleNetwork(p, s);      break;
                 case SignalKind.RegistryWrite:  RuleRegistry(p, s);     break;
                 case SignalKind.DnsQuery:       RuleDns(p, s);          break;
@@ -487,11 +515,12 @@ public sealed class DetectionEngine
                 case SignalKind.NamedPipe:      RuleNamedPipe(p, s);    break;
                 case SignalKind.KernelRefusal:  RuleKernelRefusal(p, s); break;
             }
+            _holding = null;
+            EvaluateDeclarativeRules(p, s);
+            MatchIndicators(p, s);
         }
-        finally { _holding = null; }
+        finally { _holding = null; _current = null; }
 
-        EvaluateDeclarativeRules(p, s);
-        MatchIndicators(p, s);
         if (OwnsPid(p)) _deps.Surface?.Observe(s);
 
         // NB: the memory scan is NOT run here. It can take up to ~2s per process, which
@@ -500,6 +529,11 @@ public sealed class DetectionEngine
         // through ApplyMemoryHits. See fix for the concurrency-starvation issue.
         var r = Decide(p, s.Kind.ToString(), s.TimestampUtc);
         if (r is not null) results.Add(r);
+        if (_sideResults.Count > 0)
+        {
+            results.AddRange(_sideResults);
+            _sideResults.Clear();
+        }
         if (s.Kind is SignalKind.NetworkConnect or SignalKind.DnsQuery) SyncSurfaceIdentity(p);
         return results;
     }
@@ -810,6 +844,118 @@ public sealed class DetectionEngine
                 Score(p, 25, "Archive staged shortly after reading secrets", "builtin-collect-then-stage",
                       Tech("T1005", "T1074.001"), s.TimestampUtc);
         }
+
+        if (BurstsApply(p))
+            ScoreBurst(p, _bursts.OnCreate(p.Pid, BurstKey(p), s.FilePath,
+                                           string.Equals(s.Detail, "create", StringComparison.Ordinal), s.TimestampUtc), s.TimestampUtc);
+    }
+
+    // ------------------------------------------------------- ransomware: mass rename and recovery switched off
+
+    /// <summary>Points for a burst of the user's documents renamed to a new extension, or with a note in many folders. A warning alone.</summary>
+    private const int MassRenamePoints = 50;
+    /// <summary>
+    /// Added when the same program, or one it started, also switched off Windows recovery: with the burst it reaches the
+    /// contain score under both profiles (80), as switching off recovery alone (50) and the burst alone (50) do not.
+    /// </summary>
+    private const int RansomwareChainPoints = 30;
+    private const string MassRenameRuleId = "builtin-mass-rename";
+    private const string RansomwareChainRuleId = "builtin-ransomware-chain";
+    private const string InhibitRecovery = "T1490";
+
+    /// <summary>
+    /// The mass-rename check reads only a process that holds its pid now (its state is kept by pid) and never the System
+    /// process, which renames on behalf of remote clients and whose file events are not scored.
+    /// </summary>
+    private bool BurstsApply(ThreatProfile p) => p.Pid != SystemPid && OwnsPid(p);
+
+    /// <summary>
+    /// Which process the mass-rename state belongs to: its start time when that was seen, so a profile the store pruned
+    /// while the program sat quiet (an encryptor reading the disk for minutes scores nothing) and made again from the
+    /// process tree keeps what was counted; otherwise the profile itself. A new process on the pid starts a new count.
+    /// </summary>
+    private static long BurstKey(ThreatProfile p) => p.StartSeen ? p.StartedUtc.Ticks : -p.Generation;
+
+    private void RuleFileRename(ThreatProfile p, Signal s)
+    {
+        if (BurstsApply(p))
+            ScoreBurst(p, _bursts.OnRename(p.Pid, BurstKey(p), s.FilePath, s.Detail, s.TimestampUtc), s.TimestampUtc);
+    }
+
+    private void RuleFileDelete(ThreatProfile p, Signal s)
+    {
+        if (BurstsApply(p))
+            ScoreBurst(p, _bursts.OnDelete(p.Pid, BurstKey(p), s.FilePath, s.TimestampUtc), s.TimestampUtc);
+    }
+
+    /// <summary>
+    /// A burst of the user's documents renamed or replaced crossed the line (<see cref="FileBurstAnalyzer"/>). Scored once
+    /// per process; if this program, or one it started, switched off Windows recovery, the two are joined.
+    /// </summary>
+    private void ScoreBurst(ThreatProfile p, FileBurstFinding? f, DateTime at)
+    {
+        if (f is null || !p.FiredOnce.Add(MassRenameRuleId)) return;
+        string seconds = Math.Max(1, (int)Math.Ceiling(f.Span.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string how = f.Extension.Length > 0
+            ? $", {f.NewExtensionCount} of them to the new extension {f.Extension} ({Trim(f.Example, 80)})"
+            : "";
+        if (f.NoteName.Length > 0) how += $", and left the same note {Trim(f.NoteName, 60)} in {f.NoteFolders} folders";
+        Score(p, MassRenamePoints, $"Renamed or replaced {f.Documents} of the user's documents in {seconds} s{how}",
+              MassRenameRuleId, Tech("T1486"), at);
+        ScoreChain(p, at);
+    }
+
+    /// <summary>
+    /// The second half of the ransomware pattern: a process whose documents burst has been scored, and that (or a program
+    /// it started) switched off Windows recovery within <see cref="EngineOptions.RecoveryInhibitedWindow"/>, in either
+    /// order. Scored once. A verdict it raises on a process other than the one whose signal is being read is handed out
+    /// with that signal's results.
+    /// </summary>
+    private void ScoreChain(ThreatProfile p, DateTime at)
+    {
+        if (p.FiredOnce.Contains(RansomwareChainRuleId) || !_bursts.Fired(p.Pid, BurstKey(p))) return;
+        if (!_bursts.RecoveryInhibited(p.Pid, BurstKey(p), at, out string by, out var apart)) return;
+        p.FiredOnce.Add(RansomwareChainRuleId);
+        string gap = apart.TotalSeconds < 120
+            ? ((int)apart.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture) + " s"
+            : ((int)apart.TotalMinutes).ToString(System.Globalization.CultureInfo.InvariantCulture) + " min";
+        Score(p, RansomwareChainPoints,
+              $"Renamed the user's documents within {gap} of {by} switching off Windows recovery (shadow copies, backups or boot repair)",
+              RansomwareChainRuleId, Tech("T1486", InhibitRecovery), at);
+        if (_current is not null && !ReferenceEquals(_current, p))
+        {
+            var r = Decide(p, "RansomwareChain", at);
+            if (r is not null) _sideResults.Add(r);
+        }
+    }
+
+    /// <summary>
+    /// The process whose signal Ingest is reading now, which Ingest decides itself; null outside Ingest, where a verdict
+    /// on another process would reach nobody (it is then raised by that process's next signal).
+    /// </summary>
+    private ThreatProfile? _current;
+
+    /// <summary>
+    /// A reason citing Inhibit System Recovery (T1490) was counted for <paramref name="p"/>: a shipped rule matched vssadmin,
+    /// wmic, wbadmin, bcdedit or PowerShell removing shadow copies, backups or boot repair, or a rule of the operator's
+    /// with that technique. The process and the two above it (the program that ran <c>cmd /c vssadmin ...</c>) are marked,
+    /// and any of them whose documents burst was already scored is joined now.
+    /// </summary>
+    private void RecoveryInhibited(ThreatProfile p, DateTime at)
+    {
+        if (!OwnsPid(p)) return;   // a tombstone: its pid, and the state kept by pid, belong to another process now
+        string by = $"{(p.ProcessName.Length > 0 ? p.ProcessName : "a program")} (pid {p.Pid})";
+        _bursts.MarkRecoveryInhibited(p.Pid, BurstKey(p), at, by);
+        ScoreChain(p, at);
+        if (_deps.Tree is not { } tree || tree.Get(p.Pid) is null) return;
+        foreach (var node in tree.Ancestors(p.Pid, maxDepth: 2))
+        {
+            if (!_profiles.TryGetValue(node.Pid, out var up) || up.Exited || up.Pid == SystemPid) continue;
+            // The profile holding that pid must be the process the tree names, not a later one that got the pid.
+            if (up.StartSeen && (up.StartedUtc - node.StartUtc).Duration() > CreationSlack) continue;
+            _bursts.MarkRecoveryInhibited(up.Pid, BurstKey(up), at, by);
+            ScoreChain(up, at);
+        }
     }
 
     /// <summary>
@@ -1000,16 +1146,22 @@ public sealed class DetectionEngine
             // console clients: the system's own plumbing. Only a verified component is let off, not a
             // name; a process injected into the component is scored on the injector.
             if (PlatformOf(p).Length > 0) return;
-            // A multi-process program setting up a copy of itself (chrome.exe and its renderers). A
-            // parent writing into a child of another image is how hollowing starts, and still scores.
+            // A multi-process program setting up a copy of itself (chrome.exe and its renderers), or a
+            // program managing a child of another file its own publisher signed (an updater, a compiler a
+            // build starts, a test host). A parent writing into a child another publisher signed, or none,
+            // is how hollowing starts, and still scores.
             if (IsOwnHelper(p, s.TargetPid)) return;
-            // Once per target and for a few targets. Per event, an antivirus or a network monitor
-            // that opens every process with full rights reached thousands of points in minutes.
-            if (p.ChangedTargets.Count >= MaxChangedTargets || p.ChangedTargets.Contains(s.TargetPid)) return;
             // Security, monitoring and overlay software opens other processes for a living. Signed and
             // installed where only administrators write, or run protected: not scored for it.
             if (StandingOf(p).Installed) return;
+            // Once per target and for a few targets. Per event, an antivirus or a network monitor
+            // that opens every process with full rights reached thousands of points in minutes.
+            if (p.ChangedTargets.Count >= MaxChangedTargets || p.ChangedTargets.Contains(s.TargetPid)) return;
             p.ChangedTargets.Add(s.TargetPid);
+            // This handle scores as injection: the target's own parent can no longer call its handles to it the
+            // management of its helper. Only scored handles count, so one tool that opens everything voids the
+            // excuse for its few scored targets, not for every process on the machine.
+            MarkChangedBy(s.TargetPid, p);
             Score(p, 25, $"Opened pid {s.TargetPid} with injection-capable rights (mask 0x{s.DesiredAccess:X})",
                   "builtin-cross-process-access", Tech("T1055"), s.TimestampUtc);
         }
@@ -1023,15 +1175,20 @@ public sealed class DetectionEngine
 
     /// <summary>
     /// True when <paramref name="targetPid"/> is a process this one started (or one of their children)
-    /// running the same image: a browser, an Electron app or any multi-process program and its helpers.
-    /// The opener must have been running when the helper started, or the pid is a later tenant's.
+    /// running the same image: a browser, an Electron app or any multi-process program and its helpers;
+    /// or a child this one started directly whose file the same publisher signed, with a valid signature on
+    /// both (an updater, the compiler a build starts, a test host). The opener must have been running when the
+    /// helper started, or the pid is a later tenant's. A process another program has since opened with rights
+    /// that change it (<see cref="MarkChangedBy"/>) is nobody's own helper any more.
     /// </summary>
     private bool IsOwnHelper(ThreatProfile p, int targetPid)
     {
         var tree = _deps.Tree;
         if (tree is null || targetPid == p.Pid || !OwnsPid(p)) return false;
         var target = tree.Get(targetPid);
-        if (target is null || !SameImage(p, target)) return false;
+        if (target is null) return false;
+        if (ChangedByAnother(target, p.Pid)) return false;
+        if (!SameImage(p, target)) return IsOwnSignedChild(p, target);
         var chain = new List<ProcessNode>(8) { target };
         chain.AddRange(tree.Ancestors(targetPid, maxDepth: 8));
         foreach (var node in chain)
@@ -1040,6 +1197,55 @@ public sealed class DetectionEngine
             return !p.StartSeen || p.StartedUtc <= node.StartUtc;
         }
         return IsSiblingHelper(p, target);
+    }
+
+    /// <summary>
+    /// A child this process started itself (the tree's parent, started after it) whose image carries a valid signature
+    /// from the same publisher as its own. Not by name: an unsigned child, or one another publisher signed (cmd.exe,
+    /// svchost.exe under a per-user program), is not excused.
+    /// </summary>
+    private bool IsOwnSignedChild(ThreatProfile p, ProcessNode child)
+    {
+        if (child.ParentPid != p.Pid || child.Exited) return false;
+        if (p.StartSeen && p.StartedUtc > child.StartUtc) return false;
+        if (NodeProfile(child) is not { } c) return false;
+        var mine = StandingOf(p);
+        var its = StandingOf(c);
+        return mine.Signed && its.Signed && mine.Publisher.Length > 0 &&
+               string.Equals(mine.Publisher, its.Publisher, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The live profile of the process a tree node describes, or null when the pid now holds another process.</summary>
+    private ThreatProfile? NodeProfile(ProcessNode node)
+    {
+        if (!_profiles.TryGetValue(node.Pid, out var c) || c.Exited) return null;
+        if (c.StartSeen && (c.StartedUtc - node.StartUtc).Duration() > CreationSlack) return null;
+        return c;
+    }
+
+    private const string ChangedByKey = "changed-by:";
+
+    /// <summary>
+    /// <paramref name="opener"/> was just scored for opening <paramref name="targetPid"/> with rights that write into it
+    /// or start a thread in it (it is not a Windows component, not installed security software, not the target's own
+    /// parent managing it, and within its cap of targets). Remembered on the target, so that the target's parent cannot
+    /// excuse its own handles to it as managing its helper from now on.
+    /// </summary>
+    private void MarkChangedBy(int targetPid, ThreatProfile opener)
+    {
+        if (_deps.Tree?.Get(targetPid) is not { } node || NodeProfile(node) is not { } target) return;
+        target.FiredOnce.Add(ChangedByKey + opener.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>True when a program other than <paramref name="openerPid"/> has opened the node's process with rights that change it.</summary>
+    private bool ChangedByAnother(ProcessNode node, int openerPid)
+    {
+        if (NodeProfile(node) is not { } target) return false;
+        string self = ChangedByKey + openerPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var key in target.FiredOnce)
+            if (key.StartsWith(ChangedByKey, StringComparison.Ordinal) && !string.Equals(key, self, StringComparison.Ordinal))
+                return true;
+        return false;
     }
 
     /// <summary>
@@ -1057,8 +1263,22 @@ public sealed class DetectionEngine
         if (me is null || me.ParentPid <= 0 || me.ParentPid != target.ParentPid || me.ParentPid == target.Pid) return false;
         var parent = tree!.Get(me.ParentPid);
         if (parent is null || parent.StartUtc > me.StartUtc || parent.StartUtc > target.StartUtc) return false;
-        if (!SameFile(p.ImagePath, target.ImagePath) || !SameFile(p.ImagePath, parent.ImagePath)) return false;
+        if (!Path.IsPathFullyQualified(p.ImagePath)) StandingOf(p);   // the opener's own full path, as for the others
+        if (!SameFile(p.ImagePath, FullImageOf(target)) || !SameFile(p.ImagePath, FullImageOf(parent))) return false;
         return StandingOf(p).Signed;
+    }
+
+    /// <summary>
+    /// The full path of the file a tree node runs. The kernel's process start names only the file ("Discord.exe"), so on a
+    /// live machine the tree holds names; the full path is the one the process's own profile learned (from its main image
+    /// load, or from the signature lookup). "" when it is not known: then nothing is the same file.
+    /// </summary>
+    private string FullImageOf(ProcessNode node)
+    {
+        if (Path.IsPathFullyQualified(node.ImagePath)) return node.ImagePath;
+        if (NodeProfile(node) is not { } profile) return "";
+        if (!Path.IsPathFullyQualified(profile.ImagePath)) StandingOf(profile);
+        return Path.IsPathFullyQualified(profile.ImagePath) ? profile.ImagePath : "";
     }
 
     private bool SignedByTrustedPublisher(ThreatProfile p)
@@ -1699,6 +1919,14 @@ public sealed class DetectionEngine
         // processes and its own scheduled tasks is its job. Containment refused them already.
         if (points > 0 && (p.Allowed || StandingOf(p).Protected)) return;
         p.Add(points, reason, ruleId, techniques, nowUtc);
+        // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check. Its
+        // points are not taken away again for a trusted signer: vssadmin, wbadmin and bcdedit are all signed by Microsoft.
+        if (points > 0 && !string.Equals(ruleId, RansomwareChainRuleId, StringComparison.Ordinal) &&
+            techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase))
+        {
+            p.UndiscountedPoints += points;
+            RecoveryInhibited(p, nowUtc);
+        }
     }
 
     /// <summary>
@@ -1902,7 +2130,7 @@ public sealed class DetectionEngine
         // the whole cushion on a process whose first signal scored 0 (the normal
         // ProcessStart-first case), leaving all later scoring undiscounted -> a trusted
         // app could be quarantined. Evaluating an effective score each time fixes that.
-        int eff = p.Trusted ? Math.Max(0, p.Score - _trustDiscount) : p.Score;
+        int eff = VerdictScoreOf(p);
 
         Verdict v = eff >= _quarantine ? Verdict.Quarantine
                   : eff >= _warn ? Verdict.Warn
@@ -1985,6 +2213,14 @@ public sealed class DetectionEngine
     private string NewIncidentId(ThreatProfile p, DateTime nowUtc)
         => $"BR-{nowUtc:yyyyMMdd}-{++_incidentCounter:D5}-{p.Pid}";
 
+    /// <summary>
+    /// The score a verdict is decided on: a trusted signer's discount comes off, but never below what the recovery-inhibit rules
+    /// gave (a valid signature is no evidence that deleting the shadow copies is innocent). A program that has set off the
+    /// ransomware chain (it, or one it started, switched off recovery and it renamed the documents) gets no discount at all.
+    /// </summary>
+    private int VerdictScoreOf(ThreatProfile p)
+        => !p.Trusted || p.FiredOnce.Contains(RansomwareChainRuleId) ? p.Score : Math.Max(Math.Max(0, p.Score - _trustDiscount), Math.Min(p.Score, p.UndiscountedPoints));
+
     private ProfileSnapshot ToSnapshot(ThreatProfile p) => new()
     {
         Pid = p.Pid,
@@ -1992,6 +2228,8 @@ public sealed class DetectionEngine
         ImagePath = p.ImagePath,
         Score = p.Score,
         Trusted = p.Trusted,
+        // The discount Decide takes off, so the number the verdict used travels with the snapshot (see VerdictScore).
+        TrustDiscount = Math.Max(0, p.Score - VerdictScoreOf(p)),
         Contained = p.Contained && !p.ReleasedByAnalyst,
         ReleasedByAnalyst = p.ReleasedByAnalyst,
         SuspendedByAnalyst = p.SuspendedByAnalyst,
@@ -2212,6 +2450,7 @@ public sealed class DetectionEngine
 
         ApplyDecay(now);
         _deps.Beacons?.Prune(TimeSpan.FromHours(6));
+        _bursts.Prune(now);
         _deps.Tree?.Prune(TimeSpan.FromMinutes(10));
         _deps.Surface?.Prune(TimeSpan.FromHours(12));
 

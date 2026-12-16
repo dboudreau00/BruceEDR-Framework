@@ -260,7 +260,7 @@ detection walkthrough below works with either front-end.
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 4,813 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 4,947 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -606,7 +606,10 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
 
 ## 11. Telemetry & audit
 
-- `incidents.jsonl` - one JSON line per WARN/QUARANTINE/ACTION event.
+- `incidents.jsonl` - one JSON line per WARN/QUARANTINE/ACTION event. A run ends with a
+  `shutdown complete.` line; work BruceEDR stopped before it finished or confirmed (containment
+  still waiting, an action still queued, events the Forwarder had not been handed) gets one WARN
+  line each just before it, with the trigger `unconfirmed at shutdown`.
 - `audit.log` - the same events in a **keyed (HMAC-SHA256) hash chain** with a sibling
   head-anchor (`audit.log.anchor`) and key (`audit.log.key`). Run `audit` in the console
   (or `AuditLogSink.Verify`) to detect alteration, reordering, interior deletion, tail
@@ -662,8 +665,8 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-The verification script checks that the solution builds and runs 4,813 tests.
-The release check loaded 72 pack rules and three Sigma rules. All 14 replay scenarios met their
+The verification script checks that the solution builds and runs 4,947 tests.
+The release check loaded 75 pack rules and three Sigma rules. All 14 replay scenarios met their
 expectations — including the benign one that must produce no verdicts at all.
 
 What is **not** verified: the four extended ETW monitors (registry, DNS, AMSI,

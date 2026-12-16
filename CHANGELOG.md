@@ -2,6 +2,45 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.9.3] - 2026-12-16
+
+### Added
+
+- **Ransomware: switching off recovery is scored.** Three rules in the core LOLBin pack warn on the command that deletes the volume shadow copies (`vssadmin delete shadows`, `wmic shadowcopy delete`, PowerShell removing `Win32_ShadowCopy` through WMI or CIM, also when AMSI shows it decoded), deletes the Windows backup catalog or system state backups (`wbadmin delete catalog`, `wbadmin delete systemstatebackup`), or switches off boot repair (`bcdedit ... recoveryenabled no`, `bootstatuspolicy ignoreallfailures`). Each scores 50, a warning on its own under either profile, and a trusted signer's discount does not take those points away: vssadmin, wbadmin and bcdedit are all signed by Microsoft. A program that sets off the chain below gets no signer discount at all. Deleting only the oldest shadow copy, and keeping the newest system state backups with `-keepVersions`, are housekeeping and score nothing (#93).
+- **Ransomware: a mass rename of the user's documents is scored.** A built-in check counts, per program, the documents under a user folder (outside AppData) that it renames, or replaces with a copy under a new name, and scores 50 when ten go within a minute and either get an extension no document type has (`.locked`, `.enc`) or the same note is left in their folders. A live rename event names only the old file, so the check also learns the new extension when the program opens the renamed file or writes a copy beside it. Backups rotating to `.bak`, safe saves, the Recycle Bin, photo organisers, installers, git, builds and downloads stay quiet (#93).
+- **The two together contain.** When the program that renames the documents, or a program it started (up to two levels down), also switched off recovery within an hour, in either order, the engine adds 30 more: 80, the contain score under both profiles (#93). New settings, read when monitoring starts: `detection.massRenameMinFiles` (10), `detection.massRenameWindowSeconds` (60), `detection.ransomNoteMinFolders` (3) and `detection.recoveryInhibitedWindowSeconds` (3600).
+- When BruceEDR stops with work it had not finished or confirmed, the incident file says so: one WARN line for each piece, with the trigger `unconfirmed at shutdown` and what was known. This covers containment still waiting for its turn or cut off while it ran, an action an analyst or Scout asked for that had not started, a detection that arrived too late to be scored, and events the Forwarder or the antivirus bridge had not been handed yet, including the Forwarder's own unconfirmed events. The `shutdown complete.` line counts them (`unconfirmed=`) and the signals never looked at (`signalsNotScored=`). After a crash in the middle of a release, the next start writes one such line for each process whose release was never finished (#90).
+- The gap a companion reports after the core restarts can be read in the incident file: the core writes the first event number of each run when it starts, and the last one, with how far each companion had been handed the events, when it stops. `docs/COMPANIONS.md` shows how to read it.
+
+### Changed
+
+- Education incident 10 (ransomware) no longer teaches a gap that is closed: the shadow copy deletion warns, and the encryptor reaches the contain verdict at the tenth renamed document, before the ransom note. Its timings, answers and grading are unchanged. The benign developer day replay now also expects the new checks to stay quiet. `docs/FIRST_RULE.md` and the README example now write a rule for `vssadmin resize shadowstorage`, which no shipped rule scores.
+- An action an analyst or Scout asked for that was still waiting when the engine stopped is answered at once instead of after 10 seconds of silence. The stop waits at most 3 seconds for its last lines.
+- An upgrade keeps a companion service stopped when an administrator had stopped it, as a repair already did (#103). A fresh install, and a companion feature added later, start the service. When it is not known that the service was stopped, it is started: this includes an upgrade from 3.9.2 or earlier, which keeps no record.
+- `--scout-test`, the console, the control API and the app's "Test this rule" agree with themselves: when a rule would not run at all, each step is listed as Skipped, not "would run for real" (#104).
+- `forwarder.log` no longer writes a warning every 2 seconds while an output keeps failing: at once, then after 1 minute, 2, 4 and so on, at most once an hour (#104).
+- The sidebar's tabs announce their shortcut, and headings (the Dashboard headline, the set-up title, the Settings sections) and several unnamed controls are named for screen readers (#105).
+- The console line for a warning or contain now shows the verdict's score beside the counted score when a trusted-signer discount made them differ, and every process record in the control API's `/profiles` carries `TrustDiscount` and `VerdictScore` (#96).
+
+### Fixed
+
+- A program opening its own child processes no longer scores as injection (#85). A parent opening a child it started, when the child runs the parent's own file or a file the same publisher signed, is how browsers, Electron apps, updaters, build tools and test runners manage their helpers. A crash handler opening its sibling helpers was excused in replays but never on a live machine, because the kernel's process start names only the file; it now compares the full paths. Children of another signer or of none, processes that are not its child, and a child another program opened with rights that change it are still scored.
+- Removing Scout while a Scout lockdown is in force is refused before anything changes, and the installer says why and names the unlock command with its full path, instead of only "Setup Wizard ended prematurely" (#102). A silent removal ends with exit code 1603 and the same text in its log. The installer can only see the lockdown when it runs with administrator rights; started without them it still refuses, and the reason is in its log.
+- A companion that refuses a program posing as the core on its pipe says so in its log, with the reason, at once and then at most once an hour (#104).
+- When the core stops, a companion that follows the event stream gets the events it had not yet been sent before the goodbye, so a restart gap starts where the core really stopped.
+- The Dashboard shows the suspensions on record and the antivirus scan queue while the BruceEDR service is the engine, and says so when the record cannot be read instead of showing none (#88).
+- Settings no longer keeps the red "stop it first" line under Clean up after the engine that blocked it has stopped (#89).
+- Scout tab: after adding a rule without saving and pressing Reload from disk, the editor no longer keeps showing the dropped rule, and the message says the unsaved changes were discarded (#79).
+- On a short window (150% scaling on a 1600 x 900 screen, or a window about 1000 x 634) the last sidebar tab is no longer cut in half at the status box, and the File map's note no longer covers the map (#105).
+- Ctrl+K: the search box has the keyboard focus from the first key typed, typing anywhere in the finder goes into the box, and Enter opens what the box says even when typed very fast (#105).
+
+### Known limits
+
+- The installer can show the reason for refusing to remove Scout only when it runs elevated; unelevated it refuses and logs the reason (#102). An upgrade from 3.9.2 or earlier still starts a companion that was stopped, because those versions keep no record (#103).
+- The installer's own LSASS handle check during an upgrade still raises a warning: the event names neither the caller's account nor its call stack, so no exemption could be exact (#96).
+- The lines written at a stop are not sent to a SIEM, because the link to the companions has closed by then.
+- Not done in this release: the installer's Companions icon and Finish tick box (#105). The Scout step of Stop was measured at about 0.1 s in the lab, so it was left as it is.
+
 ## [3.9.2] - 2026-12-15
 
 - Tags and badges are squared instead of rounded capsules across the desktop app, including the Process map and File map nodes and their badges, which are drawn in code. The "AI" tag beside Incident triage is gone. Tests fail when a small tag gets a large corner radius again.

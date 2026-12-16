@@ -134,6 +134,17 @@ public static class ScoutPlanner
             if (gated is null || gated.Outcome == ScoutStepOutcome.WouldRun)
             {
                 string what = command ?? WhatItDoes(step, action, c);
+                // A rule that does not run at all (Scout off, the rule off or not loading, a name it does not watch) runs none of its
+                // steps: each says what it is for, never that it would run, so the lines agree with the "would not run at all" above them.
+                if (blocked.Length > 0)
+                {
+                    steps.Add(new ScoutStepResult
+                    {
+                        StepId = step.Id ?? "", Action = action.Length > 0 ? action : step.Action ?? "", AfterSeconds = step.AfterSeconds,
+                        Outcome = ScoutStepOutcome.Skipped, Message = "not run, because the rule does not run at all; this step is to " + what
+                    });
+                    continue;
+                }
                 string prefix = gated is null ? (mode == ScoutModes.Armed && !run.DryRun ? "would run for real: " : "would run: ") : gated.Message + ". ";
                 steps.Add(new ScoutStepResult
                 {

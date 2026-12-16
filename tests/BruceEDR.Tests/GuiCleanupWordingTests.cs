@@ -56,6 +56,31 @@ public class GuiCleanupWordingTests
     }
 
     [Fact]
+    public void The_Busy_Line_Goes_When_The_Engine_That_Blocked_Clean_Up_Stops()
+    {
+        // Issue 89: "the service is monitoring" stayed red in Settings after the service had stopped.
+        string service = CleanupWording.Busy(EngineHolder.Service);
+        Assert.Null(CleanupWording.BusyNow(service, heldNow: true, EngineHolder.Service));            // still true: left alone
+        Assert.Equal("", CleanupWording.BusyNow(service, heldNow: false, null));                      // stopped: the line goes
+        Assert.Equal(CleanupWording.Busy(EngineHolder.DesktopApp),
+                     CleanupWording.BusyNow(service, heldNow: true, EngineHolder.DesktopApp));          // another engine took over
+        string unknown = CleanupWording.Busy(null);
+        Assert.Null(CleanupWording.BusyNow(unknown, heldNow: true, null));                            // held, holder not told
+        Assert.Equal("", CleanupWording.BusyNow(CleanupWording.Busy(EngineHolder.DesktopApp), heldNow: false, null));
+
+        // The window asks again every few seconds while the line is on screen, and only then.
+        string vm = Gui("ViewModels", "SettingsViewModel.cs");
+        Assert.Contains("FirewallMessage = _busyShown = CleanupWording.Busy(EngineGuard.CurrentHolder());", vm);
+        int refresh = vm.IndexOf("public void RefreshCleanupBusy()", StringComparison.Ordinal);
+        Assert.True(refresh > 0);
+        string body = vm[refresh..vm.IndexOf("\n    }", refresh, StringComparison.Ordinal)];
+        Assert.Contains("if (_busyShown.Length == 0) return;", body);                                 // nothing to do: no lock lookup
+        Assert.Contains("CleanupWording.BusyNow(_busyShown, holder is not null || EngineGuard.IsHeld(), holder)", body);
+        Assert.Contains("FirewallMessage != _busyShown", body);                                       // a result is never replaced
+        Assert.Contains("_scoutTimer.Tick += (_, _) => Settings.RefreshCleanupBusy();", Gui("ViewModels", "MainViewModel.cs"));
+    }
+
+    [Fact]
     public void The_Settings_Button_Removes_The_Blocks_And_Resumes_What_BruceEDR_Suspended_And_Says_So_First()
     {
         string vm = Gui("ViewModels", "SettingsViewModel.cs");

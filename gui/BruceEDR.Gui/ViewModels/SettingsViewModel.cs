@@ -44,6 +44,23 @@ public sealed class SettingsViewModel : ViewModelBase
 
     private bool _cleaning;
 
+    // The busy line is a reading of who held the engine lock when Clean up was pressed. It is read again while it is on screen
+    // (issue 89), so it goes when that engine stops instead of staying red until the button is pressed again.
+    private string _busyShown = "";
+
+    /// <summary>Called every few seconds by the window. Does nothing unless the busy line is on screen.</summary>
+    public void RefreshCleanupBusy()
+    {
+        if (_busyShown.Length == 0) return;
+        if (_cleaning || FirewallMessage != _busyShown) { _busyShown = ""; return; }   // a clean-up or its result replaced it
+        var holder = EngineGuard.CurrentHolder();
+        string? now = CleanupWording.BusyNow(_busyShown, holder is not null || EngineGuard.IsHeld(), holder);
+        if (now is null) return;
+        _busyShown = now;
+        FirewallFailed = now.Length > 0;
+        FirewallMessage = now;
+    }
+
     /// <summary>
     /// Outbound blocks stay in Windows Firewall, and suspended processes stay suspended, after BruceEDR stops; this is
     /// the one-click way back, the same two steps as BruceEDR.exe --cleanup. Runs off the UI thread (COM + netsh).
@@ -55,7 +72,7 @@ public sealed class SettingsViewModel : ViewModelBase
         if (EngineGuard.IsHeld())
         {
             FirewallFailed = true;
-            FirewallMessage = CleanupWording.Busy(EngineGuard.CurrentHolder());
+            FirewallMessage = _busyShown = CleanupWording.Busy(EngineGuard.CurrentHolder());
             return;
         }
         _cleaning = true;

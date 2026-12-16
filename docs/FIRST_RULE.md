@@ -6,9 +6,12 @@ your own words appear in the app under "why it flagged". It takes about half an 
 malware, and does not touch anything on the machine. Steps 1 to 6 need no administrator rights;
 only the last copy into the installed folder does.
 
-The behaviour: **deleting every volume shadow copy.** Shadow copies are how Windows restores
-earlier versions of files, so ransomware deletes them first, with a command such as
-`vssadmin delete shadows /all /quiet`. No shipped rule looks at it.
+The behaviour: **shrinking the storage that holds the volume shadow copies.** Shadow copies are how
+Windows restores earlier versions of files, so ransomware gets rid of them before it encrypts. The
+shipped rules score deleting them outright (`recovery-shadow-copies-deleted` warns on
+`vssadmin delete shadows /all /quiet`). There is a quieter way: shrink the space they may use, with
+`vssadmin resize shadowstorage /for=C: /on=C: /maxsize=401MB`, and Windows deletes the copies that no
+longer fit. No shipped rule looks at that.
 
 If a word is new, [GLOSSARY.md](GLOSSARY.md) has it. How an event becomes a score is in
 [ARCHITECTURE.md](ARCHITECTURE.md). The full rule format is in
@@ -54,11 +57,11 @@ A scenario is a short trace of what the engine would be told. Three events: the 
 command prompt, which starts `vssadmin.exe`. Save as `$work\scenarios\my-first-rule.jsonl`:
 
 ```jsonl
-{"#":"SYNTHESISED for docs/FIRST_RULE.md. A command prompt deletes every volume shadow copy, the step ransomware takes before it encrypts anything."}
-{"meta":{"name":"my-first-rule","description":"A command prompt runs vssadmin to delete every volume shadow copy, which is what ransomware does before it encrypts. What to look at: the reason from shadow-copies-deleted, and its description and false-positive notes when you open it.","start":"2026-06-01T10:00:00Z","expect":["rule:shadow-copies-deleted:pid=4300","warn:pid=4300","technique:T1490"]}}
+{"#":"SYNTHESISED for docs/FIRST_RULE.md. A command prompt shrinks the shadow copy storage to almost nothing, so Windows deletes the copies: the step ransomware takes before it encrypts anything."}
+{"meta":{"name":"my-first-rule","description":"A command prompt runs vssadmin to shrink the storage of the volume shadow copies, which deletes the copies that no longer fit. Ransomware does this before it encrypts. What to look at: the reason from shadow-storage-shrunk, and its description and false-positive notes when you open it.","start":"2026-06-01T10:00:00Z","expect":["rule:shadow-storage-shrunk:pid=4300","warn:pid=4300","technique:T1490"]}}
 {"at":0,"kind":"ProcessStart","pid":1044,"parentPid":1004,"processName":"explorer.exe","imagePath":"C:\\Windows\\explorer.exe","commandLine":"C:\\Windows\\explorer.exe"}
 {"at":1000,"kind":"ProcessStart","pid":4000,"parentPid":1044,"processName":"cmd.exe","imagePath":"C:\\Windows\\System32\\cmd.exe","commandLine":"cmd.exe"}
-{"at":2500,"kind":"ProcessStart","pid":4300,"parentPid":4000,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe delete shadows /all /quiet"}
+{"at":2500,"kind":"ProcessStart","pid":4300,"parentPid":4000,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=401MB"}
 ```
 
 Things worth noticing:
@@ -76,11 +79,13 @@ Run the self-test now, before the rule exists. You are looking at a gap:
 
 ```text
     my-first-rule.jsonl              FAIL (3 signals, 0 verdict(s))
-        |     FAIL  rule:shadow-copies-deleted:pid=4300 -- rule 'shadow-copies-deleted' scored nothing for pid 4300 (rules that did score: none)
+        |     FAIL  rule:shadow-storage-shrunk:pid=4300 -- rule 'shadow-storage-shrunk' scored nothing for pid 4300 (rules that did score: none)
         | reasons: none scored any process
 ```
 
 Nothing scored the process. That is not a bug in your scenario; it is the thing you are about to fix.
+(Change the command line to `vssadmin.exe delete shadows /all /quiet` and run it again: now a shipped
+rule scores it, and the failure names it. That is the gap and its neighbour, side by side.)
 
 ## 3. Write the rule
 
@@ -92,9 +97,9 @@ Files load in name order, and a `90-` name keeps yours after the shipped packs. 
   "description": "Rules I wrote while following docs/FIRST_RULE.md.",
   "rules": [
     {
-      "id": "shadow-copies-deleted",
-      "title": "Volume shadow copies deleted from the command line",
-      "description": "vssadmin or wmic was told to delete every volume shadow copy. Shadow copies are how Windows restores earlier versions of files, so ransomware deletes them before it encrypts anything. Check what started it, whether files were renamed or rewritten next, and whether a backup job explains it.",
+      "id": "shadow-storage-shrunk",
+      "title": "Shadow copy storage resized from the command line",
+      "description": "vssadmin was told to resize the storage that holds the volume shadow copies. Shrinking it makes Windows delete the copies that no longer fit, the same result as deleting them, and ransomware does it before it encrypts anything. Check what started it, how small the new size is, and whether files were renamed or rewritten next.",
       "severity": "high",
       "score": 50,
       "techniques": ["T1490"],
@@ -103,14 +108,14 @@ Files load in name order, and a `90-` name keeps yours after the shipped packs. 
       "detection": [
         {
           "all": [
-            { "field": "processName", "op": "in", "values": ["vssadmin.exe", "wmic.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(delete\\s+shadows|shadowcopy\\s+delete)" }
+            { "field": "processName", "op": "in", "values": ["vssadmin.exe"] },
+            { "field": "commandLine", "op": "regex", "value": "(?i)resize\\s+shadowstorage" }
           ]
         }
       ],
       "falsePositives": [
-        "An administrator freeing disk space with vssadmin delete shadows.",
-        "A backup or imaging tool that clears old shadow copies before it makes a new one."
+        "An administrator giving the shadow copies more room, or less room on a disk that is filling up.",
+        "A storage or backup script that sets the shadow copy storage size when it sets up a machine."
       ]
     }
   ]
@@ -119,14 +124,14 @@ Files load in name order, and a `90-` name keeps yours after the shipped packs. 
 
 What each part is for:
 
-- `id` is how everything else refers to the rule: the alert, `rules shadow-copies-deleted` in the
+- `id` is how everything else refers to the rule: the alert, `rules shadow-storage-shrunk` in the
   console, and `rule:` in a scenario. Keep it unique and without spaces.
 - `kinds` says which events to look at (here, a process starting). It also makes the rule cheap:
   every other kind of event skips it before any field is read.
 - `detection` is a list of clauses and **any one matching fires the rule**. Inside a clause, every
-  condition in `all` must hold. This one says: the program is `vssadmin.exe` or `wmic.exe`, and its
-  command line says `delete shadows` or `shadowcopy delete`. In the regular expression
-  `\\s` is JSON for `\s`, a whitespace character.
+  condition in `all` must hold. This one says: the program is `vssadmin.exe`, and its command line
+  says `resize shadowstorage`. In the regular expression `\\s` is JSON for `\s`, a whitespace
+  character.
 - `score` is the points the rule adds. It scores; it does not convict. 50 here is a warning on
   its own under either monitoring profile (aggressive warns at 40, neutral at 50) and well short of
   the contain score, so something else has to agree before the process is contained.
@@ -139,7 +144,7 @@ Run the self-test again. The rule count is one higher, `errors : none`, and your
 ```text
     my-first-rule.jsonl              PASS (3 signals, 1 verdict(s))
         |   pid 4300 vssadmin.exe  score 50
-        |      +50  shadow-copies-deleted                  Volume shadow copies deleted from the command line [processName=vssadmin.exe; commandLine=vssadmin.exe delete shadows /all /quiet]
+        |      +50  shadow-storage-shrunk                  Shadow copy storage resized from the command line [processName=vssadmin.exe; commandLine=vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=401MB]
 ```
 
 If you get an error instead, it names the rule and what is wrong (a field that does not exist, a
@@ -149,7 +154,7 @@ load.
 ## 4. Prove it is your rule that fired
 
 Rename `90-my-first-rule.json` to `90-my-first-rule.json.off` and run the self-test again. The
-scenario fails on `rule:shadow-copies-deleted` with the message from step 2. Rename it back.
+scenario fails on `rule:shadow-storage-shrunk` with the message from step 2. Rename it back.
 
 That is why the scenario has a `rule:` line. The other two lines, `warn:` and `technique:`, only
 look at verdicts and scores. If a shipped rule already scored the process, they would pass **with or
@@ -162,22 +167,22 @@ adds.
 ## 5. Add the harmless look-alike
 
 A rule is a bet that a pattern means harm. Test the bet against something harmless that looks the
-same. An administrator freeing disk space deletes only the oldest shadow copy of one drive.
-Save as `$work\scenarios\my-first-rule-benign.jsonl`:
+same. An administrator giving the shadow copies more room sets their storage to a share of the disk,
+with the very same command. Save as `$work\scenarios\my-first-rule-benign.jsonl`:
 
 ```jsonl
-{"#":"SYNTHESISED for docs/FIRST_RULE.md. A storage clean-up script deletes only the oldest shadow copy of one drive, which is routine housekeeping and must not be flagged."}
-{"meta":{"name":"my-first-rule-benign","description":"A storage clean-up script deletes the oldest shadow copy of the C: drive to free space. What to look at: the rule must stay quiet here.","start":"2026-06-01T11:00:00Z","expect":["no-rule:shadow-copies-deleted","no-quarantine:pid=4301"]}}
+{"#":"SYNTHESISED for docs/FIRST_RULE.md. An administrator gives the shadow copies a fifth of the C: drive, which keeps more copies, not fewer, and must not be flagged."}
+{"meta":{"name":"my-first-rule-benign","description":"An administrator sets the shadow copy storage of the C: drive to 20 percent of the disk, to keep more earlier versions of files. What to look at: the rule must stay quiet here.","start":"2026-06-01T11:00:00Z","expect":["no-rule:shadow-storage-shrunk","no-quarantine:pid=4301"]}}
 {"at":0,"kind":"ProcessStart","pid":1044,"parentPid":1004,"processName":"explorer.exe","imagePath":"C:\\Windows\\explorer.exe","commandLine":"C:\\Windows\\explorer.exe"}
 {"at":1000,"kind":"ProcessStart","pid":4000,"parentPid":1044,"processName":"cmd.exe","imagePath":"C:\\Windows\\System32\\cmd.exe","commandLine":"cmd.exe"}
-{"at":2500,"kind":"ProcessStart","pid":4301,"parentPid":4000,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe delete shadows /for=C: /oldest"}
+{"at":2500,"kind":"ProcessStart","pid":4301,"parentPid":4000,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=20%"}
 ```
 
 `no-rule:` is the opposite of `rule:`: it passes only if the rule scored nothing. Run the self-test.
 It fails, and says so:
 
 ```text
-        |     FAIL  no-rule:shadow-copies-deleted -- rule 'shadow-copies-deleted' DID score for any process: Volume shadow copies deleted from the command line [processName=vssadmin.exe; commandLine=vssadmin.exe delete shadows /for=C: /oldest] (pid 4301, +50 points)
+        |     FAIL  no-rule:shadow-storage-shrunk -- rule 'shadow-storage-shrunk' DID score for any process: Shadow copy storage resized from the command line [processName=vssadmin.exe; commandLine=vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=20%] (pid 4301, +50 points)
 ```
 
 Your rule has a false positive, and you found it before anyone's laptop did.
@@ -190,22 +195,23 @@ Change the clause in `90-my-first-rule.json` to:
 ```json
         {
           "all": [
-            { "field": "processName", "op": "in", "values": ["vssadmin.exe", "wmic.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(delete\\s+shadows|shadowcopy\\s+delete)" }
+            { "field": "processName", "op": "in", "values": ["vssadmin.exe"] },
+            { "field": "commandLine", "op": "regex", "value": "(?i)resize\\s+shadowstorage" }
           ],
           "none": [
-            { "field": "commandLine", "op": "contains", "value": "/oldest" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)/maxsize=\\d+%" }
           ]
         }
 ```
 
-Run the self-test. Both scenarios pass: the attack still fires the rule, and the clean-up does not.
+Run the self-test. Both scenarios pass: the attack still fires the rule, and the administrator's
+change does not.
 
 Be honest about what you just did. You excluded one wording, and an attacker who knows the
-exclusion can avoid your rule by other means: `wmic shadowcopy delete`, a PowerShell
-`Remove-WmiObject`, `diskshadow`, or copying `vssadmin.exe` to another file name. A rule anchored
-on a program name is the weakest kind. Writing down what it misses, in `falsePositives` and in
-your own notes, is part of the job.
+exclusion walks straight past it: `/maxsize=1%` is a share of the disk too, and shrinks the storage
+just as well. So does copying `vssadmin.exe` to another file name, or changing the storage through
+WMI (`Win32_ShadowStorage`) from a script. A rule anchored on a program name is the weakest kind.
+Writing down what it misses, in `falsePositives` and in your own notes, is part of the job.
 
 ## 7. See it in the app
 
@@ -231,11 +237,14 @@ its own.
 ## 8. Where to go next
 
 - **Another rule.** The six documents renamed to `.locked` in the `melted-dropper` replay add no
-  points to anything. A rule on a `FileRename` whose `detail` (the new name) ends in `.locked`
-  would catch them in a replay. Before you are pleased, read the comment in
-  `Monitoring/EtwMonitor.cs`: the kernel's rename event carries only the **old** name, so on a live
-  machine that rule would not fire. Replay tests the rule's logic, not what the monitors report,
-  and finding that gap is as valuable as writing the rule.
+  points to anything: the built-in mass-rename check (`builtin-mass-rename`) starts at ten of the
+  user's documents in a minute (`detection.massRenameMinFiles`). A rule on a `FileRename` whose
+  `detail` (the new name) ends in `.locked` would catch those six in a replay. Before you are
+  pleased, read the comment in `Monitoring/EtwMonitor.cs`: the kernel's rename event carries only
+  the **old** name, so on a live machine that rule would not fire. Replay tests the rule's logic,
+  not what the monitors report, and finding that gap is as valuable as writing the rule. (The
+  built-in check knows it: on a live machine it learns the new extension when the program opens the
+  renamed file, or counts the same ransom note left in each folder.)
 - **A rule someone already wrote, in Sigma.** BruceEDR also reads Sigma rules, the YAML format
   detection engineers share, from `rules\sigma`. Each is translated into a rule like the one you
   wrote, or left out with the reason when it cannot be matched exactly.

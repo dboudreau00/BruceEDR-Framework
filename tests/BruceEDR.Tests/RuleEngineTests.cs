@@ -615,7 +615,13 @@ public class RuleEngineTests
                     FilePath = @"C:\Users\dev\source\myproject\bin\Release\app.dll" },
             new() { Kind = SignalKind.DnsQuery, Pid = 13, Domain = "github.com" },
             new() { Kind = SignalKind.DnsQuery, Pid = 13, Domain = "registry.npmjs.org" },
-            new() { Kind = SignalKind.NetworkConnect, Pid = 13, RemoteAddress = "140.82.121.4", RemotePort = 443 }
+            new() { Kind = SignalKind.NetworkConnect, Pid = 13, RemoteAddress = "140.82.121.4", RemotePort = 443 },
+            // A backup agent's shadow copy housekeeping and a look at the boot settings: not ransomware.
+            new() { Kind = SignalKind.ProcessStart, Pid = 14, ProcessName = "vssadmin.exe", CommandLine = "vssadmin.exe list shadows" },
+            new() { Kind = SignalKind.ProcessStart, Pid = 15, ProcessName = "vssadmin.exe", CommandLine = "vssadmin.exe delete shadows /for=C: /oldest" },
+            new() { Kind = SignalKind.ProcessStart, Pid = 16, ProcessName = "wmic.exe", CommandLine = "wmic.exe shadowcopy call create Volume=C:\\" },
+            new() { Kind = SignalKind.ProcessStart, Pid = 17, ProcessName = "bcdedit.exe", CommandLine = "bcdedit.exe /enum" },
+            new() { Kind = SignalKind.ProcessStart, Pid = 18, ProcessName = "wbadmin.exe", CommandLine = "wbadmin.exe get versions" }
         };
 
         var fired = new List<string>();
