@@ -124,7 +124,10 @@ $contained | Select-Object Pid, Generation, ProcessName, Score, IncidentId
 ```
 
 Each profile has, among others, `Pid`, `Generation`, `ProcessName`, `ImagePath`, `Score`, `Trusted`
-and `Contained`. `GET /api/v1/profiles/{pid}` returns `{"profile": ..., "lineage": ...}`, or
+and `Contained`. `Score` is what was counted; for a program a trusted publisher signed, `TrustDiscount`
+is what the verdict takes off it (the reason listed as `[-30] Signed by a trusted publisher`) and
+`VerdictScore` is the score the verdict was decided on. `GET /api/v1/profiles/{pid}` returns
+`{"profile": ..., "lineage": ...}`, or
 `{"error":"no tracked process","pid":N}` (still with status 200) when the agent is not following
 that pid.
 

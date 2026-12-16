@@ -64,6 +64,7 @@ public sealed class ShippedRuleProofTests : IDisposable
     [InlineData("10-credential-access.json", "browser-login-data-access", "infostealer-chain.jsonl")]
     [InlineData("10-credential-access.json", "browser-cookie-store-access", "melted-dropper.jsonl")]
     [InlineData("30-command-and-control.json", "dns-dynamic-dns-provider", "rat-beacon.jsonl")]
+    [InlineData("00-core-lolbin.json", "recovery-shadow-copies-deleted", "10-ransomware-mass-rename.jsonl")]
     public void A_shipped_rule_that_stops_scoring_fails_the_self_test(string pack, string ruleId, string scenario)
     {
         // The shipped packs with one rule switched off: what a rule that no longer matches looks like to the replay.

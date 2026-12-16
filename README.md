@@ -392,25 +392,26 @@ unrestricted HTTP client reachable from its console would be a liability, not a 
 
 ## Writing detections
 
-Detection rules are JSON. No C#, no rebuild. This one flags deleting every volume shadow copy,
-which ransomware does before it encrypts anything, and no shipped rule looks at it:
+Detection rules are JSON. No C#, no rebuild. The shipped packs score deleting the volume shadow
+copies, which ransomware does before it encrypts anything. This one flags the quieter way to get rid
+of them, shrinking the storage they live in, which no shipped rule looks at:
 
 ```json
 {
-  "id": "shadow-copies-deleted",
-  "title": "Volume shadow copies deleted from the command line",
-  "description": "vssadmin or wmic was told to delete every volume shadow copy. Ransomware does this first so that files cannot be restored.",
+  "id": "shadow-storage-shrunk",
+  "title": "Shadow copy storage resized from the command line",
+  "description": "vssadmin was told to resize the storage of the volume shadow copies. Shrinking it makes Windows delete the copies that no longer fit, which ransomware does so that files cannot be restored.",
   "severity": "high",
   "score": 50,
   "techniques": ["T1490"],
   "kinds": ["ProcessStart"],
   "detection": [{
     "all": [
-      { "field": "processName", "op": "in", "values": ["vssadmin.exe", "wmic.exe"] },
-      { "field": "commandLine", "op": "regex", "value": "(?i)(delete\\s+shadows|shadowcopy\\s+delete)" }
+      { "field": "processName", "op": "in", "values": ["vssadmin.exe"] },
+      { "field": "commandLine", "op": "regex", "value": "(?i)resize\\s+shadowstorage" }
     ]
   }],
-  "falsePositives": ["An administrator freeing disk space with vssadmin delete shadows."]
+  "falsePositives": ["An administrator giving the shadow copies more room, or less room on a disk that is filling up."]
 }
 ```
 
@@ -572,6 +573,17 @@ changes take effect on restart.
   among many, not a verdict.
 - **DGA scoring has real false positives** on CDN and cloud hostnames. It scores; it does not
   convict.
+- **Ransomware is seen by what it renames, not by what it writes.** The built-in mass-rename check
+  scores a program that renames, or replaces with a copy, ten of the user's documents in a minute
+  (under a user folder, outside AppData) and either gives them an extension no document type has or
+  leaves the same note in their folders. The shipped rules score vssadmin, wmic, wbadmin, bcdedit and
+  PowerShell removing shadow copies, the backup catalog or boot repair; with the mass rename by the
+  same program, or the one that started it, that reaches the contain score. A live rename event names
+  only the old file, a program that encrypts a document in place and keeps its name is not seen, and
+  documents on other drives or shares are not counted. When the check fires the first documents are
+  already lost: the recovery commands before it are the warning to act on. The thresholds are
+  `detection.massRenameMinFiles`, `massRenameWindowSeconds`, `ransomNoteMinFolders` and
+  `recoveryInhibitedWindowSeconds`.
 - **The network map shows allocation geography, not packet geography.** It resolves the country
   an address block is *registered* to, from offline RIR data at `/16` resolution — so CDNs,
   anycast and hosting resellers land in the wrong place, and IPv6 is not mapped at all. Never

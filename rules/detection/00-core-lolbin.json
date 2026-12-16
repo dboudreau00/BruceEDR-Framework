@@ -1,6 +1,6 @@
 {
   "name": "Core LOLBin and script-host abuse",
-  "description": "Execution-stage detections: signed Microsoft binaries used as a proxy for attacker code, script hosts launched from documents, and obfuscated script bodies surfaced by AMSI. These are the highest-yield, lowest-cost detections in the pack and are loaded first.",
+  "description": "Execution-stage detections: signed Microsoft binaries used as a proxy for attacker code, script hosts launched from documents, and obfuscated script bodies surfaced by AMSI. These are the highest-yield, lowest-cost detections in the pack and are loaded first. The last three score the signed Windows tools ransomware runs to switch off recovery before it encrypts (shadow copies, the backup catalog, boot repair); the encryption itself, a burst of the user's documents renamed, is the engine's built-in mass-rename check, which joins the two when one program does both.",
   "rules": [
     {
       "id": "lolbin-office-parent",
@@ -471,6 +471,101 @@
       ],
       "falsePositives": [
         "A handful of legitimate hardware-vendor and administration scripts P/Invoke into kernel32; this is rare, but it does happen on engineering workstations and on some backup agents."
+      ]
+    },
+    {
+      "id": "recovery-shadow-copies-deleted",
+      "title": "Volume shadow copies deleted",
+      "description": "vssadmin, wmic or PowerShell was told to delete volume shadow copies. Shadow copies are how Windows restores earlier versions of files, so ransomware deletes them before it encrypts anything. Check what started the command, and whether the same program, or the one above it, renames or rewrites the user's documents next: that is the encryption. Shrinking the shadow storage (vssadmin resize shadowstorage) removes copies too and is not covered here; docs/FIRST_RULE.md writes that rule.",
+      "author": "BruceEDR",
+      "severity": "high",
+      "score": 50,
+      "techniques": ["T1490"],
+      "references": [
+        "https://attack.mitre.org/techniques/T1490/",
+        "https://learn.microsoft.com/windows-server/administration/windows-commands/vssadmin-delete-shadows"
+      ],
+      "enabled": true,
+      "oncePerProcess": true,
+      "kinds": ["ProcessStart", "ScriptContent"],
+      "detection": [
+        {
+          "all": [
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\bdelete\\s+shadows\\b(?![^&|\\r\\n]*/oldest\\b)" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\bshadowcopy\\b[^&|\\r\\n]{0,200}?\\bdelete\\b" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "commandLine", "op": "regex", "value": "(?i)win32_shadowcopy[\\s\\S]{0,300}?(?:\\.delete\\s*\\(|remove-ciminstance|remove-wmiobject|\\brcim\\b|\\brwmi\\b)|(?:remove-ciminstance|remove-wmiobject)[\\s\\S]{0,300}?win32_shadowcopy" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "scriptText", "op": "regex", "value": "(?i)win32_shadowcopy[\\s\\S]{0,300}?(?:\\.delete\\s*\\(|remove-ciminstance|remove-wmiobject|\\brcim\\b|\\brwmi\\b)|(?:remove-ciminstance|remove-wmiobject)[\\s\\S]{0,300}?win32_shadowcopy" }
+          ]
+        }
+      ],
+      "falsePositives": [
+        "An administrator deleting every shadow copy to free disk space or before re-imaging a machine. Deleting only the oldest copy (vssadmin delete shadows /oldest) is housekeeping and is not scored.",
+        "A backup or imaging script that clears old shadow copies from the command line before it makes a new one. Backup products that manage their copies through the VSS programming interface run no command and are not seen here.",
+        "A renamed copy of vssadmin.exe still matches, because the command line is matched and not the program name; deleting copies from a diskshadow script file is not seen, because the commands are in the file and not on the command line."
+      ]
+    },
+
+    {
+      "id": "recovery-backup-catalog-deleted",
+      "title": "Windows backup catalog or system state backups deleted",
+      "description": "wbadmin was told to delete the backup catalog or the system state backups. Without the catalog Windows Server Backup cannot find the backups it made, which is why ransomware deletes it beside the shadow copies. Check who ran it and whether a backup job was due; then look for the same program, or the one that started it, renaming the user's documents.",
+      "author": "BruceEDR",
+      "severity": "high",
+      "score": 50,
+      "techniques": ["T1490"],
+      "references": [
+        "https://attack.mitre.org/techniques/T1490/",
+        "https://learn.microsoft.com/windows-server/administration/windows-commands/wbadmin-delete-catalog"
+      ],
+      "enabled": true,
+      "oncePerProcess": true,
+      "kinds": ["ProcessStart"],
+      "detection": [
+        {
+          "all": [
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\bwbadmin(?:\\.exe)?\"?\\s+delete\\s+(?:catalog\\b|(?:systemstatebackup|backup)\\b(?![^&|\\r\\n]*-keepversions\\s*:\\s*[1-9]))" }
+          ]
+        }
+      ],
+      "falsePositives": [
+        "An administrator rebuilding a damaged backup catalog deletes it first (wbadmin delete catalog), then restores it with wbadmin restore catalog.",
+        "Removing old system state backups with -deleteOldest to free space. Keeping the newest ones with -keepVersions is housekeeping and is not scored."
+      ]
+    },
+
+    {
+      "id": "recovery-boot-repair-disabled",
+      "title": "Windows automatic boot repair switched off",
+      "description": "bcdedit set recoveryenabled to no, or bootstatuspolicy to ignoreallfailures, so that Windows does not start its recovery environment after a failed boot. Ransomware does this so that the machine cannot repair itself once the files are encrypted. Check who ran it, and whether the same program, or the one that started it, deletes shadow copies or renames documents.",
+      "author": "BruceEDR",
+      "severity": "high",
+      "score": 50,
+      "techniques": ["T1490"],
+      "references": [
+        "https://attack.mitre.org/techniques/T1490/",
+        "https://learn.microsoft.com/windows-hardware/drivers/devtest/bcdedit--set"
+      ],
+      "enabled": true,
+      "oncePerProcess": true,
+      "kinds": ["ProcessStart"],
+      "detection": [
+        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)\\brecoveryenabled\\s+(?:no|off|false|0)\\b" }] },
+        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)\\bbootstatuspolicy\\s+ignoreallfailures\\b" }] }
+      ],
+      "falsePositives": [
+        "Kiosk, classroom and lab images switch automatic repair off on purpose so that a power cut does not leave the machine at a recovery screen. Those changes are made by the imaging script once, when the machine is built."
       ]
     }
   ]
