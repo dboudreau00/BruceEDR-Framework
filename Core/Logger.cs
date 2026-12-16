@@ -112,6 +112,13 @@ public sealed class Logger
         Emit(new BruceEvent { Level = "WARN", Category = "system", Message = message });
     }
 
+    /// <summary>A warning with its subject attached and its own category, such as work BruceEDR stopped before it finished.</summary>
+    public void Warn(BruceEvent detail)
+    {
+        WriteLine(ConsoleColor.Yellow, "[WARN] " + detail.Message, always: true);
+        Emit(detail with { Level = "WARN" });
+    }
+
     /// <summary>An error with no exception behind it, such as a setting the agent could not use or a telemetry source that stopped on its own.</summary>
     public void Error(string message)
     {

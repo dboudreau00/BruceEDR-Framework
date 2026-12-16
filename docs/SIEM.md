@@ -29,6 +29,11 @@ hands every event it logs to the Forwarder over a local pipe (see [COMPANIONS.md
   itself and applies a change a few seconds after you save the file, with no restart.
 - It keeps its place: if the Forwarder was stopped for a while it asks the agent for the events it
   missed and sends them, and it says in an event when the agent had already forgotten some.
+- The last lines of a run are written after the agent has closed its link to the Forwarder, so they
+  are in the incident file only: the `shutdown complete.` line and one `WARN` line, with the trigger
+  `unconfirmed at shutdown`, for each piece of work the agent stopped before it finished, including
+  events the Forwarder had not been handed yet (see
+  [INTEGRATIONS.md](INTEGRATIONS.md#3-your-receiver-a-webhook)).
 - `BruceEDR.exe --test-outputs` and `--set-webhook-secret` still work: they run the Forwarder's own
   commands. `BruceEDR.Forwarder.exe --status` and `--doctor` say how it is doing.
 

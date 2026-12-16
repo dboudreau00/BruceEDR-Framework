@@ -176,6 +176,7 @@ public sealed partial class Composition : IDisposable
                   (h.PendingReview > 0 ? $", {h.PendingReview} of them after an interrupted release" : "") +
                   ". They stay suspended until released: stop BruceEDR (schtasks /End /TN BruceEDRWatchdog, then " +
                   "sc stop BruceEDR) and run BruceEDR.exe --cleanup as administrator, which checks each one's start time first.");
+        ReportInterruptedReleases(comp.Log);
         return comp;
     }
 
@@ -1406,7 +1407,7 @@ public sealed partial class Composition : IDisposable
         try { _configWatcher?.Dispose(); } catch { }
         try { _control?.Dispose(); } catch { }
         // Before the engine and the sinks go: a companion in the middle of an action gets its answer or a goodbye, not a broken pipe.
-        try { CompanionHub?.Dispose(); } catch { }
+        StopCompanionHub();
         try { _kernel?.Dispose(); } catch { }
         try
         {

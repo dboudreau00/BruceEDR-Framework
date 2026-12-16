@@ -606,7 +606,10 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
 
 ## 11. Telemetry & audit
 
-- `incidents.jsonl` - one JSON line per WARN/QUARANTINE/ACTION event.
+- `incidents.jsonl` - one JSON line per WARN/QUARANTINE/ACTION event. A run ends with a
+  `shutdown complete.` line; work BruceEDR stopped before it finished or confirmed (containment
+  still waiting, an action still queued, events the Forwarder had not been handed) gets one WARN
+  line each just before it, with the trigger `unconfirmed at shutdown`.
 - `audit.log` - the same events in a **keyed (HMAC-SHA256) hash chain** with a sibling
   head-anchor (`audit.log.anchor`) and key (`audit.log.key`). Run `audit` in the console
   (or `AuditLogSink.Verify`) to detect alteration, reordering, interior deletion, tail

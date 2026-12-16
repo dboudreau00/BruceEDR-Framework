@@ -113,6 +113,20 @@ is always lower than any number of the new run, and the `gap` that follows says 
 The cursor is saved a moment after an event is handled, so after a crash the last few events can arrive twice. A companion
 treats an event it has already handled as harmless.
 
+A companion writes each gap as a `WARN` event (trigger `forwarder gap` or `antivirus bridge gap`), so it is in the incident file.
+The numbers themselves are not on the events in that file, so the core writes them beside them, and a gap can be read there:
+
+- when the core starts: `companion hub: the events of this run are numbered from N`;
+- when it stops: `companion hub stopped after event number S`, and how far each companion that follows the stream had been
+  handed it ("had been handed every event", or "up to number L");
+- if a companion had not been handed every event by then, one `WARN` line with the trigger `unconfirmed at shutdown` names
+  them: "Events numbered L+1 to S (up to ...) had not been handed to the Forwarder when BruceEDR stopped". They are the last
+  lines of that run in the file.
+
+A companion that keeps running while the core restarts reports one gap after the restart, ending at N - 1. Of that gap only the
+numbers up to S were events; S + 1 to N - 1 were never used. So a gap that starts after S lost nothing, and one that starts at
+or before S lost exactly the events the `unconfirmed at shutdown` line lists.
+
 A client that falls behind loses events first (the ring is the queue: what it did not read before the ring turned over is
 announced as a gap). A client that falls behind again and again, or that stops reading altogether, is disconnected. The core is
 never slowed by a companion: logging an event is a lock and a signal, and never waits for a reader.
