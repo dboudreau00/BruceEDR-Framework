@@ -67,6 +67,9 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
     private readonly ILabSource _source;
     private readonly Action<Action> _post;
     private readonly IClock _clock;
+    private readonly Action<string> _log;
+    // Started by Stop(); read when the stopped run has been built and shown, for the one timing line (#98).
+    private System.Diagnostics.Stopwatch? _stopClock;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private ReplayFile? _file;
     private LabRuleSources? _rules;
@@ -76,8 +79,10 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
     private CancellationTokenSource? _cts;
     private int _loadingRules;
 
-    public LabViewModel(ILabSource source, Action<Action>? post = null, IClock? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
+    public LabViewModel(ILabSource source, Action<Action>? post = null, IClock? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null,
+                        Action<string>? log = null)
     {
+        _log = log ?? (_ => { });
         _source = source;
         _post = post ?? (a => a());
         _clock = clock ?? SystemClock.Instance;
@@ -380,13 +385,16 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
 
         try
         {
+            long playedMs = 0;
             var (result, built) = await Task.Run(async () =>
             {
                 var r = await LabRun.PlayAsync(scenario, rules, Feed.Post, pace,
                     n => _post(() => { Progress = total == 0 ? 1 : (double)n / total; RunLine = $"Replayed {n.ToString("N0", CultureInfo.InvariantCulture)} of {Count(total, "signal")}..."; }),
                     ct).ConfigureAwait(false);
+                playedMs = _stopClock?.ElapsedMilliseconds ?? 0;
                 return (r, LabResultView.Build(r, sources));
             });
+            long builtMs = _stopClock?.ElapsedMilliseconds ?? 0;
             _result = result;
             _resultScenario = scenario;
             _resultRules = ruleWords;
@@ -396,6 +404,9 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
                 ? $"Stopped after {result.SignalsFed.ToString("N0", CultureInfo.InvariantCulture)} of {Count(total, "signal")}."
                 : $"Done: {Count(result.SignalsFed, "signal")} replayed with {ruleWords}.";
             Feed.Post(ConsoleLine.Note(result.Stopped ? "Replay stopped." : "Replay finished."));
+            if (result.Stopped && _stopClock is { } clock)
+                _log($"lab stop timings: {FileName}, {result.SignalsFed} of {total} signals replayed, replay ended {playedMs} ms after Stop, " +
+                     $"results built {builtMs} ms after Stop, back on screen after {clock.ElapsedMilliseconds} ms");
         }
         catch (Exception ex)
         {
@@ -403,13 +414,19 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
         }
         finally
         {
+            _stopClock = null;
             IsRunning = false;
             RaiseCommands();
         }
     }
 
     /// <summary>Stops the replay at the next event. What ran so far is shown; it cannot be exported.</summary>
-    public void Stop() => _cts?.Cancel();
+    public void Stop()
+    {
+        if (_cts is null) return;
+        if (IsRunning) _stopClock ??= System.Diagnostics.Stopwatch.StartNew();
+        _cts.Cancel();
+    }
 
     // ================================================================== the results
 

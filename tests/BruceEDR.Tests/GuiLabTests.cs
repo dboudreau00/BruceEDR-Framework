@@ -246,6 +246,42 @@ public sealed class GuiLabTests
     }
 
     [Fact]
+    public async Task Stopping_a_replay_writes_one_timing_line_and_a_replay_that_finishes_writes_none()
+    {
+        // #98: the main app logs where the time goes when a replay ends; the Lab's Stop did not.
+        var lines = new List<string>();
+        var clock = new ManualClock(Start);
+        LabViewModel? vm = null;
+        vm = new LabViewModel(new FakeLab(), clock: clock, log: lines.Add, delay: (t, ct) =>
+        {
+            vm!.Stop();
+            return Task.FromCanceled(new CancellationToken(true));
+        });
+        await vm.EnsureRulesAsync();
+        await vm.LoadFileAsync("cleared.evtx");
+        vm.SelectedPace = vm.Paces.Single(p => p.Value == 1);
+        await vm.RunAsync();
+
+        var line = Assert.Single(lines);
+        Assert.StartsWith("lab stop timings: cleared.evtx, 1 of 4 signals replayed, replay ended ", line);
+        Assert.Contains(" ms after Stop, results built ", line);
+        Assert.Contains(" ms after Stop, back on screen after ", line);
+
+        // The same page, run to its end: nothing was stopped, so nothing is logged.
+        var quiet = new List<string>();
+        var done = new LabViewModel(new FakeLab(), log: quiet.Add);
+        await done.EnsureRulesAsync();
+        await done.LoadFileAsync("cleared.evtx");
+        await done.RunAsync();
+        Assert.Empty(quiet);
+
+        // A Stop pressed with no run going starts no clock that a later run could report.
+        done.Stop();
+        await done.RunAsync();
+        Assert.Empty(quiet);
+    }
+
+    [Fact]
     public async Task A_new_file_resets_the_previous_run_and_export_drops_the_import_hint()
     {
         var (vm, source) = await Loaded();

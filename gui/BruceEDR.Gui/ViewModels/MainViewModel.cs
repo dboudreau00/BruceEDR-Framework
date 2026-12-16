@@ -101,7 +101,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // Built here, filled when its tab is first opened: a look asks Windows (WMI) and must not slow the window down.
         Integrations = new IntegrationsViewModel(new IntegrationsSource(configPath, () => _composition));
         // The LEARN pages are replays: they run their own engine on a manual clock and never touch the one this app monitors with.
-        Lab = new LabViewModel(new LabSource(configPath), a => _dispatcher.BeginInvoke(a));
+        Lab = new LabViewModel(new LabSource(configPath), a => _dispatcher.BeginInvoke(a), log: AppLog.Info);
         Exercises = new ExercisesViewModel(new ExerciseSource(), a => _dispatcher.BeginInvoke(a));
         OpenLabCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = LabTabIndex; });
         OpenExercisesCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; });
