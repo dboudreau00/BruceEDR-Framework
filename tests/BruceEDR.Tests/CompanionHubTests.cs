@@ -347,13 +347,15 @@ public sealed class CompanionHubTests
     [Fact]
     public async Task A_client_that_goes_quiet_for_too_long_is_disconnected_and_a_ping_keeps_it()
     {
-        using var hub = NewHub(tune: b => b.IdleTimeout = TimeSpan.FromMilliseconds(700));
+        using var hub = NewHub(tune: b => b.IdleTimeout = TimeSpan.FromMilliseconds(1500));
         using var quiet = await RawClient.HelloAsync(hub.PipeName, "scout");
         using var chatty = await RawClient.HelloAsync(hub.PipeName, "forwarder");
         await quiet.ReadUntilAsync("welcome");
         await chatty.ReadUntilAsync("welcome");
 
-        for (int i = 0; i < 6; i++) { await chatty.SendAsync(new PingMessage()); await Task.Delay(250); }
+        // A ping every 200 ms against 1.5 s of idle time: a busy machine has to stall for over a second to cost the chatty client
+        // its place, while the quiet one is gone well before the loop ends.
+        for (int i = 0; i < 10; i++) { await chatty.SendAsync(new PingMessage()); await Task.Delay(200); }
 
         Assert.True(await quiet.ClosedAsync());
         Assert.Equal("forwarder", Assert.Single(hub.Status().Clients).Name);
