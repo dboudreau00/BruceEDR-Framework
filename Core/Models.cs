@@ -189,6 +189,16 @@ public sealed record ProfileSnapshot
     public required string ImagePath { get; init; }
     public required int Score { get; init; }
     public required bool Trusted { get; init; }
+
+    /// <summary>
+    /// The points the verdict takes off <see cref="Score"/> because a trusted publisher signed the image: the reason listed
+    /// as "[-N] Signed by a trusted publisher". 0 for a program nobody trusted. <see cref="Score"/> is what was counted.
+    /// </summary>
+    public int TrustDiscount { get; init; }
+
+    /// <summary>The score the verdict was decided on: <see cref="Score"/> less <see cref="TrustDiscount"/>, never below zero.</summary>
+    public int VerdictScore => Math.Max(0, Score - Math.Max(0, TrustDiscount));
+
     public required bool Contained { get; init; }
     public required bool SuspendedByAnalyst { get; init; }
     public bool ReleasedByAnalyst { get; init; }

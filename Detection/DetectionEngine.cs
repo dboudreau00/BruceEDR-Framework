@@ -2215,6 +2215,8 @@ public sealed class DetectionEngine
         ImagePath = p.ImagePath,
         Score = p.Score,
         Trusted = p.Trusted,
+        // The discount Decide takes off, so the number the verdict used travels with the snapshot (see VerdictScore).
+        TrustDiscount = p.Trusted ? _trustDiscount : 0,
         Contained = p.Contained && !p.ReleasedByAnalyst,
         ReleasedByAnalyst = p.ReleasedByAnalyst,
         SuspendedByAnalyst = p.SuspendedByAnalyst,
