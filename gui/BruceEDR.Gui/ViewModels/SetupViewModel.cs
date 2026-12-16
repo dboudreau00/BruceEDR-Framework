@@ -647,6 +647,9 @@ public sealed class SetupViewModel : ViewModelBase
     public ScenarioInfo? SelectedScenario { get => _selectedScenario; set => Set(ref _selectedScenario, value); }
     public bool HasScenarios => Scenarios.Count > 0;
 
+    private static bool IsEducationIncident(string path)
+        => string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "education", StringComparison.OrdinalIgnoreCase);
+
     private void LoadScenarios()
     {
         var found = new List<ScenarioInfo>();
@@ -655,7 +658,7 @@ public sealed class SetupViewModel : ViewModelBase
             string dir = Path.Combine(AppContext.BaseDirectory, "Replay", "scenarios");
             if (Directory.Exists(dir))
                 // .jsonl scenarios, and Windows event recordings (.evtx, Sysmon .xml, .json or .zip exports) put beside them.
-                foreach (var file in ReplayLoader.FindIn(dir))
+                foreach (var file in ReplayLoader.FindShipped(dir))
                 {
                     try
                     {
@@ -666,7 +669,8 @@ public sealed class SetupViewModel : ViewModelBase
                 }
         }
         catch { }
-        Scenarios = found.OrderBy(s => s.IsBenign).ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        // The shipped scenarios first, then the education incidents in their own folder; benign ones last within each group.
+        Scenarios = found.OrderBy(s => IsEducationIncident(s.Path)).ThenBy(s => s.IsBenign).ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         SelectedScenario = Scenarios.FirstOrDefault(s => s.Name == _selectedScenario?.Name) ?? Scenarios.FirstOrDefault();
         OnPropertyChanged(nameof(Scenarios));
         OnPropertyChanged(nameof(HasScenarios));
