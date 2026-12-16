@@ -36,6 +36,17 @@ public static class CleanupWording
         _ => "BruceEDR is busy. Check monitoring status and try again."
     };
 
+    /// <summary>
+    /// The busy line after another look at the engine lock (issue 89). The line is a reading of who held the lock when Clean up was
+    /// pressed, and it stayed red after that engine stopped. Returns "" once no engine holds the lock (the line goes), the line for
+    /// whoever holds it now, or null while the line shown is still right.
+    /// </summary>
+    public static string? BusyNow(string shown, bool heldNow, EngineHolder? holderNow)
+    {
+        string now = heldNow ? Busy(holderNow) : "";
+        return string.Equals(now, shown, StringComparison.Ordinal) ? null : now;
+    }
+
     /// <summary>The question asked before the Settings button does anything.</summary>
     public const string Confirm =
         "Contained programs may run again and regain network access.\n\n" +

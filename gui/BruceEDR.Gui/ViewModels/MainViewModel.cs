@@ -222,6 +222,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _scoutTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _scoutTimer.Tick += (_, _) => { _ = Scout.RefreshStatusAsync(); _ = RefreshServiceWatchAsync(); };
         _scoutTimer.Tick += (_, _) => PollIntegrations();
+        // Settings' "stop it first" line goes when the engine that blocked Clean up stops (issue 89).
+        _scoutTimer.Tick += (_, _) => Settings.RefreshCleanupBusy();
         _scoutTimer.Start();
         _ = RefreshServiceWatchAsync();
 
@@ -426,6 +428,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (!Set(ref _serviceWatch, value)) return;
             OnPropertyChanged(nameof(ShowIdleDetail));
             OnPropertyChanged(nameof(EmptyListNote));
+            OnPropertyChanged(nameof(DashboardHealth));
             RaiseRail();
             if (!_isLive) StatusText = value.Short;
             // The set-up screen read the service once when it opened. Someone who follows its advice and stops the service must
@@ -1460,9 +1463,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private string _lastHealthAlert = "";
     private DashboardHealth? _dashboardHealth;
+    /// <summary>
+    /// The Dashboard's health row: this app's engine's while it runs (none during a replay), the service's while this app runs no
+    /// engine and the service does (issue 88: the row was missing then), and none when nothing runs.
+    /// </summary>
     public DashboardHealth? DashboardHealth
     {
-        get => _dashboardHealth;
+        get => _isLive ? _dashboardHealth : _serviceWatch.Health;
         private set { if (Set(ref _dashboardHealth, value)) RaiseRail(); }
     }
 
@@ -1991,6 +1998,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(TabsEnabled));
             OnPropertyChanged(nameof(ShowIdleDetail));
             OnPropertyChanged(nameof(EmptyListNote));
+            OnPropertyChanged(nameof(DashboardHealth));
             RaiseRail();
             CommandManager.InvalidateRequerySuggested();
         }

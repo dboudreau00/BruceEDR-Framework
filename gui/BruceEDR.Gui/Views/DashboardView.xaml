@@ -310,7 +310,7 @@
                     <TextBlock DockPanel.Dock="Right" Text="&#xE83D;" Style="{StaticResource Icon}" Margin="12,0,8,0" AutomationProperties.Name="Antivirus queue"/>
                     <TextBlock Text="&#xE823;" Style="{StaticResource Icon}" Margin="0,0,8,0" AutomationProperties.Name="Process recovery"/>
                     <TextBlock VerticalAlignment="Center" Text="{Binding DashboardHealth.RecoveryText}" TextTrimming="CharacterEllipsis"
-                               ToolTip="Saved process identities for cleanup. Some processes may have exited."/>
+                               ToolTip="{Binding DashboardHealth.RecoveryTip}"/>
                 </DockPanel>
             </Border>
 
@@ -371,7 +371,8 @@
                     <Ellipse Style="{StaticResource StatDot}"/>
                 </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" MaxWidth="310" TextTrimming="CharacterEllipsis" Style="{StaticResource Text.Title}" FontSize="15" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" MaxWidth="310" TextTrimming="CharacterEllipsis" Style="{StaticResource Text.Title}" FontSize="15" VerticalAlignment="Center"
+                               AutomationProperties.HeadingLevel="Level1"/>
                     <!-- The mode is this app's engine's. With no engine here it would say MONITOR ONLY beside a service that may be enforcing. -->
                     <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" MinWidth="98" Margin="12,0,0,0" VerticalAlignment="Center"
                                Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
@@ -423,8 +424,9 @@
                             <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Label}" VerticalAlignment="Center"
                                        Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
+                        <!-- The Dashboard has no page title: its headline is the state, and a screen reader finds it as the page's heading. -->
                         <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" Style="{StaticResource Text.Display}" Margin="0,5,0,0"
-                                   TextTrimming="CharacterEllipsis"/>
+                                   TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1"/>
                         <TextBlock Margin="0,4,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Monitors}"
                                    FontFamily="{StaticResource Font.Data}" FontSize="10.5" Foreground="{StaticResource Brush.Faint}">
                             <Run Text="monitors"/>
@@ -437,7 +439,7 @@
             <Border Grid.Column="1" Style="{StaticResource Card}" Padding="16,12,16,10">
                 <DockPanel>
                     <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <TextBlock Text="Activity" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                        <TextBlock Text="Activity" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Border Style="{StaticResource LegendSwatch}" Background="{StaticResource Brush.Threat}"/>
                             <TextBlock Text="contain verdict" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
@@ -550,7 +552,7 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Process verdicts" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Process verdicts" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                             <Border Style="{StaticResource Pill}" Margin="10,0,0,0">
                                 <TextBlock Text="{Binding Threats.Count}" Style="{StaticResource Pill.Text}"/>
                             </Border>
