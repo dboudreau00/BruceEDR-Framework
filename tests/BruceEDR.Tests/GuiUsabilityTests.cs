@@ -41,6 +41,38 @@ public class GuiUsabilityTests
     }
 
     [Fact]
+    public void On_A_Short_Rail_The_Status_Box_Gives_Its_Room_To_The_Tabs_And_The_List_Ends_At_A_Line()
+    {
+        // Issue 105: at 150 % on a 1600 x 900 screen the last tab that fit ("Detection lab") was cut in half right at the status
+        // box and read as hidden behind it. The rail is about 510 to 545 px tall there and about 570 px in a 1000 x 634 window;
+        // the default 1240 x 780 window (about 715) and a maximised 1366 x 768 laptop window (about 670) keep the full box.
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var doc = XDocument.Parse(Gui("Themes", "Controls.xaml"));
+        var styles = doc.Root!.Elements().ToList();
+        var rail = styles.First(s => (string?)s.Attribute(x + "Key") == "Nav.Rail");
+        var dock = rail.Descendants(Wpf + "DockPanel").First();
+
+        var bottom = dock.Elements(Wpf + "Border").Single(b => (string?)b.Attribute("DockPanel.Dock") == "Bottom");
+        Assert.Equal("0,1,0,0", (string?)bottom.Attribute("BorderThickness"));          // a line between the list and the box
+        Assert.Equal("ScrollViewer", dock.Elements().Last().Name.LocalName);             // the list takes what is left, and scrolls
+        var texts = bottom.Descendants(Wpf + "TextBlock").ToList();
+        foreach (var bound in new[] { "{Binding RailDetail}", "{Binding AppVersion}" })
+            Assert.Equal("{StaticResource Nav.ShortHidden}", (string?)texts.Single(t => (string?)t.Attribute("Text") == bound).Attribute("Style"));
+        Assert.Null(texts.Single(t => (string?)t.Attribute("Text") == "{Binding RailStatus}").Attribute("Style"));   // the status itself stays
+        Assert.Contains(bottom.Descendants(Wpf + "Setter"),                                                             // and the version is a hover away
+            s => (string?)s.Attribute("Property") == "ToolTip" && (string?)s.Attribute("Value") == "{Binding AppVersion}");
+
+        var hidden = styles.Single(s => (string?)s.Attribute(x + "Key") == "Nav.ShortHidden");
+        var trigger = hidden.Descendants(Wpf + "DataTrigger").Single();
+        Assert.Equal("{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=DockPanel}, Converter={StaticResource Nav.Short}, ConverterParameter=620}",
+            (string?)trigger.Attribute("Binding"));
+        Assert.Equal("Collapsed", (string?)trigger.Element(Wpf + "Setter")!.Attribute("Value"));
+        // The converter is declared in this dictionary, before anything uses it, so the template never looks for it elsewhere.
+        int converter = styles.FindIndex(e => e.Name.LocalName == "LessThanConverter" && (string?)e.Attribute(x + "Key") == "Nav.Short");
+        Assert.True(converter >= 0 && converter < styles.IndexOf(hidden) && converter < styles.IndexOf(rail));
+    }
+
+    [Fact]
     public void The_Selected_Tab_Scrolls_Itself_Into_View()
     {
         // Ctrl+, and the jumps from other screens select a tab the scroll area may have moved off screen.
