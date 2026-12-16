@@ -159,20 +159,26 @@
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
+                    <!-- The note has a row of its own above the map, as on the Process map: drawn over the map, it covered the
+                         centre node in a short window (issue 105). The map fits itself to the space below it. -->
                     <Grid Grid.Row="0">
-                    <v:MapCanvas x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <v:MapCanvas Grid.Row="1" x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
                                  AutomationProperties.Name="File tree" AutomationProperties.LiveSetting="Polite"
                                  AutomationProperties.HelpText="Use arrow keys to select, Enter to activate, F to fit, plus or minus to zoom."
                                  SelectedKey="{Binding SelectedKey, Mode=TwoWay}"
                                  Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"/>
 
-                    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="12">
+                    <StackPanel Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="12">
                         <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Command="{Binding FitCommand}"
                                 ToolTip="Show the whole map (F). Scroll to zoom, drag to move, double-click a group to fold it."/>
                     </StackPanel>
 
                     <!-- The right margin keeps a long note (the cap, Radial turned off) clear of the Fit and Fold buttons; it wraps instead. -->
-                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12,90,0" Padding="12,7" CornerRadius="8"
+                    <Border Grid.Row="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12,90,0" Padding="12,7" CornerRadius="8"
                             Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D" BorderThickness="1"
                             Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
@@ -185,7 +191,7 @@
                         </StackPanel>
                     </Border>
 
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440"
+                    <StackPanel Grid.RowSpan="2" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440"
                                 Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
                         <Border Width="64" Height="64" CornerRadius="32" Background="{StaticResource Brush.EmberDim}" BorderBrush="#66FF8A3D" BorderThickness="1" HorizontalAlignment="Center">
                             <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="26" Foreground="{StaticResource Brush.Ember}" HorizontalAlignment="Center" VerticalAlignment="Center"/>

@@ -274,6 +274,29 @@ public class GuiUsabilityTests
         Assert.Contains("\"ended\" =>", Gui("Views", "Charts.cs"));
     }
 
+    // ------------------------------------------------------------ issue 105: the map's note never covers the map
+
+    [Theory]
+    [InlineData("FileMapView.xaml")]
+    [InlineData("ProcessMapView.xaml")]
+    public void The_Maps_Note_Sits_In_A_Row_Above_The_Map_Not_Over_It(string view)
+    {
+        // In a 1000 x 634 window the File map's centre node was drawn under the orange note ("No melted, deleted or renamed files
+        // here"): the note lay over the map in the same cell. Above it, the map fits itself to the space that is left.
+        XNamespace v = "clr-namespace:BruceEDR.Gui.Views";
+        var doc = XDocument.Parse(Gui("Views", view));
+        var map = doc.Descendants(v + "MapCanvas").Single();
+        var note = doc.Descendants(Wpf + "Border").Single(b => (string?)b.Attribute("Visibility") == "{Binding HasNote, Converter={StaticResource BoolToVis}}");
+        var grid = map.Parent!;
+        Assert.Same(grid, note.Parent);
+        var rows = grid.Element(Wpf + "Grid.RowDefinitions")!.Elements(Wpf + "RowDefinition").Select(r => (string?)r.Attribute("Height") ?? "*").ToList();
+        int Row(XElement e) => int.Parse((string?)e.Attribute("Grid.Row") ?? "0");
+        Assert.True(Row(note) < Row(map), "the note's row is above the map's");
+        Assert.Equal("Auto", rows[Row(note)]);                       // it takes no room when there is no note
+        Assert.Equal("*", rows[Row(map)]);
+        Assert.Null(map.Attribute("Grid.RowSpan"));
+    }
+
     // ------------------------------------------------------------ issue 105: Ctrl+K takes fast typing
 
     [Fact]
