@@ -535,6 +535,9 @@ public sealed class CompanionHub : IEventSink
                 bool wroteAny = false;
                 while (c.Control.Reader.TryRead(out var control))
                 {
+                    // The core is stopping: hand over the events still waiting before saying goodbye, so the companion's
+                    // last event is the core's last event and a restart gap starts where the core really stopped.
+                    if (ReferenceEquals(control, c.ByeFrame) && !_running && c.Subscribed) await DrainEventsBeforeBye(c).ConfigureAwait(false);
                     await WriteAsync(c, control).ConfigureAwait(false);
                     wroteAny = true;
                     if (ReferenceEquals(control, c.ByeFrame)) { EndClient(c, c.ByeReason ?? "closing"); return; }
@@ -572,6 +575,20 @@ public sealed class CompanionHub : IEventSink
         finally
         {
             if (c.ByeReason is { } reason && c.Disposed == 0) EndClient(c, reason);
+        }
+    }
+
+    /// <summary>Sends the events a client has not had yet, for at most 700 ms (the stop waits one second for the goodbyes).</summary>
+    private async Task DrainEventsBeforeBye(Client c)
+    {
+        var limit = Stopwatch.StartNew();
+        while (limit.ElapsedMilliseconds < 700 && NextEvent(c, out var frame, out var gapFrame, out long sentSeq))
+        {
+            if (gapFrame is not null) await WriteAsync(c, gapFrame).ConfigureAwait(false);
+            if (frame is null) continue;
+            await WriteAsync(c, frame).ConfigureAwait(false);
+            Interlocked.Increment(ref c.EventsSent);
+            Interlocked.Exchange(ref c.LastSent, sentSeq);
         }
     }
 

@@ -114,6 +114,7 @@ public sealed class ForwarderCompanion : ICompanion
         _current = null;
         if (last is not null) Retire(last);
         if (_ctx is not null) PublishCounters(null);
+        if (_ctx is not null) { try { await _ctx.Hub.FlushAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { } }
     }
 
     private void Handle(BruceEvent e)
@@ -263,7 +264,12 @@ public sealed class ForwarderCompanion : ICompanion
         foreach (var (kind, sink) in Sinks(o))
         {
             try { sink.Dispose(); } catch { }
-            if (sink.ShutdownWarning is { } warning) _ctx?.Warn(warning);
+            if (sink.ShutdownWarning is { } warning)
+            {
+                _ctx?.Warn(warning);
+                // Also to the core, so the incident file says what this output left unconfirmed (it is lost when the core is away).
+                _ctx?.Hub.SendEvent(new BruceEvent { Level = "WARN", Category = "system", Process = "BruceEDR.Forwarder.exe", Trigger = BruceEDR.Core.BruceHost.UnconfirmedAtShutdownTrigger, Message = warning });
+            }
             lock (_gate) AddTo(_carry, kind, sink);
         }
     }

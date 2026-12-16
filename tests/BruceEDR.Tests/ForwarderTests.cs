@@ -329,6 +329,30 @@ public sealed class ForwarderTests : IDisposable
         lock (held) foreach (var c in held) c.Dispose();
     }
 
+    [Fact]
+    public async Task An_output_that_has_events_it_could_not_confirm_when_the_Forwarder_stops_tells_the_core_so_the_incident_file_has_it()
+    {
+        using var stuck = new TcpListener(IPAddress.Loopback, 0);
+        stuck.Start();
+        var held = new List<TcpClient>();
+        _ = Task.Run(async () => { while (true) { try { var c = await stuck.AcceptTcpClientAsync(); lock (held) held.Add(c); } catch { return; } } });
+        string url = $"http://127.0.0.1:{((IPEndPoint)stuck.LocalEndpoint).Port}/hook";
+        string cfg = WriteConfig(new { webhook = new { enabled = true, url } });
+        string pipe = RandomPipe();
+        var backend = new FakeBackend();
+        var rig = NewRig(cfg, Track(NewHub(backend, pipe)), backend, pipe);
+        rig.Start();
+        Assert.True(await rig.ReadyAsync());
+
+        for (int i = 0; i < 30; i++) rig.Hub.Emit(new BruceEvent { Level = "INFO", Message = "x" + i });
+        Assert.True(await WaitAsync(() => rig.Counter("received") >= 30, 10000), rig.LogText());
+        await rig.StopAsync();
+
+        Assert.True(await WaitAsync(() => { lock (backend.Events) return backend.Events.Any(e => e.Companion == "forwarder" && e.Event.Trigger == "unconfirmed at shutdown"); }, 5000), rig.LogText());
+        stuck.Stop();
+        lock (held) foreach (var c in held) c.Dispose();
+    }
+
     // ------------------------------------------------------------------ cursor, gap
 
     [Fact]

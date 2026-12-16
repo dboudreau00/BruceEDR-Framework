@@ -699,6 +699,26 @@ public sealed class CompanionHubTests
     }
 
     [Fact]
+    public async Task A_stopping_core_hands_a_following_companion_the_events_it_has_not_had_before_it_says_bye()
+    {
+        var hub = NewHub();
+        using var c = await RawClient.HelloAsync(hub.PipeName, "forwarder");
+        await c.ReadUntilAsync("welcome");
+        await c.SendAsync(new SubscribeMessage());
+        Assert.True(await WaitAsync(() => hub.Status().Clients.Count == 1 && hub.Status().Clients[0].Subscribed));
+
+        // Events are waiting when the stop begins: the last of them must reach the companion ahead of the goodbye.
+        for (int i = 0; i < 600; i++) hub.Emit(Event("last" + i + new string('x', 400)));
+        var stopping = Task.Run(hub.Dispose);
+
+        var seqs = await c.ReadEventsAsync(600);
+        Assert.Equal(Enumerable.Range(1001, 600).Select(i => (long)i), seqs);
+        var bye = await c.ReadUntilAsync("bye");
+        Assert.Contains("stopping", bye!.Value.GetProperty("reason").GetString());
+        await stopping;
+    }
+
+    [Fact]
     public void Emit_before_the_hub_is_started_keeps_nothing_and_never_throws()
     {
         var hub = new CompanionHub(new CompanionHubOptions { PipeName = RandomPipe() });

@@ -458,7 +458,19 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         return false;
     }
 
-    /// <summary>Reports a detection (the antivirus bridge). The core scores the process once, and only when pid and start time match. False when it could not be queued.</summary>
+    /// <summary>
+    /// Waits, for at most <paramref name="max"/>, until what was queued with <see cref="SendEvent"/> has gone to the core. A companion
+    /// that is stopping calls this last so its final event is not cut off by the disconnect. Returns at once when not connected.
+    /// </summary>
+    public async Task FlushAsync(TimeSpan max)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool waited = false;
+        while (sw.Elapsed < max && Connected && _outbox.Reader.Count > 0) { waited = true; await Task.Delay(10).ConfigureAwait(false); }
+        if (waited && Connected) await Task.Delay(100).ConfigureAwait(false);   // the last frame is out of the queue but may still be on its way
+    }
+
+        /// <summary>Reports a detection (the antivirus bridge). The core scores the process once, and only when pid and start time match. False when it could not be queued.</summary>
     public bool SendDetection(IngestDetectionMessage detection)
     {
         if (_outbox.Writer.TryWrite(CompanionCodec.EncodeFrame(detection))) return true;
