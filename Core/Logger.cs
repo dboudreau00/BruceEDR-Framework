@@ -112,6 +112,13 @@ public sealed class Logger
         Emit(new BruceEvent { Level = "WARN", Category = "system", Message = message });
     }
 
+    /// <summary>A warning with its subject attached and its own category, such as work BruceEDR stopped before it finished.</summary>
+    public void Warn(BruceEvent detail)
+    {
+        WriteLine(ConsoleColor.Yellow, "[WARN] " + detail.Message, always: true);
+        Emit(detail with { Level = "WARN" });
+    }
+
     /// <summary>An error with no exception behind it, such as a setting the agent could not use or a telemetry source that stopped on its own.</summary>
     public void Error(string message)
     {
@@ -129,7 +136,7 @@ public sealed class Logger
     public void Warn(DetectionResult d)
     {
         var s = d.Snapshot;
-        WriteLine(ConsoleColor.Yellow, $"[WARN] pid {s.Pid} {s.ProcessName} score={s.Score} :: {d.Trigger}");
+        WriteLine(ConsoleColor.Yellow, $"[WARN] pid {s.Pid} {s.ProcessName} score={ScoreText(s)} :: {d.Trigger}");
         Emit(ToEvent("WARN", d));
     }
 
@@ -141,7 +148,7 @@ public sealed class Logger
             if (AdmitConsoleLine(always: true))
             {
                 SetColor(ConsoleColor.Red);
-                SafeWrite($"[QUARANTINE] pid {s.Pid} {s.ProcessName} score={s.Score} :: {d.Trigger}");
+                SafeWrite($"[QUARANTINE] pid {s.Pid} {s.ProcessName} score={ScoreText(s)} :: {d.Trigger}");
                 foreach (var r in s.Reasons) SafeWrite("    " + r);
                 ResetColor();
             }
@@ -160,6 +167,10 @@ public sealed class Logger
     /// this process from a later one with the same pid (its start time). Only pid, name and image used to be sent.
     /// The command line goes through the same redaction as the incident digest: it can carry passwords and tokens.
     /// </summary>
+    /// <summary>The counted score, and the score the verdict used when a trusted-signer discount made them differ.</summary>
+    internal static string ScoreText(ProfileSnapshot s)
+        => s.TrustDiscount > 0 ? $"{s.Score} (verdict {s.VerdictScore}, after the trusted-signer discount of {s.TrustDiscount})" : s.Score.ToString();
+
     internal static BruceEvent ToEvent(string level, DetectionResult d)
     {
         var s = d.Snapshot;

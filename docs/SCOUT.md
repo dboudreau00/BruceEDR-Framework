@@ -412,7 +412,7 @@ missing it says which installer feature to add and returns 2.
 
 | Command | What it does |
 | --- | --- |
-| `BruceEDR.exe --scout-test <rule-id or name>` | A dry run: the steps, in order, with their earliest start. Executes nothing, needs no administrator. Exit code 2 for an unknown rule or a name no rule watches. |
+| `BruceEDR.exe --scout-test <rule-id or name>` | A dry run: the steps, in order, with their earliest start, and what each would do (`would run for real` when armed, `dry run: nothing is done` in a dry run). When the rule would not run at all (Scout off, the rule off, or a rule with an error that does not load) it says why first and lists each step as `Skipped` with what it is for. Executes nothing, needs no administrator. Exit code 2 for an unknown rule or a name no rule watches. |
 | `BruceEDR.exe --scout-set-password` | Sets or replaces the unlock password at a prompt. Administrator. |
 | `BruceEDR.exe --scout-unlock` | Lists the lockdown and lifts it with the password, with the Scout service stopped or running and with the core stopped or running. Administrator. |
 | `BruceEDR.exe --scout-ack-commands` | Shows the custom commands warning and records that you typed `RUN AS SYSTEM`. Administrator. |

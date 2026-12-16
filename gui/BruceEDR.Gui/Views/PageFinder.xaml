@@ -3,7 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Find a page" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         ResizeMode="NoResize" Width="460" Height="438" Background="{StaticResource Brush.Ink}"
-        FontFamily="{StaticResource Font.Ui}" PreviewKeyDown="OnKey">
+        FontFamily="{StaticResource Font.Ui}" PreviewKeyDown="OnKey" PreviewTextInput="OnText"
+        FocusManager.FocusedElement="{Binding ElementName=Query}">
     <DockPanel Margin="16">
         <TextBox DockPanel.Dock="Top" x:Name="Query" Style="{StaticResource Input.Search}"
                  AutomationProperties.Name="Search pages" TextChanged="Filter" Height="36"/>

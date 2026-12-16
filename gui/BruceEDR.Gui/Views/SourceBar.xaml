@@ -72,7 +72,9 @@
                                             <Button Grid.Column="1" Style="{StaticResource Btn.Icon}" Content="&#xE74D;" Margin="4,0,0,0" Height="auto"
                                                     ToolTip="Delete this saved session"
                                                     Command="{Binding DataContext.DeleteSessionCommand, ElementName=Root}"
-                                                    CommandParameter="{Binding}"/>
+                                                    CommandParameter="{Binding}">
+                                                <AutomationProperties.Name><Binding Path="Name" StringFormat="Delete the saved session {0}"/></AutomationProperties.Name>
+                                            </Button>
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>

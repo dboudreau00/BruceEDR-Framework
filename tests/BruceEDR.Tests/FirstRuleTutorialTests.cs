@@ -74,7 +74,7 @@ public sealed class FirstRuleTutorialTests : IDisposable
 
         Assert.NotEqual(0, exit);
         Assert.Contains("FAIL (3 signals, 0 verdict(s))", output);
-        Assert.Contains("rule 'shadow-copies-deleted' scored nothing for pid 4300 (rules that did score: none)", output);
+        Assert.Contains("rule 'shadow-storage-shrunk' scored nothing for pid 4300 (rules that did score: none)", output);
         // The claim the whole tutorial rests on: no shipped rule or built-in check scores this command line.
         Assert.Contains("reasons: none scored any process", output);
     }
@@ -89,7 +89,7 @@ public sealed class FirstRuleTutorialTests : IDisposable
         Assert.Contains("pid 4300 vssadmin.exe  score 50", output);
         // Exactly one reason in the whole run: it is the rule's, and nothing else already covered the behaviour.
         Assert.Single(Regex.Matches(output, @"^\s+\|\s+[+-]\d+\s{2}", RegexOptions.Multiline));
-        Assert.Single(Regex.Matches(output, @"\+50\s+shadow-copies-deleted"));
+        Assert.Single(Regex.Matches(output, @"\+50\s+shadow-storage-shrunk"));
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class FirstRuleTutorialTests : IDisposable
         var (exit, output) = Run("90-my-first-rule.json.off", RuleV1, ("my-first-rule.jsonl", Scenario));
 
         Assert.NotEqual(0, exit);
-        Assert.Contains("unmet: rule:shadow-copies-deleted:pid=4300", output);
+        Assert.Contains("unmet: rule:shadow-storage-shrunk:pid=4300", output);
     }
 
     [Fact]
@@ -110,8 +110,8 @@ public sealed class FirstRuleTutorialTests : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains("my-first-rule.jsonl              PASS", output);
         Assert.Contains("my-first-rule-benign.jsonl       FAIL", output);
-        Assert.Contains("rule 'shadow-copies-deleted' DID score for any process", output);
-        Assert.Contains("vssadmin.exe delete shadows /for=C: /oldest", output);
+        Assert.Contains("rule 'shadow-storage-shrunk' DID score for any process", output);
+        Assert.Contains("vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=20%", output);
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public sealed class FirstRuleTutorialTests : IDisposable
         var rule = Assert.Single(set.Rules);
 
         Assert.Empty(set.BlockingErrors);
-        Assert.Equal("shadow-copies-deleted", rule.Id);
+        Assert.Equal("shadow-storage-shrunk", rule.Id);
         Assert.Equal(new[] { "T1490" }, rule.Techniques);
         Assert.True(AttackCatalog.IsKnown("T1490"));
         // "50 is a warning on its own under either monitoring profile".

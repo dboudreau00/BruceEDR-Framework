@@ -149,7 +149,7 @@ public sealed class ForwarderTests : IDisposable
     }
 
     private Rig NewRig(string configPath, CompanionHub? hub = null, FakeBackend? backend = null, string? pipe = null,
-        Func<string, string?>? writeRisk = null, TimeSpan? tick = null, string? secret = null)
+        Func<string, string?>? writeRisk = null, TimeSpan? tick = null, string? secret = null, Func<long>? millis = null)
     {
         backend ??= new FakeBackend();
         string name = pipe ?? RandomPipe();
@@ -157,7 +157,7 @@ public sealed class ForwarderTests : IDisposable
         var rig = new Rig(hub, backend, name, TempPaths(Path.Combine(_dir, "companions")), configPath, new ForwarderOptions
         {
             InstallDirectory = _dir, Tick = tick ?? TimeSpan.FromMilliseconds(100), ConfigWriteRisk = writeRisk ?? (_ => null),
-            Environment = variable => variable == "BRUCE_FWD_TEST_SECRET" ? secret : null, SecretFileRisk = _ => null
+            Environment = variable => variable == "BRUCE_FWD_TEST_SECRET" ? secret : null, SecretFileRisk = _ => null, Millis = millis
         });
         _rigs.Add(rig);
         return rig;
@@ -262,6 +262,48 @@ public sealed class ForwarderTests : IDisposable
     }
 
     [Fact]
+    public async Task An_output_that_keeps_failing_is_logged_at_once_then_with_a_growing_wait_while_the_status_follows_every_event()
+    {
+        // The 3.9.2 lab test: forwarder.log had a WARN every 2 seconds for as long as syslog was down.
+        int answer = 500;
+        long now = 0;
+        using var web = new OutputsTests.HttpCatcher(_ => Volatile.Read(ref answer) == 200 ? (200, "OK", "{}") : (500, "Server Error", "broken"));
+        var backend = new FakeBackend();
+        var rig = NewRig(WriteConfig(Telemetry(webhook: web)), backend: backend, millis: () => Interlocked.Read(ref now));
+        rig.Start();
+        Assert.True(await rig.ReadyAsync());
+        string[] Summaries() => rig.LogText().Split('\n').Where(l => l.Contains(" WARN ") && l.Contains("is failing since")).ToArray();
+
+        for (int i = 1; i <= 6; i++)
+        {
+            rig.Hub.Emit(Event(i));
+            int lost = i;
+            Assert.True(await WaitAsync(() => rig.Status().Status?.LastProblem?.Contains($"({lost} event(s) lost)") == true, 10000), rig.LogText());
+        }
+        // The status took every change; the log said it once, and the once-only line and event are as before.
+        Assert.Single(Summaries());
+        Assert.Contains("repeated after 1 min at the earliest", Summaries()[0]);
+        Assert.Single(rig.LogText().Split('\n'), l => l.Contains("is failing, so events are NOT reaching it"));
+        lock (backend.Events) Assert.Single(backend.Events, e => e.Event.Level == "ERROR");
+
+        // A minute later the next change is logged, and the wait doubles.
+        Interlocked.Exchange(ref now, 61_000);
+        rig.Hub.Emit(Event(7));
+        Assert.True(await WaitAsync(() => Summaries().Length == 2, 10000), rig.LogText());
+        Assert.Contains("(7 event(s) lost)", Summaries()[1]);
+        Assert.Contains("repeated after 2 min at the earliest", Summaries()[1]);
+
+        // Working again, then failing again: a new failure is logged at once.
+        Volatile.Write(ref answer, 200);
+        rig.Hub.Emit(Event(8));
+        Assert.True(await WaitAsync(() => rig.Status().Status?.State == CompanionStates.Running, 10000), rig.LogText());
+        Volatile.Write(ref answer, 500);
+        rig.Hub.Emit(Event(9));
+        Assert.True(await WaitAsync(() => Summaries().Length == 3, 10000), rig.LogText());
+        Assert.Contains("repeated after 1 min at the earliest", Summaries()[2]);
+    }
+
+    [Fact]
     public async Task A_destination_that_never_answers_fills_the_queue_and_events_are_dropped_and_counted_while_the_stream_keeps_flowing()
     {
         // The old in-core sink had a bounded queue of 4096 and dropped, counting, what did not fit. So does the Forwarder.
@@ -283,6 +325,30 @@ public sealed class ForwarderTests : IDisposable
         Assert.True(await WaitAsync(() => rig.Counter("webhookDropped") > 0, 10000), rig.LogText());
         Assert.True(rig.Counter("queueDepth") > 0);
         Assert.Contains("send queue is full", rig.Status().Status!.LastProblem);
+        stuck.Stop();
+        lock (held) foreach (var c in held) c.Dispose();
+    }
+
+    [Fact]
+    public async Task An_output_that_has_events_it_could_not_confirm_when_the_Forwarder_stops_tells_the_core_so_the_incident_file_has_it()
+    {
+        using var stuck = new TcpListener(IPAddress.Loopback, 0);
+        stuck.Start();
+        var held = new List<TcpClient>();
+        _ = Task.Run(async () => { while (true) { try { var c = await stuck.AcceptTcpClientAsync(); lock (held) held.Add(c); } catch { return; } } });
+        string url = $"http://127.0.0.1:{((IPEndPoint)stuck.LocalEndpoint).Port}/hook";
+        string cfg = WriteConfig(new { webhook = new { enabled = true, url } });
+        string pipe = RandomPipe();
+        var backend = new FakeBackend();
+        var rig = NewRig(cfg, Track(NewHub(backend, pipe)), backend, pipe);
+        rig.Start();
+        Assert.True(await rig.ReadyAsync());
+
+        for (int i = 0; i < 30; i++) rig.Hub.Emit(new BruceEvent { Level = "INFO", Message = "x" + i });
+        Assert.True(await WaitAsync(() => rig.Counter("received") >= 30, 10000), rig.LogText());
+        await rig.StopAsync();
+
+        Assert.True(await WaitAsync(() => { lock (backend.Events) return backend.Events.Any(e => e.Companion == "forwarder" && e.Event.Trigger == "unconfirmed at shutdown"); }, 5000), rig.LogText());
         stuck.Stop();
         lock (held) foreach (var c in held) c.Dispose();
     }

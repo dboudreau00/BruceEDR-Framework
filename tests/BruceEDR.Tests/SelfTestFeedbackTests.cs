@@ -23,20 +23,21 @@ public sealed class SelfTestFeedbackTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { }
     }
 
-    // A rule no shipped rule covers, and a trace that contains it.
+    // A rule no shipped rule covers (the shipped packs score deleting shadow copies, not shrinking their storage), and a
+    // trace that contains it.
     private const string ShadowRule = """
         {
           "name": "Test pack",
           "rules": [{
-            "id": "shadow-copies-deleted",
-            "title": "Volume shadow copies deleted from the command line",
-            "description": "Ransomware deletes shadow copies first so that files cannot be restored.",
+            "id": "shadow-storage-shrunk",
+            "title": "Shadow copy storage resized from the command line",
+            "description": "Ransomware shrinks the shadow copy storage so that Windows deletes the copies and files cannot be restored.",
             "score": 45,
             "techniques": ["T1490"],
             "kinds": ["ProcessStart"],
             "detection": [{ "all": [
-              { "field": "processName", "op": "in", "values": ["vssadmin.exe", "wmic.exe"] },
-              { "field": "commandLine", "op": "regex", "value": "(?i)(delete\\s+shadows|shadowcopy\\s+delete)" }
+              { "field": "processName", "op": "in", "values": ["vssadmin.exe"] },
+              { "field": "commandLine", "op": "regex", "value": "(?i)resize\\s+shadowstorage" }
             ] }],
             "falsePositives": ["A backup job."]
           }]
@@ -47,7 +48,7 @@ public sealed class SelfTestFeedbackTests : IDisposable
         "{\"meta\":{\"name\":\"shadow\",\"start\":\"2026-06-01T10:00:00Z\",\"expect\":[" + string.Join(",", expect.Select(e => "\"" + e + "\"")) + "]}}\n" +
         "{\"at\":0,\"kind\":\"ProcessStart\",\"pid\":1044,\"parentPid\":1004,\"processName\":\"explorer.exe\",\"imagePath\":\"C:\\\\Windows\\\\explorer.exe\",\"commandLine\":\"C:\\\\Windows\\\\explorer.exe\"}\n" +
         "{\"at\":1000,\"kind\":\"ProcessStart\",\"pid\":4000,\"parentPid\":1044,\"processName\":\"cmd.exe\",\"imagePath\":\"C:\\\\Windows\\\\System32\\\\cmd.exe\",\"commandLine\":\"cmd.exe\"}\n" +
-        "{\"at\":2500,\"kind\":\"ProcessStart\",\"pid\":4300,\"parentPid\":4000,\"processName\":\"vssadmin.exe\",\"imagePath\":\"C:\\\\Windows\\\\System32\\\\vssadmin.exe\",\"commandLine\":\"vssadmin.exe delete shadows /all /quiet\"}\n";
+        "{\"at\":2500,\"kind\":\"ProcessStart\",\"pid\":4300,\"parentPid\":4000,\"processName\":\"vssadmin.exe\",\"imagePath\":\"C:\\\\Windows\\\\System32\\\\vssadmin.exe\",\"commandLine\":\"vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=401MB\"}\n";
 
     /// <summary>A scratch rules folder holding the shipped packs plus, optionally, the rule under test, and a scenarios folder.</summary>
     private (string Rules, string Scenarios) Scratch(bool withMyRule, string scenarioText, string scenarioFile = "shadow.jsonl")
@@ -74,7 +75,7 @@ public sealed class SelfTestFeedbackTests : IDisposable
     [Fact]
     public void A_Rule_Expectation_Passes_Only_When_That_Rule_Is_The_One_That_Scored()
     {
-        const string expect = "rule:shadow-copies-deleted:pid=4300";
+        const string expect = "rule:shadow-storage-shrunk:pid=4300";
 
         var withRule = Scratch(withMyRule: true, Scenario(expect, "warn:pid=4300", "technique:T1490"));
         var (exit, output) = RunSelfTest(withRule.Rules, withRule.Scenarios);
@@ -88,7 +89,7 @@ public sealed class SelfTestFeedbackTests : IDisposable
         var withoutRule = Scratch(withMyRule: false, Scenario(expect));
         (exit, output) = RunSelfTest(withoutRule.Rules, withoutRule.Scenarios);
         Assert.NotEqual(0, exit);
-        Assert.Contains("unmet: rule:shadow-copies-deleted:pid=4300 -- rule 'shadow-copies-deleted' scored nothing for pid 4300", output);
+        Assert.Contains("unmet: rule:shadow-storage-shrunk:pid=4300 -- rule 'shadow-storage-shrunk' scored nothing for pid 4300", output);
     }
 
     [Fact]
@@ -111,12 +112,12 @@ public sealed class SelfTestFeedbackTests : IDisposable
     [Fact]
     public void A_No_Rule_Expectation_Holds_For_A_Benign_Trace_And_Fails_When_The_Rule_Fires()
     {
-        var s = Scratch(withMyRule: true, Scenario("no-rule:shadow-copies-deleted"));
+        var s = Scratch(withMyRule: true, Scenario("no-rule:shadow-storage-shrunk"));
         var (exit, output) = RunSelfTest(s.Rules, s.Scenarios);
 
         Assert.NotEqual(0, exit);
-        Assert.Contains("rule 'shadow-copies-deleted' DID score for any process", output);
-        Assert.Contains("vssadmin.exe delete shadows /all /quiet", output);
+        Assert.Contains("rule 'shadow-storage-shrunk' DID score for any process", output);
+        Assert.Contains("vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=401MB", output);
     }
 
     [Fact]

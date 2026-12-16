@@ -86,6 +86,12 @@ public sealed class CompanionClientOptions
     /// <summary>How many events sent while the core is away wait for it (the oldest are not kept: new ones are refused when full).</summary>
     public int OutboxEvents { get; init; } = 1000;
     public Action<string>? Log { get; init; }
+    /// <summary>For what an operator should notice (a refused pipe server). Null uses <see cref="Log"/>.</summary>
+    public Action<string>? Warn { get; init; }
+    /// <summary>A refused pipe server is logged the first time and then at most once in this long while it goes on.</summary>
+    public TimeSpan RefusalLogInterval { get; init; } = TimeSpan.FromHours(1);
+    /// <summary>Test seam: the clock of <see cref="RefusalLogInterval"/>, in milliseconds.</summary>
+    internal Func<long>? Millis { get; init; }
 }
 
 /// <summary>
@@ -110,11 +116,14 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
     private long _lastFlushMillis;
     private volatile bool _connected;
     private int _disposed;
+    private long _outboxQueued, _outboxWritten;
     private long _outboxDropped, _reconnects, _eventsReceived, _gapsReceived;
+    private readonly LogBackoff _refusals;
 
     public CompanionClient(CompanionClientOptions options)
     {
         _o = options;
+        _refusals = new LogBackoff(options.RefusalLogInterval, options.RefusalLogInterval, options.Millis);
         _outbox = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(Math.Max(1, options.OutboxEvents))
         { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
         _lastSeq = options.Cursor?.Read() ?? 0;
@@ -219,7 +228,10 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
             try { await client.ConnectAsync(timeout.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException(); }
             if ((_o.VerifyServer ?? CompanionServerCheck.Verify)(client) is { } refusal)
+            {
+                ReportRefusal(refusal);
                 throw new IOException("the pipe was refused: " + refusal);
+            }
             return client;
         }
         catch
@@ -227,6 +239,19 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
             client.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// A program that is not the core holds the pipe's name. The status file gives the reason at every try (every 1 to 30 seconds); the log
+    /// gets the first refusal at once and then one line per <see cref="CompanionClientOptions.RefusalLogInterval"/> while it goes on, never a
+    /// flood. The line holds the refusal's reason (which program holds the pipe) and the pipe's name, nothing the companion keeps.
+    /// </summary>
+    private void ReportRefusal(string refusal)
+    {
+        if (!_refusals.ShouldLog(out long held)) return;
+        string since = held > 0 ? $" It was refused {held} more time(s) since the last line." : "";
+        (_o.Warn ?? _o.Log)?.Invoke($"refused the pipe '{_o.PipeName}': {refusal}. Another program may be posing as the core, so this companion " +
+            $"does not connect to it and keeps trying.{since} This is said again at most once every {LogBackoff.Describe(_o.RefusalLogInterval)} while it goes on.");
     }
 
     /// <summary>One connection from hello to its end. True when the hub welcomed this companion.</summary>
@@ -258,6 +283,7 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
 
         ServerVersion = welcome.ServerVersion;
         LastProblem = null;
+        _refusals.Reset();      // the core holds the pipe again: a later impostor is said at once
         // A saved number above the hub's own is from a different run of the core: follow from now.
         if (LastSeq > welcome.Seq && welcome.Seq > 0)
         {
@@ -309,7 +335,10 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         try
         {
             await foreach (var frame in _outbox.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
                 await WriteAsync(stream, frame, ct).ConfigureAwait(false);
+                Interlocked.Increment(ref _outboxWritten);
+            }
         }
         catch { /* the session is ending; the read loop reports why */ }
     }
@@ -426,17 +455,31 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         {
             using var doc = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(e, Json.Compact));
             var frame = CompanionCodec.EncodeFrame(new IngestEventMessage { Event = doc.RootElement.Clone() });
-            if (_outbox.Writer.TryWrite(frame)) return true;
+            if (_outbox.Writer.TryWrite(frame)) { Interlocked.Increment(ref _outboxQueued); return true; }
         }
         catch { /* falls through to the count */ }
         Interlocked.Increment(ref _outboxDropped);
         return false;
     }
 
-    /// <summary>Reports a detection (the antivirus bridge). The core scores the process once, and only when pid and start time match. False when it could not be queued.</summary>
+    /// <summary>
+    /// Waits, for at most <paramref name="max"/>, until what was queued with <see cref="SendEvent"/> has gone to the core. A companion
+    /// that is stopping calls this last so its final event is not cut off by the disconnect. Returns at once when not connected.
+    /// </summary>
+    public async Task FlushAsync(TimeSpan max)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long target = Interlocked.Read(ref _outboxQueued);
+        // Until the writer has put every frame queued so far on the pipe (counted when the write returns, not when the frame leaves
+        // the queue: a frame taken off the queue is not yet sent).
+        while (sw.Elapsed < max && Connected && Interlocked.Read(ref _outboxWritten) < target) await Task.Delay(10).ConfigureAwait(false);
+        if (Connected && Interlocked.Read(ref _outboxWritten) >= target && target > 0) await Task.Delay(100).ConfigureAwait(false);   // written, not yet read by the core
+    }
+
+        /// <summary>Reports a detection (the antivirus bridge). The core scores the process once, and only when pid and start time match. False when it could not be queued.</summary>
     public bool SendDetection(IngestDetectionMessage detection)
     {
-        if (_outbox.Writer.TryWrite(CompanionCodec.EncodeFrame(detection))) return true;
+        if (_outbox.Writer.TryWrite(CompanionCodec.EncodeFrame(detection))) { Interlocked.Increment(ref _outboxQueued); return true; }
         Interlocked.Increment(ref _outboxDropped);
         return false;
     }

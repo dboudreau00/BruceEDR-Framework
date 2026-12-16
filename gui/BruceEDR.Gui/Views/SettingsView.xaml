@@ -76,7 +76,7 @@
                             <Border Style="{StaticResource SectionIcon}">
                                 <TextBlock Text="&#xEA18;" Style="{StaticResource SectionGlyph}"/>
                             </Border>
-                            <TextBlock Text="Response" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Response" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                         </StackPanel>
                         <Grid>
                             <StackPanel>
@@ -133,7 +133,7 @@
                             <Border Style="{StaticResource SectionIcon}">
                                 <TextBlock Text="&#xE9D9;" Style="{StaticResource SectionGlyph}"/>
                             </Border>
-                            <TextBlock Text="Detection" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Detection" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                         </StackPanel>
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -197,7 +197,7 @@
                             <Border Style="{StaticResource SectionIcon}">
                                 <TextBlock Text="&#xE73E;" Style="{StaticResource SectionGlyph}"/>
                             </Border>
-                            <TextBlock Text="Trusted publishers" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Trusted publishers" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                         </StackPanel>
 
                         <TextBlock Text="PUBLISHER NAMES (ONE PER LINE)" Style="{StaticResource FieldLabel}"/>
@@ -232,7 +232,7 @@
                             <Border Style="{StaticResource SectionIcon}">
                                 <TextBlock Text="&#xE724;" Style="{StaticResource SectionGlyph}"/>
                             </Border>
-                            <TextBlock Text="Alert forwarding" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Alert forwarding" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                         </StackPanel>
 
                         <Grid>
@@ -519,7 +519,7 @@
                             <Border Style="{StaticResource SectionIcon}">
                                 <TextBlock Text="&#xE950;" Style="{StaticResource SectionGlyph}"/>
                             </Border>
-                            <TextBlock Text="Kernel enforcement" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Kernel enforcement" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                         </StackPanel>
                         <Grid>
                             <StackPanel>
@@ -540,7 +540,7 @@
                             <Border Style="{StaticResource SectionIcon}">
                                 <TextBlock Text="&#xE7F4;" Style="{StaticResource SectionGlyph}"/>
                             </Border>
-                            <TextBlock Text="Interface" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Interface" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                         </StackPanel>
                         <Grid>
                             <StackPanel>
@@ -616,7 +616,7 @@
                             <Border Style="{StaticResource SectionIcon}">
                                 <TextBlock Text="&#xE945;" Style="{StaticResource SectionGlyph}"/>
                             </Border>
-                            <TextBlock Text="Assistant" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Assistant" Style="{StaticResource Text.Title}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
                         </StackPanel>
 
                         <Grid>

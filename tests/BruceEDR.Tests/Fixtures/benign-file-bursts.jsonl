@@ -1,0 +1,199 @@
+{"#":"SYNTHESISED for the ransomware detections: the false-positive guard. Ordinary programs that touch many files at once, each in the way a ransomware check could mistake for encryption. Nothing here may be flagged."}
+{"#":"The user, host and file names are invented. The backup agent, viewer, photo organiser and paths are examples, not products this test was run against."}
+{"meta":{"name":"benign-file-bursts","description":"A backup job makes a shadow copy, reads the documents, renames last night's copies to .bak, writes an info file into each backup folder and then the new copies, then removes only the oldest shadow copy and keeps the three newest system state backups. An installer replaces its files in use and writes a readme into three folders. git switches a documentation repository to another branch, a build writes its outputs through temporary names, a photo organiser renames an import, Explorer moves a folder of documents to the Recycle Bin, an IDE saves every open file safely and a browser saves twelve attachments. What to look at: none of the mass-rename or recovery checks fire, and no process gets a verdict.","start":"2026-06-11T08:00:00Z","expect":["no-rule:builtin-mass-rename","no-rule:builtin-ransomware-chain","no-rule:recovery-shadow-copies-deleted","no-rule:recovery-backup-catalog-deleted","no-rule:recovery-boot-repair-disabled","verdicts<=0","no-quarantine:pid=8004","no-quarantine:pid=8100","no-quarantine:pid=8110","no-quarantine:pid=8120","no-quarantine:pid=8130","no-quarantine:pid=8140","no-quarantine:pid=8150","no-quarantine:pid=8200","no-quarantine:pid=8300","no-quarantine:pid=8400","no-quarantine:pid=8500","no-quarantine:pid=8600","no-quarantine:pid=8700"]}}
+{"at":0,"kind":"ProcessStart","pid":8004,"parentPid":8000,"processName":"explorer.exe","imagePath":"C:\\Windows\\explorer.exe","commandLine":"C:\\Windows\\explorer.exe","user":"LAB\\dev","detail":"already running; recorded so the ancestry resolves"}
+{"at":1000,"kind":"ProcessStart","pid":8100,"parentPid":700,"processName":"backupagent.exe","imagePath":"C:\\Program Files\\Contoso Backup\\backupagent.exe","commandLine":"\"C:\\Program Files\\Contoso Backup\\backupagent.exe\" --nightly","user":"LAB\\dev","detail":"the nightly backup job"}
+{"at":1200,"kind":"ProcessStart","pid":8110,"parentPid":8100,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe list shadows /for=C:","user":"LAB\\dev","detail":"lists the shadow copies"}
+{"at":1300,"kind":"ProcessStop","pid":8110,"processName":"vssadmin.exe","detail":"done"}
+{"at":1400,"kind":"ProcessStart","pid":8120,"parentPid":8100,"processName":"wmic.exe","imagePath":"C:\\Windows\\System32\\wbem\\WMIC.exe","commandLine":"wmic.exe shadowcopy call create Volume=C:\\","user":"LAB\\dev","detail":"makes a shadow copy to read from"}
+{"at":1700,"kind":"ProcessStop","pid":8120,"processName":"wmic.exe","detail":"done"}
+{"at":2000,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\handbook.docx","detail":"open"}
+{"at":2100,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\budget.xlsx","detail":"open"}
+{"at":2200,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\minutes.docx","detail":"open"}
+{"at":2300,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\roadmap.pptx","detail":"open"}
+{"at":2400,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\invoices.xlsx","detail":"open"}
+{"at":2500,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\contract.pdf","detail":"open"}
+{"at":2600,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\notes.txt","detail":"open"}
+{"at":2700,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\photo-01.jpg","detail":"open"}
+{"at":2800,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\photo-02.jpg","detail":"open"}
+{"at":2900,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\plan.pdf","detail":"open"}
+{"at":3000,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\team.csv","detail":"open"}
+{"at":3100,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Documents\\logo.png","detail":"open"}
+{"at":3200,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\handbook.docx","detail":"C:\\Users\\dev\\Backups\\Documents\\handbook.docx.bak"}
+{"at":3300,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\budget.xlsx","detail":"C:\\Users\\dev\\Backups\\Documents\\budget.xlsx.bak"}
+{"at":3400,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\minutes.docx","detail":"C:\\Users\\dev\\Backups\\Documents\\minutes.docx.bak"}
+{"at":3500,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\roadmap.pptx","detail":"C:\\Users\\dev\\Backups\\Documents\\roadmap.pptx.bak"}
+{"at":3600,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\invoices.xlsx","detail":"C:\\Users\\dev\\Backups\\Documents\\invoices.xlsx.bak"}
+{"at":3700,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\contract.pdf","detail":"C:\\Users\\dev\\Backups\\Documents\\contract.pdf.bak"}
+{"at":3800,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\notes.txt","detail":"C:\\Users\\dev\\Backups\\Documents\\notes.txt.bak"}
+{"at":3900,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\photo-01.jpg","detail":"C:\\Users\\dev\\Backups\\Documents\\photo-01.jpg.bak"}
+{"at":4000,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\photo-02.jpg","detail":"C:\\Users\\dev\\Backups\\Documents\\photo-02.jpg.bak"}
+{"at":4100,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\plan.pdf","detail":"C:\\Users\\dev\\Backups\\Documents\\plan.pdf.bak"}
+{"at":4200,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\team.csv","detail":"C:\\Users\\dev\\Backups\\Documents\\team.csv.bak"}
+{"at":4300,"kind":"FileRename","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\logo.png","detail":"C:\\Users\\dev\\Backups\\Documents\\logo.png.bak"}
+{"at":4400,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\backup-info.txt","detail":"create"}
+{"at":4500,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Pictures\\backup-info.txt","detail":"create"}
+{"at":4600,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Desktop\\backup-info.txt","detail":"create"}
+{"at":4700,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\handbook.docx","detail":"create"}
+{"at":4800,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\budget.xlsx","detail":"create"}
+{"at":4900,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\minutes.docx","detail":"create"}
+{"at":5000,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\roadmap.pptx","detail":"create"}
+{"at":5100,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\invoices.xlsx","detail":"create"}
+{"at":5200,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\contract.pdf","detail":"create"}
+{"at":5300,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\notes.txt","detail":"create"}
+{"at":5400,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\photo-01.jpg","detail":"create"}
+{"at":5500,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\photo-02.jpg","detail":"create"}
+{"at":5600,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\plan.pdf","detail":"create"}
+{"at":5700,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\team.csv","detail":"create"}
+{"at":5800,"kind":"FileCreate","pid":8100,"processName":"backupagent.exe","filePath":"C:\\Users\\dev\\Backups\\Documents\\logo.png","detail":"create"}
+{"at":5900,"kind":"ProcessStart","pid":8130,"parentPid":8100,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe delete shadows /for=C: /oldest /quiet","user":"LAB\\dev","detail":"removes the oldest copy to keep space free"}
+{"at":6200,"kind":"ProcessStop","pid":8130,"processName":"vssadmin.exe","detail":"done"}
+{"at":6300,"kind":"ProcessStart","pid":8140,"parentPid":8100,"processName":"wbadmin.exe","imagePath":"C:\\Windows\\System32\\wbadmin.exe","commandLine":"wbadmin.exe delete systemstatebackup -keepVersions:3 -quiet","user":"LAB\\dev","detail":"keeps the three newest system state backups"}
+{"at":6600,"kind":"ProcessStop","pid":8140,"processName":"wbadmin.exe","detail":"done"}
+{"at":6700,"kind":"ProcessStart","pid":8150,"parentPid":8100,"processName":"bcdedit.exe","imagePath":"C:\\Windows\\System32\\bcdedit.exe","commandLine":"bcdedit.exe /enum {default}","user":"LAB\\dev","detail":"reads the boot settings for the backup report"}
+{"at":6900,"kind":"ProcessStop","pid":8150,"processName":"bcdedit.exe","detail":"done"}
+{"at":15000,"kind":"ProcessStart","pid":8200,"parentPid":8004,"processName":"msiexec.exe","imagePath":"C:\\Windows\\System32\\msiexec.exe","commandLine":"\"C:\\Windows\\System32\\msiexec.exe\" /i \"C:\\Users\\dev\\Downloads\\viewer-2.4.msi\"","user":"LAB\\dev","detail":"an ordinary install"}
+{"at":15300,"kind":"FileRename","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\viewer.exe","detail":"C:\\Program Files\\Viewer\\viewer.exe.old"}
+{"at":15400,"kind":"FileCreate","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\viewer.exe","detail":"create"}
+{"at":15500,"kind":"FileRename","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\viewer.dll","detail":"C:\\Program Files\\Viewer\\viewer.dll.old"}
+{"at":15600,"kind":"FileCreate","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\viewer.dll","detail":"create"}
+{"at":15700,"kind":"FileRename","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\codecs.dll","detail":"C:\\Program Files\\Viewer\\codecs.dll.old"}
+{"at":15800,"kind":"FileCreate","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\codecs.dll","detail":"create"}
+{"at":15900,"kind":"FileRename","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\update.dll","detail":"C:\\Program Files\\Viewer\\update.dll.old"}
+{"at":16000,"kind":"FileCreate","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\update.dll","detail":"create"}
+{"at":16100,"kind":"FileCreate","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\readme.txt","detail":"create"}
+{"at":16200,"kind":"FileCreate","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\plugins\\readme.txt","detail":"create"}
+{"at":16300,"kind":"FileCreate","pid":8200,"processName":"msiexec.exe","filePath":"C:\\Program Files\\Viewer\\docs\\readme.txt","detail":"create"}
+{"at":16400,"kind":"ProcessStop","pid":8200,"processName":"msiexec.exe","detail":"done"}
+{"at":25000,"kind":"ProcessStart","pid":8300,"parentPid":8004,"processName":"git.exe","imagePath":"C:\\Program Files\\Git\\mingw64\\bin\\git.exe","commandLine":"git.exe checkout release-2026","user":"LAB\\dev","detail":"switches the working tree to another branch"}
+{"at":25200,"kind":"FileRename","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\.git\\index.lock","detail":"C:\\Users\\dev\\source\\repos\\handbook\\.git\\index"}
+{"at":25300,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\handbook.docx","detail":"delete"}
+{"at":25350,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\handbook.docx","detail":"create"}
+{"at":25400,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\budget.xlsx","detail":"delete"}
+{"at":25450,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\budget.xlsx","detail":"create"}
+{"at":25500,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\minutes.docx","detail":"delete"}
+{"at":25550,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\minutes.docx","detail":"create"}
+{"at":25600,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\roadmap.pptx","detail":"delete"}
+{"at":25650,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\roadmap.pptx","detail":"create"}
+{"at":25700,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\invoices.xlsx","detail":"delete"}
+{"at":25750,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\invoices.xlsx","detail":"create"}
+{"at":25800,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\contract.pdf","detail":"delete"}
+{"at":25850,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\contract.pdf","detail":"create"}
+{"at":25900,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\notes.txt","detail":"delete"}
+{"at":25950,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\notes.txt","detail":"create"}
+{"at":26000,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\photo-01.jpg","detail":"delete"}
+{"at":26050,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\photo-01.jpg","detail":"create"}
+{"at":26100,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\photo-02.jpg","detail":"delete"}
+{"at":26150,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\photo-02.jpg","detail":"create"}
+{"at":26200,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\plan.pdf","detail":"delete"}
+{"at":26250,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\plan.pdf","detail":"create"}
+{"at":26300,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\team.csv","detail":"delete"}
+{"at":26350,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\team.csv","detail":"create"}
+{"at":26400,"kind":"FileDelete","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters\\logo.png","detail":"delete"}
+{"at":26450,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\logo.png","detail":"create"}
+{"at":26500,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\README.txt","detail":"create"}
+{"at":26550,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\chapters-2026\\README.txt","detail":"create"}
+{"at":26600,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\images\\README.txt","detail":"create"}
+{"at":26650,"kind":"FileCreate","pid":8300,"processName":"git.exe","filePath":"C:\\Users\\dev\\source\\repos\\handbook\\templates\\README.txt","detail":"create"}
+{"at":26700,"kind":"ProcessStop","pid":8300,"processName":"git.exe","detail":"done"}
+{"at":35000,"kind":"ProcessStart","pid":8400,"parentPid":8004,"processName":"dotnet.exe","imagePath":"C:\\Program Files\\dotnet\\dotnet.exe","commandLine":"dotnet.exe build -c Release","user":"LAB\\dev","detail":"a release build"}
+{"at":35300,"kind":"FileCreate","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.dll.tmp","detail":"create"}
+{"at":35350,"kind":"FileRename","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.dll.tmp","detail":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.dll"}
+{"at":35400,"kind":"FileCreate","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.pdb.tmp","detail":"create"}
+{"at":35450,"kind":"FileRename","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.pdb.tmp","detail":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.pdb"}
+{"at":35500,"kind":"FileCreate","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.deps.json.tmp","detail":"create"}
+{"at":35550,"kind":"FileRename","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.deps.json.tmp","detail":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.deps.json"}
+{"at":35600,"kind":"FileCreate","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.Core.dll.tmp","detail":"create"}
+{"at":35650,"kind":"FileRename","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.Core.dll.tmp","detail":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.Core.dll"}
+{"at":35700,"kind":"FileCreate","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.Core.pdb.tmp","detail":"create"}
+{"at":35750,"kind":"FileRename","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.Core.pdb.tmp","detail":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.Core.pdb"}
+{"at":35800,"kind":"FileCreate","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.xml.tmp","detail":"create"}
+{"at":35850,"kind":"FileRename","pid":8400,"processName":"dotnet.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.xml.tmp","detail":"C:\\Users\\dev\\source\\repos\\app\\bin\\Release\\net8.0\\App.xml"}
+{"at":35900,"kind":"ProcessStop","pid":8400,"processName":"dotnet.exe","detail":"done"}
+{"at":40000,"kind":"ProcessStart","pid":8500,"parentPid":8004,"processName":"photosort.exe","imagePath":"C:\\Program Files\\PhotoSort\\photosort.exe","commandLine":"\"C:\\Program Files\\PhotoSort\\photosort.exe\"","user":"LAB\\dev","detail":"sorts an import from a phone"}
+{"at":40300,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0001.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 01.jpg"}
+{"at":40400,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0002.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 02.jpg"}
+{"at":40500,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0003.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 03.jpg"}
+{"at":40600,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0004.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 04.jpg"}
+{"at":40700,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0005.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 05.jpg"}
+{"at":40800,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0006.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 06.jpg"}
+{"at":40900,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0007.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 07.jpg"}
+{"at":41000,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0008.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 08.jpg"}
+{"at":41100,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0009.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 09.jpg"}
+{"at":41200,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0010.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 10.jpg"}
+{"at":41300,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0011.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 11.jpg"}
+{"at":41400,"kind":"FileRename","pid":8500,"processName":"photosort.exe","filePath":"C:\\Users\\dev\\Pictures\\Import\\IMG_0012.JPEG","detail":"C:\\Users\\dev\\Pictures\\2026\\06\\2026-06-11 Beach 12.jpg"}
+{"at":45000,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\handbook.docx","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00000.docx"}
+{"at":45100,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\budget.xlsx","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00001.xlsx"}
+{"at":45200,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\minutes.docx","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00002.docx"}
+{"at":45300,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\roadmap.pptx","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00003.pptx"}
+{"at":45400,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\invoices.xlsx","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00004.xlsx"}
+{"at":45500,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\contract.pdf","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00005.pdf"}
+{"at":45600,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\notes.txt","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00006.txt"}
+{"at":45700,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\photo-01.jpg","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00007.jpg"}
+{"at":45800,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\photo-02.jpg","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00008.jpg"}
+{"at":45900,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\plan.pdf","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00009.pdf"}
+{"at":46000,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\team.csv","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00010.csv"}
+{"at":46100,"kind":"FileRename","pid":8004,"processName":"explorer.exe","filePath":"C:\\Users\\dev\\Documents\\2025\\logo.png","detail":"C:\\$Recycle.Bin\\S-1-5-21-1000\\$R00011.png"}
+{"at":50000,"kind":"ProcessStart","pid":8600,"parentPid":8004,"processName":"rider64.exe","imagePath":"C:\\Program Files\\JetBrains\\Rider\\bin\\rider64.exe","commandLine":"\"C:\\Program Files\\JetBrains\\Rider\\bin\\rider64.exe\"","user":"LAB\\dev","detail":"an IDE, Save All"}
+{"at":50300,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-01.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-01.md___jb_old___"}
+{"at":50350,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-01.md","detail":"create"}
+{"at":50400,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-01.md___jb_old___","detail":"delete"}
+{"at":50450,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-02.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-02.md___jb_old___"}
+{"at":50500,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-02.md","detail":"create"}
+{"at":50550,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-02.md___jb_old___","detail":"delete"}
+{"at":50600,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-03.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-03.md___jb_old___"}
+{"at":50650,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-03.md","detail":"create"}
+{"at":50700,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-03.md___jb_old___","detail":"delete"}
+{"at":50750,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-04.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-04.md___jb_old___"}
+{"at":50800,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-04.md","detail":"create"}
+{"at":50850,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-04.md___jb_old___","detail":"delete"}
+{"at":50900,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-05.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-05.md___jb_old___"}
+{"at":50950,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-05.md","detail":"create"}
+{"at":51000,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-05.md___jb_old___","detail":"delete"}
+{"at":51050,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-06.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-06.md___jb_old___"}
+{"at":51100,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-06.md","detail":"create"}
+{"at":51150,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-06.md___jb_old___","detail":"delete"}
+{"at":51200,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-07.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-07.md___jb_old___"}
+{"at":51250,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-07.md","detail":"create"}
+{"at":51300,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-07.md___jb_old___","detail":"delete"}
+{"at":51350,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-08.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-08.md___jb_old___"}
+{"at":51400,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-08.md","detail":"create"}
+{"at":51450,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-08.md___jb_old___","detail":"delete"}
+{"at":51500,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-09.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-09.md___jb_old___"}
+{"at":51550,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-09.md","detail":"create"}
+{"at":51600,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-09.md___jb_old___","detail":"delete"}
+{"at":51650,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-10.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-10.md___jb_old___"}
+{"at":51700,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-10.md","detail":"create"}
+{"at":51750,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-10.md___jb_old___","detail":"delete"}
+{"at":51800,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-11.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-11.md___jb_old___"}
+{"at":51850,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-11.md","detail":"create"}
+{"at":51900,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-11.md___jb_old___","detail":"delete"}
+{"at":51950,"kind":"FileRename","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-12.md","detail":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-12.md___jb_old___"}
+{"at":52000,"kind":"FileCreate","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-12.md","detail":"create"}
+{"at":52050,"kind":"FileDelete","pid":8600,"processName":"rider64.exe","filePath":"C:\\Users\\dev\\source\\repos\\app\\docs\\page-12.md___jb_old___","detail":"delete"}
+{"at":55000,"kind":"ProcessStart","pid":8700,"parentPid":8004,"processName":"chrome.exe","imagePath":"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe","commandLine":"\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\"","user":"LAB\\dev","detail":"downloads every attachment of an email"}
+{"at":55300,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-01.pdf.crdownload","detail":"create"}
+{"at":55350,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-01.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-01.pdf"}
+{"at":55400,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-02.pdf.crdownload","detail":"create"}
+{"at":55450,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-02.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-02.pdf"}
+{"at":55500,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-03.pdf.crdownload","detail":"create"}
+{"at":55550,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-03.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-03.pdf"}
+{"at":55600,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-04.pdf.crdownload","detail":"create"}
+{"at":55650,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-04.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-04.pdf"}
+{"at":55700,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-05.pdf.crdownload","detail":"create"}
+{"at":55750,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-05.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-05.pdf"}
+{"at":55800,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-06.pdf.crdownload","detail":"create"}
+{"at":55850,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-06.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-06.pdf"}
+{"at":55900,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-07.pdf.crdownload","detail":"create"}
+{"at":55950,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-07.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-07.pdf"}
+{"at":56000,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-08.pdf.crdownload","detail":"create"}
+{"at":56050,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-08.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-08.pdf"}
+{"at":56100,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-09.pdf.crdownload","detail":"create"}
+{"at":56150,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-09.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-09.pdf"}
+{"at":56200,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-10.pdf.crdownload","detail":"create"}
+{"at":56250,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-10.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-10.pdf"}
+{"at":56300,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-11.pdf.crdownload","detail":"create"}
+{"at":56350,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-11.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-11.pdf"}
+{"at":56400,"kind":"FileCreate","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-12.pdf.crdownload","detail":"create"}
+{"at":56450,"kind":"FileRename","pid":8700,"processName":"chrome.exe","filePath":"C:\\Users\\dev\\Downloads\\statement-12.pdf.crdownload","detail":"C:\\Users\\dev\\Downloads\\statement-12.pdf"}

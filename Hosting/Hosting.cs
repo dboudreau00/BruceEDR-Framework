@@ -176,6 +176,7 @@ public sealed partial class Composition : IDisposable
                   (h.PendingReview > 0 ? $", {h.PendingReview} of them after an interrupted release" : "") +
                   ". They stay suspended until released: stop BruceEDR (schtasks /End /TN BruceEDRWatchdog, then " +
                   "sc stop BruceEDR) and run BruceEDR.exe --cleanup as administrator, which checks each one's start time first.");
+        ReportInterruptedReleases(comp.Log);
         return comp;
     }
 
@@ -515,7 +516,11 @@ public sealed partial class Composition : IDisposable
         EnableDomainAnalysis = cfg.Detection.EnableDomainAnalysis,
         IntelHitScore = cfg.Intel.HitScore,
         MaxTrackedProcesses = cfg.Detection.MaxTrackedProcesses,
-        OwnFolders = OwnFolders(cfg)
+        OwnFolders = OwnFolders(cfg),
+        MassRenameMinFiles = cfg.Detection.MassRenameMinFiles,
+        MassRenameWindow = TimeSpan.FromSeconds(cfg.Detection.MassRenameWindowSeconds),
+        RansomNoteMinFolders = cfg.Detection.RansomNoteMinFolders,
+        RecoveryInhibitedWindow = TimeSpan.FromSeconds(cfg.Detection.RecoveryInhibitedWindowSeconds)
     };
 
     /// <summary>Where BruceEDR writes its own files: archives there are never scored as staging (see EngineOptions.OwnFolders).</summary>
@@ -1406,7 +1411,7 @@ public sealed partial class Composition : IDisposable
         try { _configWatcher?.Dispose(); } catch { }
         try { _control?.Dispose(); } catch { }
         // Before the engine and the sinks go: a companion in the middle of an action gets its answer or a goodbye, not a broken pipe.
-        try { CompanionHub?.Dispose(); } catch { }
+        StopCompanionHub();
         try { _kernel?.Dispose(); } catch { }
         try
         {

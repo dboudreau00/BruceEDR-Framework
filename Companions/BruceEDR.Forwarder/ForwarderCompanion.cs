@@ -20,6 +20,14 @@ public sealed class ForwarderOptions
     public Func<string, System.Net.IPAddress[]>? Resolve { get; init; }
     /// <summary>Test seam for the check that only administrators can change the config (<see cref="ConfigLoader.TrustProblem"/>); null is the real one.</summary>
     public Func<string, string?>? ConfigWriteRisk { get; init; }
+    /// <summary>
+    /// While an output keeps failing, the log line about it comes at once, again after this long, and then after twice the last wait each
+    /// time, up to <see cref="ProblemLogMax"/>. The status file and the once-only events say every change at once.
+    /// </summary>
+    public TimeSpan ProblemLogFirst { get; init; } = TimeSpan.FromMinutes(1);
+    public TimeSpan ProblemLogMax { get; init; } = TimeSpan.FromHours(1);
+    /// <summary>Test seam: the clock of that wait, in milliseconds. Null is the real one.</summary>
+    public Func<long>? Millis { get; init; }
 }
 
 /// <summary>
@@ -47,8 +55,14 @@ public sealed class ForwarderCompanion : ICompanion
     private bool _lastLoadFailed;
     private string _lastStamp = "";
 
+    private readonly LogBackoff _problemLog;
+
     public ForwarderCompanion() : this(new ForwarderOptions()) { }
-    public ForwarderCompanion(ForwarderOptions options) => _o = options;
+    public ForwarderCompanion(ForwarderOptions options)
+    {
+        _o = options;
+        _problemLog = new LogBackoff(options.ProblemLogFirst, options.ProblemLogMax, options.Millis);
+    }
 
     public CompanionDescriptor Descriptor { get; } = new(
         Name: CompanionNames.Forwarder,
@@ -100,6 +114,7 @@ public sealed class ForwarderCompanion : ICompanion
         _current = null;
         if (last is not null) Retire(last);
         if (_ctx is not null) PublishCounters(null);
+        if (_ctx is not null) { try { await _ctx.Hub.FlushAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { } }
     }
 
     private void Handle(BruceEvent e)
@@ -249,7 +264,12 @@ public sealed class ForwarderCompanion : ICompanion
         foreach (var (kind, sink) in Sinks(o))
         {
             try { sink.Dispose(); } catch { }
-            if (sink.ShutdownWarning is { } warning) _ctx?.Warn(warning);
+            if (sink.ShutdownWarning is { } warning)
+            {
+                _ctx?.Warn(warning);
+                // Also to the core, so the incident file says what this output left unconfirmed (it is lost when the core is away).
+                _ctx?.Hub.SendEvent(new BruceEvent { Level = "WARN", Category = "system", Process = "BruceEDR.Forwarder.exe", Trigger = BruceEDR.Core.BruceHost.UnconfirmedAtShutdownTrigger, Message = warning });
+            }
             lock (_gate) AddTo(_carry, kind, sink);
         }
     }
@@ -307,8 +327,17 @@ public sealed class ForwarderCompanion : ICompanion
         string? reason = problems.Count == 0 ? null : string.Join("; ", problems);
         if (reason == _lastDegraded) return;
         _lastDegraded = reason;
-        if (reason is null) ctx.Recover();
-        else ctx.Degrade(reason);
+        if (reason is null)
+        {
+            ctx.Recover();
+            _problemLog.Reset();
+            return;
+        }
+        // The words change with every lost event ("... (13 event(s) lost)"), and this runs every 2 seconds: the status file takes each
+        // change, the log backs off (the once-only "is failing" and "is working again" lines and events are not affected).
+        bool log = _problemLog.ShouldLog(out _);
+        ctx.Degrade(reason, log: false);
+        if (log) ctx.Warn($"{reason} (while it goes on, this line is repeated after {LogBackoff.Describe(_problemLog.NextWait)} at the earliest)");
     }
 
     private void PublishCounters(Outputs? outputs)

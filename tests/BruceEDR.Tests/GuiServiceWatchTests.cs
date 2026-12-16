@@ -161,6 +161,85 @@ public class GuiServiceWatchTests
         Assert.Empty(Directory.GetFileSystemEntries(t.Dir));             // no heartbeat folder is made just to look for one
     }
 
+    // -------------------------------------------------------------- issue 88: the Dashboard's health row while the service is the engine
+    [Fact]
+    public void A_Running_Service_Brings_The_Suspension_Record_And_The_Scan_Queue_To_The_Dashboard()
+    {
+        using var t = new Temp();
+        Beat(t.File("heartbeat"), Now.AddSeconds(-3));
+        int asked = 0;
+        var state = ServiceWatch.Read(Settings(t) with { ScansOnVerdict = true }, new FakeProbe { Running = true }, Now,
+            () => { asked++; return ServiceWatch.ServiceHealth((3, 1), (2, 0L), automatic: true); });
+
+        Assert.Equal(1, asked);
+        var row = Assert.IsType<DashboardHealth>(state.Health);
+        Assert.Equal("3 suspensions on record", row.RecoveryText);
+        Assert.Contains("1 interrupted release(s) need manual review", row.RecoveryTip);
+        Assert.True(row.NeedsAttention);                                   // the row turns amber
+        Assert.Contains("2 queued", row.ScanText);
+
+        // The same reading twice is the same state, so a poll every few seconds does not repaint the window.
+        var again = ServiceWatch.Read(Settings(t) with { ScansOnVerdict = true }, new FakeProbe { Running = true }, Now,
+            () => ServiceWatch.ServiceHealth((3, 1), (2, 0L), automatic: true));
+        Assert.Equal(state, again);
+    }
+
+    [Fact]
+    public void A_Stale_Heartbeat_Still_Shows_The_Record_And_No_Service_Shows_No_Row()
+    {
+        using var t = new Temp();
+        Beat(t.File("heartbeat"), Now.AddMinutes(-10));
+        var unconfirmed = ServiceWatch.Read(Settings(t), new FakeProbe { Running = true }, Now, () => ServiceWatch.ServiceHealth((0, 0), null, false));
+        Assert.Equal(ServiceWatchKind.Unconfirmed, unconfirmed.Kind);
+        Assert.Equal("0 suspensions on record", unconfirmed.Health!.RecoveryText);
+        Assert.Equal("Antivirus queue unavailable", unconfirmed.Health.ScanText);
+
+        bool asked = false;
+        var stopped = ServiceWatch.Read(Settings(t), new FakeProbe { Running = false }, Now, () => { asked = true; return ServiceWatch.ServiceHealth((5, 0), null, false); });
+        Assert.Null(stopped.Health);
+        Assert.False(asked);                                                // nothing is read for a service that does not run
+        Assert.Null(ServiceWatchState.NotRunning.Health);
+    }
+
+    [Fact]
+    public void A_Record_That_Cannot_Be_Read_Is_Said_On_The_Row_Not_Shown_As_None()
+    {
+        using var t = new Temp();
+        Beat(t.File("heartbeat"), Now);
+        var unread = ServiceWatch.ServiceHealth(null, (0, 0L), automatic: false);
+        Assert.Equal("Check recovery records", unread.RecoveryText);
+        Assert.Contains(ServiceWatch.UnreadableRecord, unread.RecoveryWarning);
+        Assert.True(unread.NeedsAttention);
+        Assert.Contains("Automatic scans off", unread.ScanText);
+
+        // A reader that throws fails closed the same way, with the scan switch from the config.
+        var state = ServiceWatch.Read(Settings(t) with { ScansOnVerdict = true }, new FakeProbe { Running = true }, Now,
+            () => throw new IOException("sharing violation"));
+        Assert.Equal("Check recovery records", state.Health!.RecoveryText);
+        Assert.True(state.Health.Automatic);
+        Assert.True(ServiceWatchSettings.From(new BruceConfig { Integrations = { Scan = { SecondOpinion = SecondOpinionModes.OnVerdict } } }, t.Dir).ScansOnVerdict);
+        Assert.False(ServiceWatchSettings.From(new BruceConfig { Integrations = { Scan = { SecondOpinion = SecondOpinionModes.Off } } }, t.Dir).ScansOnVerdict);
+    }
+
+    [Fact]
+    public void The_Dashboard_Row_Reads_The_Service_While_This_App_Runs_No_Engine()
+    {
+        string vm = Gui("ViewModels", "MainViewModel.cs");
+        Assert.Contains("get => _isLive ? _dashboardHealth : _serviceWatch.Health;", vm);
+        int setter = vm.IndexOf("public ServiceWatchState ServiceWatch", StringComparison.Ordinal);
+        Assert.Contains("OnPropertyChanged(nameof(DashboardHealth));", vm[setter..vm.IndexOf("public string EmptyListNote", setter, StringComparison.Ordinal)]);
+        int live = vm.IndexOf("public bool IsLive", StringComparison.Ordinal);
+        Assert.Contains("OnPropertyChanged(nameof(DashboardHealth));", vm[live..vm.IndexOf("private bool _isSetupOpen", live, StringComparison.Ordinal)]);
+
+        // Read off the UI thread with the rest of the service state, from the files only.
+        string watcher = Gui("Services", "ServiceWatcher.cs");
+        Assert.Contains("ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict)", watcher);
+
+        string dash = Gui("Views", "DashboardView.xaml");
+        Assert.Contains("<DataTrigger Binding=\"{Binding DashboardHealth}\" Value=\"{x:Null}\">", dash);
+        Assert.Contains("ToolTip=\"{Binding DashboardHealth.RecoveryTip}\"", dash);
+    }
+
     // -------------------------------------------------------------- the settings come from the config
     [Fact]
     public void The_Settings_Follow_The_Config_And_Resolve_Paths_Like_The_Service()

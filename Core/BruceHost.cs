@@ -66,6 +66,13 @@ public sealed class BruceHostOptions
 
     /// <summary>Test seam for Scout's identity-checked kill. Null uses <see cref="ResponseManager.KillProcess(int, ProcessIdentity)"/>.</summary>
     internal Func<int, ProcessIdentity, ActionResult>? KillProcess { get; init; }
+
+    /// <summary>Test seam: how long <see cref="BruceHost.Stop"/> waits for the detection thread. Null is 5 s.</summary>
+    internal TimeSpan? OwnerStopWait { get; init; }
+    /// <summary>Test seam: how long <see cref="BruceHost.Stop"/> waits for the response worker. Null is 8 s.</summary>
+    internal TimeSpan? ResponseStopWait { get; init; }
+    /// <summary>Test seam: how long <see cref="BruceHost.Stop"/> waits for its last records to be written. Null is 3 s.</summary>
+    internal TimeSpan? ShutdownWriteBudget { get; init; }
 }
 
 /// <summary>
@@ -212,8 +219,44 @@ public sealed class BruceHost : IDisposable
     // containment task itself was the work that got discarded -- leaving a malicious
     // process merely suspended. The worker now drains _responseQueue to empty before it
     // looks at _scanQueue, so a scan backlog can only ever cost scans.
-    private readonly BlockingCollection<Action> _responseQueue = new(boundedCapacity: 1024);
-    private readonly BlockingCollection<Action> _scanQueue = new(boundedCapacity: 1024);
+    private readonly BlockingCollection<ResponseWork> _responseQueue = new(boundedCapacity: 1024);
+    private readonly BlockingCollection<ResponseWork> _scanQueue = new(boundedCapacity: 1024);
+
+    /// <summary>One piece of work for the response worker, and what to tell the incident file if BruceEDR stops before it is done.</summary>
+    private sealed class ResponseWork
+    {
+        public required Action Run { get; init; }
+        /// <summary>Null for a best-effort scan: losing one costs enrichment, never containment.</summary>
+        public PendingWork? Note { get; init; }
+    }
+
+    /// <summary>
+    /// Containment, or an end an analyst or Scout asked for, on its way through the response worker. Work still waiting or
+    /// still running when the engine stopped used to vanish with the process: nothing in the incident file said that a frozen
+    /// process had never been blocked or ended. Now <see cref="Stop"/> writes one record for each (#90).
+    /// </summary>
+    private sealed class PendingWork
+    {
+        /// <summary>The process it is about: pid, name, image, score, incident and start time.</summary>
+        public required BruceEvent Subject { get; init; }
+        /// <summary>What the work is, in a few words: "the playbook steps FirewallBlock, Kill of 'default'".</summary>
+        public required string What { get; init; }
+        /// <summary>What it means for the process when the work never ran.</summary>
+        public string IfNotRun { get; init; } = "";
+        /// <summary>What it means for the process when the work was cut off while it ran.</summary>
+        public string IfRunning { get; init; } = "";
+        /// <summary>Answers whoever waits for the result, once it is certain the work will never run.</summary>
+        public Action? Abandoned { get; init; }
+        public long Order { get; init; }
+        public DateTime QueuedUtc { get; } = DateTime.UtcNow;
+        public volatile bool Started;
+    }
+
+    /// <summary>Work queued for the response worker and not finished yet. Keys compare by reference.</summary>
+    private readonly ConcurrentDictionary<PendingWork, byte> _pending = new();
+    private long _pendingOrder;
+    /// <summary>Records about unfinished work that the composition knows of (the companion hub's), written by <see cref="Stop"/>.</summary>
+    private readonly ConcurrentQueue<BruceEvent> _shutdownRecords = new();
 
     private Thread? _ownerThread;
     private Thread? _responseThread;
@@ -573,6 +616,12 @@ public sealed class BruceHost : IDisposable
         }
     }
 
+    /// <summary>Trigger of the record written for work, an event or an action that BruceEDR stopped before it finished or confirmed (#90).</summary>
+    public const string UnconfirmedAtShutdownTrigger = "unconfirmed at shutdown";
+
+    /// <summary>Most records about unfinished work written at one stop; the rest are counted in one more record.</summary>
+    internal const int MaxShutdownRecords = 100;
+
     public void Stop()
     {
         if (Interlocked.Exchange(ref _stopped, 1) == 1) return;
@@ -588,20 +637,218 @@ public sealed class BruceHost : IDisposable
         try { _signalQueue.CompleteAdding(); } catch { }
         try { _lifecycleQueue.CompleteAdding(); } catch { }
         try { _controlQueue.CompleteAdding(); } catch { }
-        _ownerThread?.Join(TimeSpan.FromSeconds(5));
+        _ownerThread?.Join(_options.OwnerStopWait ?? TimeSpan.FromSeconds(5));
+
+        // The detection thread drains its queues before it ends, so they are empty unless it was stuck or died. What is
+        // left now will never run: it is taken out, whoever waits for it is answered, and the incident file is told.
+        var records = new List<BruceEvent>();
+        var lateReports = new List<Action>();
+        while (_shutdownRecords.TryDequeue(out var noted)) records.Add(noted);
+        int signalsNotScored = TakeLeftoverCommands(records, lateReports);
 
         // Both response queues must be completed or the worker blocks forever waiting on
         // the one that is still open, and the join below just times out.
         try { _responseQueue.CompleteAdding(); } catch { }
         try { _scanQueue.CompleteAdding(); } catch { }
-        _responseThread?.Join(TimeSpan.FromSeconds(8));
+        _responseThread?.Join(_options.ResponseStopWait ?? TimeSpan.FromSeconds(8));
+        TakeLeftoverResponses(records);
 
-        _log.Info($"shutdown complete. processed={Interlocked.Read(ref _signalsProcessed)} " +
-                  $"dropped={Interlocked.Read(ref _signalsDropped)} " +
-                  $"responses={Interlocked.Read(ref _responsesRun)} " +
-                  $"responseErrors={Interlocked.Read(ref _responseErrors)} " +
-                  $"responsesDropped={Interlocked.Read(ref _responsesDropped)} " +
-                  $"scansDropped={Interlocked.Read(ref _scansDropped)}");
+        string line = $"shutdown complete. processed={Interlocked.Read(ref _signalsProcessed)} " +
+                      $"dropped={Interlocked.Read(ref _signalsDropped)} " +
+                      $"responses={Interlocked.Read(ref _responsesRun)} " +
+                      $"responseErrors={Interlocked.Read(ref _responseErrors)} " +
+                      $"responsesDropped={Interlocked.Read(ref _responsesDropped)} " +
+                      $"scansDropped={Interlocked.Read(ref _scansDropped)} " +
+                      $"unconfirmed={records.Count} signalsNotScored={signalsNotScored}";
+        WriteLastRecords(lateReports, records, line);
+    }
+
+    /// <summary>
+    /// A record about unfinished work that the composition found while it stopped (the companion hub's undelivered events),
+    /// written by <see cref="Stop"/> with the host's own, counted in its "shutdown complete" line and bound by the same time limit.
+    /// </summary>
+    internal void AddShutdownRecord(BruceEvent record)
+    {
+        if (Volatile.Read(ref _stopped) == 1) { _log.Warn(record); return; }
+        _shutdownRecords.Enqueue(record);
+    }
+
+    /// <summary>
+    /// Writes the records about unfinished work and then the "shutdown complete" line, and waits for them a few seconds at
+    /// most. A sink that fails is isolated by the sinks themselves; one that hangs (a file on a share that stopped answering)
+    /// must not hang the stop, so the stop goes on without it. The sinks only ever append: nothing already written is touched.
+    /// </summary>
+    private void WriteLastRecords(List<Action> lateReports, List<BruceEvent> records, string shutdownLine)
+    {
+        var writing = Task.Run(() =>
+        {
+            foreach (var report in lateReports) { try { report(); } catch { } }
+            foreach (var record in records.Take(MaxShutdownRecords)) _log.Warn(record);
+            if (records.Count > MaxShutdownRecords)
+                _log.Warn(new BruceEvent
+                {
+                    Category = "system", Trigger = UnconfirmedAtShutdownTrigger,
+                    Message = $"{records.Count - MaxShutdownRecords} more piece(s) of work were unfinished when BruceEDR stopped; " +
+                              $"only the first {MaxShutdownRecords} are listed one by one."
+                });
+            _log.Info(shutdownLine);
+        });
+        var budget = _options.ShutdownWriteBudget ?? TimeSpan.FromSeconds(3);
+        bool written;
+        try { written = writing.Wait(budget); }
+        catch { written = true; }
+        if (!written)
+        {
+            try
+            {
+                Console.Error.WriteLine($"BruceEDR: the last records of this run were not written within {budget.TotalSeconds:0.#} s " +
+                                        "(an event log is not answering); the stop went on without them.");
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>The words a record uses for a process: "pid 4242 (tool.exe)", or the pid alone when its name is not known.</summary>
+    private static string Who(BruceEvent subject)
+        => subject.Process.Length > 0 ? $"pid {subject.Pid} ({subject.Process})" : $"pid {subject.Pid}";
+
+    private static BruceEvent SubjectOf(ProfileSnapshot s) => new()
+    {
+        Pid = s.Pid, Process = s.ProcessName, Image = s.ImagePath, Score = s.Score, IncidentId = s.IncidentId,
+        ProcessStartUtc = s.StartSeen ? s.StartedUtc : null
+    };
+
+    /// <summary>One record about unfinished work: WARN, the trigger <see cref="UnconfirmedAtShutdownTrigger"/>, the time of the stop.</summary>
+    private static BruceEvent UnconfirmedRecord(BruceEvent subject, string category, string message, params string[] reasons)
+        => subject with
+        {
+            Level = "WARN", Category = category, TimeUtc = DateTime.UtcNow, Trigger = UnconfirmedAtShutdownTrigger,
+            Message = message, Reasons = subject.Reasons.Concat(reasons).ToArray()
+        };
+
+    private const string StoppedBeforeIt = "BruceEDR stopped before it could do this; nothing was done.";
+
+    private static bool TryTakeLeftover<T>(BlockingCollection<T> queue, out T item)
+    {
+        try { return queue.TryTake(out item!); }
+        catch { item = default!; return false; }
+    }
+
+    /// <summary>
+    /// Empties the detection thread's queues once it has ended or given up: nothing taken here will ever run. An analyst's
+    /// or Scout's action still waiting is answered and recorded, an end whose result came back but was never reported is
+    /// reported, and a detection that arrived too late to be scored is recorded. The engine is not touched: its thread may
+    /// still be running. Returns how many signals were never looked at.
+    /// </summary>
+    private int TakeLeftoverCommands(List<BruceEvent> records, List<Action> lateReports)
+    {
+        int signals = 0;
+        foreach (var queue in new[] { _controlQueue, _lifecycleQueue, _signalQueue })
+        {
+            while (TryTakeLeftover(queue, out var cmd))
+            {
+                switch (cmd)
+                {
+                    case SignalCommand:
+                        signals++;
+                        break;
+                    case ActionCommand ac when ac.Kind == ActionKind.Info:
+                        ac.Result.TrySetResult(ActionResult.Fail(StoppedBeforeIt));
+                        break;
+                    case ActionCommand ac:
+                    {
+                        string verb = ac.Kind switch { ActionKind.Resume => "release", ActionKind.Suspend => "suspend", _ => "end" };
+                        ac.Result.TrySetResult(ActionResult.Fail(StoppedBeforeIt));
+                        records.Add(UnconfirmedRecord(new BruceEvent { Pid = ac.Pid }, "response",
+                            $"pid {ac.Pid}: the {verb} an analyst asked for had not started when BruceEDR stopped and was not done. " +
+                            "Nothing was done to the process."));
+                        break;
+                    }
+                    case ScoutActionCommand sa:
+                    {
+                        string verb = sa.Kind == BruceEDR.Scout.ScoutProcessAction.Suspend ? "suspend" : "end";
+                        var subject = new BruceEvent { Pid = sa.Pid, Process = sa.Expected.Name ?? "", ProcessStartUtc = sa.Expected.StartedUtc };
+                        sa.Result.TrySetResult(ActionResult.Fail(StoppedBeforeIt));
+                        records.Add(UnconfirmedRecord(subject, "response",
+                            $"{Who(subject)}: the {verb} Scout asked for had not started when BruceEDR stopped and was not done. " +
+                            "Nothing was done to the process.", "run: " + sa.RunId));
+                        break;
+                    }
+                    case KillDoneCommand kd:
+                    {
+                        // The end ran and its result came back; only the report was still waiting.
+                        var r = kd.Outcome;
+                        lateReports.Add(() => _log.Action(new BruceEvent
+                        {
+                            Pid = kd.Pid,
+                            Trigger = !r.Ok ? AnalystActionFailedTrigger : r.Incomplete ? AnalystActionIncompleteTrigger : AnalystActionTrigger,
+                            Message = !r.Ok ? $"analyst end of pid {kd.Pid} FAILED: {r.Message}" : $"analyst end of pid {kd.Pid}: {r.Message}"
+                        }));
+                        kd.Result.TrySetResult(r);
+                        break;
+                    }
+                    case ScoutKillDoneCommand sk:
+                        lateReports.Add(() => ReportScoutAction(BruceEDR.Scout.ScoutProcessAction.Kill, sk.Pid, sk.Expected, sk.RunId, sk.Outcome));
+                        sk.Result.TrySetResult(sk.Outcome);
+                        break;
+                    case AntivirusDetectionCommand av:
+                        records.Add(UnconfirmedRecord(new BruceEvent { Pid = av.Pid }, "detection",
+                            $"pid {av.Pid}: {av.Scanner} detected {Named(av.ThreatName)} in its program file, but BruceEDR stopped " +
+                            $"before the {av.Points} points were added to its score."));
+                        break;
+                    case ExternalDetectionCommand ed:
+                    {
+                        var d = ed.Detection;
+                        var first = d.Processes.Count > 0 ? d.Processes[0] : default;
+                        records.Add(UnconfirmedRecord(new BruceEvent { Pid = first.Pid, ProcessStartUtc = first.StartedUtc, Image = d.ActingImage },
+                            "detection",
+                            $"{d.Source} reported {Named(d.Threat)}" +
+                            (d.Processes.Count > 0 ? " for pid " + string.Join(", ", d.Processes.Select(p => p.Pid)) : "") +
+                            ", but BruceEDR stopped before it was added to the score.",
+                            d.Files.Take(5).Select(f => "file: " + f).ToArray()));
+                        break;
+                    }
+                    case MemScanResultCommand mr:
+                        records.Add(UnconfirmedRecord(new BruceEvent { Pid = mr.Pid }, "detection",
+                            $"pid {mr.Pid}: the memory scan found {string.Join(", ", mr.Hits.Take(5))}, but BruceEDR stopped before " +
+                            "it was added to the score."));
+                        break;
+                    case ListCommand lc:
+                        lc.Result.TrySetResult(null);
+                        break;
+                    case QueryCommand qc:
+                        qc.Result.TrySetResult(null);
+                        break;
+                    // A config change, a re-arm or an image analysis changes nothing an analyst has to follow up: the next start
+                    // reads the config again and looks at every process afresh.
+                }
+            }
+        }
+        return signals;
+    }
+
+    private static string Named(string threat) => string.IsNullOrWhiteSpace(threat) ? "a threat" : $"'{threat}'";
+
+    /// <summary>
+    /// After the response worker has ended or given up: whatever is still queued will never run now, so it is taken out
+    /// (nothing starts after the record says it did not) and whoever waits for it is answered. Every piece of containment
+    /// still waiting or still running gets one record.
+    /// </summary>
+    private void TakeLeftoverResponses(List<BruceEvent> records)
+    {
+        while (TryTakeLeftover(_responseQueue, out var work))
+        {
+            try { work.Note?.Abandoned?.Invoke(); } catch { }
+        }
+        while (TryTakeLeftover(_scanQueue, out _)) { }
+        foreach (var note in _pending.Keys.OrderBy(n => n.Order))
+        {
+            string message = note.Started
+                ? $"{Who(note.Subject)}: {note.What} was still running when BruceEDR stopped, so its result was not seen. {note.IfRunning}"
+                : $"{Who(note.Subject)}: {note.What} had not started when BruceEDR stopped and was not done. {note.IfNotRun}";
+            records.Add(UnconfirmedRecord(note.Subject, "response", message.TrimEnd(),
+                $"queued at {note.QueuedUtc:yyyy-MM-dd HH:mm:ss} UTC"));
+        }
     }
 
     public void Dispose()
@@ -627,6 +874,9 @@ public sealed class BruceHost : IDisposable
 
     /// <summary>Containment tasks completed, for tests that need to wait for the worker.</summary>
     internal long ResponsesRun => Interlocked.Read(ref _responsesRun);
+
+    /// <summary>Analyst, Scout and config commands waiting for the detection thread, for tests.</summary>
+    internal int ControlQueued => _controlQueue.Count;
 
     private void EnqueueSignal(Signal s)
     {
@@ -814,6 +1064,8 @@ public sealed class BruceHost : IDisposable
         long generation = subject?.Generation ?? 0;
         var expected = sc.Expected;
         var tcs = sc.Result;
+        var who = subject is not null ? SubjectOf(subject)
+            : new BruceEvent { Pid = pid, Process = expected.Name ?? "", ProcessStartUtc = expected.StartedUtc };
         bool scheduled = EnqueueResponse(() =>
         {
             var r = _kill(pid, expected);
@@ -822,7 +1074,9 @@ public sealed class BruceHost : IDisposable
                 ReportScoutAction(BruceEDR.Scout.ScoutProcessAction.Kill, pid, expected, sc.RunId, r);
                 tcs.TrySetResult(r);
             }
-        });
+        }, Note(who with { Reasons = new[] { "run: " + sc.RunId } }, "the end Scout asked for",
+            ifNotRun: "Nothing was done to the process.", ifRunning: "Whether the process ended was not seen.",
+            abandoned: () => tcs.TrySetResult(ActionResult.Fail(StoppedBeforeIt))));
         if (!scheduled) Done(ActionResult.Fail("response queue full; kill not scheduled"));
     }
 
@@ -1130,7 +1384,9 @@ public sealed class BruceHost : IDisposable
                 ReportAnalystAction(ActionKind.Kill, pid, generation, r, snap);
                 tcs.TrySetResult(r);
             }
-        });
+        }, Note(snap is not null ? SubjectOf(snap) : new BruceEvent { Pid = pid }, "the end an analyst asked for",
+            ifNotRun: "Nothing was done to the process.", ifRunning: "Whether the process ended was not seen.",
+            abandoned: () => tcs.TrySetResult(ActionResult.Fail(StoppedBeforeIt))));
         if (!scheduled)
         {
             var dropped = ActionResult.Fail("response queue full; kill not scheduled");
@@ -1389,7 +1645,9 @@ public sealed class BruceHost : IDisposable
                         "nothing was suspended, blocked or killed (verdict recorded)" +
                         (reportOnly.Count > 0 ? "; still running " + string.Join(", ", reportOnly) : ""));
             var handler = ExtendedAction;
-            if (reportOnly.Count > 0 && !EnqueueResponse(() => RunExtendedActions(reportOnly, snap, handler)))
+            if (reportOnly.Count > 0 && !EnqueueResponse(() => RunExtendedActions(reportOnly, snap, handler),
+                    Note(SubjectOf(snap), $"the playbook steps {string.Join(", ", reportOnly)} of '{matched}'",
+                        ifNotRun: "Nothing was suspended, blocked or ended: containment had been refused.")))
                 _log.Action($"pid {snap.Pid}: {string.Join(", ", reportOnly)} DROPPED (response queue full)");
             return;
         }
@@ -1465,6 +1723,19 @@ public sealed class BruceHost : IDisposable
         }
         var extendedAction = ExtendedAction;
 
+        // What the record says if BruceEDR stops before this has run: the steps the playbook ordered after the suspend.
+        var steps = beforeContain.Select(a => a.ToString()).ToList();
+        if (firewall) steps.Add(nameof(PlaybookAction.FirewallBlock));
+        if (quarantineFiles) steps.Add(nameof(PlaybookAction.QuarantineFiles));
+        if (kill) steps.Add(actions.Contains(PlaybookAction.Kill) ? nameof(PlaybookAction.Kill) : "Kill (auto-kill)");
+        steps.AddRange(afterContain.Select(a => a.ToString()));
+        var note = Note(SubjectOf(snap),
+            steps.Count == 0 ? $"the end of the containment by '{matched}'" : $"the playbook steps {string.Join(", ", steps)} of '{matched}'",
+            ifNotRun: alreadySuspended
+                ? "The process was left suspended: look at it, then release or end it (BruceEDR.exe --cleanup resumes what BruceEDR suspended)."
+                : "The process was not suspended and may still be running.",
+            ifRunning: "Some of the steps may have been done: check the process, and any firewall rule BruceEDR added for it, before acting on it again.");
+
         bool queued = EnqueueResponse(() =>
         {
             RunExtendedActions(beforeContain, snap, extendedAction);
@@ -1472,7 +1743,7 @@ public sealed class BruceHost : IDisposable
             // A step the playbook ordered that did not happen is a response error, not a success.
             if (outcome.FailedSteps > 0) _responseStepFailed = true;
             RunExtendedActions(afterContain, snap, extendedAction);
-        });
+        }, note);
         if (!queued)
         {
             // The response queue was full, so firewall/quarantine/kill never ran -- and the
@@ -1592,11 +1863,13 @@ public sealed class BruceHost : IDisposable
     /// a dropped gauge) as well as in the local counter -- reporting zero failures while
     /// throwing containment away is worse than the backlog itself.
     /// </summary>
-    private bool EnqueueResponse(Action work)
+    private bool EnqueueResponse(Action work, PendingWork note)
     {
+        _pending[note] = 0;
         try
         {
-            if (_responseQueue.TryAdd(work)) return true;
+            if (_responseQueue.TryAdd(new ResponseWork { Run = work, Note = note })) return true;
+            _pending.TryRemove(note, out _);
             Interlocked.Increment(ref _responseErrors);
             long dropped = Interlocked.Increment(ref _responsesDropped);
             Metrics.IncResponses(false);
@@ -1604,7 +1877,12 @@ public sealed class BruceHost : IDisposable
             _log.Error("response backlog", new InvalidOperationException("queue full; dropped a containment task"));
             return false;
         }
-        catch (InvalidOperationException) { return false; /* shutting down */ }
+        catch (InvalidOperationException)
+        {
+            // Shutting down: the caller says the work was not scheduled.
+            _pending.TryRemove(note, out _);
+            return false;
+        }
     }
 
     /// <summary>
@@ -1616,7 +1894,7 @@ public sealed class BruceHost : IDisposable
     {
         try
         {
-            if (_scanQueue.TryAdd(work)) return true;
+            if (_scanQueue.TryAdd(new ResponseWork { Run = work })) return true;
             long dropped = Interlocked.Increment(ref _scansDropped);
             Metrics.SetGauge("response_scans_dropped", dropped);
             return false;
@@ -1639,9 +1917,9 @@ public sealed class BruceHost : IDisposable
                 while (_responseQueue.TryTake(out var containment))
                     RunResponse(containment);
 
-                Action? work;
+                ResponseWork? work;
                 int idx;
-                try { idx = BlockingCollection<Action>.TakeFromAny(queues, out work); }
+                try { idx = BlockingCollection<ResponseWork>.TakeFromAny(queues, out work); }
                 catch (Exception) { break; }   // a queue was completed/disposed during shutdown
                 if (idx < 0 || work is null) break;
                 RunResponse(work);
@@ -1653,12 +1931,13 @@ public sealed class BruceHost : IDisposable
     // Set by a response task whose ordered step failed without throwing. Response worker only.
     private bool _responseStepFailed;
 
-    private void RunResponse(Action work)
+    private void RunResponse(ResponseWork work)
     {
         _responseStepFailed = false;
+        if (work.Note is { } started) started.Started = true;
         try
         {
-            work();
+            work.Run();
             Interlocked.Increment(ref _responsesRun);
             if (_responseStepFailed) { Interlocked.Increment(ref _responseErrors); Metrics.IncResponses(false); }
             else Metrics.IncResponses(true);
@@ -1669,7 +1948,19 @@ public sealed class BruceHost : IDisposable
             Metrics.IncResponses(false);
             _log.Error("response task", ex);
         }
+        finally
+        {
+            if (work.Note is { } done) _pending.TryRemove(done, out _);
+        }
     }
+
+    /// <summary>The note a piece of response work carries, numbered so the records keep the order the work was queued in.</summary>
+    private PendingWork Note(BruceEvent subject, string what, string ifNotRun = "", string ifRunning = "", Action? abandoned = null)
+        => new()
+        {
+            Subject = subject, What = what, IfNotRun = ifNotRun, IfRunning = ifRunning, Abandoned = abandoned,
+            Order = Interlocked.Increment(ref _pendingOrder)
+        };
 
     private static void SafeDispose<T>(ref T? disposable) where T : class, IDisposable
     {

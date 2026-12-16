@@ -424,6 +424,72 @@ public sealed class CompanionClientTests : IDisposable
         Assert.True(sw.ElapsedMilliseconds < 3000);
     }
 
+    // ------------------------------------------------------------------ #104: a refused pipe server goes into the log, without a flood
+
+    /// <summary>A program that is not the core holding the pipe's name: it takes every connection and says nothing.</summary>
+    private static (Task Loop, CancellationTokenSource Stop) Impostor(string pipe)
+    {
+        var stop = new CancellationTokenSource();
+        var loop = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    using var s = new NamedPipeServerStream(pipe, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    await s.WaitForConnectionAsync(stop.Token);
+                }
+                catch { }
+            }
+        });
+        return (loop, stop);
+    }
+
+    [Fact]
+    public async Task A_refused_server_is_logged_at_once_then_only_after_the_interval_and_at_once_again_after_the_core_was_back()
+    {
+        string pipe = RandomPipe();
+        long now = 0;
+        int impostorUp = 1;
+        var warnings = new List<string>();
+        var client = Track(new CompanionClient(new CompanionClientOptions
+        {
+            Name = "forwarder", Version = "3.9.3-test", PipeName = pipe, Subscribe = false,
+            VerifyServer = _ => Volatile.Read(ref impostorUp) == 1 ? "the pipe's server is 'impostor.exe', not BruceEDR" : null,
+            BackoffMin = TimeSpan.FromMilliseconds(20), BackoffMax = TimeSpan.FromMilliseconds(50), Millis = () => Interlocked.Read(ref now),
+            Log = m => { lock (Lines) Lines.Add(m); }, Warn = m => { lock (warnings) warnings.Add(m); }
+        }));
+        int Warnings() { lock (warnings) return warnings.Count; }
+
+        var first = Impostor(pipe);
+        client.Start();
+        Assert.True(await WaitAsync(() => client.Reconnects >= 10, 10000), "the client stopped trying");
+        Assert.Equal(1, Warnings());                                                   // ten refusals, one line
+        Assert.Contains("refused the pipe '" + pipe + "': the pipe's server is 'impostor.exe', not BruceEDR", warnings[0]);
+        Assert.Contains("keeps trying", warnings[0]);
+        Assert.Contains("the pipe was refused", client.LastProblem);                    // the status file still has it at every try
+
+        Interlocked.Exchange(ref now, (long)TimeSpan.FromHours(1).TotalMilliseconds);    // an hour later it is said again, once
+        Assert.True(await WaitAsync(() => Warnings() == 2, 10000));
+        Assert.Contains("more time(s) since the last line", warnings[1]);
+        long tries = client.Reconnects;
+        Assert.True(await WaitAsync(() => client.Reconnects >= tries + 5, 10000));
+        Assert.Equal(2, Warnings());
+
+        // The impostor goes, the core comes, then an impostor again: that one is said at once, without waiting for the hour.
+        first.Stop.Cancel();
+        await first.Loop.WaitAsync(TimeSpan.FromSeconds(10));
+        Volatile.Write(ref impostorUp, 0);
+        using (var hub = NewHub(pipe: pipe))
+            Assert.True(await WaitAsync(() => client.Connected, 10000), "the client did not reach the core");
+        Volatile.Write(ref impostorUp, 1);
+        var second = Impostor(pipe);
+        Assert.True(await WaitAsync(() => Warnings() == 3, 10000), "a new refusal after the core was back was not logged at once");
+        await client.StopAsync();
+        second.Stop.Cancel();
+        try { await second.Loop.WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
+    }
+
     // ------------------------------------------------------------------ which program is at the other end of the real pipe
 
     [Fact]

@@ -254,6 +254,83 @@ public class InstallerUpgradeTests
         Assert.Equal("yes", Attr(component.Element(Wix + "RegistryValue")!, "KeyPath"));
     }
 
+    // ------------------------------------------------------------ #102: removing Scout during a lockdown says why, at the dialog
+
+    [Fact]
+    public void Removing_Scout_During_A_Lockdown_Is_Refused_Before_Anything_Changes_With_The_Reason_And_The_Unlock_Command()
+    {
+        var doc = Package();
+
+        // The lockdown record the Scout program's own check reads, looked for by AppSearch.
+        var prop = doc.Descendants(Wix + "Property").Single(p => Attr(p, "Id") == "BRUCE_SCOUT_LOCKDOWN");
+        Assert.Equal("yes", Attr(prop, "Secure"));          // found by the wizard (client side), used by the server's sequence
+        var folder = Assert.Single(prop.Elements(Wix + "DirectorySearch"));
+        Assert.Equal(@"[CommonAppDataFolder]BruceEDR\scout", Attr(folder, "Path"));
+        Assert.Equal("0", Attr(folder, "Depth"));
+        Assert.Equal("state.json", Attr(Assert.Single(folder.Elements(Wix + "FileSearch")), "Name"));
+        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        Assert.Equal(Path.Combine(programData, "BruceEDR", "scout", "state.json"), BruceEDR.Scout.ScoutPaths.Machine.State, ignoreCase: true);
+
+        // An error action (Windows Installer type 19): immediate, shows its text in the wizard or writes it to the log, ends with 1603.
+        var refuse = CustomAction(doc, "RefuseScoutRemoval");
+        Assert.Equal("", Attr(refuse, "Execute"));
+        Assert.Equal("", Attr(refuse, "DllEntry"));
+        string text = Attr(refuse, "Error");
+        Assert.Contains("lockdown", text);
+        Assert.Contains("nothing was changed", text);
+        Assert.Contains("\"[CompanionDir]BruceEDR.Scout.exe\" --scout-unlock", text);
+        Assert.DoesNotContain('\u2014', text);
+        Assert.DoesNotContain('\u2013', text);
+        // WixUI's error box has room for about seven lines of fifty characters (ErrorText, 205 x 60 dialog units).
+        Assert.True(text.Replace("[CompanionDir]", @"C:\Program Files\BruceEDR\companions\").Length <= 300, text);
+
+        // After CostFinalize (feature states known, CompanionDir resolved) and before InstallValidate: nothing has changed yet.
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
+        var step = actions.Single(c => Attr(c, "Action") == "RefuseScoutRemoval");
+        Assert.Equal("CostFinalize", Attr(step, "After"));
+        var check = actions.Single(c => Attr(c, "Action") == "CheckScoutRemoval");
+        Assert.Equal("BRUCE_SCOUT_LOCKDOWN AND " + Attr(check, "Condition"), Attr(step, "Condition"));
+        Assert.Equal("!Scout=3 AND &Scout=2", Attr(check, "Condition"));
+
+        // The check as SYSTEM stays and fails closed: it also sees the file when the wizard could not (a window without elevation).
+        var deferred = CustomAction(doc, "CheckScoutRemoval");
+        Assert.Equal("deferred", Attr(deferred, "Execute"));
+        Assert.Equal("no", Attr(deferred, "Impersonate"));
+        Assert.Equal("check", Attr(deferred, "Return"));
+        Assert.Equal("RemoveScoutService", Attr(check, "Before"));
+        Assert.EndsWith("BruceEDR.Scout.exe\" --lockdown-active",
+            Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "CheckScoutRemoval"), "Value"));
+    }
+
+    // ------------------------------------------------------------ #103: an upgrade keeps a stopped companion stopped
+
+    [Theory]
+    [InlineData("Scout")]
+    [InlineData("Forwarder")]
+    [InlineData("AvBridge")]
+    public void An_upgrade_has_the_old_version_record_whether_the_service_ran_and_the_new_one_read_it(string name)
+    {
+        var doc = Package();
+        XElement Set(string id) => doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id);
+
+        // The removal half runs in the version being replaced, the install half in the new one (CompanionServiceInstaller).
+        Assert.EndsWith($"BruceEDR.{name}.exe\" --uninstall [BruceUpgradeUninstallArg]", Attr(Set("Remove" + name + "Service"), "Value"));
+        Assert.EndsWith($"BruceEDR.{name}.exe\" --install [BruceUpgradeInstallArg]", Attr(Set("Install" + name + "Service"), "Value"));
+
+        var remember = Set("BruceUpgradeUninstallArg");
+        Assert.Equal("--remember-for-upgrade", Attr(remember, "Value"));
+        Assert.Equal("UPGRADINGPRODUCTCODE", Attr(remember, "Condition"));     // only when an upgrade removes this version
+        var read = Set("BruceUpgradeInstallArg");
+        Assert.Equal("--after-upgrade", Attr(read, "Value"));
+        Assert.Equal("WIX_UPGRADE_DETECTED", Attr(read, "Condition"));          // a fresh install and a feature added later start the service
+        foreach (var arg in new[] { remember, read })
+        {
+            Assert.Equal("execute", Attr(arg, "Sequence"));
+            Assert.Equal("CostFinalize", Attr(arg, "After"));                    // set before the commands that use them are put together
+            Assert.Contains(Attr(arg, "Id"), char.IsLower);                       // private: a command line cannot add words to a SYSTEM command
+        }
+    }
+
     // ------------------------------------------------------------ things XML itself rejects
 
     [Fact]

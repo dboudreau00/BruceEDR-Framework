@@ -77,6 +77,45 @@ public class ScoutHostingTests
         finally { Links.Clean(Path.GetDirectoryName(path)!); }
     }
 
+    [Theory]
+    [InlineData(ScoutModes.Off, "tripwire-test.exe", "Would not run at all: Scout is off", "")]
+    [InlineData(ScoutModes.DryRun, "tripwire-test.exe", "", "WouldRun: dry run: nothing is done. freeze the matched process")]
+    [InlineData(ScoutModes.Armed, "tripwire-test.exe", "", "WouldRun: would run for real: freeze the matched process")]
+    [InlineData(ScoutModes.Armed, "BruceEDR.exe", "Would not run at all: the rule has an error and does not load", "")]
+    public void Scout_test_says_the_same_thing_in_its_heading_and_in_every_step_line(string mode, string name, string heading, string firstStep)
+    {
+        // The 3.9.2 lab test: a rule that does not load said "Would not run at all" and then listed its steps as "would run for real".
+        var rule = new ScoutRuleConfig
+        {
+            Id = "test-rule", Mode = ScoutModes.Armed, Names = new[] { name },
+            Steps = new[] { new ScoutStepConfig { Id = "s1", Action = "Suspend" }, new ScoutStepConfig { Id = "s2", Action = "Kill", AfterSeconds = 6 } }
+        };
+        string path = Config(new ScoutConfig { Mode = mode, Rules = new[] { rule } });
+        try
+        {
+            var o = new StringWriter();
+            Assert.Equal(0, ScoutCommandLine.Test(path, "test-rule", o));
+            string text = o.ToString();
+            var stepLines = text.Split('\n').Where(l => l.Contains("(earliest)")).ToArray();
+            Assert.Equal(2, stepLines.Length);
+            if (heading.Length > 0)
+            {
+                Assert.Contains(heading, text);
+                Assert.All(stepLines, l => Assert.DoesNotContain("would run", l, StringComparison.OrdinalIgnoreCase));
+                Assert.All(stepLines, l => Assert.DoesNotContain("WouldRun", l));
+                Assert.All(stepLines, l => Assert.Contains("Skipped: not run, because the rule does not run at all; this step is to ", l));
+                Assert.Contains("this step is to end the matched process and its children", stepLines[1]);
+            }
+            else
+            {
+                Assert.DoesNotContain("Would not run at all", text);
+                Assert.Contains(firstStep, stepLines[0]);
+                Assert.All(stepLines, l => Assert.Equal(mode == ScoutModes.Armed, l.Contains("for real")));
+            }
+        }
+        finally { Links.Clean(Path.GetDirectoryName(path)!); }
+    }
+
     [Fact]
     public void The_shipped_starter_rules_are_dry_runs_with_notes_and_pass_the_self_test()
     {
