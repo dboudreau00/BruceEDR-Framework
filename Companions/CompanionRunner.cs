@@ -76,7 +76,13 @@ public sealed class CompanionContext
     internal Dictionary<string, long> Counters() => _counters.ToDictionary(kv => kv.Key, kv => kv.Value);
 
     /// <summary>Says the companion runs but cannot do something it should. The state becomes "degraded" with this reason, until <see cref="Recover"/>.</summary>
-    public void Degrade(string reason) { _degraded = reason; _warn(reason); }
+    public void Degrade(string reason) => Degrade(reason, log: true);
+
+    /// <summary>
+    /// As <see cref="Degrade(string)"/>; with <paramref name="log"/> false only the status changes. For a reason whose words change while
+    /// it lasts (a count, a time) and that the caller logs at its own pace (<see cref="LogBackoff"/>), so the log does not get a line each time.
+    /// </summary>
+    public void Degrade(string reason, bool log) { _degraded = reason; if (log) _warn(reason); }
     public void Recover() => _degraded = null;
     public string? DegradedReason => _degraded;
 
@@ -109,6 +115,8 @@ public sealed class CompanionRunnerEnvironment
     public Func<bool> IsElevated { get; init; } = DefaultIsElevated;
     public Func<bool> RunningAsService { get; init; } = () => WindowsServiceHelpers.IsWindowsService();
     public CompanionServiceInstaller.ToolRunner? ServiceTool { get; init; }
+    /// <summary>Where a repair or an upgrade remembers whether the service ran. Null is the registry (<see cref="RegistryServiceMemory"/>).</summary>
+    public ICompanionServiceMemory? ServiceMemory { get; init; }
     /// <summary>The path of this program, for <c>--install</c>.</summary>
     public string ExePath { get; init; } = Environment.ProcessPath ?? "";
     /// <summary>The folder a default config path is looked for in.</summary>
@@ -165,20 +173,23 @@ public static class CompanionRunner
             using var hub = new CompanionClient(new CompanionClientOptions { Name = d.Name, Version = version, Subscribe = false });
             return await companion.DoctorAsync(env.Out, Context(CancellationToken.None, hub)).ConfigureAwait(false);
         }
+        // The installer's own words: --pause-for-repair and --resume-after-repair around a repair, --remember-for-upgrade with the
+        // --uninstall of the version an upgrade replaces and --after-upgrade with the new version's --install (CompanionServiceInstaller).
+        CompanionServiceInstaller Installer() => new(env.Out, env.Error, env.ServiceTool, memory: env.ServiceMemory);
         if (Has("--pause-for-repair") || Has("--resume-after-repair"))
         {
             if (!env.IsElevated()) return 1;
-            return new CompanionServiceInstaller(env.Out, env.Error, env.ServiceTool).Repair(d, Has("--resume-after-repair"));
+            return Installer().Repair(d, Has("--resume-after-repair"));
         }
         if (Has("--install"))
         {
             if (!env.IsElevated()) { env.Error.WriteLine("Run as Administrator (creating a service needs it)."); return 1; }
-            return new CompanionServiceInstaller(env.Out, env.Error, env.ServiceTool).Install(d, env.ExePath, configPath);
+            return Installer().Install(d, env.ExePath, configPath, afterUpgrade: Has("--after-upgrade"));
         }
         if (Has("--uninstall"))
         {
             if (!env.IsElevated()) { env.Error.WriteLine("Run as Administrator (removing a service needs it)."); return 1; }
-            return new CompanionServiceInstaller(env.Out, env.Error, env.ServiceTool).Uninstall(d);
+            return Installer().Uninstall(d, rememberForUpgrade: Has("--remember-for-upgrade"));
         }
 
         bool asService = env.RunningAsService();
@@ -375,7 +386,7 @@ internal sealed class CompanionHost : IAsyncDisposable
         _client = new CompanionClient(new CompanionClientOptions
         {
             Name = d.Name, Version = _version, PipeName = _env.PipeName, Subscribe = d.Subscribes, Cursor = cursor,
-            VerifyServer = _env.VerifyServer, Log = _log.Info
+            VerifyServer = _env.VerifyServer, Log = _log.Info, Warn = _log.Warn
         });
         _client.OnConnectionChanged = up => _log.Info(up
             ? $"connected to the core (version {_client.ServerVersion})"
@@ -450,6 +461,60 @@ internal sealed class CompanionHost : IAsyncDisposable
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+}
+
+/// <summary>
+/// When a problem that goes on goes into a log again, so a log says it without a line every few seconds: the first time at once, then
+/// after <c>first</c>, and after each line the wait doubles, up to <c>max</c> (first equal to max is "once every max"). <see cref="Reset"/>
+/// when the problem is over, so the next one is said at once. It counts what it held back, so the next line can say how many.
+/// </summary>
+public sealed class LogBackoff
+{
+    private readonly TimeSpan _first;
+    private readonly TimeSpan _max;
+    private readonly Func<long> _millis;
+    private readonly object _gate = new();
+    private long? _next;
+    private TimeSpan _wait;
+    private long _held;
+
+    public LogBackoff(TimeSpan first, TimeSpan max, Func<long>? millis = null)
+    {
+        _first = first;
+        _max = max < first ? first : max;
+        _millis = millis ?? (() => Environment.TickCount64);
+    }
+
+    /// <summary>True when this occurrence goes into the log; <paramref name="held"/> is how many did not since the last one that did.</summary>
+    public bool ShouldLog(out long held)
+    {
+        lock (_gate)
+        {
+            long now = _millis();
+            if (_next is { } next && now < next) { _held++; held = 0; return false; }
+            held = _held;
+            _held = 0;
+            _wait = _next is null ? _first : TimeSpan.FromTicks(Math.Min(_wait.Ticks * 2, _max.Ticks));
+            _next = now + (long)_wait.TotalMilliseconds;
+            return true;
+        }
+    }
+
+    /// <summary>The wait before the next line, as set by the last <see cref="ShouldLog"/> that said yes.</summary>
+    public TimeSpan NextWait { get { lock (_gate) return _wait; } }
+
+    public void Reset()
+    {
+        lock (_gate) { _next = null; _held = 0; _wait = TimeSpan.Zero; }
+    }
+
+    /// <summary>"40 s", "2 min", "1 h": how long a wait is, for a log line.</summary>
+    public static string Describe(TimeSpan wait)
+    {
+        if (wait.TotalMinutes >= 60) return FormattableString.Invariant($"{wait.TotalHours:0.#} h");
+        if (wait.TotalSeconds >= 60) return FormattableString.Invariant($"{wait.TotalMinutes:0.#} min");
+        return FormattableString.Invariant($"{Math.Max(1, wait.TotalSeconds):0} s");
+    }
 }
 
 /// <summary>

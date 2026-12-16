@@ -22,7 +22,11 @@ A new MSI install defaults to core only. Upgrading from 3.8.0 selects all three 
 
 In the feature tree select the services you need. For a silent install with Scout alone, pass `ADDLOCAL=Core,Scout`. The other feature names are `Forwarder` and `AvBridge`. To remove only Scout, run the MSI in maintenance mode with `REMOVE=Scout`. First run `BruceEDR.exe --scout-unlock` if a lockdown is active. Keep the Scout executable installed until unlock succeeds. All services can be stopped during unlock.
 
+While a lockdown is in force the installer refuses to remove Scout, alone or with the rest of BruceEDR, and changes nothing. The wizard shows an error that names the unlock command with its full path (`"C:\Program Files\BruceEDR\companions\BruceEDR.Scout.exe" --scout-unlock`); a silent run ends with exit code 1603 and the same text in its log. The installer can only see the lockdown record when it runs with administrator rights, because the record is in Scout's protected folder. Started from a window without them, it still refuses, a step later, but shows only the general "ended prematurely" page, and the reason is in the log (`msiexec ... /l*v <log file>`). Start it from an administrator prompt to see the reason at once.
+
 The companions share one runtime in the companions directory. Removing the last companion removes that runtime. Forwarder reloads the webhook secret after `--set-webhook-secret` without a restart.
+
+**A companion service you stopped stays stopped through a repair or an upgrade.** Both take the services away and put them back, and both remember first whether each one was running: a service that was stopped is set up again and left stopped, and the installer's log says so (`installed and left stopped, as it was before the upgrade`). A fresh install, and a feature added later, always start the service. So does any doubt: an upgrade from 3.9.2 or earlier (those versions keep no record, so their stopped services are started again), or a record that cannot be read, is not from this upgrade, or is not understood. A security service comes back unless it is known that you stopped it. The record is a value under `HKLM\SOFTWARE\BruceEDR\Repair`, which only SYSTEM and Administrators can change; it is read once and believed for one hour. A stopped service still starts again at the next boot, because it is set to start automatically. To keep a companion off for good, remove its feature.
 
 ## The door: a local pipe
 
@@ -47,7 +51,10 @@ PC and no ordinary user can open it**:
 - the first instance is made so that it fails when the name is already taken. A program that made a pipe of that name first
   (a standard user can) does not get joined: the hub says "the pipe name is already in use" and stays closed;
 - a companion, for its part, connects only to a server that is `BruceEDR.exe` or `BruceEDR.Gui.exe` in a folder that standard
-  users cannot change, and connects at the "identification" level so that the server could never act as the companion.
+  users cannot change, and connects at the "identification" level so that the server could never act as the companion. When it
+  refuses a server, its status file gives the reason at every try, and its log says it at once (a `WARN` line such as
+  `refused the pipe 'BruceEDR.Companions': the pipe's server is 'powershell.exe', not BruceEDR`) and then at most once an hour
+  while it goes on. Once it has reached the core again, a later refusal is logged at once.
 
 The pipe is deliberately not the control API (`api.control`). That API is for outside automation over HTTP, is off by
 default, and uses a token. The pipe has no token and no network side: the access list is the whole of its access control.
@@ -226,7 +233,8 @@ the same bounded queue of 4,096 events, which drops and counts what does not fit
   secret file) changes. A relative path in the config means beside `BruceEDR.exe`, not beside the Forwarder.
 - Its status file shows `received`, `syslogSent`, `syslogFailed`, `syslogDropped`, `webhookSent`, `webhookFailed`, `webhookDropped`,
   `queueDepth` and `gaps`, and the last problem of an output. When an output starts failing, or works again, it says so once in an event
-  that the core logs.
+  that the core logs. Its own log says it at once too, and then, while the output keeps failing, again after 1 minute, 2, 4 and so on
+  up to once an hour, instead of every 2 seconds; the status file keeps the latest count of lost events all the time.
 - `--test-outputs [--json]` and `--set-webhook-secret` are its own commands; `BruceEDR.exe` runs them for you. `--doctor` checks the
   config, the secret file's permissions and the connection to the core, and sends nothing.
 - With `companions.hub.enabled` false, or the core not running, it has nothing to send. When the core is back it asks for what it missed.

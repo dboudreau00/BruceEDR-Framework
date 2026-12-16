@@ -1,6 +1,11 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using Microsoft.Win32;
 using BruceEDR.Configuration;
 using BruceEDR.Hosting;
+using BruceEDR.Security;
 
 namespace BruceEDR.Companions;
 
@@ -15,35 +20,120 @@ public sealed record CompanionDescriptor(string Name, string ServiceName, string
 }
 
 /// <summary>
+/// What a companion's service was doing before a repair or an upgrade took it away, kept until the step that puts it back has read it.
+/// A test passes its own; the real one is <see cref="RegistryServiceMemory"/>.
+/// </summary>
+public interface ICompanionServiceMemory
+{
+    /// <summary>The value named <paramref name="name"/>, or null when there is none. Throws when it cannot be read or cannot be trusted.</summary>
+    object? Read(string name);
+    /// <summary>An int is written as a DWORD, a string as text.</summary>
+    void Write(string name, object value);
+    void Delete(string name);
+}
+
+/// <summary>
+/// The memory of <see cref="CompanionServiceInstaller.Repair"/> and of an upgrade: values under <c>HKLM\SOFTWARE\BruceEDR\Repair</c>.
+/// HKLM\SOFTWARE gives standard users read access only, so only SYSTEM and Administrators can write there; a read checks that the key's
+/// owner and access list still say so, and refuses to answer (throws) when they do not.
+/// </summary>
+public sealed class RegistryServiceMemory : ICompanionServiceMemory
+{
+    public const string KeyPath = @"SOFTWARE\BruceEDR\Repair";
+
+    private const RegistryRights Changes = RegistryRights.SetValue | RegistryRights.CreateSubKey | RegistryRights.CreateLink |
+                                           RegistryRights.Delete | RegistryRights.ChangePermissions | RegistryRights.TakeOwnership;
+    private static readonly SecurityIdentifier CreatorOwner = new(WellKnownSidType.CreatorOwnerSid, null);
+
+    public object? Read(string name)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(KeyPath);
+        if (key is null) return null;
+        if (WriteProblem(key.GetAccessControl()) is { } problem) throw new UnauthorizedAccessException($@"HKLM\{KeyPath} {problem}");
+        return key.GetValue(name);
+    }
+
+    public void Write(string name, object value)
+    {
+        using var key = Registry.LocalMachine.CreateSubKey(KeyPath);
+        key.SetValue(name, value);
+    }
+
+    public void Delete(string name)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(KeyPath, writable: true);
+        key?.DeleteValue(name, false);
+    }
+
+    /// <summary>Null when only SYSTEM, Administrators or TrustedInstaller own the key and can change it; otherwise who else can.</summary>
+    internal static string? WriteProblem(RegistrySecurity security)
+    {
+        var owner = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+        if (!SafePaths.IsAdministrative(owner)) return $"is owned by {owner?.Value ?? "an unknown account"}, not SYSTEM or Administrators";
+        foreach (RegistryAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow || (rule.RegistryRights & Changes) == 0) continue;
+            if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;     // applies to keys below, not to this one
+            var sid = rule.IdentityReference as SecurityIdentifier;
+            if (SafePaths.IsAdministrative(sid) || (sid is not null && CreatorOwner.Equals(sid))) continue;
+            return $"can be changed by {sid?.Value ?? rule.IdentityReference.Value}, not only by SYSTEM and Administrators";
+        }
+        return null;
+    }
+}
+
+/// <summary>
 /// Installs and removes a companion's Windows service through sc.exe, the way the core does it (<see cref="ServiceControl"/>): the
 /// program must live where a standard user cannot write, the service runs as LocalSystem and starts automatically a little after
 /// the core (delayed), and the service manager restarts it after 5 seconds, then 30 seconds, then 5 minutes, counting failures
 /// from the last day. There is no scheduled task: the recovery actions are the watchdog. A hard dependency on the core service is
 /// left out on purpose: a companion must keep working when the core is stopped (Scout's tripwires do not need it).
+/// <para>
+/// A repair and an upgrade take the service away and put it back. Both remember, in <see cref="ICompanionServiceMemory"/>, whether it was
+/// running, so a service an administrator stopped stays stopped: a repair through <c>--pause-for-repair</c> and
+/// <c>--resume-after-repair</c>, an upgrade through <c>--uninstall --remember-for-upgrade</c> in the version being replaced and
+/// <c>--install --after-upgrade</c> in the new one. Anything less certain than "it was stopped" starts it.
+/// </para>
 /// </summary>
 public sealed class CompanionServiceInstaller
 {
     /// <summary>Runs a tool and returns its exit code and what it printed. Tests pass a recorder.</summary>
     public delegate (int Code, string Output) ToolRunner(string tool, string[] arguments);
 
+    /// <summary>
+    /// How long a record made for an upgrade is believed. The old version is removed and the new one installed within minutes; an older
+    /// record is left from an upgrade that did not install this companion, and must not keep a later one stopped.
+    /// </summary>
+    public static readonly TimeSpan UpgradeRecordLifetime = TimeSpan.FromHours(1);
+
     private const int ErrorServiceExists = 1073;
     private const int ErrorServiceDoesNotExist = 1060;
     private const int ErrorServiceAlreadyRunning = 1056;
     private const int StateStopped = 1;
     private const int StateRunning = 4;
+    private const string WasRunning = "running";
+    private const string WasStopped = "stopped";
 
     private readonly ToolRunner _run;
     private readonly TextWriter _out;
     private readonly TextWriter _err;
     private readonly Func<TimeSpan, bool> _waitCheck;
+    private readonly ICompanionServiceMemory _memory;
+    private readonly Func<DateTime> _utcNow;
 
-    public CompanionServiceInstaller(TextWriter output, TextWriter error, ToolRunner? runner = null, Func<TimeSpan, bool>? waitCheck = null)
+    public CompanionServiceInstaller(TextWriter output, TextWriter error, ToolRunner? runner = null, Func<TimeSpan, bool>? waitCheck = null,
+        ICompanionServiceMemory? memory = null, Func<DateTime>? utcNow = null)
     {
         _out = output;
         _err = error;
         _run = runner ?? RunTool;
         _waitCheck = waitCheck ?? (_ => true);
+        _memory = memory ?? new RegistryServiceMemory();
+        _utcNow = utcNow ?? (() => DateTime.UtcNow);
     }
+
+    /// <summary>The name of the record an upgrade leaves for one service, beside the repair's own (which is the service name).</summary>
+    public static string UpgradeRecordName(CompanionDescriptor d) => d.ServiceName + ".BeforeUpgrade";
 
     /// <summary>The sc.exe calls that create (or, when the service exists, update) the service, in order. Public so the test can read them.</summary>
     public static IReadOnlyList<string[]> CreateCommands(CompanionDescriptor d, string exe, string configPath, bool alreadyExists)
@@ -63,7 +153,12 @@ public sealed class CompanionServiceInstaller
         return commands;
     }
 
-    public int Install(CompanionDescriptor d, string exe, string configPath)
+    /// <summary>
+    /// Creates (or updates) the service and starts it. With <paramref name="afterUpgrade"/> (the MSI passes it on an upgrade) the record the
+    /// replaced version left is read once: a service that was stopped is set up and left stopped. Without it any such record is dropped, so
+    /// a fresh install and a first enable of the feature always start the service.
+    /// </summary>
+    public int Install(CompanionDescriptor d, string exe, string configPath, bool afterUpgrade = false)
     {
         string fileName = Path.GetFileName(exe).ToLowerInvariant();
         if (string.IsNullOrEmpty(exe) || fileName is "dotnet.exe" or "dotnet")
@@ -101,6 +196,14 @@ public sealed class CompanionServiceInstaller
             return rc;
         }
 
+        bool keepStopped = afterUpgrade ? WasStoppedBeforeUpgrade(d) : ForgetQuietly(UpgradeRecordName(d));
+        if (keepStopped)
+        {
+            _out.WriteLine($"Service '{d.ServiceName}' installed and left stopped, as it was before the upgrade. It starts again at the next boot " +
+                           $"(it starts automatically); to start it now, run: sc start {d.ServiceName}");
+            return 0;
+        }
+
         int start = StartService(d.ServiceName);
         bool running = start == 0 && WaitForState(d.ServiceName, StateRunning, TimeSpan.FromSeconds(30));
         _out.WriteLine(running
@@ -113,24 +216,37 @@ public sealed class CompanionServiceInstaller
     // Remember only a running service so a deliberately stopped one stays stopped.
     public int Repair(CompanionDescriptor d, bool resume)
     {
-        using var state = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\BruceEDR\Repair");
         if (resume)
         {
-            if (state.GetValue(d.ServiceName) is not 1) return 0;
+            object? value;
+            try { value = _memory.Read(d.ServiceName); }
+            catch (Exception ex)
+            {
+                // Fail toward protection: a record that cannot be read or trusted does not keep a security service stopped.
+                _out.WriteLine($"Whether '{d.ServiceName}' was running before the repair could not be read ({ex.Message}), so it is started.");
+                value = 1;
+            }
+            if (value is not 1) return 0;
             int result = StartService(d.ServiceName);
-            if (result == 0) state.DeleteValue(d.ServiceName, false);
+            if (result == 0) ForgetQuietly(d.ServiceName);
             return result;
         }
-        state.DeleteValue(d.ServiceName, false);
+        _memory.Delete(d.ServiceName);
         if (QueryState(d.ServiceName) != StateRunning) return 0;
-        state.SetValue(d.ServiceName, 1);
+        _memory.Write(d.ServiceName, 1);
         _run("sc", new[] { "stop", d.ServiceName });
         return WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20)) ? 0 : 1;
     }
 
-    public int Uninstall(CompanionDescriptor d)
+    /// <summary>
+    /// Stops and deletes the service. With <paramref name="rememberForUpgrade"/> (the MSI passes it when an upgrade removes this version) it
+    /// first records whether the service was stopped or running, for the new version's <c>--install --after-upgrade</c>.
+    /// </summary>
+    public int Uninstall(CompanionDescriptor d, bool rememberForUpgrade = false)
     {
-        if (QueryState(d.ServiceName) == StateRunning)
+        int? before = QueryState(d.ServiceName);
+        if (rememberForUpgrade) RememberForUpgrade(d, before);
+        if (before == StateRunning)
         {
             _run("sc", new[] { "stop", d.ServiceName });
             if (!WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20)))
@@ -145,6 +261,70 @@ public sealed class CompanionServiceInstaller
         }
         _out.WriteLine(rc == 0 ? $"Service '{d.ServiceName}' removed." : $"Service '{d.ServiceName}' could not be removed (sc exit {rc}).");
         return rc;
+    }
+
+    /// <summary>Records "stopped" only for a service that is stopped; any other state is "running", so a doubt starts it again.</summary>
+    private void RememberForUpgrade(CompanionDescriptor d, int? state)
+    {
+        string name = UpgradeRecordName(d);
+        try
+        {
+            if (state is null) { _memory.Delete(name); return; }          // no service: nothing to keep, the new version starts it
+            string was = state == StateStopped ? WasStopped : WasRunning;
+            _memory.Write(name, was + " " + _utcNow().ToString("O", CultureInfo.InvariantCulture));
+            _out.WriteLine($"Recorded for the upgrade: service '{d.ServiceName}' was {was}.");
+        }
+        catch (Exception ex)
+        {
+            _out.WriteLine($"Whether '{d.ServiceName}' was running could not be recorded for the upgrade ({ex.Message}); the new version starts it.");
+        }
+    }
+
+    /// <summary>
+    /// After an upgrade: true only when the replaced version recorded, within the last hour, that the service was stopped. The record is
+    /// read once and deleted. No record (a version before 3.9.3 keeps none), one that cannot be read or trusted, one that is not
+    /// understood, or one too old to be from this upgrade, all start the service, and the output (the installer's log) says which.
+    /// </summary>
+    private bool WasStoppedBeforeUpgrade(CompanionDescriptor d)
+    {
+        string name = UpgradeRecordName(d);
+        object? value;
+        try { value = _memory.Read(name); }
+        catch (Exception ex)
+        {
+            ForgetQuietly(name);
+            _out.WriteLine($"Whether '{d.ServiceName}' was running before the upgrade could not be read ({ex.Message}), so it is started.");
+            return false;
+        }
+        ForgetQuietly(name);
+        if (value is null)
+        {
+            _out.WriteLine($"No record says whether '{d.ServiceName}' was running before the upgrade (the version replaced may keep none), so it is started.");
+            return false;
+        }
+        string text = value as string ?? "";
+        string[] parts = text.Split(' ', 2);
+        if (parts.Length != 2 || parts[0] is not (WasStopped or WasRunning) ||
+            !DateTime.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime when) || when.Kind != DateTimeKind.Utc)
+        {
+            _out.WriteLine($"The record of whether '{d.ServiceName}' was running before the upgrade is not understood, so it is started.");
+            return false;
+        }
+        TimeSpan age = _utcNow() - when;
+        if (age > UpgradeRecordLifetime || age < -TimeSpan.FromMinutes(5))
+        {
+            _out.WriteLine($"The record of whether '{d.ServiceName}' was running is from {when:yyyy-MM-dd HH:mm} UTC, not from this upgrade, so it is ignored and the service is started.");
+            return false;
+        }
+        return parts[0] == WasStopped;
+    }
+
+    /// <summary>Deletes a record; false always, so a caller can use it as "do not keep the service stopped". A failure is said, never thrown.</summary>
+    private bool ForgetQuietly(string name)
+    {
+        try { _memory.Delete(name); }
+        catch (Exception ex) { _out.WriteLine($"The record '{name}' could not be deleted ({ex.Message})."); }
+        return false;
     }
 
     private int StartService(string service)
