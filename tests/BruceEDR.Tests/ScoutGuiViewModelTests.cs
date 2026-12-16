@@ -779,6 +779,61 @@ public class ScoutGuiViewModelTests
         Assert.Contains("at least one name", rule.NamesError);
     }
 
+    [Fact]
+    public void Reload_From_Disk_After_An_Unsaved_New_Rule_Clears_The_Editor_And_Says_The_Changes_Were_Discarded()
+    {
+        // Issue 79: the list said there were no rules, and the editor of the dropped rule stayed on screen.
+        using var env = new Env();                                       // no rules in the file
+        var vm = env.Vm;
+        vm.AddRuleCommand.Execute(null);
+        var dropped = vm.SelectedRule!;
+        dropped.AddName("anydesk.exe");
+        vm.RunTest();
+        Assert.True(vm.HasTest, vm.Message);
+        Assert.True(vm.HasSelectedRule);
+        Assert.True(vm.IsDirty);
+        var told = new List<string?>();
+        vm.PropertyChanged += (_, e) => told.Add(e.PropertyName);
+
+        vm.ReloadCommand.Execute(null);
+
+        Assert.True(vm.NoRules);
+        Assert.Null(vm.SelectedRule);
+        Assert.False(vm.HasSelectedRule);
+        Assert.Null(vm.Steps);
+        Assert.False(dropped.IsSelected);
+        Assert.False(vm.HasTest);                                        // the dropped rule's test result goes with it
+        // The screen binds to these; without them it kept drawing the dropped rule.
+        Assert.Contains(nameof(ScoutViewModel.SelectedRule), told);
+        Assert.Contains(nameof(ScoutViewModel.HasSelectedRule), told);
+        Assert.Contains(nameof(ScoutViewModel.Steps), told);
+        Assert.False(vm.IsDirty);
+        Assert.Contains("not saved were discarded", vm.Message);
+        Assert.False(vm.MessageIsError);
+        Assert.False(vm.MessageIsGood);
+
+        // With nothing unsaved it is a plain reload.
+        vm.ReloadCommand.Execute(null);
+        Assert.Equal("Reloaded from disk.", vm.Message);
+        Assert.True(vm.MessageIsGood);
+    }
+
+    [Fact]
+    public void Reload_From_Disk_With_A_Rule_In_The_File_Shows_That_Rule_Instead_Of_The_Dropped_One()
+    {
+        using var env = new Env(Scout(Rule("kept", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.Log))));
+        var vm = env.Vm;
+        vm.AddRuleCommand.Execute(null);
+        Assert.Equal("new-rule", vm.SelectedRule!.Id);
+
+        vm.ReloadCommand.Execute(null);
+
+        Assert.Equal("kept", Assert.Single(vm.Rules).Id);
+        Assert.Equal("kept", vm.SelectedRule!.Id);
+        Assert.True(vm.SelectedRule.IsSelected);
+        Assert.Same(vm.SelectedRule.Steps, vm.Steps);
+    }
+
     // -------------------------------------------------------------- saving
     [Fact]
     public void Saving_Writes_Every_Field_Of_Every_Block_And_Drops_Nothing()
