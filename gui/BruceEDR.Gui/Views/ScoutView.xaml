@@ -310,12 +310,14 @@
         <!-- A password box that is a form field: the real secure control, 37 DIP high -->
         <Style x:Key="KeyBox" TargetType="PasswordBox" BasedOn="{StaticResource Input.Password}">
             <Setter Property="Height" Value="37"/>
+            <Setter Property="Padding" Value="10,3"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
 
         <!-- Fields are 37 DIP high, the text in the middle -->
         <Style x:Key="FieldText" TargetType="TextBox" BasedOn="{StaticResource Input}">
             <Setter Property="Height" Value="37"/>
+            <Setter Property="Padding" Value="10,3"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
         <Style x:Key="FieldMono" TargetType="TextBox" BasedOn="{StaticResource FieldText}">
@@ -328,7 +330,7 @@
         </Style>
         <!-- The small time box of a block -->
         <Style x:Key="MiniInput" TargetType="TextBox" BasedOn="{StaticResource FieldMono}">
-            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="Padding" Value="8,3"/>
         </Style>
 
         <!-- One step of a dry run or of a past run -->
@@ -1231,7 +1233,7 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate DataType="{x:Type vm:ScoutRunRow}">
                                                 <StackPanel Margin="0,0,0,10">
-                                                    <Button Style="{StaticResource Btn.Fold}" HorizontalAlignment="Stretch"
+                                                    <Button AutomationProperties.Name="{Binding Header}" Style="{StaticResource Btn.Fold}" HorizontalAlignment="Stretch"
                                                             Command="{Binding DataContext.ToggleHistoryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
                                                         <WrapPanel>
                                                             <TextBlock Text="{Binding Header}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
@@ -1590,7 +1592,7 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="PasswordCancel" Style="{StaticResource Btn.Subtle}" IsDefault="True" Command="{Binding CancelSetPasswordCommand}"
+                            <Button AutomationProperties.Name="Cancel" x:Name="PasswordCancel" Style="{StaticResource Btn.Subtle}" IsDefault="True" Command="{Binding CancelSetPasswordCommand}"
                                     AutomationProperties.AutomationId="ModalCancel">
                                 <TextBlock Text="Cancel"/>
                             </Button>

@@ -60,6 +60,8 @@
 
         <Style x:Key="CellInput" TargetType="TextBox" BasedOn="{StaticResource Input}">
             <Setter Property="Height" Value="37"/>
+            <!-- Input hands its Padding to the content host and also uses it as the host's Margin, so the vertical padding counts twice: 6 + 6 + 6 + 6 left an 11 DIP window for a 17 DIP line and the glyphs were cut. 3 leaves 23. -->
+            <Setter Property="Padding" Value="10,3"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
         <Style x:Key="CellPicker" TargetType="ComboBox" BasedOn="{StaticResource Picker}">
@@ -180,7 +182,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Custom detections" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
                         <Button Grid.Column="1" Style="{StaticResource Btn.Secondary}" Margin="14,0,0,0" Command="{Binding AddCommand}"
-                                AutomationProperties.Name="Add an entry">
+                                AutomationProperties.Name="Add entry">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                 <TextBlock Text="Add entry"/>
@@ -221,7 +223,7 @@
                                    TextAlignment="Center" TextWrapping="Wrap" Margin="0,14,0,0"/>
                         <TextBlock Text="Add a program name, a path, a file hash or a command line to look for." Style="{StaticResource Text.Muted}"
                                    FontSize="{StaticResource Size.Control}" TextAlignment="Center" Margin="0,6,0,0"/>
-                        <Button Style="{StaticResource Btn.Primary}" Margin="0,16,0,0" HorizontalAlignment="Center" Command="{Binding AddCommand}">
+                        <Button AutomationProperties.Name="Add an entry to the empty list" Style="{StaticResource Btn.Primary}" Margin="0,16,0,0" HorizontalAlignment="Center" Command="{Binding AddCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                 <TextBlock Text="Add an entry"/>

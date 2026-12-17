@@ -1,6 +1,6 @@
 // Shared drawing for the installer artwork (dialog.html, banner.html): the glyph rain inside the BruceEDR shield,
 // deterministic so the bitmaps come out the same on every render.
-const BRAND = { teal: '#3FA9B8', tealGlow: '#5CC8D6', accent: '#7C6CFF' };
+const BRAND = { base: '#9078FA', glow: '#B3A2FF', accent: '#E3DDFF' };
 const GLYPHS = '01AF1D0アカ1E0F1サ0A11B7Cタ9ナ';
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -29,7 +29,7 @@ function glyphRain(svg, { width, height, step = 12, rowHeight = 11, fontSize = 8
       const inTail = dist >= 0 && dist <= tail;
       const isHead = dist === 0;
       const opacity = isHead ? 0.75 : inTail ? 0.34 - (dist / tail) * 0.24 : 0.07;
-      const fill = isHead ? (c === violetAt ? BRAND.accent : BRAND.tealGlow) : BRAND.teal;
+      const fill = isHead ? (c === violetAt ? BRAND.accent : BRAND.glow) : BRAND.base;
       const t = el('text', { x, y: r * rowHeight - offset, fill, opacity }, g);
       t.textContent = GLYPHS[(c * 3 + r * 7 + seed) % GLYPHS.length];
     }
