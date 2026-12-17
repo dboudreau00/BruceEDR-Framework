@@ -295,7 +295,7 @@ public sealed class ForwarderTests : IDisposable
             rig.Hub.Emit(Event(next++));
             await WaitAsync(() => Summaries().Length == 2, 4000);
         }
-        Assert.True(Summaries().Length == 2, rig.LogText());
+        Assert.True(Summaries().Length == 2, rig.LogText() + $"\n[diag] received={rig.Counter("received")} webhookSent={rig.Counter("webhookSent")} webhookFailed={rig.Counter("webhookFailed")} queueDepth={rig.Counter("queueDepth")} problem={rig.Status().Status?.LastProblem} state={rig.Status().Status?.State}");
         Assert.Matches(@"\((7|8|9) event\(s\) lost\)", Summaries()[1]);
         Assert.Contains("repeated after 2 min at the earliest", Summaries()[1]);
 

@@ -40,13 +40,14 @@ internal static class CompanionTestKit
         public int SelfPid { get; set; } = Environment.ProcessId;
         public long? FirstSeq { get; set; } = 1000;
         public Func<long>? Millis { get; set; }
+        public TimeSpan StopDrain { get; set; } = TimeSpan.FromMilliseconds(700);
         public List<string> Lines { get; } = new();
 
         public CompanionHubOptions Build() => new()
         {
             PipeName = PipeName, EventBuffer = EventBuffer, MaxClients = MaxClients, IngestEventsPerSecond = IngestEventsPerSecond,
             HelloTimeout = HelloTimeout, IdleTimeout = IdleTimeout, WriteTimeout = WriteTimeout, MaxGapsPerClient = MaxGapsPerClient,
-            SelfPid = SelfPid, FirstSeq = FirstSeq, Millis = Millis, ServerVersion = "test",
+            SelfPid = SelfPid, FirstSeq = FirstSeq, Millis = Millis, StopDrain = StopDrain, ServerVersion = "test",
             Log = m => { lock (Lines) Lines.Add(m); }, Warn = m => { lock (Lines) Lines.Add("WARN " + m); }
         };
     }
