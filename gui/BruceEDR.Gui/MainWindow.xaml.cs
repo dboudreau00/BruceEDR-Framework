@@ -16,12 +16,23 @@ public partial class MainWindow : Window
 
     private void FindPage(object sender, System.Windows.Input.ExecutedRoutedEventArgs e)
     {
-        var finder = new Views.PageFinder(Pages) { Owner = this };
-        if (finder.ShowDialog() == true && Pages.IsEnabled && finder.Destination is { IsEnabled: true } page)
+        // The Learn modules, lessons, rule challenges and incidents are listed after the tabs once the Learn pages have been read.
+        if (!_vm.Learn.IsLoaded) _ = _vm.Learn.EnsureLoadedAsync();
+        var finder = new Views.PageFinder(Pages, _vm.Learn.FinderEntries) { Owner = this };
+        bool chosen = finder.ShowDialog() == true && Pages.IsEnabled;
+        if (chosen && finder.Target.Length > 0)
+            _ = OpenLearnTargetAsync(finder.Target);
+        else if (chosen && finder.Destination is { IsEnabled: true } page)
         {
             Pages.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, page);
             page.Focus();
         }
+    }
+
+    /// <summary>Opens the Learn line the finder chose (the view model shows the Learn tab); if it cannot be opened, the Learn tab says why.</summary>
+    private async Task OpenLearnTargetAsync(string target)
+    {
+        if (!await _vm.Learn.OpenTargetAsync(target)) _vm.SelectedTabIndex = MainViewModel.LearnTabIndex;
     }
 
     /// <summary>Below 1080 DIP of window width the rail is an icon column. Everything inside the window reads the flag (Nav.Compact).</summary>
@@ -37,6 +48,10 @@ public partial class MainWindow : Window
         _ui = UiState.Load();
         _vm = new MainViewModel(configPath, _ui);
         DataContext = _vm;
+        // The Learn pages ask their questions and pick a rule file through this window, so a dialog opens over it. Opening a page
+        // from a link or the finder selects the Learn tab (Learn.ShowRequested, wired in MainViewModel).
+        _vm.Learn.Confirmer = question => Task.FromResult(Views.LearnDialogs.Ask(this, question));
+        _vm.Learn.RuleFilePicker = () => Views.LearnDialogs.PickRuleFile(this);
 
         RestorePlacement();
         // A position saved by 3.9.3 (layout 5) names the same page here; one from an older layout is not read (TabLayouts).

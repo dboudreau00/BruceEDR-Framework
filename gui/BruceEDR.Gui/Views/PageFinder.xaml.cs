@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using BruceEDR.Gui.Services;
+using BruceEDR.Gui.ViewModels;
 
 namespace BruceEDR.Gui.Views;
 
@@ -21,7 +22,7 @@ public partial class PageFinder : Window
     /// <summary>Where a chosen line that is not a tab goes ("" for a tab or for nothing chosen).</summary>
     public string Target => (Results.SelectedItem as Entry)?.Target ?? "";
 
-    public PageFinder(TabControl pages)
+    public PageFinder(TabControl pages, IEnumerable<LearnFinderEntry>? learn = null)
     {
         // Esc gives the focus back to what had it, so a keyboard user is not dropped at the top of the window.
         _returnFocusTo = Keyboard.FocusedElement;
@@ -30,7 +31,8 @@ public partial class PageFinder : Window
         _pages = Nav.InRailOrder(pages)
             .Where(p => p.IsEnabled && p.Visibility == Visibility.Visible)
             .Select(p => new Entry(p, p.Header.ToString() ?? "", Nav.GetIcon(p), p.ToolTip?.ToString() ?? ""))
-            // Lines that are not tabs (the Learn lessons, modules and incidents) go here, after the tabs: .Concat(...) of Entry values.
+            // The Learn modules, lessons, rule challenges and incidents, after the tabs (the Learn tab itself is already in the list).
+            .Concat((learn ?? Array.Empty<LearnFinderEntry>()).Where(l => l.Kind != "Page").Select(l => new Entry(null, l.Title, LearnIcon(l.Kind), l.Kind, l.Target)))
             .ToArray();
         InitializeComponent();
         TitleBar.UseAppColours(this);
@@ -42,6 +44,8 @@ public partial class PageFinder : Window
         Loaded += (_, _) => FocusQuery();
         Closed += (_, _) => RestoreFocus();
     }
+
+    private static string LearnIcon(string kind) => kind switch { "Lesson" => "\uE8A5", "Rule challenge" => "\uE70F", "Incident" => "\uE768", _ => "\uE7BC" };
 
     /// <summary>After Esc (or the close box) the focus goes back to where it was. A chosen page is focused by the window itself.</summary>
     private void RestoreFocus()
