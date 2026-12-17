@@ -56,7 +56,8 @@ public class GuiUsabilityTests
 
         var bottom = dock.Elements(Wpf + "Border").Single(b => (string?)b.Attribute("DockPanel.Dock") == "Bottom");
         Assert.Equal("0,1,0,0", (string?)bottom.Attribute("BorderThickness"));          // a line between the list and the box
-        Assert.Equal("ScrollViewer", dock.Elements().Last().Name.LocalName);             // the list takes what is left, and scrolls
+        Assert.Equal("Grid", dock.Elements().Last().Name.LocalName);                     // the list takes what is left, and scrolls (a grid: the viewer and its edge fades)
+        Assert.Equal("ScrollViewer", dock.Elements().Last().Elements().First().Name.LocalName);
         var texts = bottom.Descendants(Wpf + "TextBlock").ToList();
         // The card is the machine, its state and (on a tall rail) the detail line; the version is the card's tooltip, not a line.
         Assert.Equal("{StaticResource Nav.ShortHidden}", (string?)texts.Single(t => (string?)t.Attribute("Text") == "{Binding RailDetail}").Attribute("Style"));
@@ -67,7 +68,7 @@ public class GuiUsabilityTests
         // Only the items scroll: the brand, the search box and the card are docked outside the scroll viewer and stay where they are,
         // and the viewer keeps the selected item in view when it is resized (a banner appears, the window gets shorter).
         Assert.Equal("{StaticResource Nav.Find}", (string?)dock.Elements(Wpf + "Button").Single().Attribute("Style"));
-        Assert.Equal("True", (string?)dock.Elements(Wpf + "ScrollViewer").Single().Attributes().Single(a => a.Name.LocalName == "Nav.KeepSelectedInView").Value);
+        Assert.Equal("True", (string?)dock.Elements(Wpf + "Grid").Last().Elements(Wpf + "ScrollViewer").Single().Attributes().Single(a => a.Name.LocalName == "Nav.KeepSelectedInView").Value);
 
         var hidden = styles.Single(s => (string?)s.Attribute(x + "Key") == "Nav.ShortHidden");
         var trigger = hidden.Descendants(Wpf + "DataTrigger").Single();

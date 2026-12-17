@@ -379,7 +379,10 @@ public class GuiShellTests
     public void Every_Rail_Item_Has_Its_Page_Title_As_Its_Name_And_Its_Shortcut_As_Its_Key_In_Every_Mode()
     {
         var item = Style(Doc("Themes", "Controls.xaml"), "Nav.Item");
-        Assert.Equal("{Binding Header, RelativeSource={RelativeSource Self}}", Setter(item, "AutomationProperties.Name"));
+        // The name is the title, and the count with what it counts when the item has one (RailCounts.Describe, through Nav.Name).
+        var name = item.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "AutomationProperties.Name").Descendants(Wpf + "MultiBinding").Single();
+        Assert.Equal("{StaticResource Nav.Name}", (string?)name.Attribute("Converter"));
+        Assert.Equal(new[] { "Header", "(v:Nav.Badge)" }, name.Elements(Wpf + "Binding").Select(b => (string?)b.Attribute("Path")).ToArray());
         Assert.Equal("{Binding ToolTip, RelativeSource={RelativeSource Self}}", Setter(item, "AutomationProperties.AcceleratorKey"));
 
         Tabs(out var tabs);
@@ -404,10 +407,10 @@ public class GuiShellTests
         var compact = template.Descendants(Wpf + "Trigger").Single(t => (string?)t.Attribute("Property") == "v:Nav.Compact");
         Assert.Contains(compact.Elements(Wpf + "Setter"), s => (string?)s.Attribute("TargetName") == "titleBox" && (string?)s.Attribute("Value") == "Collapsed");
         Assert.DoesNotContain(compact.Elements(Wpf + "Setter"), s => (string?)s.Attribute("Property") == "Visibility" && (string?)s.Attribute("TargetName") == "bd");
-        var tip = compact.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "ToolTip");
-        var paths = tip.Descendants(Wpf + "Binding").Select(b => (string?)b.Attribute("Path")).ToArray();
-        Assert.Equal(new[] { "Header", "ToolTip" }, paths);
-        Assert.Contains("{0}", (string?)tip.Descendants(Wpf + "MultiBinding").Single().Attribute("StringFormat"));
+        // The tooltip is the same in every mode: the name with its count, then the shortcut (RailNameConverter).
+        var tip = template.Descendants(Wpf + "Border.ToolTip").Single().Element(Wpf + "MultiBinding")!;
+        Assert.Equal("{StaticResource Nav.Name}", (string?)tip.Attribute("Converter"));
+        Assert.Equal(new[] { "Header", "(v:Nav.Badge)", "ToolTip" }, tip.Elements(Wpf + "Binding").Select(b => (string?)b.Attribute("Path")).ToArray());
         // A count that the dot stands for stays in the badge value; with none, neither badge nor dot shows (the later trigger wins).
         var order = template.Descendants(Wpf + "Trigger").Select(t => (string?)t.Attribute("Property")).ToList();
         Assert.True(order.IndexOf("v:Nav.Compact") < order.IndexOf("v:Nav.Badge"), "the no-count trigger must come after the compact one");

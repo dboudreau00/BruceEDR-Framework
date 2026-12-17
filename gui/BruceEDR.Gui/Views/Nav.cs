@@ -40,11 +40,32 @@ public static class Nav
         if (d is not ScrollViewer viewer) return;
         viewer.Loaded -= OnRailMeasured;
         viewer.SizeChanged -= OnRailMeasured;
+        viewer.ScrollChanged -= OnRailScrolled;
         if (e.NewValue is true)
         {
             viewer.Loaded += OnRailMeasured;
             viewer.SizeChanged += OnRailMeasured;
+            viewer.ScrollChanged += OnRailScrolled;
         }
+    }
+
+    /// <summary>True while more of the rail is hidden above the viewport (the top fade and divider show).</summary>
+    public static readonly DependencyProperty MoreAboveProperty = DependencyProperty.RegisterAttached(
+        "MoreAbove", typeof(bool), typeof(Nav), new PropertyMetadata(false));
+    public static bool GetMoreAbove(DependencyObject o) => (bool)o.GetValue(MoreAboveProperty);
+    public static void SetMoreAbove(DependencyObject o, bool v) => o.SetValue(MoreAboveProperty, v);
+
+    /// <summary>True while more of the rail is hidden below the viewport (the bottom fade and divider show).</summary>
+    public static readonly DependencyProperty MoreBelowProperty = DependencyProperty.RegisterAttached(
+        "MoreBelow", typeof(bool), typeof(Nav), new PropertyMetadata(false));
+    public static bool GetMoreBelow(DependencyObject o) => (bool)o.GetValue(MoreBelowProperty);
+    public static void SetMoreBelow(DependencyObject o, bool v) => o.SetValue(MoreBelowProperty, v);
+
+    private static void OnRailScrolled(object sender, ScrollChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer viewer) return;
+        SetMoreAbove(viewer, viewer.VerticalOffset > 0.5);
+        SetMoreBelow(viewer, viewer.VerticalOffset < viewer.ScrollableHeight - 0.5);
     }
 
     private static void OnRailMeasured(object sender, RoutedEventArgs e)
@@ -66,6 +87,12 @@ public static class Nav
         "Badge", typeof(int), typeof(Nav), new PropertyMetadata(0));
     public static int GetBadge(DependencyObject o) => (int)o.GetValue(BadgeProperty);
     public static void SetBadge(DependencyObject o, int v) => o.SetValue(BadgeProperty, v);
+
+    /// <summary>True for the items that carry a number badge (<see cref="RailCounts.ShowsNumber"/>); any other item with a count shows a dot.</summary>
+    public static readonly DependencyProperty NumberedProperty = DependencyProperty.RegisterAttached(
+        "Numbered", typeof(bool), typeof(Nav), new PropertyMetadata(false));
+    public static bool GetNumbered(DependencyObject o) => (bool)o.GetValue(NumberedProperty);
+    public static void SetNumbered(DependencyObject o, bool v) => o.SetValue(NumberedProperty, v);
 
     /// <summary>Short accent label beside the item (e.g. "AI"); hidden when empty.</summary>
     public static readonly DependencyProperty FlagProperty = DependencyProperty.RegisterAttached(
@@ -98,6 +125,7 @@ public static class Nav
             var group = RailLayout.Members(entry.Group);
             SetOrder(tab, RailLayout.Position(i));
             SetGroup(tab, entry.Group);
+            SetNumbered(tab, RailCounts.ShowsNumber(entry.Title));
             SetCrumb(tab, RailLayout.Crumb(entry.Group, entry.Title));
             SetSection(tab, RailLayout.StartsGroup(i) ? RailLayout.Heading(entry.Group) : "");
             AutomationProperties.SetPositionInSet(tab, group.ToList().FindIndex(m => m.TabIndex == i) + 1);
@@ -160,5 +188,24 @@ public sealed class LetterSpacedConverter : System.Windows.Data.IValueConverter
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>
+/// The item's name and tooltip: its title, with its count and what it counts when it has one ("Process map, flagged processes: 3"), and for
+/// a tooltip the shortcut after it. Values: title, count, the shortcut. What each item counts is RailCounts.Noun.
+/// </summary>
+public sealed class RailNameConverter : System.Windows.Data.IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+    {
+        string title = values.Length > 0 ? values[0] as string ?? "" : "";
+        int count = values.Length > 1 && values[1] is int n ? n : 0;
+        string name = RailCounts.Describe(title, count);
+        string key = values.Length > 2 ? values[2] as string ?? "" : "";
+        return key.Length > 0 ? name + "  (" + key + ")" : name;
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object? parameter, System.Globalization.CultureInfo culture)
         => throw new NotSupportedException();
 }
