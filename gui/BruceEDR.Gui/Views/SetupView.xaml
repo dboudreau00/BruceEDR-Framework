@@ -1,65 +1,107 @@
 <UserControl x:Class="BruceEDR.Gui.Views.SetupView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BruceEDR.Gui.Views"
              Background="{StaticResource Brush.Ink}">
     <UserControl.Resources>
-        <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-            <Setter Property="Foreground" Value="{StaticResource Brush.Faint}"/>
-            <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Margin" Value="0,3,0,0"/>
+        <!-- The set-up stage has two pages: the set-up itself and the trusted publishers (the programs on this PC). Which one shows is
+             SetupView.PublishersOpen; it is only a view of the same view model, nothing starts or is saved by switching. -->
+        <Style x:Key="Setup.Main" TargetType="ScrollViewer" BasedOn="{StaticResource Page.Scroll}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding PublishersOpen, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
-        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
-            <Setter Property="Margin" Value="0,0,0,6"/>
-        </Style>
-        <Style x:Key="SectionCard" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Margin" Value="0,0,0,14"/>
-        </Style>
-        <Style x:Key="StepNumber" TargetType="Border">
-            <Setter Property="Width" Value="22"/>
-            <Setter Property="Height" Value="22"/>
-            <Setter Property="CornerRadius" Value="11"/>
-            <Setter Property="Margin" Value="0,0,10,0"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-        </Style>
-        <Style x:Key="StepText" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
-            <Setter Property="FontSize" Value="10.5"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
-            <Setter Property="HorizontalAlignment" Value="Center"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
+        <Style x:Key="Setup.Publishers" TargetType="ScrollViewer" BasedOn="{StaticResource Page.Scroll}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding PublishersOpen, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
-        <!-- The whole card is the click target; the accent border and dot show the choice. -->
-        <Style x:Key="ModeOption" TargetType="RadioButton">
+        <!-- The right-hand column: the inspector's width (335 DIP, 280 in compact mode) -->
+        <Style x:Key="Setup.Aside" TargetType="StackPanel">
+            <Setter Property="Width" Value="{StaticResource Layout.Inspector}"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Style.Triggers>
+                <Trigger Property="v:Nav.Compact" Value="True">
+                    <Setter Property="Width" Value="{StaticResource Layout.InspectorCompact}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="Setup.Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+            <Setter Property="Margin" Value="0,6,0,0"/>
+        </Style>
+        <Style x:Key="Field.Label" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Field.Number" TargetType="TextBox" BasedOn="{StaticResource Input}">
+            <Setter Property="Height" Value="37"/>
+            <Setter Property="Padding" Value="10,9"/>
+            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
+            <Setter Property="Validation.ErrorTemplate" Value="{StaticResource Validation.Inline}"/>
+        </Style>
+        <Style x:Key="Rule" TargetType="Border">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Background" Value="{StaticResource Brush.LineSoft}"/>
+            <Setter Property="Margin" Value="0,18"/>
+        </Style>
+
+        <!-- The icon tile of a row or a choice -->
+        <Style x:Key="Setup.Tile" TargetType="Border">
+            <Setter Property="Width" Value="36"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
+            <Setter Property="Background" Value="{StaticResource Brush.Control}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.ControlLine}"/>
+        </Style>
+        <Style x:Key="Setup.Glyph" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
+        </Style>
+        <Style x:Key="Setup.RowTitle" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+
+        <!-- The hero: the card draws its own ground, glow and hairline; the picture is only a brush behind the words (46% of the card's
+             width at its right edge, 91% of its height, 4% from the top, aspect kept), so it never takes part in the layout. -->
+        <Style x:Key="Hero.Title" TargetType="TextBlock" BasedOn="{StaticResource Text.Display}">
+            <Setter Property="FontSize" Value="28"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+
+        <!-- A choice is a card: the whole card is the click target; the violet border and the dot at its corner show the pick. -->
+        <Style x:Key="Choice" TargetType="RadioButton">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
-            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="bd" Background="{StaticResource Brush.InkRaised}"
-                                BorderBrush="{StaticResource Brush.Line}" BorderThickness="1"
-                                CornerRadius="10" Padding="16,13">
+                        <Border x:Name="bd" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.ControlLine}"
+                                BorderThickness="1" CornerRadius="{StaticResource Radius.Card}" Padding="18,16">
                             <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid Width="16" Height="16" VerticalAlignment="Top" Margin="0,2,12,0">
+                                <ContentPresenter Margin="0,0,30,0"/>
+                                <Grid Width="16" Height="16" HorizontalAlignment="Right" VerticalAlignment="Top">
                                     <Ellipse x:Name="ring" Stroke="{StaticResource Brush.Faint}" StrokeThickness="1.5"/>
                                     <Ellipse x:Name="dot" Width="8" Height="8" Fill="{StaticResource Brush.Accent}" Visibility="Collapsed"/>
                                 </Grid>
-                                <ContentPresenter Grid.Column="1"/>
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.LineStrong}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
@@ -77,12 +119,13 @@
         <Style x:Key="ScenarioItem" TargetType="ListBoxItem">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="bd" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}"
-                                BorderThickness="1" CornerRadius="8" Padding="12,10">
+                        <Border x:Name="bd" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.ControlLine}"
+                                BorderThickness="1" CornerRadius="{StaticResource Radius.Control}" Padding="13,11">
                             <ContentPresenter/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -99,17 +142,17 @@
             </Setter>
         </Style>
 
-        <!-- Row container for the virtualized baseline process & app trust list -->
+        <!-- A row of the programs table: a hairline under it and a wash on hover, like Table.Row -->
         <Style x:Key="BaselineRowItem" TargetType="ListBoxItem">
-            <Setter Property="Margin" Value="0,0,0,6"/>
-            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Padding" Value="20,12"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="bd" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}"
-                                BorderThickness="1" CornerRadius="8" Padding="12,9">
+                        <Border x:Name="bd" Background="Transparent" BorderBrush="{StaticResource Brush.LineSoft}" BorderThickness="0,0,0,1"
+                                Padding="{TemplateBinding Padding}">
                             <ContentPresenter/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -121,748 +164,821 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- The filter chips sit in a dark well, like the Segmented control; the chosen one is a violet wash -->
+        <Style x:Key="Filter.Well" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Brush.Field}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
+            <Setter Property="Padding" Value="3"/>
+        </Style>
+        <Style x:Key="Filter.Chip" TargetType="Button" BasedOn="{StaticResource Chip}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Margin" Value="1,0"/>
+            <Style.Triggers>
+                <DataTrigger Value="True">
+                    <DataTrigger.Binding>
+                        <MultiBinding Converter="{StaticResource ChipSelected}">
+                            <Binding Path="Setup.BaselineFilter"/>
+                            <Binding Path="Tag" RelativeSource="{RelativeSource Self}"/>
+                        </MultiBinding>
+                    </DataTrigger.Binding>
+                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Filter.Chip.Watch" TargetType="Button" BasedOn="{StaticResource Filter.Chip}">
+            <Style.Triggers>
+                <DataTrigger Value="True">
+                    <DataTrigger.Binding>
+                        <MultiBinding Converter="{StaticResource ChipSelected}">
+                            <Binding Path="Setup.BaselineFilter"/>
+                            <Binding Path="Tag" RelativeSource="{RelativeSource Self}"/>
+                        </MultiBinding>
+                    </DataTrigger.Binding>
+                    <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Trusted / Default / Untrusted for one program: three chips in a well -->
+        <Style x:Key="Trust.Chip" TargetType="Button" BasedOn="{StaticResource Chip}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="1,0"/>
+        </Style>
     </UserControl.Resources>
 
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
 
-        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="24,24,24,16">
-            <Grid MaxWidth="1040" HorizontalAlignment="Center">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="460"/>
-                    <ColumnDefinition Width="18"/>
-                    <ColumnDefinition Width="370"/>
-                </Grid.ColumnDefinitions>
-
-                <!-- Hero -->
-                <Grid Grid.Row="0" Grid.ColumnSpan="3" Margin="0,0,0,20">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <Grid Width="58" Height="58" Margin="0,0,16,0" VerticalAlignment="Center">
-                        <Ellipse Width="96" Height="96" Margin="-19" IsHitTestVisible="False">
-                            <Ellipse.Fill>
-                                <RadialGradientBrush>
-                                    <GradientStop Color="#557C6CFF" Offset="0"/>
-                                    <GradientStop Color="#007C6CFF" Offset="1"/>
-                                </RadialGradientBrush>
-                            </Ellipse.Fill>
-                        </Ellipse>
-                        <Border CornerRadius="14" Background="{StaticResource Brush.AccentDim}"
-                                BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1">
-                            <Image Source="pack://application:,,,/BruceEDR.Gui;component/Assets/bruce_256.png"
-                                   Width="34" Height="34" RenderOptions.BitmapScalingMode="HighQuality"/>
-                        </Border>
-                    </Grid>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="Set up BruceEDR" Style="{StaticResource Text.Display}" FontSize="26" AutomationProperties.HeadingLevel="Level1"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                            <Ellipse Width="7" Height="7" Fill="{StaticResource Brush.Faint}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBlock Text="{Binding Setup.SetupHeadline}" Style="{StaticResource Text.Body}"
-                                       Foreground="{StaticResource Brush.Mist}"/>
+        <!-- ===================================================== the set-up page ===================================================== -->
+        <ScrollViewer x:Name="MainPage" Style="{StaticResource Setup.Main}">
+            <StackPanel Style="{StaticResource Page.Content}">
+                <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Set up BruceEDR"
+                                        Tag="Choose how BruceEDR responds, then start monitoring.">
+                    <Button Style="{StaticResource Btn.Secondary}" Command="{Binding ReviewSettingsCommand}"
+                            ToolTip="Saves these choices and opens the full Settings page without starting anything">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE713;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                            <TextBlock Text="All settings"/>
                         </StackPanel>
-                        <!-- The service monitors this PC: say so, and why Start here would be refused. -->
-                        <Border Margin="0,8,0,0" Padding="11,8" CornerRadius="6" BorderThickness="1" HorizontalAlignment="Left" MaxWidth="640"
-                                Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}"
-                                Visibility="{Binding Setup.HasServiceNotice, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{Binding Setup.ServiceNotice}" TextWrapping="Wrap" FontSize="11.5" Style="{StaticResource Text.Body}"
+                    </Button>
+                </HeaderedContentControl>
+
+                <!-- The service monitors this PC: say so, and why Start here would be refused. -->
+                <Border Style="{StaticResource Notice.Info}" Margin="{StaticResource Layout.SectionBelow}"
+                        Visibility="{Binding Setup.HasServiceNotice, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="The BruceEDR service is already monitoring this PC" Style="{StaticResource Notice.Title}"/>
+                            <TextBlock Text="{Binding Setup.ServiceNotice}" Style="{StaticResource Notice.Text}"
                                        AutomationProperties.Name="The BruceEDR service is running"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource Notice.Threat}" Margin="{StaticResource Layout.SectionBelow}"
+                        Visibility="{Binding Setup.HasLoadError, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="The configuration file has a problem" Style="{StaticResource Notice.Title}"/>
+                            <TextBlock Text="{Binding Setup.LoadError}" Style="{StaticResource Notice.Text}"/>
+                            <TextBlock Text="After fixing it, reopen BruceEDR. Nothing was changed on disk." Style="{StaticResource Text.Caption}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource Notice.Watch}" Margin="{StaticResource Layout.SectionBelow}"
+                        Visibility="{Binding Setup.HasConfigNotes, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="BruceEDR changed or ignored part of the configuration" Style="{StaticResource Notice.Title}"/>
+                            <TextBlock Text="{Binding Setup.ConfigNotes}" Style="{StaticResource Notice.Text}"/>
+                            <TextBlock Text="BruceEDR runs with what is described above. To change that, fix bruce.config.json and reopen BruceEDR." Style="{StaticResource Text.Caption}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Hero: where to start. Start is here, at the top of the page, with what stands in its way beside it. -->
+                <Border Style="{StaticResource Card}" Padding="0" BorderBrush="{StaticResource Brush.SelectionLine}" Margin="{StaticResource Layout.SectionBelow}">
+                    <Grid>
+                        <Border CornerRadius="{StaticResource Radius.Card}" IsHitTestVisible="False" Opacity="0.27">
+                            <Border.Background>
+                                <RadialGradientBrush Center="0.93,0.1" GradientOrigin="0.93,0.1" RadiusX="0.8" RadiusY="1.4">
+                                    <GradientStop Color="{StaticResource Accent}" Offset="0"/>
+                                    <GradientStop Color="{StaticResource AccentDim}" Offset="0.75"/>
+                                </RadialGradientBrush>
+                            </Border.Background>
                         </Border>
-                    </StackPanel>
-                </Grid>
+                        <Border CornerRadius="{StaticResource Radius.Card}" IsHitTestVisible="False">
+                            <Border.Background>
+                                <ImageBrush ImageSource="{StaticResource Art.Setup}" Stretch="Uniform" AlignmentX="Center" AlignmentY="Center"
+                                            TileMode="None" ViewportUnits="RelativeToBoundingBox" Viewport="0.54,0.04,0.46,0.91"/>
+                            </Border.Background>
+                        </Border>
+                        <Grid Margin="30,27">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="62*"/>
+                                <ColumnDefinition Width="38*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="BEFORE YOU START" Style="{StaticResource Text.Label}" Foreground="{StaticResource Brush.AccentHover}"/>
+                                <TextBlock Text="Start with observation" Style="{StaticResource Hero.Title}" Margin="0,12,0,0"
+                                           AutomationProperties.HeadingLevel="Level2"/>
+                                <TextBlock Text="{Binding Setup.SetupHeadline}" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                <TextBlock Text="See which programs trigger alerts on this PC before you turn on automatic response."
+                                           Style="{StaticResource Text.Muted}" Margin="0,4,0,0" MaxWidth="510" HorizontalAlignment="Left"/>
 
-                <!-- Left: configuration -->
-                <StackPanel Grid.Row="1" Grid.Column="0">
-                    <Border Style="{StaticResource SectionCard}" Background="{StaticResource Brush.ThreatDim}"
-                            BorderBrush="{StaticResource Brush.Threat}"
-                            Visibility="{Binding Setup.HasLoadError, Converter={StaticResource BoolToVis}}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" Foreground="{StaticResource Brush.Threat}" Margin="0,0,8,0"/>
-                                <TextBlock Text="The configuration file has a problem" Style="{StaticResource Text.Title}"/>
+                                <WrapPanel Margin="0,20,0,0">
+                                    <Button x:Name="StartButton" Command="{Binding StartCommand}" Padding="18,9" Margin="0,0,10,8">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource Btn.Primary}">
+                                                <Setter Property="Content">
+                                                    <Setter.Value>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="&#xE768;" FontFamily="{StaticResource Font.Icon}" FontSize="12"
+                                                                       VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                            <TextBlock Text="Start monitoring"/>
+                                                        </StackPanel>
+                                                    </Setter.Value>
+                                                </Setter>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Setup.Enforce}" Value="True">
+                                                        <Setter Property="Content">
+                                                            <Setter.Value>
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <TextBlock Text="&#xEA18;" FontFamily="{StaticResource Font.Icon}" FontSize="12"
+                                                                               VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                                    <TextBlock Text="Start in enforce mode"/>
+                                                                </StackPanel>
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="Set up again" Style="{StaticResource Btn.Subtle}" Margin="0,0,0,8" Padding="14,9"
+                                            ToolTip="Put the mode, profile, scores and trusted publishers back to a fresh install's and scan again. Nothing is uninstalled; the config is backed up first."
+                                            Command="{Binding Setup.SetUpAgainCommand}"/>
+                                </WrapPanel>
+
+                                <!-- No rules, or rules that were refused: said beside Start, not only in a card that may be below the fold. -->
+                                <DockPanel Margin="0,6,0,0" Visibility="{Binding Setup.RulesMissing, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="13" Foreground="{StaticResource Brush.Watch}"
+                                               VerticalAlignment="Top" Margin="0,2,8,0"/>
+                                    <TextBlock Text="{Binding Setup.RulesSummary}" TextWrapping="Wrap" Foreground="{StaticResource Brush.Watch}" FontSize="12"
+                                               AutomationProperties.Name="Detection rules warning"/>
+                                </DockPanel>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="96" Margin="0,6,0,0" Focusable="False">
+                                    <TextBlock Text="{Binding Setup.Message}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                               Visibility="{Binding Setup.HasMessage, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                                <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Setup.MessageIsError}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </ScrollViewer>
                             </StackPanel>
-                            <TextBlock Text="{Binding Setup.LoadError}" Style="{StaticResource Text.Body}"
-                                       TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            <TextBlock Text="After fixing it, reopen BruceEDR. Nothing was changed on disk."
-                                       Style="{StaticResource Caption}"/>
-                        </StackPanel>
-                    </Border>
+                        </Grid>
+                    </Grid>
+                </Border>
 
-                    <Border Style="{StaticResource SectionCard}" Background="{StaticResource Brush.WatchDim}"
-                            BorderBrush="{StaticResource Brush.Watch}"
-                            Visibility="{Binding Setup.HasConfigNotes, Converter={StaticResource BoolToVis}}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" Foreground="{StaticResource Brush.Watch}" Margin="0,0,8,0"/>
-                                <TextBlock Text="BruceEDR changed or ignored part of the configuration" Style="{StaticResource Text.Title}"/>
-                            </StackPanel>
-                            <TextBlock Text="{Binding Setup.ConfigNotes}" Style="{StaticResource Text.Body}"
-                                       TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            <TextBlock Text="BruceEDR runs with what is described above. To change that, fix bruce.config.json and reopen BruceEDR."
-                                       Style="{StaticResource Caption}"/>
-                        </StackPanel>
-                    </Border>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
 
-                    <Border Style="{StaticResource SectionCard}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                                <Border Style="{StaticResource StepNumber}"><TextBlock Text="1" Style="{StaticResource StepText}"/></Border>
-                                <TextBlock Text="When BruceEDR finds something" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
-                            </StackPanel>
+                    <!-- Left: the choices that go into the config -->
+                    <StackPanel Grid.Column="0">
+                        <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Response mode">
+                            <StackPanel>
+                                <RadioButton GroupName="mode" Style="{StaticResource Choice}" IsChecked="{Binding Setup.Monitor}"
+                                             AutomationProperties.Name="Monitor only">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource Setup.Tile}" VerticalAlignment="Top"><TextBlock Text="&#xE890;" Style="{StaticResource Setup.Glyph}"/></Border>
+                                        <StackPanel Grid.Column="1">
+                                            <WrapPanel>
+                                                <TextBlock Text="Monitor only" Style="{StaticResource Setup.RowTitle}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                                <Border Style="{StaticResource Tag.Safe}"><TextBlock Text="Recommended" Style="{StaticResource Tag.Text}"/></Border>
+                                            </WrapPanel>
+                                            <TextBlock Style="{StaticResource Setup.Caption}"
+                                                       Text="Detects and logs threats, and shows what it would have done. It never suspends, blocks or ends a process, or moves a file to the vault, on its own. Scout rules you armed on the Scout tab still act."/>
+                                        </StackPanel>
+                                    </Grid>
+                                </RadioButton>
 
-                            <RadioButton GroupName="mode" Style="{StaticResource ModeOption}" IsChecked="{Binding Setup.Monitor}"
-                                         AutomationProperties.Name="Monitor only">
-                                <StackPanel>
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="Monitor only" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                        <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="7,0.5"
-                                                Background="{StaticResource Brush.SafeDim}" BorderBrush="#4D34D399">
-                                            <TextBlock Text="RECOMMENDED" Style="{StaticResource Pill.Text}" FontSize="9"
-                                                       Foreground="{StaticResource Brush.Safe}"/>
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                               Text="Detects and logs threats, and shows what it would have done. It never suspends, blocks or ends a process, or moves a file to the vault, on its own. Scout rules you armed on the Scout tab still act."/>
-                                </StackPanel>
-                            </RadioButton>
+                                <RadioButton GroupName="mode" Style="{StaticResource Choice}" IsChecked="{Binding Setup.Enforce}"
+                                             AutomationProperties.Name="Enforce">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource Setup.Tile}" VerticalAlignment="Top"><TextBlock Text="&#xEA18;" Style="{StaticResource Setup.Glyph}" Foreground="{StaticResource Brush.Watch}"/></Border>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="Enforce" Style="{StaticResource Setup.RowTitle}"/>
+                                            <TextBlock Style="{StaticResource Setup.Caption}"
+                                                       Text="Runs the response playbook by itself: a process that scores high and is not from a publisher you trust is suspended, cut off from the network, and has its staged files moved to the vault. A script host such as PowerShell is suspended only when it also read saved credentials; otherwise it is logged, and its network access is never blocked."/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12"
+                                                           Foreground="{StaticResource Brush.Watch}" Margin="0,2,6,0" VerticalAlignment="Top"/>
+                                                <TextBlock Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Watch}"
+                                                           Text="Watch monitor mode on this machine first. Software you build yourself, or that is signed by a publisher you have not trusted, can score high."/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </RadioButton>
 
-                            <RadioButton GroupName="mode" Style="{StaticResource ModeOption}" IsChecked="{Binding Setup.Enforce}"
-                                         AutomationProperties.Name="Enforce" Margin="0">
-                                <StackPanel>
-                                    <TextBlock Text="Enforce" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                    <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                               Text="Runs the response playbook by itself: a process that scores high and is not from a publisher you trust is suspended, cut off from the network, and has its staged files moved to the vault. A script host such as PowerShell is suspended only when it also read saved credentials; otherwise it is logged, and its network access is never blocked."/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                        <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="11"
-                                                   Foreground="{StaticResource Brush.Watch}" Margin="0,0,6,0" VerticalAlignment="Top"/>
-                                        <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Watch}" Margin="0"
-                                                   Text="Watch monitor mode on this machine first. Software you build yourself, or that is signed by a publisher you have not trusted, can score high."/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </RadioButton>
-
-                            <!-- Scout has its own switch, so it is said here, apart from the choice above, with the honest words for each state -->
-                            <Border Margin="0,14,0,0" Padding="12,9" CornerRadius="8" BorderThickness="1" Background="{StaticResource Brush.InkRaised}"
-                                    BorderBrush="{StaticResource Brush.Line}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Border Style="{StaticResource Pill}" Padding="7,1"
+                                <!-- Scout has its own switch, so it is said here, apart from the choice above, with the honest words for each state -->
+                                <Border Style="{StaticResource Notice.Neutral}" Margin="0,6,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <Border Style="{StaticResource Pill}" Padding="8,3"
                                                     Background="{Binding Scout.StatusLevel, Converter={StaticResource LevelDim}}"
                                                     BorderBrush="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}">
                                                 <TextBlock Text="{Binding Scout.StatusBarText}" Style="{StaticResource Pill.Text}"
                                                            Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
                                                            AutomationProperties.Name="Scout status"/>
                                             </Border>
+                                            <TextBlock Style="{StaticResource Setup.Caption}" Margin="0,8,0,0"
+                                                       Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
+                                                       Text="{Binding Scout.SetupLine}"/>
+                                            <TextBlock Style="{StaticResource Setup.Caption}" Margin="0,3,0,0"
+                                                       Text="Monitor only: detections are logged. Scout rules you armed still act."/>
                                         </StackPanel>
-                                        <TextBlock Style="{StaticResource Caption}" Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
-                                                   Text="{Binding Scout.SetupLine}"/>
-                                        <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                                   Text="Monitor only: detections are logged. Scout rules you armed still act."/>
-                                    </StackPanel>
-                                    <Button Grid.Column="1" Style="{StaticResource Btn.Subtle}" Padding="10,4" FontSize="11" VerticalAlignment="Top" Margin="14,0,0,0"
-                                            Command="{Binding OpenScoutCommand}" AutomationProperties.Name="Open the Scout tab">
-                                        <TextBlock Text="Open Scout"/>
-                                    </Button>
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-                    </Border>
+                                        <Button Grid.Column="1" Style="{StaticResource Btn.Secondary}" VerticalAlignment="Top" Margin="14,0,0,0"
+                                                Command="{Binding OpenScoutCommand}" AutomationProperties.Name="Open the Scout tab">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                                                <TextBlock Text="Open Scout"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </HeaderedContentControl>
 
-                    <Border Style="{StaticResource SectionCard}">
-                        <StackPanel>
-                            <Grid Margin="0,0,0,4">
+                        <!-- Trusted publishers: a row, and the second page behind its button -->
+                        <HeaderedContentControl Style="{StaticResource Section.Panel}">
+                            <Grid>
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Orientation="Horizontal">
-                                    <Border Style="{StaticResource StepNumber}"><TextBlock Text="2" Style="{StaticResource StepText}"/></Border>
-                                    <TextBlock Text="Trusted publishers (signing authorities)" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
+                                <Border Style="{StaticResource Setup.Tile}"><TextBlock Text="&#xE73E;" Style="{StaticResource Setup.Glyph}"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Trusted publishers" Style="{StaticResource Setup.RowTitle}" AutomationProperties.HeadingLevel="Level2"/>
+                                    <TextBlock Text="{Binding Setup.BaselineSelectionSummary}" Style="{StaticResource Text.Caption}" Margin="0,3,0,0"/>
                                 </StackPanel>
-                                <Button Grid.Column="1" Style="{StaticResource Btn.Subtle}" Padding="10,4" FontSize="11"
-                                        Command="{Binding Setup.TrustVerifiedPublishersCommand}"
-                                        Visibility="{Binding Setup.HasDiscoveredPublishers, Converter={StaticResource BoolToVis}}"
-                                        ToolTip="Add every Authenticode signing authority found on admin-installed software on this PC">
-                                    <TextBlock Text="+ Add verified authorities"/>
+                                <Button x:Name="ReviewPublishersButton" Grid.Column="2" Style="{StaticResource Btn.Secondary}" Margin="14,0,0,0" VerticalAlignment="Center"
+                                        Click="ReviewPublishers_Click" AutomationProperties.Name="Review trusted publishers"
+                                        ToolTip="Opens the signing authorities and the programs found on this PC. Nothing is saved until you start monitoring or open All settings.">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="Review publishers"/>
+                                        <TextBlock Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="11" Margin="8,0,0,0"/>
+                                    </StackPanel>
                                 </Button>
                             </Grid>
-                            <TextBlock Text="Pre-populated from signed software installed on this PC. Click a discovered authority below to toggle it, or edit one name per line."
-                                       Style="{StaticResource Caption}" Margin="32,0,0,10"/>
+                        </HeaderedContentControl>
 
-                            <ItemsControl ItemsSource="{Binding Setup.DiscoveredPublishers}"
-                                          Visibility="{Binding Setup.HasDiscoveredPublishers, Converter={StaticResource BoolToVis}}"
-                                          Margin="0,0,0,10">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel/>
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Command="{Binding TogglePublisherCommand}" ToolTip="{Binding ChipTooltip}"
-                                                Margin="0,0,6,6" Padding="9,3.5" FontSize="11">
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsTrusted}" Value="True">
-                                                            <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
-                                                            <Setter Property="BorderBrush" Value="#6634D399"/>
-                                                            <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock FontFamily="{StaticResource Font.Icon}" FontSize="9.5" VerticalAlignment="Center" Margin="0,0,5,0">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Text" Value="&#xE710;"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsTrusted}" Value="True">
-                                                                    <Setter Property="Text" Value="&#xE73E;"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding ChipLabel}"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-
-                            <TextBox Style="{StaticResource Input}" Height="82" AcceptsReturn="True" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto" Text="{Binding Setup.Publishers, UpdateSourceTrigger=PropertyChanged}"
-                                     AutomationProperties.Name="Trusted publishers"/>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource SectionCard}" Margin="0">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                                <Border Style="{StaticResource StepNumber}"><TextBlock Text="3" Style="{StaticResource StepText}"/></Border>
-                                <TextBlock Text="Sensitivity" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <RadioButton GroupName="profile" Style="{StaticResource ModeOption}" IsChecked="{Binding Setup.IsAggressive}"
-                                         AutomationProperties.Name="Aggressive monitoring">
-                                <StackPanel>
-                                    <TextBlock Text="Aggressive" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                    <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                               Text="Flags anything unusual, including an unsigned program reading its own data (warn at 40, contain at 70). Expect more to review."/>
-                                </StackPanel>
-                            </RadioButton>
-                            <RadioButton GroupName="profile" Style="{StaticResource ModeOption}" IsChecked="{Binding Setup.IsNeutral}"
-                                         AutomationProperties.Name="Neutral monitoring" Margin="0,0,0,14">
-                                <StackPanel>
-                                    <TextBlock Text="Neutral" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                    <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}"
-                                               Text="A program reading a folder named after itself, such as an app's own cookies, is not flagged. Scores need a little more evidence before they list (warn at 50, contain at 80). A new install starts here."/>
-                                </StackPanel>
-                            </RadioButton>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                    <TextBlock Text="WARN AT SCORE" Style="{StaticResource FieldLabel}"/>
-                                    <TextBox Style="{StaticResource Input}" Width="130" HorizontalAlignment="Left"
-                                             FontFamily="{StaticResource Font.Data}"
-                                             Validation.ErrorTemplate="{StaticResource Validation.Inline}"
-                                             Text="{Binding Setup.WarnThreshold, ValidatesOnExceptions=True}" AutomationProperties.Name="Warn at score"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                    <TextBlock Text="CONTAIN AT SCORE" Style="{StaticResource FieldLabel}"/>
-                                    <TextBox Style="{StaticResource Input}" Width="130" HorizontalAlignment="Left"
-                                             FontFamily="{StaticResource Font.Data}"
-                                             Validation.ErrorTemplate="{StaticResource Validation.Inline}"
-                                             Text="{Binding Setup.QuarantineThreshold, ValidatesOnExceptions=True}" AutomationProperties.Name="Contain at score"/>
-                                </StackPanel>
-                            </Grid>
-                            <TextBlock Text="In monitor mode, contain means it is only reported." Style="{StaticResource Caption}" Margin="0,10,0,0"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- Right: replay + facts -->
-                <StackPanel Grid.Row="1" Grid.Column="2">
-                    <Border Style="{StaticResource SectionCard}" BorderBrush="{StaticResource Brush.AccentLine}">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#1A7C6CFF" Offset="0"/>
-                                <GradientStop Color="#0010141F" Offset="0.6"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                <Border Style="{StaticResource IconWell}" Width="28" Height="28" Margin="0,0,10,0" VerticalAlignment="Center"
-                                        Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}">
-                                    <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" HorizontalAlignment="Center"
-                                               Foreground="{StaticResource Brush.Accent}"/>
-                                </Border>
-                                <TextBlock Text="Replay a recorded attack" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <TextBlock Style="{StaticResource Caption}" Margin="38,0,0,12"
-                                       Text="Real engine, recorded trace. Nothing on this machine is monitored or touched."/>
-
-                            <ListBox ItemsSource="{Binding Setup.Scenarios}" SelectedItem="{Binding Setup.SelectedScenario, Mode=TwoWay}"
-                                     ItemContainerStyle="{StaticResource ScenarioItem}" Background="Transparent" BorderThickness="0"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0"
-                                     MouseDoubleClick="Scenarios_MouseDoubleClick"
-                                     AutomationProperties.Name="Recorded scenarios">
-                                <ListBox.Template>
-                                    <ControlTemplate TargetType="ListBox">
-                                        <ItemsPresenter/>
-                                    </ControlTemplate>
-                                </ListBox.Template>
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <StackPanel ToolTip="{Binding Description}">
-                                            <Grid>
-                                                <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"
-                                                           Margin="0,0,64,0"/>
-                                                <Border x:Name="kind" HorizontalAlignment="Right" CornerRadius="3" Padding="7,0.5" BorderThickness="1"
-                                                        Background="{StaticResource Brush.ThreatDim}" BorderBrush="#4DF2555A">
-                                                    <TextBlock x:Name="kindText" Text="{Binding Kind}" Style="{StaticResource Pill.Text}" FontSize="8.5"
-                                                               Foreground="{StaticResource Brush.Threat}"/>
-                                                </Border>
-                                            </Grid>
-                                            <TextBlock Text="{Binding Facts}" Margin="0,4,0,0" FontFamily="{StaticResource Font.Data}"
-                                                       FontSize="9.5" Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis"/>
+                        <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Sensitivity">
+                            <StackPanel>
+                                <RadioButton GroupName="profile" Style="{StaticResource Choice}" IsChecked="{Binding Setup.IsNeutral}"
+                                             AutomationProperties.Name="Neutral monitoring">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource Setup.Tile}" VerticalAlignment="Top"><TextBlock Text="&#xE9D2;" Style="{StaticResource Setup.Glyph}"/></Border>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="Neutral" Style="{StaticResource Setup.RowTitle}"/>
+                                            <TextBlock Style="{StaticResource Setup.Caption}"
+                                                       Text="A program reading a folder named after itself, such as an app's own cookies, is not flagged. Scores need a little more evidence before they list (warn at 50, contain at 80). A new install starts here."/>
                                         </StackPanel>
-                                        <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding IsBenign}" Value="True">
-                                                <Setter TargetName="kind" Property="Background" Value="{StaticResource Brush.SafeDim}"/>
-                                                <Setter TargetName="kind" Property="BorderBrush" Value="#4D34D399"/>
-                                                <Setter TargetName="kindText" Property="Foreground" Value="{StaticResource Brush.Safe}"/>
-                                            </DataTrigger>
-                                        </DataTemplate.Triggers>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                            </ListBox>
+                                    </Grid>
+                                </RadioButton>
+                                <RadioButton GroupName="profile" Style="{StaticResource Choice}" IsChecked="{Binding Setup.IsAggressive}"
+                                             AutomationProperties.Name="Aggressive monitoring" Margin="0,0,0,18">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource Setup.Tile}" VerticalAlignment="Top"><TextBlock Text="&#xE945;" Style="{StaticResource Setup.Glyph}" Foreground="{StaticResource Brush.Watch}"/></Border>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="Aggressive" Style="{StaticResource Setup.RowTitle}"/>
+                                            <TextBlock Style="{StaticResource Setup.Caption}"
+                                                       Text="Flags anything unusual, including an unsigned program reading its own data (warn at 40, contain at 70). Expect more to review."/>
+                                        </StackPanel>
+                                    </Grid>
+                                </RadioButton>
 
-                            <TextBlock Text="No recorded scenarios were found beside the app."
-                                       Foreground="{StaticResource Brush.Watch}">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Setup.HasScenarios}" Value="False">
-                                                <Setter Property="Visibility" Value="Visible"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-
-                            <Button Style="{StaticResource Btn.Subtle}" Margin="0,4,0,0" HorizontalAlignment="Stretch"
-                                    BorderBrush="{StaticResource Brush.AccentLine}" Command="{Binding StartReplayCommand}">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"
-                                               Foreground="{StaticResource Brush.Accent}"/>
-                                    <TextBlock Text="Replay selected scenario"/>
-                                </StackPanel>
-                            </Button>
-                            <!-- The guides are plain files beside the app (docs\): a guided first hour tied to these scenarios, then writing a rule. -->
-                            <Button Style="{StaticResource Btn.Subtle}" Margin="0,6,0,0" HorizontalAlignment="Stretch" Click="OpenGuides_Click"
-                                    AutomationProperties.Name="Open the guides"
-                                    ToolTip="Opens the docs folder beside the app: a guided first hour for these scenarios, writing your first rule, a glossary and how an event becomes a score.">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"
-                                               Foreground="{StaticResource Brush.Accent}"/>
-                                    <TextBlock Text="Guides: a first hour with these replays"/>
-                                </StackPanel>
-                            </Button>
-                            <!-- The LEARN pages need nothing running: open them straight from here. -->
-                            <Grid Margin="0,6,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="6"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Stretch" Command="{Binding OpenLabCommand}"
-                                        AutomationProperties.Name="Open the Detection lab"
-                                        ToolTip="Replay a Sysmon or Windows event recording, or a scenario, against the rule packs and Sigma rules, and see what fired and what was missed.">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE943;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" Foreground="{StaticResource Brush.Accent}"/>
-                                        <TextBlock Text="Detection lab"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="WARN AT SCORE" Style="{StaticResource Field.Label}"/>
+                                        <TextBox Style="{StaticResource Field.Number}"
+                                                 Text="{Binding Setup.WarnThreshold, ValidatesOnExceptions=True}" AutomationProperties.Name="Warn at score"/>
                                     </StackPanel>
-                                </Button>
-                                <Button Grid.Column="2" Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Stretch" Command="{Binding OpenExercisesCommand}"
-                                        AutomationProperties.Name="Open the Exercises"
-                                        ToolTip="Timed incident response practice on ten demo incidents, with a report, a grade and a certificate.">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE7BE;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" Foreground="{StaticResource Brush.Accent}"/>
-                                        <TextBlock Text="Exercises"/>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="CONTAIN AT SCORE" Style="{StaticResource Field.Label}"/>
+                                        <TextBox Style="{StaticResource Field.Number}"
+                                                 Text="{Binding Setup.QuarantineThreshold, ValidatesOnExceptions=True}" AutomationProperties.Name="Contain at score"/>
                                     </StackPanel>
-                                </Button>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
+                                </Grid>
+                                <TextBlock Text="In monitor mode, contain means it is only reported." Style="{StaticResource Setup.Caption}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
 
-                    <Border Style="{StaticResource SectionCard}" Margin="0">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE9D9;" FontSize="12" Margin="0,0,9,0">
+                    <!-- Right: replay, training, and the rules in use -->
+                    <StackPanel Grid.Column="2" Style="{StaticResource Setup.Aside}">
+                        <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Replay a recorded attack">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Text.Caption}" Margin="0,0,0,14"
+                                           Text="Real engine, recorded trace. Nothing on this machine is monitored or touched."/>
+
+                                <ListBox ItemsSource="{Binding Setup.Scenarios}" SelectedItem="{Binding Setup.SelectedScenario, Mode=TwoWay}"
+                                         ItemContainerStyle="{StaticResource ScenarioItem}" Background="Transparent" BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0"
+                                         MouseDoubleClick="Scenarios_MouseDoubleClick"
+                                         AutomationProperties.Name="Recorded scenarios">
+                                    <ListBox.Template>
+                                        <ControlTemplate TargetType="ListBox">
+                                            <ItemsPresenter/>
+                                        </ControlTemplate>
+                                    </ListBox.Template>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel ToolTip="{Binding Description}">
+                                                <Grid>
+                                                    <TextBlock Text="{Binding Title}" FontSize="{StaticResource Size.Control}" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource Brush.Paper}" TextWrapping="Wrap"
+                                                               Margin="0,0,78,0"/>
+                                                    <Border x:Name="kind" Style="{StaticResource Tag.Threat}" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                        <TextBlock x:Name="kindText" Text="{Binding Kind}" Style="{StaticResource Tag.Text}"/>
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Facts}" Margin="0,5,0,0" FontFamily="{StaticResource Font.Data}"
+                                                           FontSize="{StaticResource Size.DataSmall}" Foreground="{StaticResource Brush.Faint}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding IsBenign}" Value="True">
+                                                    <Setter TargetName="kind" Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                                                    <Setter TargetName="kind" Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                                                    <Setter TargetName="kind" Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <TextBlock Text="No recorded scenarios were found beside the app."
+                                           Foreground="{StaticResource Brush.Watch}">
                                     <TextBlock.Style>
-                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
-                                            <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Setup.RulesMissing}" Value="True">
-                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                                <DataTrigger Binding="{Binding Setup.HasScenarios}" Value="False">
+                                                    <Setter Property="Visibility" Value="Visible"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <TextBlock Text="{Binding Setup.RulesSummary}" TextWrapping="Wrap" MaxWidth="290">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                                            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Setup.RulesMissing}" Value="True">
-                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,9,0"
-                                           Foreground="{StaticResource Brush.Faint}"/>
-                                <TextBlock Text="{Binding Setup.ConfigPath}" FontFamily="{StaticResource Font.Data}" FontSize="10"
-                                           Foreground="{StaticResource Brush.Faint}" TextWrapping="Wrap" MaxWidth="290"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
 
-                <!-- Step 4: Full-width Baseline Process Tree & Installed Programs Trust Scanner -->
-                <Border Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource SectionCard}" Margin="0,16,0,0">
+                                <Button Style="{StaticResource Btn.Secondary}" Margin="0,4,0,0" HorizontalAlignment="Stretch"
+                                        Command="{Binding StartReplayCommand}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"
+                                                   Foreground="{StaticResource Brush.AccentHover}"/>
+                                        <TextBlock Text="Replay selected scenario"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource Btn.Subtle}" Margin="0,8,0,0" HorizontalAlignment="Stretch" Command="{Binding ExploreHistoryCommand}"
+                                        AutomationProperties.Name="Open earlier runs"
+                                        ToolTip="Open the process map, file map and charts of a run you saved earlier. Nothing is started.">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE81C;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                                        <TextBlock Text="Earlier runs"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </HeaderedContentControl>
+
+                        <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Training">
+                            <StackPanel>
+                                <!-- The LEARN pages need nothing running: open them straight from here. -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Setup.Tile}"><TextBlock Text="&#xE943;" Style="{StaticResource Setup.Glyph}"/></Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Detection lab" Style="{StaticResource Setup.RowTitle}"/>
+                                        <TextBlock Text="Test rules with a trace." Style="{StaticResource Text.Caption}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Command="{Binding OpenLabCommand}"
+                                            AutomationProperties.Name="Open the Detection lab"
+                                            ToolTip="Replay a Sysmon or Windows event recording, or a scenario, against the rule packs and Sigma rules, and see what fired and what was missed.">
+                                        <TextBlock Text="Open"/>
+                                    </Button>
+                                </Grid>
+                                <Border Style="{StaticResource Rule}" Margin="0,14"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Setup.Tile}"><TextBlock Text="&#xE7BE;" Style="{StaticResource Setup.Glyph}" Foreground="{StaticResource Brush.Safe}"/></Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Exercises" Style="{StaticResource Setup.RowTitle}"/>
+                                        <TextBlock Text="Practise incident response." Style="{StaticResource Text.Caption}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Command="{Binding OpenExercisesCommand}"
+                                            AutomationProperties.Name="Open the Exercises"
+                                            ToolTip="Timed incident response practice on demo incidents, with a report, a grade and a certificate.">
+                                        <TextBlock Text="Open"/>
+                                    </Button>
+                                </Grid>
+                                <Border Style="{StaticResource Rule}" Margin="0,14"/>
+                                <!-- The guides are plain files beside the app (docs\): a guided first hour tied to these scenarios, then writing a rule. -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Setup.Tile}"><TextBlock Text="&#xE8A5;" Style="{StaticResource Setup.Glyph}"/></Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Guides: a first hour with these replays" Style="{StaticResource Setup.RowTitle}"/>
+                                        <TextBlock Text="Opens the docs folder beside the app." Style="{StaticResource Text.Caption}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Click="OpenGuides_Click"
+                                            AutomationProperties.Name="Open the guides"
+                                            ToolTip="Opens the docs folder beside the app: a guided first hour for these scenarios, writing your first rule, a glossary and how an event becomes a score.">
+                                        <TextBlock Text="Open"/>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </HeaderedContentControl>
+
+                        <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Rules and configuration">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE9D9;" FontSize="12" Margin="0,2,9,0" VerticalAlignment="Top">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Setup.RulesMissing}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding Setup.RulesSummary}" TextWrapping="Wrap" MaxWidth="250">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Setup.RulesMissing}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="12" Margin="0,1,9,0" VerticalAlignment="Top"
+                                               Foreground="{StaticResource Brush.Faint}"/>
+                                    <TextBlock Text="{Binding Setup.ConfigPath}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.DataSmall}"
+                                               Foreground="{StaticResource Brush.Faint}" TextWrapping="Wrap" MaxWidth="250"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ================================================= the trusted publishers page ================================================= -->
+        <ScrollViewer x:Name="PublishersPage" Style="{StaticResource Setup.Publishers}">
+            <StackPanel Style="{StaticResource Page.Content}">
+                <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Trusted publishers"
+                                        Tag="Review code signatures before you change who BruceEDR trusts.">
+                    <Button x:Name="BackButton" Style="{StaticResource Btn.Secondary}" Click="BackToSetup_Click" AutomationProperties.Name="Back to set up"
+                            ToolTip="Back to the set-up page. Your choices are kept; they are saved when you start monitoring or open All settings.">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE72B;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                            <TextBlock Text="Back to setup"/>
+                        </StackPanel>
+                    </Button>
+                </HeaderedContentControl>
+
+                <Border Style="{StaticResource Notice.Info}" Margin="{StaticResource Layout.SectionBelow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="A signature identifies a publisher" Style="{StaticResource Notice.Title}"/>
+                            <TextBlock Text="Confirm the certificate and the software you expect to run before adding trust. Your choices are saved when you start monitoring or open All settings."
+                                       Style="{StaticResource Notice.Text}"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Signing authorities">
+                    <HeaderedContentControl.Tag>
+                        <Button Style="{StaticResource Btn.Secondary}" Command="{Binding Setup.TrustVerifiedPublishersCommand}"
+                                Visibility="{Binding Setup.HasDiscoveredPublishers, Converter={StaticResource BoolToVis}}"
+                                ToolTip="Add every Authenticode signing authority found on admin-installed software on this PC">
+                            <TextBlock Text="+ Add verified authorities"/>
+                        </Button>
+                    </HeaderedContentControl.Tag>
                     <StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <StackPanel Orientation="Horizontal">
-                                    <Border Style="{StaticResource StepNumber}"><TextBlock Text="4" Style="{StaticResource StepText}"/></Border>
-                                    <TextBlock Text="Baseline running process tree &amp; installed programs" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                                <TextBlock Text="{Binding Setup.BaselineSummary}" Style="{StaticResource Caption}" Foreground="{StaticResource Brush.Mist}" Margin="32,4,0,0"/>
-                                <TextBlock Text="{Binding Setup.BaselineSelectionSummary}" Style="{StaticResource Caption}" Margin="32,2,0,0"/>
-                            </StackPanel>
+                        <TextBlock Text="Pre-populated from signed software installed on this PC. Click a discovered authority below to toggle it, or edit one name per line."
+                                   Style="{StaticResource Text.Caption}" Margin="0,0,0,14"/>
 
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                                <Button Style="{StaticResource Btn.Subtle}" Padding="11,6" Command="{Binding Setup.ScanBaselineCommand}"
-                                        ToolTip="Re-scan currently running processes, parent tree and installed applications">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Font.Icon}" FontSize="11" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                                        <TextBlock Text="Scan PC &amp; apps"/>
-                                    </StackPanel>
-                                </Button>
-                                <Button Style="{StaticResource Btn.Subtle}" Padding="11,6" Margin="8,0,0,0"
-                                        Command="{Binding Setup.TrustSignedAppsCommand}"
-                                        Visibility="{Binding Setup.HasBaselineItems, Converter={StaticResource BoolToVis}}"
-                                        ToolTip="Mark every Authenticode-signed third-party app discovered on this PC as Trusted">
-                                    <TextBlock Text="Trust signed apps"/>
-                                </Button>
-                                <Button Style="{StaticResource Btn.Subtle}" Padding="11,6" Margin="8,0,0,0"
-                                        Command="{Binding Setup.ResetBaselineChoicesCommand}"
-                                        Visibility="{Binding Setup.HasBaselineItems, Converter={StaticResource BoolToVis}}"
-                                        ToolTip="Reset Trusted / Untrusted overrides back to Default scoring">
-                                    <TextBlock Text="Reset choices"/>
-                                </Button>
+                        <ItemsControl ItemsSource="{Binding Setup.DiscoveredPublishers}"
+                                      Visibility="{Binding Setup.HasDiscoveredPublishers, Converter={StaticResource BoolToVis}}"
+                                      Margin="0,0,0,10" Focusable="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Command="{Binding TogglePublisherCommand}" ToolTip="{Binding ChipTooltip}"
+                                            Margin="0,0,8,8" Padding="11,6">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource Chip}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsTrusted}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                                                        <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock FontFamily="{StaticResource Font.Icon}" FontSize="10" VerticalAlignment="Center" Margin="0,0,6,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="&#xE710;"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsTrusted}" Value="True">
+                                                                <Setter Property="Text" Value="&#xE73E;"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding ChipLabel}"/>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="TRUSTED PUBLISHERS (ONE NAME PER LINE)" Style="{StaticResource Field.Label}"/>
+                        <TextBox Style="{StaticResource Input}" Height="96" AcceptsReturn="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto" Text="{Binding Setup.Publishers, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Trusted publishers"/>
+                    </StackPanel>
+                </HeaderedContentControl>
+
+                <!-- The programs found on this PC: scan, filter, search, and choose Trusted, Default or Untrusted for each -->
+                <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Programs on this PC">
+                    <HeaderedContentControl.Tag>
+                        <Button Style="{StaticResource Btn.Secondary}" Command="{Binding Setup.ScanBaselineCommand}"
+                                ToolTip="Re-scan currently running processes, parent tree and installed applications">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Font.Icon}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="Scan PC &amp; apps"/>
                             </StackPanel>
-                        </Grid>
+                        </Button>
+                    </HeaderedContentControl.Tag>
+                    <StackPanel>
+                        <TextBlock Text="{Binding Setup.BaselineSummary}" Style="{StaticResource Text.Caption}" AutomationProperties.LiveSetting="Polite"/>
 
                         <!-- Search + Filter chips -->
-                        <Grid Margin="0,12,0,10" Visibility="{Binding Setup.HasBaselineItems, Converter={StaticResource BoolToVis}}">
+                        <Grid Margin="0,14,0,16" Visibility="{Binding Setup.HasBaselineItems, Converter={StaticResource BoolToVis}}">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="260"/>
+                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="260"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox Grid.Column="0" Style="{StaticResource Input}"
+                            <Border Grid.Column="0" Style="{StaticResource Filter.Well}" VerticalAlignment="Center">
+                                <WrapPanel>
+                                    <Button Content="All" Style="{StaticResource Filter.Chip}" Tag="ALL" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="ALL"/>
+                                    <Button Content="Running tree" Style="{StaticResource Filter.Chip}" Tag="RUNNING" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="RUNNING"/>
+                                    <Button Content="Installed apps" Style="{StaticResource Filter.Chip}" Tag="APPS" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="APPS"/>
+                                    <Button Content="Unsigned" Style="{StaticResource Filter.Chip.Watch}" Tag="UNSIGNED" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="UNSIGNED"/>
+                                    <Button Content="Marked" Style="{StaticResource Filter.Chip}" Tag="MARKED" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="MARKED"/>
+                                </WrapPanel>
+                            </Border>
+                            <TextBox Grid.Column="2" Style="{StaticResource Input.Search}" Height="37"
                                      Text="{Binding Setup.BaselineSearch, UpdateSourceTrigger=PropertyChanged}"
                                      ToolTip="Filter by app name, process name, publisher or path"
                                      AutomationProperties.Name="Search baseline processes and apps"/>
-                            <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
-                                <Button Content="All" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="ALL" Margin="0,0,6,0">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Setup.FilterAll}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
-                                                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
-                                <Button Content="Running tree" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="RUNNING" Margin="0,0,6,0">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Setup.FilterRunning}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
-                                                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
-                                <Button Content="Installed apps" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="APPS" Margin="0,0,6,0">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Setup.FilterApps}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
-                                                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
-                                <Button Content="Unsigned" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="UNSIGNED" Margin="0,0,6,0">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Setup.FilterUnsigned}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
-                                                    <Setter Property="BorderBrush" Value="#66F2B33D"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
-                                <Button Content="Marked" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="MARKED">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Setup.FilterMarked}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
-                                                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
-                            </WrapPanel>
                         </Grid>
 
-                        <!-- Virtualized Process & App Trust List -->
+                        <!-- The table: labels on a band, then the virtualized rows (a long list stays light) -->
+                        <Border Style="{StaticResource Table.Header}" Margin="-20,0,-20,0" Padding="20,11,30,11"
+                                Visibility="{Binding Setup.HasBaselineItems, Converter={StaticResource BoolToVis}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="3*"/>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="236"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="PROGRAM" Style="{StaticResource Table.HeaderText}"/>
+                                <TextBlock Grid.Column="1" Text="SIGNATURE" Style="{StaticResource Table.HeaderText}"/>
+                                <TextBlock Grid.Column="2" Text="TRUST" Style="{StaticResource Table.HeaderText}"/>
+                            </Grid>
+                        </Border>
+
                         <ListBox ItemsSource="{Binding Setup.BaselineItems}"
                                  ItemContainerStyle="{StaticResource BaselineRowItem}"
                                  Visibility="{Binding Setup.HasBaselineItems, Converter={StaticResource BoolToVis}}"
-                                 MaxHeight="340" Background="Transparent" BorderThickness="0" Padding="0"
+                                 Margin="-20,0,-20,0"
+                                 MaxHeight="420" Background="Transparent" BorderThickness="0" Padding="0"
                                  VirtualizingPanel.IsVirtualizing="True"
                                  VirtualizingPanel.VirtualizationMode="Recycling"
                                  ScrollViewer.CanContentScroll="True"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Visible"
                                  AutomationProperties.Name="Discovered processes and installed programs">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid ToolTip="{Binding ImagePath}">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="3*"/>
+                                            <ColumnDefinition Width="2*"/>
+                                            <ColumnDefinition Width="236"/>
                                         </Grid.ColumnDefinitions>
 
                                         <StackPanel Grid.Column="0" Margin="0,0,14,0">
                                             <WrapPanel VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="SemiBold"
+                                                <TextBlock Text="{Binding DisplayName}" FontSize="{StaticResource Size.Control}" FontWeight="SemiBold"
                                                            Foreground="{StaticResource Brush.Paper}" Margin="0,0,8,0"/>
-                                                <TextBlock Text="{Binding ProcessName}" FontFamily="{StaticResource Font.Data}" FontSize="11"
+                                                <TextBlock Text="{Binding ProcessName}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.DataSmall}"
                                                            Foreground="{StaticResource Brush.Mist}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                <Border Style="{StaticResource Pill}" Padding="7,0.5" Margin="0,0,8,0"
-                                                        Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}">
-                                                    <TextBlock Text="{Binding SourceBadge}" Style="{StaticResource Pill.Text}" FontSize="9"
-                                                               Foreground="{StaticResource Brush.Paper}"/>
+                                                <Border Style="{StaticResource Tag.Accent}" Padding="7,1">
+                                                    <TextBlock Text="{Binding SourceBadge}" Style="{StaticResource Tag.Text}" FontSize="10.5"/>
                                                 </Border>
-                                                <TextBlock Text="{Binding TreeSummary}" FontFamily="{StaticResource Font.Data}" FontSize="10"
-                                                           Foreground="{StaticResource Brush.Faint}" VerticalAlignment="Center"/>
                                             </WrapPanel>
+                                            <TextBlock Text="{Binding ImagePath}" FontFamily="{StaticResource Font.Data}" FontSize="10.5" Margin="0,4,0,0"
+                                                       Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
 
-                                            <Grid Margin="0,4,0,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="{Binding SignatureSummary}" FontSize="11" Margin="0,0,10,0">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                                                            <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding Signed}" Value="False">
-                                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Grid.Column="1" Text="{Binding ImagePath}" FontFamily="{StaticResource Font.Data}"
-                                                           FontSize="10" Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center"/>
-                                            </Grid>
+                                        <StackPanel Grid.Column="1" Margin="0,0,14,0">
+                                            <TextBlock Text="{Binding SignatureSummary}" TextWrapping="Wrap">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                                        <Setter Property="FontSize" Value="{StaticResource Size.Small}"/>
+                                                        <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Signed}" Value="False">
+                                                                <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding TreeSummary}" FontFamily="{StaticResource Font.Data}" FontSize="10.5" Margin="0,4,0,0"
+                                                       Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
 
                                         <!-- 3-state Trust Toggle: Trusted / Default / Untrusted -->
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Button Content="Trusted" Command="{Binding SetTrustedCommand}" Padding="10,4" FontSize="11"
-                                                    ToolTip="Allow this program (by admin path, or SHA-256 if in a user-writable folder)">
-                                                <Button.Style>
-                                                    <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsTrustedChoice}" Value="True">
-                                                                <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
-                                                                <Setter Property="BorderBrush" Value="#6634D399"/>
-                                                                <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Button.Style>
-                                            </Button>
-
-                                            <Button Content="Default" Command="{Binding SetDefaultCommand}" Padding="9,4" FontSize="11" Margin="5,0"
-                                                    ToolTip="Use normal behavioural rules and publisher trust">
-                                                <Button.Style>
-                                                    <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsDefaultChoice}" Value="True">
-                                                                <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
-                                                                <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                                                                <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Button.Style>
-                                            </Button>
-
-                                            <Button Content="Untrusted" Command="{Binding SetUntrustedCommand}" Padding="10,4" FontSize="11"
-                                                    IsEnabled="{Binding CanMarkUntrusted}" ToolTip="{Binding UntrustedTooltip}">
-                                                <Button.Style>
-                                                    <Style TargetType="Button" BasedOn="{StaticResource Chip}">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsUntrustedChoice}" Value="True">
-                                                                <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
-                                                                <Setter Property="BorderBrush" Value="#66F2555A"/>
-                                                                <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Button.Style>
-                                            </Button>
-                                        </StackPanel>
+                                        <Border Grid.Column="2" Style="{StaticResource Filter.Well}" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button Content="Trusted" Command="{Binding SetTrustedCommand}"
+                                                        ToolTip="Allow this program (by admin path, or SHA-256 if in a user-writable folder)">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsTrustedChoice}" Value="True">
+                                                                    <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                                                                    <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Content="Default" Command="{Binding SetDefaultCommand}"
+                                                        ToolTip="Use normal behavioural rules and publisher trust">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsDefaultChoice}" Value="True">
+                                                                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
+                                                                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                                                                    <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Content="Untrusted" Command="{Binding SetUntrustedCommand}"
+                                                        IsEnabled="{Binding CanMarkUntrusted}" ToolTip="{Binding UntrustedTooltip}">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsUntrustedChoice}" Value="True">
+                                                                    <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                                                                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                                                                    <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                            </StackPanel>
+                                        </Border>
                                     </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-                    </StackPanel>
-                </Border>
-            </Grid>
-        </ScrollViewer>
 
-        <!-- Pinned so Start is never below the fold, whatever the window height. -->
-        <Border Grid.Row="1" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}"
-                BorderThickness="0,1,0,0" Padding="24,12">
-            <Grid MaxWidth="1040">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="StartButton" Command="{Binding StartCommand}" Padding="20,9">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource Btn.Primary}">
-                                <Setter Property="Content">
-                                    <Setter.Value>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE768;" FontFamily="{StaticResource Font.Icon}" FontSize="11"
-                                                       VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                            <TextBlock Text="Start monitoring"/>
-                                        </StackPanel>
-                                    </Setter.Value>
-                                </Setter>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Setup.Enforce}" Value="True">
-                                        <Setter Property="Content">
-                                            <Setter.Value>
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="&#xEA18;" FontFamily="{StaticResource Font.Icon}" FontSize="11"
-                                                               VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                    <TextBlock Text="Start in enforce mode"/>
-                                                </StackPanel>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                    <Button Content="Set up again" Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0"
-                            ToolTip="Put the mode, profile, scores and trusted publishers back to a fresh install's and scan again. Nothing is uninstalled; the config is backed up first."
-                            Command="{Binding Setup.SetUpAgainCommand}"/>
-                    <Button Content="All settings" Style="{StaticResource Btn.Subtle}" Margin="8,0,0,0"
-                            ToolTip="Saves these choices and opens the full Settings page without starting anything"
-                            Command="{Binding ReviewSettingsCommand}"/>
-                    <Button Style="{StaticResource Btn.Subtle}" Margin="8,0,0,0" Command="{Binding ExploreHistoryCommand}"
-                            ToolTip="Open the process map, file map and charts of a run you saved earlier. Nothing is started.">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE81C;" FontFamily="{StaticResource Font.Icon}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBlock Text="Earlier runs"/>
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-                <!-- No rules, or rules that were refused: said beside Start, not only in a card that may be below the fold. -->
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0">
-                <DockPanel Margin="0,0,0,4"
-                            Visibility="{Binding Setup.RulesMissing, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource Font.Icon}" FontSize="12" Foreground="{StaticResource Brush.Watch}"
-                               VerticalAlignment="Top" Margin="0,2,8,0"/>
-                    <TextBlock Text="{Binding Setup.RulesSummary}" TextWrapping="Wrap" Foreground="{StaticResource Brush.Watch}" FontSize="11.5"
-                               MaxWidth="560" AutomationProperties.Name="Detection rules warning"/>
-                </DockPanel>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="72">
-                <TextBlock Text="{Binding Setup.Message}"
-                           TextWrapping="Wrap"
-                           Visibility="{Binding Setup.HasMessage, Converter={StaticResource BoolToVis}}">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Setup.MessageIsError}" Value="True">
-                                    <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-                </ScrollViewer>
-                </StackPanel>
-            </Grid>
-        </Border>
+                        <Grid Margin="0,16,0,0" Visibility="{Binding Setup.HasBaselineItems, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Setup.BaselineSelectionSummary}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center"/>
+                            <WrapPanel Grid.Column="1" Margin="14,0,0,0" HorizontalAlignment="Right">
+                                <Button Style="{StaticResource Btn.Subtle}" Margin="0,0,8,0" Command="{Binding Setup.TrustSignedAppsCommand}"
+                                        ToolTip="Mark every Authenticode-signed third-party app discovered on this PC as Trusted">
+                                    <TextBlock Text="Trust signed apps"/>
+                                </Button>
+                                <Button Style="{StaticResource Btn.Subtle}" Command="{Binding Setup.ResetBaselineChoicesCommand}"
+                                        ToolTip="Reset Trusted / Untrusted overrides back to Default scoring">
+                                    <TextBlock Text="Reset choices"/>
+                                </Button>
+                            </WrapPanel>
+                        </Grid>
+                    </StackPanel>
+                </HeaderedContentControl>
+            </StackPanel>
+        </ScrollViewer>
     </Grid>
 </UserControl>

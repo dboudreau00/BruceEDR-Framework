@@ -372,8 +372,13 @@ public class GuiUsabilityTests
         foreach (var card in new[] { "Activity", "Process verdicts" })
             Assert.Equal("Level2", (string?)dash.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == card).Attribute("AutomationProperties.HeadingLevel"));
 
+        // The set-up stage has two pages (set-up, and the trusted publishers behind a button); each has the shared page header, a level 1
+        // heading, and only one of them is ever shown, so a screen reader finds one title.
         var setup = XDocument.Parse(Gui("Views", "SetupView.xaml"));
-        Assert.Equal("Level1", (string?)setup.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == "Set up BruceEDR").Attribute("AutomationProperties.HeadingLevel"));
+        var setupTitles = setup.Descendants(Wpf + "HeaderedContentControl")
+            .Where(h => (string?)h.Attribute("Style") == "{StaticResource Page.Header}").Select(h => (string?)h.Attribute("Header")).ToList();
+        Assert.Equal(new[] { "Set up BruceEDR", "Trusted publishers" }, setupTitles);
+        Assert.Equal("Level2", (string?)setup.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == "Start with observation").Attribute("AutomationProperties.HeadingLevel"));
 
         // Settings is the longest page: each of its panels is a level 2 heading (Section.Panel draws its title with Section.Title, a
         // level 2 heading), one or two panels under each row of the secondary menu.
