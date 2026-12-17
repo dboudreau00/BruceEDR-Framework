@@ -71,7 +71,7 @@
     <!-- The page scrolls when the window is shorter than the map needs: the body is as tall as the window (Height follows the viewport)
          and never shorter than MinHeight. The destination list scrolls inside its card. -->
     <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
-        <Grid Style="{StaticResource Page.Content}" MinHeight="590" Height="{Binding ViewportHeight, ElementName=Scroller}">
+        <Grid Style="{StaticResource Page.Content}" MinHeight="560" Height="{Binding ViewportHeight, ElementName=Scroller}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -143,23 +143,27 @@
                         </Border>
 
                         <Grid Background="{StaticResource Brush.InkRaised}">
+                            <!-- The land stays at full strength with nothing plotted: the reference's dot map is the picture, the note sits on a card over it -->
                             <v:WorldMapCanvas x:Name="Map" Margin="6"
                                               AutomationProperties.Name="World map of outbound traffic. The destinations list beside it has the same places."
                                               World="{Binding World}"
                                               Markers="{Binding Markers}"
-                                              Home="{Binding Home}">
-                                <v:WorldMapCanvas.Style>
-                                    <Style TargetType="v:WorldMapCanvas">
+                                              Home="{Binding Home}"/>
+
+                            <Border HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="400" Padding="24,18" IsHitTestVisible="False"
+                                    Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1"
+                                    CornerRadius="{StaticResource Radius.Control}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding Markers.Count}" Value="0">
-                                                <Setter Property="Opacity" Value="0.18"/>
+                                                <Setter Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
-                                </v:WorldMapCanvas.Style>
-                            </v:WorldMapCanvas>
-
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360" IsHitTestVisible="False">
+                                </Border.Style>
+                            <StackPanel>
                                 <StackPanel.Style>
                                     <Style TargetType="StackPanel">
                                         <Setter Property="Visibility" Value="Collapsed"/>
@@ -185,6 +189,7 @@
                                            Visibility="{Binding GeoMissing, Converter={StaticResource BoolToVis}}"
                                            Text="The offline geo table is missing from intel\geo. Run tools/build-geo.py to regenerate it."/>
                             </StackPanel>
+                            </Border>
                         </Grid>
                     </DockPanel>
                 </Border>
