@@ -129,7 +129,7 @@ public sealed class EducationProgressTests : IDisposable
         string text = File.ReadAllText(store.FilePath);
         using var doc = System.Text.Json.JsonDocument.Parse(text);
         Assert.Equal(1, doc.RootElement.GetProperty("version").GetInt32());
-        Assert.Equal(new[] { "version", "lessons", "incidents", "modules" }, doc.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(new[] { "version", "lessons", "incidents", "modules", "challenges" }, doc.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.Contains("\"at\": \"2026-12-17T10:30:15Z\"", text);
         foreach (var personal in new[] { Environment.UserName, Environment.MachineName, _folder, Path.GetTempPath(), "\\", ":\\" }.Where(x => x.Length >= 2))
             Assert.DoesNotContain(personal, text, StringComparison.OrdinalIgnoreCase);
@@ -397,5 +397,30 @@ public sealed class EducationProgressTests : IDisposable
         Assert.Contains("Next: Read the lesson \"Reading an alert\" in the Beginner module and pass its questions.", text);
         Assert.DoesNotContain('\u2014', text);
         Assert.DoesNotContain('\u2013', text);
+    }
+
+    [Fact]
+    public void A_rule_challenge_keeps_its_best_percent_never_loses_a_pass_and_comes_back_in_plain_words()
+    {
+        var store = Store();
+        Assert.True(store.RecordChallenge(new ChallengeResult("rc-01", 55, false, _now)));
+        Assert.True(store.RecordChallenge(new ChallengeResult("rc-01", 90, true, _now)));
+        Assert.True(store.RecordChallenge(new ChallengeResult("rc-01", 40, false, _now)));      // a worse later attempt changes nothing
+        var c = new ProgressStore(_folder).Load().Challenges["rc-01"];
+        Assert.Equal((90, true), (c.Percent, c.Passed));
+        Assert.Equal(1, store.Load().ChallengesPassed(new[] { "rc-01", "rc-02" }));
+
+        Assert.False(store.RecordChallenge(new ChallengeResult("../x", 50, false, _now)));      // an id that is not a challenge id is refused
+        Assert.False(store.RecordChallenge(new ChallengeResult("rc-02", 101, true, _now)));
+        Assert.DoesNotContain("rc-02", store.Load().Challenges.Keys);
+
+        string text = ProgressStore.Describe(store.Load(), SampleLessons, Starter());
+        Assert.Contains("Rule-writing challenges (Mastery):", text);
+        Assert.Contains("rc-01: passed, best 90%", text);
+
+        // The progress file written before the challenges existed still reads.
+        var old = ProgressStore.Parse(System.Text.Encoding.UTF8.GetBytes("{\"version\":1,\"lessons\":[],\"incidents\":[],\"modules\":[]}"), out string why);
+        Assert.True(old is not null, why);
+        Assert.Empty(old!.Challenges);
     }
 }

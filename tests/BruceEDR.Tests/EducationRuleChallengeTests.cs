@@ -207,8 +207,8 @@ public sealed class EducationRuleChallengeTests : IDisposable
         XElement Dir(string id) => doc.Descendants(wix + "Directory").Single(d => (string?)d.Attribute("Id") == id);
         Assert.Equal("challenges", (string?)Dir("ShippedChallengeReplaysDir").Attribute("Name"));
         Assert.Equal("ShippedScenariosDir", (string?)Dir("ShippedChallengeReplaysDir").Parent!.Attribute("Id"));
-        Assert.Equal("Education", (string?)Dir("ShippedChallengeRootDir").Attribute("Name"));
-        Assert.Equal("ShippedChallengeRootDir", (string?)Dir("ShippedChallengesDir").Parent!.Attribute("Id"));
+        Assert.Equal("Education", (string?)Dir("ShippedLessonsRootDir").Attribute("Name"));   // one Education folder holds the lessons and the challenges
+        Assert.Equal("ShippedLessonsRootDir", (string?)Dir("ShippedChallengesDir").Parent!.Attribute("Id"));
         Assert.Equal("challenges", (string?)Dir("ShippedChallengesDir").Attribute("Name"));
 
         string[] Removed(string id) => doc.Descendants(wix + "RemoveFile").Where(r => (string?)r.Attribute("Directory") == id)

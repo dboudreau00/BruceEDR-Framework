@@ -17,6 +17,9 @@ public static class RuleChallengeCommandLine
     public static int Run(IReadOnlyList<string> args, TextWriter output, RuleChallengeEnvironment? env = null)
     {
         env ??= new RuleChallengeEnvironment();
+        // --progress remembers each graded attempt in the same progress file the lessons and incidents use.
+        if (env.Progress is null && args.Any(a => string.Equals(a, "--progress", StringComparison.OrdinalIgnoreCase)))
+            env = env with { Progress = ProgressStore.OpenDefault() };
         void Say(string s) => output.WriteLine(s);
 
         var challenges = RuleChallengeCatalog.Load(env, out var problems);

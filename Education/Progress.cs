@@ -20,6 +20,9 @@ public sealed record IncidentRecord(int Number, int Percent, string Grade, DateT
 /// <summary>The best result of a whole module exercise. A finished module exercise is what earns the module certificate.</summary>
 public sealed record ModuleRecord(string ModuleId, int Percent, string Grade, DateTime At);
 
+/// <summary>The best result of one rule-writing challenge (Mastery): its percent, whether it passed, and when (UTC).</summary>
+public sealed record ChallengeRecord(string ChallengeId, int Percent, bool Passed, DateTime At);
+
 /// <summary>Where a lesson stands for the learner.</summary>
 public enum LessonState { NotStarted, Read, Passed }
 
@@ -74,11 +77,13 @@ public sealed class EducationProgress
 {
     public static readonly EducationProgress Empty = new(new Dictionary<string, LessonRecord>(), new Dictionary<int, IncidentRecord>(), new Dictionary<string, ModuleRecord>());
 
-    internal EducationProgress(IReadOnlyDictionary<string, LessonRecord> lessons, IReadOnlyDictionary<int, IncidentRecord> incidents, IReadOnlyDictionary<string, ModuleRecord> modules)
+    internal EducationProgress(IReadOnlyDictionary<string, LessonRecord> lessons, IReadOnlyDictionary<int, IncidentRecord> incidents, IReadOnlyDictionary<string, ModuleRecord> modules,
+        IReadOnlyDictionary<string, ChallengeRecord>? challenges = null)
     {
         Lessons = lessons;
         Incidents = incidents;
         Modules = modules;
+        Challenges = challenges ?? new Dictionary<string, ChallengeRecord>();
     }
 
     /// <summary>By lesson id.</summary>
@@ -88,7 +93,13 @@ public sealed class EducationProgress
     /// <summary>By module id (beginner, intermediate, advanced, mastery).</summary>
     public IReadOnlyDictionary<string, ModuleRecord> Modules { get; }
 
-    public bool IsEmpty => Lessons.Count == 0 && Incidents.Count == 0 && Modules.Count == 0;
+    /// <summary>By rule-writing challenge id (rc-01 and so on): the best result of each.</summary>
+    public IReadOnlyDictionary<string, ChallengeRecord> Challenges { get; }
+
+    public bool IsEmpty => Lessons.Count == 0 && Incidents.Count == 0 && Modules.Count == 0 && Challenges.Count == 0;
+
+    /// <summary>How many of the installed rule challenges are passed.</summary>
+    public int ChallengesPassed(IEnumerable<string> installedIds) => installedIds.Count(id => Challenges.TryGetValue(id, out var r) && r.Passed);
 
     /// <summary>
     /// Where the learner stands on <paramref name="module"/>, given the lessons and incidents that are installed.
@@ -153,7 +164,7 @@ public sealed class EducationProgress
 /// never blocked by a bad file. Every recording reads the file again first, so the app and the command line can both write.</para>
 /// <para>No method here throws for a file problem: a recording returns false and <see cref="LastError"/> says why.</para>
 /// </remarks>
-public sealed class ProgressStore
+public sealed class ProgressStore : IChallengeProgress
 {
     /// <summary>The file's name.</summary>
     public const string FileName = "education-progress.json";
@@ -244,6 +255,25 @@ public sealed class ProgressStore
         });
     }
 
+    /// <summary>Records a graded rule challenge attempt. The best percent is kept, and a pass is never taken back.</summary>
+    public bool RecordChallenge(ChallengeResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(result.Id ?? "", "^rc-[0-9]{2}$")) return Fail($"'{result.Id}' is not a challenge id");
+        if (result.Percent < 0 || result.Percent > 100) return Fail($"{result.Percent}% is not a percent");
+        return Update(p =>
+        {
+            p.Challenges.TryGetValue(result.Id!, out var old);
+            bool passed = (old?.Passed ?? false) || result.Passed;
+            if (old is not null && old.Percent >= result.Percent && old.Passed == passed) return false;
+            p.Challenges[result.Id!] = new ChallengeRecord(result.Id!, Math.Max(old?.Percent ?? 0, result.Percent), passed, Now());
+            return true;
+        });
+    }
+
+    /// <inheritdoc cref="RecordChallenge"/>
+    void IChallengeProgress.Record(ChallengeResult result) => RecordChallenge(result);
+
     /// <summary>Records a finished module exercise (which earns the module certificate); the best percent is kept.</summary>
     public bool RecordModuleRun(EducationModule module, int percent, string grade)
     {
@@ -300,6 +330,7 @@ public sealed class ProgressStore
         public Dictionary<string, LessonRecord> Lessons { get; } = new(StringComparer.Ordinal);
         public Dictionary<int, IncidentRecord> Incidents { get; } = new();
         public Dictionary<string, ModuleRecord> Modules { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, ChallengeRecord> Challenges { get; } = new(StringComparer.Ordinal);
     }
 
     private DateTime Now()
@@ -327,6 +358,7 @@ public sealed class ProgressStore
             foreach (var l in current.Lessons.Values) w.Lessons[l.LessonId] = l;
             foreach (var i in current.Incidents.Values) w.Incidents[i.Number] = i;
             foreach (var m in current.Modules.Values) w.Modules[m.ModuleId] = m;
+            foreach (var c in current.Challenges.Values) w.Challenges[c.ChallengeId] = c;
             if (!change(w)) return true;
             return Write(w);
         }
@@ -424,8 +456,21 @@ public sealed class ProgressStore
                 }
                 modules[id] = new ModuleRecord(id, percent, grade, at);
             }
+            // Optional, so a file written before the rule challenges existed still reads.
+            var challenges = new Dictionary<string, ChallengeRecord>(StringComparer.Ordinal);
+            if (root.TryGetProperty("challenges", out _))
+                foreach (var e in ListOf(root, "challenges", ref problem))
+                {
+                    string id = Str(e, "id");
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(id, "^rc-[0-9]{2}$") || !Int(e, "percent", 0, 100, out int percent) || !Bool(e, "passed", out bool passed) || !Time(e, out var at) || challenges.ContainsKey(id))
+                    {
+                        problem = "a challenge entry is not valid";
+                        return null;
+                    }
+                    challenges[id] = new ChallengeRecord(id, percent, passed, at);
+                }
             if (problem.Length > 0) return null;
-            return new EducationProgress(lessons, incidents, modules);
+            return new EducationProgress(lessons, incidents, modules, challenges);
         }
         catch (JsonException ex)
         {
@@ -541,6 +586,17 @@ public sealed class ProgressStore
                 j.WriteEndObject();
             }
             j.WriteEndArray();
+            j.WriteStartArray("challenges");
+            foreach (var c in w.Challenges.Values.OrderBy(x => x.ChallengeId, StringComparer.Ordinal))
+            {
+                j.WriteStartObject();
+                j.WriteString("id", c.ChallengeId);
+                j.WriteNumber("percent", c.Percent);
+                j.WriteBoolean("passed", c.Passed);
+                j.WriteString("at", Stamp(c.At));
+                j.WriteEndObject();
+            }
+            j.WriteEndArray();
             j.WriteEndObject();
         }
         return ms.ToArray();
@@ -572,6 +628,12 @@ public sealed class ProgressStore
                 }).Append('\n');
             foreach (var i in s.Incidents)
                 sb.Append("    incident ").Append(i.Incident.Number).Append(": ").Append(i.Best is { } b ? $"best grade {b.Grade} ({b.Percent}%)" : "not played").Append('\n');
+        }
+        if (progress.Challenges.Count > 0)
+        {
+            sb.Append("Rule-writing challenges (Mastery):\n");
+            foreach (var c in progress.Challenges.Values.OrderBy(x => x.ChallengeId, StringComparer.Ordinal))
+                sb.Append("    ").Append(c.ChallengeId).Append(": ").Append(c.Passed ? "passed" : "not passed yet").Append(", best ").Append(c.Percent).Append("%\n");
         }
         sb.Append("Next: ").Append(progress.WhatNext(lessons, incidents).Text).Append('\n');
         return sb.ToString();
