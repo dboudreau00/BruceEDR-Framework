@@ -231,6 +231,12 @@
         <RemoveFile Id="StaleEducation08" Directory="ShippedEducationDir" Name="08-lateral-movement-remote-service.jsonl" On="install" />
         <RemoveFile Id="StaleEducation09" Directory="ShippedEducationDir" Name="09-data-staging-exfiltration.jsonl" On="install" />
         <RemoveFile Id="StaleEducation10" Directory="ShippedEducationDir" Name="10-ransomware-mass-rename.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation18" Directory="ShippedEducationDir" Name="18-whole-kill-chain.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation19" Directory="ShippedEducationDir" Name="19-needle-in-a-noisy-day.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation20" Directory="ShippedEducationDir" Name="20-living-off-the-land-only.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation21" Directory="ShippedEducationDir" Name="21-evasion-renamed-and-masquerading.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation22" Directory="ShippedEducationDir" Name="22-two-incidents-at-once.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation23" Directory="ShippedEducationDir" Name="23-authorised-tester.jsonl" On="install" />
 
         <RemoveFile Id="LegacyAgentDll" Directory="InstallDir" Name="BruceEDR.dll" On="install" />
         <RemoveFile Id="LegacyGuiDll" Directory="InstallDir" Name="BruceEDR.Gui.dll" On="install" />
