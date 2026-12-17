@@ -231,6 +231,9 @@
         <RemoveFile Id="StaleEducation08" Directory="ShippedEducationDir" Name="08-lateral-movement-remote-service.jsonl" On="install" />
         <RemoveFile Id="StaleEducation09" Directory="ShippedEducationDir" Name="09-data-staging-exfiltration.jsonl" On="install" />
         <RemoveFile Id="StaleEducation10" Directory="ShippedEducationDir" Name="10-ransomware-mass-rename.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation15" Directory="ShippedEducationDir" Name="15-uac-bypass-service-install.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation16" Directory="ShippedEducationDir" Name="16-injection-trusted-program.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation17" Directory="ShippedEducationDir" Name="17-trusted-updater-second-stage.jsonl" On="install" />
 
         <RemoveFile Id="LegacyAgentDll" Directory="InstallDir" Name="BruceEDR.dll" On="install" />
         <RemoveFile Id="LegacyGuiDll" Directory="InstallDir" Name="BruceEDR.Gui.dll" On="install" />
