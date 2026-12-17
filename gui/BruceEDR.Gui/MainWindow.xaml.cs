@@ -24,9 +24,14 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Below 1080 DIP of window width the rail is an icon column. Everything inside the window reads the flag (Nav.Compact).</summary>
+    private void OnShellSizeChanged(object sender, SizeChangedEventArgs e)
+        => SetValue(Views.Nav.CompactProperty, RailLayout.IsCompact(e.NewSize.Width));
+
     public MainWindow()
     {
         InitializeComponent();
+        Views.Nav.ApplyRail(Pages);   // the rail's order and groups; the TabItems keep their positions
         TitleBar.UseAppColours(this);
         string configPath = ResolveConfigPath(Environment.GetCommandLineArgs());
         _ui = UiState.Load();
@@ -34,9 +39,9 @@ public partial class MainWindow : Window
         DataContext = _vm;
 
         RestorePlacement();
-        _vm.SelectedTabIndex = _ui.TabLayout == MainViewModel.TabLayoutVersion
-            ? Math.Clamp(_ui.LastTabIndex, 0, MainViewModel.TabCount - 1)
-            : MainViewModel.DashboardTabIndex;
+        // A position saved by 3.9.3 (layout 5) names the same page here; one from an older layout is not read (TabLayouts).
+        _vm.SelectedTabIndex = TabLayouts.Restore(_ui.TabLayout, _ui.LastTabIndex, MainViewModel.TabLayoutVersion,
+            MainViewModel.TabCount, MainViewModel.DashboardTabIndex);
         _vm.Settings.AttachUiState(_ui);
 
         Loaded += (_, _) =>

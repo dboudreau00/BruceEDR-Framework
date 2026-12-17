@@ -28,6 +28,8 @@
     <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Status\*.cs" LinkBase="GuiStatus" />
     <!-- The Lab page, the Exercises page and the console window's buffer: plain C#, run against fakes and a manual clock. -->
     <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Learn\*.cs" LinkBase="GuiLearn" />
+    <!-- And the window's own plain decisions: which page the rail shows where, and which saved tab a window opens on. -->
+    <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Shell\*.cs" LinkBase="GuiShell" />
   </ItemGroup>
 
   <ItemGroup>

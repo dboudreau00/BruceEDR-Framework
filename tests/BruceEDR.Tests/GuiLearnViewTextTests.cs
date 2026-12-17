@@ -202,7 +202,11 @@ public sealed class GuiLearnViewTextTests
         Assert.True(Const("TabLayoutVersion") >= 5, "a tab position saved before the LEARN pages were added must be ignored: 8 was Watchlist");
 
         var lab = tabs[Const("LabTabIndex")];
-        Assert.Equal("LEARN", lab.Attributes().Single(a => a.Name.LocalName == "Nav.Section").Value);
+        // The group is the rail's (RailLayout), no longer an attribute on the TabItem: the Lab and Exercises sit under LEARN, after the hub.
+        Assert.Equal("Learn", RailLayout.Find(Const("LabTabIndex"))!.Group);
+        Assert.Equal("Learn", RailLayout.Find(Const("ExercisesTabIndex"))!.Group);
+        Assert.Equal(RailLayout.Position(Const("LabTabIndex")) + 1, RailLayout.Position(Const("ExercisesTabIndex")));
+        Assert.DoesNotContain(lab.Attributes(), a => a.Name.LocalName == "Nav.Section");
         Assert.Equal("{Binding Lab}", (string?)Assert.Single(lab.Elements()).Attribute("DataContext"));
         Assert.Equal("LabView", lab.Elements().Single().Name.LocalName);
         var ex = tabs[Const("ExercisesTabIndex")];

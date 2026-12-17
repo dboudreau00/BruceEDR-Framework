@@ -33,9 +33,11 @@ public class GuiUsabilityTests
     {
         var doc = XDocument.Parse(Gui("Themes", "Controls.xaml"));
         var rail = doc.Descendants(Wpf + "Style").First(s => (string?)s.Attribute("{http://schemas.microsoft.com/winfx/2006/xaml}Key") == "Nav.Rail");
-        var host = rail.Descendants(Wpf + "StackPanel").Single(p => (string?)p.Attribute("IsItemsHost") == "True");
+        // The items host is the RailPanel (it stacks the TabItems in the rail's order, not the order of the tabs).
+        var host = rail.Descendants().Single(p => (string?)p.Attribute("IsItemsHost") == "True");
+        Assert.Equal("RailPanel", host.Name.LocalName);
 
-        // Eleven tabs and four headings are 535 px tall: a laptop window cuts the last ones off, Settings first.
+        // Sixteen tabs and five headings are 700 px tall: a laptop window cuts the last ones off, Settings first.
         Assert.Equal("ScrollViewer", host.Parent!.Name.LocalName);
         Assert.Equal("Auto", (string?)host.Parent.Attribute("VerticalScrollBarVisibility"));
     }

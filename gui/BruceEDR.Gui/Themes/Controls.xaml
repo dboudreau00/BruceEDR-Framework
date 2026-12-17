@@ -468,71 +468,127 @@
     </Style>
 
     <!-- ============================ Nav rail (TabControl) ============================ -->
+    <!-- The rail is the TabControl's own tab strip drawn as a column: the brand, "Find a page", the pages in groups, and a card for
+         this PC. The TabItems keep their positions in the window; RailLayout (and Nav.ApplyRail) give the order and the headings, and
+         RailPanel stacks them that way. Below 1080 DIP (Nav.Compact) the rail is 68 DIP wide and shows icons only: each item
+         keeps its name for automation and gets a tooltip. -->
+
+    <!-- The "Find a page" box: the magnifier, the words, and the key that opens it -->
+    <Style x:Key="Nav.Find" TargetType="Button">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="bd" Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.FieldLine}"
+                            BorderThickness="1" CornerRadius="{StaticResource Radius.Control}" Padding="10,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="glyph" Grid.Column="0" Text="&#xE721;" FontFamily="{StaticResource Font.Icon}" FontSize="13"
+                                       Margin="0,0,9,0" VerticalAlignment="Center" Foreground="{StaticResource Brush.Mist}"/>
+                            <TextBlock x:Name="label" Grid.Column="1" Text="Find a page" FontFamily="{StaticResource Font.Ui}"
+                                       FontSize="{StaticResource Size.Small}" VerticalAlignment="Center" Foreground="{StaticResource Brush.Mist}"/>
+                            <Border x:Name="kbd" Grid.Column="2" CornerRadius="4" Padding="5,1" BorderThickness="1"
+                                    BorderBrush="{StaticResource Brush.ControlLine}" Background="{StaticResource Brush.Control}">
+                                <TextBlock Text="Ctrl K" FontFamily="{StaticResource Font.Ui}" FontSize="{StaticResource Size.Label}"
+                                           Foreground="{StaticResource Brush.Mist}"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="v:Nav.Compact" Value="True">
+                            <Setter TargetName="label" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="kbd" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="glyph" Property="Grid.ColumnSpan" Value="3"/>
+                            <Setter TargetName="glyph" Property="Margin" Value="0"/>
+                            <Setter TargetName="glyph" Property="HorizontalAlignment" Value="Center"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.LineStrong}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.78"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="Nav.Item" TargetType="TabItem">
         <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
-        <Setter Property="FontSize" Value="{StaticResource Size.Body}"/>
+        <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
         <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+        <!-- The item is named by its page title in every mode, so a screen reader and a test can find it when the words are hidden. -->
+        <Setter Property="AutomationProperties.Name" Value="{Binding Header, RelativeSource={RelativeSource Self}}"/>
         <!-- The tooltip is the item's shortcut (Ctrl+4): a screen reader says it as the shortcut, not only as help text. -->
         <Setter Property="AutomationProperties.AcceleratorKey" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TabItem">
                     <StackPanel>
-                    <TextBlock x:Name="section" Margin="24,14,10,5" IsHitTestVisible="False"
-                               Text="{Binding Path=(v:Nav.Section), RelativeSource={RelativeSource TemplatedParent}}"
-                               FontFamily="{StaticResource Font.Ui}" FontSize="9.5" FontWeight="Bold"
-                               Foreground="{StaticResource Brush.Faint}"/>
-                    <Border x:Name="bd" Background="Transparent" CornerRadius="8" BorderBrush="Transparent" BorderThickness="1" Margin="10,1.5">
-                        <Grid>
-                            <Border x:Name="bar" Width="3" Height="18" CornerRadius="0,2,2,0"
-                                    HorizontalAlignment="Left" VerticalAlignment="Center"
-                                    Background="Transparent"/>
-                            <Grid Margin="12,6,9,6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="icon" Grid.Column="0" Width="18" Margin="0,0,11,0"
-                                           Text="{Binding Path=(v:Nav.Icon), RelativeSource={RelativeSource TemplatedParent}}"
-                                           FontFamily="{StaticResource Font.Icon}" FontSize="14"
-                                           VerticalAlignment="Center" Foreground="{StaticResource Brush.Faint}"/>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
-                                    <Border x:Name="flag" CornerRadius="4" Padding="5,0.5" Margin="8,0,0,0" VerticalAlignment="Center"
-                                            BorderThickness="1" BorderBrush="{StaticResource Brush.AccentLine}">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                <GradientStop Color="#559078FA" Offset="0"/>
-                                                <GradientStop Color="#2275B5FF" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                        <TextBlock Text="{Binding Path=(v:Nav.Flag), RelativeSource={RelativeSource TemplatedParent}}"
-                                                   FontFamily="{StaticResource Font.Data}" FontSize="8.5" FontWeight="Bold"
-                                                   Foreground="{StaticResource Brush.Paper}"/>
+                        <Border x:Name="sectionBox" Margin="24,19,12,8" IsHitTestVisible="False">
+                            <TextBlock x:Name="section" Text="{Binding Path=(v:Nav.Section), RelativeSource={RelativeSource TemplatedParent}}"
+                                       FontFamily="{StaticResource Font.Ui}" FontSize="10" FontWeight="Bold"
+                                       Foreground="{StaticResource Brush.Faint}"/>
+                        </Border>
+                        <Border x:Name="bd" Background="Transparent" CornerRadius="{StaticResource Radius.Control}" BorderBrush="Transparent"
+                                BorderThickness="1" Margin="12,1" MinHeight="36">
+                            <Grid>
+                                <Border x:Name="bar" Width="3" Height="16" CornerRadius="0,2,2,0" Margin="-1,0,0,0"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center" Background="Transparent"/>
+                                <Grid x:Name="row" Margin="12,0,9,0" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="icon" Grid.Column="0" Width="18" Margin="0,0,11,0" TextAlignment="Center"
+                                               Text="{Binding Path=(v:Nav.Icon), RelativeSource={RelativeSource TemplatedParent}}"
+                                               FontFamily="{StaticResource Font.Icon}" FontSize="15"
+                                               VerticalAlignment="Center" Foreground="{StaticResource Brush.Faint}"/>
+                                    <StackPanel x:Name="titleBox" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ContentPresenter x:Name="title" ContentSource="Header" VerticalAlignment="Center"/>
+                                        <Border x:Name="flag" CornerRadius="4" Padding="5,0.5" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                BorderThickness="1" BorderBrush="{StaticResource Brush.AccentLine}">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                    <GradientStop Color="#559078FA" Offset="0"/>
+                                                    <GradientStop Color="#2275B5FF" Offset="1"/>
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                            <TextBlock Text="{Binding Path=(v:Nav.Flag), RelativeSource={RelativeSource TemplatedParent}}"
+                                                       FontFamily="{StaticResource Font.Data}" FontSize="8.5" FontWeight="Bold"
+                                                       Foreground="{StaticResource Brush.Paper}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <Border x:Name="badge" Grid.Column="2" CornerRadius="5" MinWidth="20" Height="18" Padding="6,0"
+                                            Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}"
+                                            BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="badgeText" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Text="{Binding Path=(v:Nav.Badge), RelativeSource={RelativeSource TemplatedParent}}"
+                                                   FontFamily="{StaticResource Font.Data}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Brush.Mist}"/>
                                     </Border>
-                                </StackPanel>
-                                <Border x:Name="badge" Grid.Column="2" CornerRadius="3" MinWidth="20" Height="17" Padding="6,0"
-                                        Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}"
-                                        BorderThickness="1" VerticalAlignment="Center">
-                                    <TextBlock x:Name="badgeText" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               Text="{Binding Path=(v:Nav.Badge), RelativeSource={RelativeSource TemplatedParent}}"
-                                               FontFamily="{StaticResource Font.Data}" FontSize="10" FontWeight="SemiBold"
-                                               Foreground="{StaticResource Brush.Mist}"/>
-                                </Border>
+                                </Grid>
+                                <!-- Compact mode has no room for the count: a dot of the badge's colour stands for it, and the
+                                     count is in the item's name and tooltip. -->
+                                <Border x:Name="dot" Width="8" Height="8" CornerRadius="4" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                        Margin="0,6,7,0" Visibility="Collapsed" Background="{StaticResource Brush.Accent}"/>
                             </Grid>
-                        </Grid>
-                    </Border>
+                        </Border>
                     </StackPanel>
                     <ControlTemplate.Triggers>
                         <Trigger Property="v:Nav.Section" Value="">
-                            <Setter TargetName="section" Property="Visibility" Value="Collapsed"/>
-                        </Trigger>
-                        <Trigger Property="v:Nav.Badge" Value="0">
-                            <Setter TargetName="badge" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="sectionBox" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                         <Trigger Property="v:Nav.Flag" Value="">
                             <Setter TargetName="flag" Property="Visibility" Value="Collapsed"/>
@@ -541,23 +597,55 @@
                             <Setter TargetName="badge" Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
                             <Setter TargetName="badge" Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
                             <Setter TargetName="badgeText" Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                            <Setter TargetName="dot" Property="Background" Value="{StaticResource Brush.Threat}"/>
                         </Trigger>
                         <Trigger Property="v:Nav.BadgeLevel" Value="watch">
                             <Setter TargetName="badge" Property="Background" Value="{StaticResource Brush.WatchDim}"/>
                             <Setter TargetName="badge" Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
                             <Setter TargetName="badgeText" Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                            <Setter TargetName="dot" Property="Background" Value="{StaticResource Brush.Watch}"/>
+                        </Trigger>
+                        <!-- Compact: icon only. A group heading becomes a hairline. This trigger comes before the Badge=0 one, which
+                             wins where both apply, so an item with no count shows no dot. -->
+                        <Trigger Property="v:Nav.Compact" Value="True">
+                            <Setter TargetName="section" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="sectionBox" Property="Margin" Value="10,7,10,7"/>
+                            <Setter TargetName="sectionBox" Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
+                            <Setter TargetName="sectionBox" Property="BorderThickness" Value="0,1,0,0"/>
+                            <Setter TargetName="titleBox" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="badge" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="icon" Property="Margin" Value="0"/>
+                            <Setter TargetName="row" Property="Margin" Value="0"/>
+                            <Setter TargetName="row" Property="HorizontalAlignment" Value="Center"/>
+                            <Setter TargetName="bd" Property="Margin" Value="10,1"/>
+                            <Setter TargetName="bd" Property="ToolTip">
+                                <Setter.Value>
+                                    <MultiBinding StringFormat="{}{0}  ({1})">
+                                        <Binding Path="Header" RelativeSource="{RelativeSource TemplatedParent}"/>
+                                        <Binding Path="ToolTip" RelativeSource="{RelativeSource TemplatedParent}"/>
+                                    </MultiBinding>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="v:Nav.Badge" Value="0">
+                            <Setter TargetName="badge" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="dot" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Panel}"/>
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
                             <Setter TargetName="icon" Property="Foreground" Value="{StaticResource Brush.Mist}"/>
                             <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
-                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                            <Setter TargetName="bar" Property="Background" Value="{StaticResource Brush.AccentHover}"/>
-                            <Setter TargetName="icon" Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
-                            <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.SelectionLine}"/>
+                            <Setter TargetName="bar" Property="Background" Value="{StaticResource Brush.SelectionBar}"/>
+                            <Setter TargetName="icon" Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
+                            <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.5"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -581,107 +669,132 @@
             <Setter.Value>
                 <ControlTemplate TargetType="TabControl">
                     <Grid>
+                        <!-- The first column is shared with the window's own grid (SharedSizeGroup NavRail), so the page header the window
+                             draws over this control's top row starts exactly where the rail ends, at either width. -->
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="228"/>
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="NavRail"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <Border Grid.Column="0" Background="{StaticResource Brush.InkRaised}"
+                        <Border x:Name="rail" Grid.Column="0" Width="{StaticResource Layout.Rail}" Background="{StaticResource Brush.InkRaised}"
                                 BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,0,1,0">
                             <DockPanel>
-                                <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Brush.LineSoft}"
-                                        BorderThickness="0,0,0,1" Padding="16,16">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Grid Grid.Column="0" Width="36" Height="36" Margin="0,0,11,0" VerticalAlignment="Center">
-                                            <Ellipse Width="44" Height="44" Margin="-4" IsHitTestVisible="False">
-                                                <Ellipse.Fill>
-                                                    <RadialGradientBrush>
-                                                        <GradientStop Color="#559078FA" Offset="0"/>
-                                                        <GradientStop Color="#009078FA" Offset="1"/>
-                                                    </RadialGradientBrush>
-                                                </Ellipse.Fill>
-                                            </Ellipse>
-                                            <Border CornerRadius="9" Background="{StaticResource Brush.AccentDim}"
-                                                    BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1">
-                                                <Image Width="21" Height="21" RenderOptions.BitmapScalingMode="HighQuality"
-                                                       Source="pack://application:,,,/BruceEDR.Gui;component/Assets/bruce_256.png"/>
-                                            </Border>
-                                        </Grid>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <TextBlock Text="BruceEDR" Style="{StaticResource Text.Title}" FontSize="14.5"/>
-                                            <TextBlock Text="ENDPOINT SENTINEL" Margin="0,2,0,0"
-                                                       FontFamily="{StaticResource Font.Data}" FontSize="9.5"
-                                                       Foreground="{StaticResource Brush.Faint}"/>
-                                        </StackPanel>
+                                <Grid x:Name="brandRow" DockPanel.Dock="Top" Height="73" Margin="20,0,12,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Grid.Column="0" Width="36" Height="36" Margin="0,0,11,0" VerticalAlignment="Center">
+                                        <Ellipse Width="44" Height="44" Margin="-4" IsHitTestVisible="False">
+                                            <Ellipse.Fill>
+                                                <RadialGradientBrush>
+                                                    <GradientStop Color="#559078FA" Offset="0"/>
+                                                    <GradientStop Color="#009078FA" Offset="1"/>
+                                                </RadialGradientBrush>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
+                                        <Border CornerRadius="9" Background="{StaticResource Brush.AccentDim}"
+                                                BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1">
+                                            <Image Width="21" Height="21" RenderOptions.BitmapScalingMode="HighQuality"
+                                                   Source="pack://application:,,,/BruceEDR.Gui;component/Assets/bruce_256.png"/>
+                                        </Border>
                                     </Grid>
-                                </Border>
+                                    <TextBlock x:Name="brandName" Grid.Column="1" VerticalAlignment="Center" FontFamily="{StaticResource Font.Ui}"
+                                               FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource Brush.Paper}"
+                                               AutomationProperties.Name="BruceEDR"><Run Text="Bruce"/><Run Text="EDR" Foreground="{StaticResource Brush.AccentHover}"/></TextBlock>
+                                </Grid>
 
-                                <Button DockPanel.Dock="Top" Style="{StaticResource Btn.Subtle}" Margin="12,10,12,0"
+                                <Button x:Name="find" DockPanel.Dock="Top" Style="{StaticResource Nav.Find}" Margin="14,0,14,6"
                                         Command="{x:Static v:Nav.FindPage}" AutomationProperties.Name="Find a page"
-                                        AutomationProperties.AcceleratorKey="Ctrl+K">
-                                    <DockPanel Width="174">
-                                        <TextBlock DockPanel.Dock="Right" Text="Ctrl+K" Style="{StaticResource Text.Label}"/>
-                                        <TextBlock Text="&#xE721;" FontFamily="{StaticResource Font.Icon}" Margin="0,0,9,0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Find a page"/>
-                                    </DockPanel>
-                                </Button>
+                                        AutomationProperties.AcceleratorKey="Ctrl+K" ToolTip="Find a page (Ctrl+K)"/>
 
                                 <!-- A line and a gap above the status box, so a tab cut off at the bottom of the scrolling list
                                      reads as "scroll for more", not as hidden behind the box. On a short rail (a small window, or
                                      150 % scaling on a 1600 x 900 screen) the box keeps one line and the version moves into its
                                      tooltip, to leave the tabs as much room as it can. -->
-                                <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Brush.LineSoft}" BorderThickness="0,1,0,0" Padding="12,10,12,12">
-                                    <StackPanel>
-                                        <Border CornerRadius="8" Background="{StaticResource Brush.Panel}"
-                                                BorderBrush="{StaticResource Brush.Line}" BorderThickness="1">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Padding" Value="12,10"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=DockPanel}, Converter={StaticResource Nav.Short}, ConverterParameter=620}" Value="True">
-                                                            <Setter Property="Padding" Value="12,7"/>
-                                                            <Setter Property="ToolTip" Value="{Binding AppVersion}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <StackPanel>
-                                                <StackPanel Orientation="Horizontal">
-                                                    <Grid Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,9,0">
-                                                        <Ellipse Style="{StaticResource Halo}">
-                                                            <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
-                                                        </Ellipse>
-                                                        <Ellipse Style="{StaticResource LiveDot}"/>
-                                                    </Grid>
-                                                    <TextBlock Text="{Binding RailStatus}" FontSize="12" FontWeight="SemiBold"
-                                                               Foreground="{StaticResource Brush.Paper}" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                                <TextBlock Text="{Binding RailDetail}" Margin="17,4,0,0" TextTrimming="CharacterEllipsis"
-                                                           FontFamily="{StaticResource Font.Data}" FontSize="10"
-                                                           Foreground="{StaticResource Brush.Faint}" Style="{StaticResource Nav.ShortHidden}"/>
-                                            </StackPanel>
-                                        </Border>
-                                        <TextBlock Text="{Binding AppVersion}" Margin="6,10,0,0"
-                                                   FontFamily="{StaticResource Font.Data}" FontSize="9.5"
-                                                   Foreground="{StaticResource Brush.Faint}" Style="{StaticResource Nav.ShortHidden}"/>
-                                    </StackPanel>
+                                <Border x:Name="card" DockPanel.Dock="Bottom" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0"
+                                        AutomationProperties.Name="{Binding MachineName}" AutomationProperties.HelpText="{Binding RailStatus}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Padding" Value="16,13"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=DockPanel}, Converter={StaticResource Nav.Short}, ConverterParameter=620}" Value="True">
+                                                    <Setter Property="Padding" Value="16,8"/>
+                                                    <Setter Property="ToolTip" Value="{Binding AppVersion}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid x:Name="cardRow">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid x:Name="machineTile" Grid.Column="0" Width="36" Height="36" VerticalAlignment="Center">
+                                            <Border CornerRadius="{StaticResource Radius.Control}" Background="{StaticResource Brush.Control}"
+                                                    BorderBrush="{StaticResource Brush.ControlLine}" BorderThickness="1">
+                                                <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Mist}"
+                                                           HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <Grid Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-3">
+                                                <Ellipse Style="{StaticResource Halo}">
+                                                    <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
+                                                </Ellipse>
+                                                <Ellipse Style="{StaticResource LiveDot}" Stroke="{StaticResource Brush.InkRaised}" StrokeThickness="1.5"/>
+                                            </Grid>
+                                        </Grid>
+                                        <StackPanel x:Name="cardText" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding MachineName}" FontFamily="{StaticResource Font.Ui}" FontSize="13" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding RailStatus}" Margin="0,1,0,0" FontFamily="{StaticResource Font.Ui}" FontSize="11.5"
+                                                       Foreground="{StaticResource Brush.Mist}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding RailDetail}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                                       FontFamily="{StaticResource Font.Data}" FontSize="10"
+                                                       Foreground="{StaticResource Brush.Faint}" Style="{StaticResource Nav.ShortHidden}"/>
+                                            <TextBlock Text="{Binding AppVersion}" Margin="0,4,0,0"
+                                                       FontFamily="{StaticResource Font.Data}" FontSize="9.5"
+                                                       Foreground="{StaticResource Brush.Faint}" Style="{StaticResource Nav.ShortHidden}"/>
+                                        </StackPanel>
+                                    </Grid>
                                 </Border>
 
-                                <!-- The tabs scroll: eleven of them and four headings do not fit under 700 px, and a
+                                <!-- The tabs scroll: sixteen of them and five headings do not fit under 700 px, and a
                                      laptop screen would lose Settings. The selected one scrolls itself into view (Nav.cs). -->
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                              Focusable="False" Margin="0,10,0,0">
-                                    <StackPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once"
-                                                KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                              Focusable="False" Margin="0,2,0,0">
+                                    <v:RailPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once"
+                                                 KeyboardNavigation.DirectionalNavigation="Cycle"/>
                                 </ScrollViewer>
                             </DockPanel>
                         </Border>
-                        <!-- WPF's TabItemAutomationPeer uses this template part to expose the selected page. -->
-                        <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Column="1" ContentSource="SelectedContent"/>
+                        <!-- WPF's TabItemAutomationPeer uses this template part to expose the selected page. The first row is
+                             the page header, which the window draws over this control (Layout.Header DIP). -->
+                        <Grid Grid.Column="1">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="{StaticResource Layout.HeaderRow}"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ContentSource="SelectedContent"/>
+                        </Grid>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="v:Nav.Compact" Value="True">
+                            <Setter TargetName="rail" Property="Width" Value="{StaticResource Layout.RailCompact}"/>
+                            <Setter TargetName="brandRow" Property="Margin" Value="0"/>
+                            <Setter TargetName="brandRow" Property="HorizontalAlignment" Value="Center"/>
+                            <Setter TargetName="brandName" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="find" Property="Margin" Value="10,0,10,6"/>
+                            <Setter TargetName="cardText" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="cardRow" Property="HorizontalAlignment" Value="Center"/>
+                            <Setter TargetName="card" Property="ToolTip">
+                                <Setter.Value>
+                                    <MultiBinding StringFormat="{}{0}: {1}">
+                                        <Binding Path="MachineName"/>
+                                        <Binding Path="RailStatus"/>
+                                    </MultiBinding>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

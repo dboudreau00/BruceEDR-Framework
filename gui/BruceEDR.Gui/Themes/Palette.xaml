@@ -137,6 +137,8 @@
     <sys:Double x:Key="Layout.ContentMax">1640</sys:Double>
     <sys:Double x:Key="Layout.SectionGap">18</sys:Double>
     <Thickness x:Key="Layout.PageInset">30,27,30,28</Thickness>
+    <Thickness x:Key="Layout.BelowHeader">0,59,0,0</Thickness>   <!-- a layer that covers the page but not the header -->
+
     <Thickness x:Key="Layout.SectionBelow">0,0,0,18</Thickness>
     <Thickness x:Key="Layout.PanelPadding">20</Thickness>
 

@@ -11,7 +11,8 @@
         TextOptions.TextFormattingMode="Ideal"
         UseLayoutRounding="True">
 
-    <!-- F5 refresh, Ctrl+1..9 and Ctrl+0 jump to the views they always reached (the LEARN pages have their own keys), Ctrl+, opens Settings -->
+    <!-- F5 refresh, Ctrl+1..9 and Ctrl+0 jump to the views they always reached (the LEARN pages have their own keys, Learn is Ctrl+Shift+H),
+         Ctrl+, opens Settings. The numbers are tab identities (the TabItem positions below), not rail positions. -->
     <Window.CommandBindings>
         <CommandBinding Command="{x:Static v:Nav.FindPage}" Executed="FindPage" CanExecute="CanFindPage"/>
     </Window.CommandBindings>
@@ -33,20 +34,35 @@
         <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="11"/>
         <KeyBinding Key="I" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="13"/>
         <KeyBinding Key="OemComma" Modifiers="Control" Command="{Binding SelectTabCommand}" CommandParameter="14"/>
+        <KeyBinding Key="H" Modifiers="Control+Shift" Command="{Binding SelectTabCommand}" CommandParameter="15"/>
     </Window.InputBindings>
 
     <Window.Resources>
         <Style x:Key="ModePill" TargetType="Border" BasedOn="{StaticResource Pill}">
             <Setter Property="ToolTip" Value="{Binding MonitorOnlyTooltip}"/>
             <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
-            <Setter Property="BorderBrush" Value="#4D34D399"/>
-            <Setter Property="Margin" Value="10,0,0,0"/>
-            <Setter Property="Padding" Value="7,1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="Padding" Value="9,4"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsMonitorOnly}" Value="False">
                     <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
-                    <Setter Property="BorderBrush" Value="#66F2555A"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
                 </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- The status chip's dot: the rail's own colours (live green, amber when it needs a look, violet in a replay), and
+             green too while this app runs no engine but the service is monitoring the PC. -->
+        <Style x:Key="StatusDot" TargetType="Ellipse" BasedOn="{StaticResource LiveDot}">
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsLive}" Value="False"/>
+                        <Condition Binding="{Binding ServiceWatch.Kind}" Value="Monitoring"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Fill" Value="{StaticResource Brush.Safe}"/>
+                </MultiDataTrigger>
             </Style.Triggers>
         </Style>
         <Style x:Key="ModePillText" TargetType="TextBlock" BasedOn="{StaticResource Pill.Text}">
@@ -66,7 +82,7 @@
             <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding ToastIsError}" Value="True">
-                    <Setter Property="BorderBrush" Value="#99F2555A"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding ToastVisible}" Value="True">
                     <Setter Property="IsHitTestVisible" Value="True"/>
@@ -95,7 +111,9 @@
         </Style>
     </Window.Resources>
 
-    <Grid>
+    <!-- Shell is the shared-size scope of the rail's column (SharedSizeGroup NavRail), and its width decides compact mode
+         (OnShellSizeChanged): below 1080 DIP the rail is an icon column. -->
+    <Grid x:Name="Shell" Grid.IsSharedSizeScope="True" SizeChanged="OnShellSizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -105,7 +123,7 @@
 
         <!-- Banners that stay on every screen until the cause is gone: a lockdown, and a power-off Scout held back. -->
         <StackPanel Grid.Row="0">
-            <Border x:Name="LockdownBanner" Background="#3A1015" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8"
+            <Border x:Name="LockdownBanner" Background="{StaticResource Brush.ThreatBanner}" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8"
                     Visibility="{Binding Scout.ShowLockdown, Converter={StaticResource BoolToVis}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -196,7 +214,7 @@
             <ItemsControl ItemsSource="{Binding Scout.HeldBack}" Focusable="False">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Background="#3A1015" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8">
+                        <Border Background="{StaticResource Brush.ThreatBanner}" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -222,111 +240,191 @@
             </ItemsControl>
         </StackPanel>
 
-        <TabControl x:Name="Pages" Grid.Row="1" Style="{StaticResource Nav.Rail}"
-                    IsEnabled="{Binding TabsEnabled}"
-                    SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
-            <!-- INVESTIGATE: what happened, step by step -->
-            <TabItem Header="Incident triage" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+1"
-                     v:Nav.Section="INVESTIGATE" v:Nav.Icon="&#xE945;">
-                <v:TriageView DataContext="{Binding Triage}"/>
-            </TabItem>
-            <TabItem Header="Process map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+2"
-                     v:Nav.Icon="&#xE8CE;" v:Nav.Badge="{Binding ProcessMapBadge}" v:Nav.BadgeLevel="watch">
-                <v:ProcessMapView DataContext="{Binding ProcessMap}"/>
-            </TabItem>
-            <TabItem Header="File map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+3"
-                     v:Nav.Icon="&#xE8A5;" v:Nav.Badge="{Binding FileMapBadge}" v:Nav.BadgeLevel="threat">
-                <v:FileMapView DataContext="{Binding FileMap}"/>
-            </TabItem>
+        <!-- The workspace. Column 0 is the rail's width (shared with the rail's own column, SharedSizeGroup NavRail), column 1 is
+             everything right of it. The TabControl spans both: its template draws the rail and the selected page, and leaves the
+             page's top 59 DIP empty for the page header below, which belongs to the window because it shows the window's state. -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" SharedSizeGroup="NavRail"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
 
-            <!-- MONITOR: how things look right now -->
-            <TabItem Header="Dashboard" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+4"
-                     v:Nav.Section="MONITOR" v:Nav.Icon="&#xE80F;" v:Nav.Badge="{Binding FlaggedCount}" v:Nav.BadgeLevel="{Binding DashboardBadgeLevel}">
-                <v:DashboardView/>
-            </TabItem>
-            <TabItem Header="Live events" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+5"
-                     v:Nav.Icon="&#xE81C;" v:Nav.Badge="{Binding UnreadAlerts}" v:Nav.BadgeLevel="{Binding UnreadLevel}">
-                <v:EventsView/>
-            </TabItem>
-            <TabItem Header="Insights" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+6"
-                     v:Nav.Icon="&#xE9D2;">
-                <v:InsightsView DataContext="{Binding Insights}"/>
-            </TabItem>
+            <!-- The TabItems are in tab-identity order, which never changes: a saved tab, a shortcut and a badge name a tab by its
+                 position here. The rail shows them in the order and groups of RailLayout (ViewModels/Shell), applied by Nav.ApplyRail. -->
+            <TabControl x:Name="Pages" Grid.ColumnSpan="2" Style="{StaticResource Nav.Rail}"
+                        IsEnabled="{Binding TabsEnabled}"
+                        SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+                <!-- 0 to 2: what happened, step by step -->
+                <TabItem Header="Incident triage" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+1"
+                         v:Nav.Icon="&#xE945;">
+                    <v:TriageView DataContext="{Binding Triage}"/>
+                </TabItem>
+                <TabItem Header="Process map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+2"
+                         v:Nav.Icon="&#xE8CE;" v:Nav.Badge="{Binding ProcessMapBadge}" v:Nav.BadgeLevel="watch">
+                    <v:ProcessMapView DataContext="{Binding ProcessMap}"/>
+                </TabItem>
+                <TabItem Header="File map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+3"
+                         v:Nav.Icon="&#xE8A5;" v:Nav.Badge="{Binding FileMapBadge}" v:Nav.BadgeLevel="threat">
+                    <v:FileMapView DataContext="{Binding FileMap}"/>
+                </TabItem>
 
-            <!-- NETWORK -->
-            <TabItem Header="API surface" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+7"
-                     v:Nav.Section="NETWORK" v:Nav.Icon="&#xE71B;" v:Nav.Badge="{Binding BeaconCount}" v:Nav.BadgeLevel="watch">
-                <v:SurfaceView/>
-            </TabItem>
-            <TabItem Header="Network map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+8"
-                     v:Nav.Icon="&#xE909;">
-                <v:MapView/>
-            </TabItem>
+                <!-- 3 to 5: how things look right now -->
+                <TabItem Header="Dashboard" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+4"
+                         v:Nav.Icon="&#xE80F;" v:Nav.Badge="{Binding FlaggedCount}" v:Nav.BadgeLevel="{Binding DashboardBadgeLevel}">
+                    <v:DashboardView/>
+                </TabItem>
+                <TabItem Header="Live events" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+5"
+                         v:Nav.Icon="&#xE81C;" v:Nav.Badge="{Binding UnreadAlerts}" v:Nav.BadgeLevel="{Binding UnreadLevel}">
+                    <v:EventsView/>
+                </TabItem>
+                <TabItem Header="Insights" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+6"
+                         v:Nav.Icon="&#xE9D2;">
+                    <v:InsightsView DataContext="{Binding Insights}"/>
+                </TabItem>
 
-            <!-- LEARN: replay real recordings against rules, and practise incident response on a clock -->
-            <TabItem Header="Detection lab" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+L"
-                     v:Nav.Section="LEARN" v:Nav.Icon="&#xE943;">
-                <v:LabView DataContext="{Binding Lab}"/>
-            </TabItem>
-            <TabItem Header="Exercises" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+E"
-                     v:Nav.Icon="&#xE7BE;">
-                <v:ExercisesView DataContext="{Binding Exercises}"/>
-            </TabItem>
+                <!-- 6 and 7: the network -->
+                <TabItem Header="API surface" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+7"
+                         v:Nav.Icon="&#xE71B;" v:Nav.Badge="{Binding BeaconCount}" v:Nav.BadgeLevel="watch">
+                    <v:SurfaceView/>
+                </TabItem>
+                <TabItem Header="Network map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+8"
+                         v:Nav.Icon="&#xE909;">
+                    <v:MapView/>
+                </TabItem>
 
-            <!-- CONFIGURE -->
-            <TabItem Header="Watchlist" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+9"
-                     v:Nav.Section="CONFIGURE" v:Nav.Icon="&#xE7B3;" v:Nav.Badge="{Binding WatchlistEditor.ArmedCount}">
-                <v:WatchlistView DataContext="{Binding WatchlistEditor}"/>
-            </TabItem>
-            <TabItem Header="Scout" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+S"
-                     v:Nav.Icon="&#xE721;" v:Nav.Badge="{Binding ScoutBadge}" v:Nav.BadgeLevel="watch">
-                <v:ScoutView DataContext="{Binding Scout}"/>
-            </TabItem>
-            <TabItem Header="Coverage" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+0"
-                     v:Nav.Icon="&#xE8A9;">
-                <v:CoverageView/>
-            </TabItem>
-            <TabItem Header="Integrations" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+I"
-                     v:Nav.Icon="&#xEA86;">
-                <v:IntegrationsView DataContext="{Binding Integrations}"/>
-            </TabItem>
-            <TabItem Header="Settings" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+,"
-                     v:Nav.Icon="&#xE713;">
-                <v:SettingsView DataContext="{Binding Settings}"/>
-            </TabItem>
-        </TabControl>
+                <!-- 8 and 9: replay real recordings against rules, and practise incident response on a clock -->
+                <TabItem Header="Detection lab" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+L"
+                         v:Nav.Icon="&#xE943;">
+                    <v:LabView DataContext="{Binding Lab}"/>
+                </TabItem>
+                <TabItem Header="Exercises" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+E"
+                         v:Nav.Icon="&#xE7BE;">
+                    <v:ExercisesView DataContext="{Binding Exercises}"/>
+                </TabItem>
 
-        <!-- Set-up and start stage. It covers the app whenever nothing is live, so opening
-             BruceEDR never starts monitoring: going live is the Start button on this panel. -->
-        <v:SetupView Grid.Row="1"
-                     Visibility="{Binding ShowSetup, Converter={StaticResource BoolToVis}}"/>
+                <!-- 10 to 14: configure -->
+                <TabItem Header="Watchlist" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+9"
+                         v:Nav.Icon="&#xE7B3;" v:Nav.Badge="{Binding WatchlistEditor.ArmedCount}">
+                    <v:WatchlistView DataContext="{Binding WatchlistEditor}"/>
+                </TabItem>
+                <TabItem Header="Scout" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+S"
+                         v:Nav.Icon="&#xE721;" v:Nav.Badge="{Binding ScoutBadge}" v:Nav.BadgeLevel="watch">
+                    <v:ScoutView DataContext="{Binding Scout}"/>
+                </TabItem>
+                <TabItem Header="Coverage" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+0"
+                         v:Nav.Icon="&#xE8A9;">
+                    <v:CoverageView/>
+                </TabItem>
+                <TabItem Header="Integrations" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+I"
+                         v:Nav.Icon="&#xEA86;">
+                    <v:IntegrationsView DataContext="{Binding Integrations}"/>
+                </TabItem>
+                <TabItem Header="Settings" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+,"
+                         v:Nav.Icon="&#xE713;">
+                    <v:SettingsView DataContext="{Binding Settings}"/>
+                </TabItem>
 
-        <Border Grid.Row="1" Style="{StaticResource Toast}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                Margin="0,0,24,18" MaxWidth="420" CornerRadius="8" BorderThickness="1" Padding="14,10">
-            <Border.RenderTransform>
-                <TranslateTransform Y="12"/>
-            </Border.RenderTransform>
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.55" Color="Black"/>
-            </Border.Effect>
-            <StackPanel Orientation="Horizontal">
-                <TextBlock VerticalAlignment="Top" Margin="0,1,10,0">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
-                            <Setter Property="Text" Value="&#xE946;"/>
-                            <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ToastIsError}" Value="True">
-                                    <Setter Property="Text" Value="&#xE783;"/>
-                                    <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-                <TextBlock Text="{Binding ToastText}" Style="{StaticResource Text.Body}" TextWrapping="Wrap" MaxWidth="360"/>
-            </StackPanel>
-        </Border>
+                <!-- 15: the Learn hub (added in 3.10.0; the rail lists it first under LEARN) -->
+                <TabItem Header="Learn" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+H"
+                         v:Nav.Icon="&#xE7BC;">
+                    <v:LearnView/>
+                </TabItem>
+            </TabControl>
+
+            <!-- The page header: where you are (the group, then the page) and the state of the window. It never shows the preview's
+                 sample words: every chip is read from the view model. -->
+            <Border x:Name="PageHeader" Grid.Column="1" VerticalAlignment="Top" Height="{StaticResource Layout.Header}"
+                    Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.LineSoft}" BorderThickness="0,0,0,1">
+                <Grid Margin="30,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Breadcrumb: the group, then the page. While the set-up stage is open it reads Start, then Set up BruceEDR. -->
+                    <Grid Grid.Column="0" VerticalAlignment="Center" AutomationProperties.Name="Where you are">
+                        <StackPanel Orientation="Horizontal" Visibility="{Binding ShowSetup, Converter={StaticResource NotToVis}}">
+                            <TextBlock Text="{Binding SelectedItem.(v:Nav.Group), ElementName=Pages}" Style="{StaticResource Text.Body}"
+                                       FontSize="13" Foreground="{StaticResource Brush.Mist}" VerticalAlignment="Center"/>
+                            <Path Data="M 0,0 L 4,4 L 0,8" Stroke="{StaticResource Brush.Faint}" StrokeThickness="1.5" Margin="11,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding SelectedItem.Header, ElementName=Pages}" Style="{StaticResource Text.Body}"
+                                       FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Visibility="{Binding ShowSetup, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Start" Style="{StaticResource Text.Body}" FontSize="13" Foreground="{StaticResource Brush.Mist}"
+                                       VerticalAlignment="Center"/>
+                            <Path Data="M 0,0 L 4,4 L 0,8" Stroke="{StaticResource Brush.Faint}" StrokeThickness="1.5" Margin="11,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="Set up BruceEDR" Style="{StaticResource Text.Body}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Chips, right to left of importance: the monitoring state, the response mode, Scout, a replay. -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <Border Style="{StaticResource Pill}" Margin="8,0,0,0" Padding="9,4" ToolTip="{Binding RailDetail}">
+                            <StackPanel Orientation="Horizontal">
+                                <Grid Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <Ellipse Style="{StaticResource Halo}">
+                                        <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
+                                    </Ellipse>
+                                    <Ellipse Style="{StaticResource StatusDot}"/>
+                                </Grid>
+                                <TextBlock Text="{Binding RailStatus}" FontFamily="{StaticResource Font.Ui}" FontSize="{StaticResource Size.Tag}" FontWeight="Medium"
+                                           Foreground="{StaticResource Brush.Paper}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource ModePill}"
+                                Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding ModeText}" Style="{StaticResource ModePillText}"/>
+                        </Border>
+                        <!-- Scout has its own switch, so it is said beside the response mode whether or not an engine is live -->
+                        <Border Style="{StaticResource Pill}" Margin="8,0,0,0" Padding="9,4"
+                                Background="{Binding Scout.StatusLevel, Converter={StaticResource LevelDim}}"
+                                BorderBrush="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
+                                ToolTip="{Binding Scout.StatusTooltip}">
+                            <TextBlock Text="{Binding Scout.StatusBarText}" Style="{StaticResource Pill.Text}"
+                                       Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
+                                       AutomationProperties.Name="Scout status"/>
+                        </Border>
+                        <Border Style="{StaticResource Tag.Accent}" Margin="8,0,0,0" Padding="9,4"
+                                Visibility="{Binding IsReplay, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="REPLAY" Style="{StaticResource Pill.Text}" Foreground="{StaticResource Brush.AccentHover}"/>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Set-up and start stage. It covers the page (not the rail, which is off while it shows) whenever nothing is live, so
+                 opening BruceEDR never starts monitoring: going live is the Start button on this panel. -->
+            <v:SetupView Grid.Column="1" Margin="{StaticResource Layout.BelowHeader}"
+                         Visibility="{Binding ShowSetup, Converter={StaticResource BoolToVis}}"/>
+
+            <Border Grid.Column="1" Style="{StaticResource Toast}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Margin="0,0,24,18" MaxWidth="420" CornerRadius="8" BorderThickness="1" Padding="14,10">
+                <Border.RenderTransform>
+                    <TranslateTransform Y="12"/>
+                </Border.RenderTransform>
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.55" Color="Black"/>
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock VerticalAlignment="Top" Margin="0,1,10,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                <Setter Property="Text" Value="&#xE946;"/>
+                                <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ToastIsError}" Value="True">
+                                        <Setter Property="Text" Value="&#xE783;"/>
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding ToastText}" Style="{StaticResource Text.Body}" TextWrapping="Wrap" MaxWidth="360"/>
+                </StackPanel>
+            </Border>
+        </Grid>
 
         <!-- Chips that must not be missed, on every screen. The strip takes no room while none of them is showing. -->
         <Border Grid.Row="2" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0" Padding="14,4"
@@ -372,34 +470,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left">
-                    <Grid Width="7" Height="7" VerticalAlignment="Center">
-                        <Ellipse Style="{StaticResource Halo}">
-                            <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse Style="{StaticResource LiveDot}"/>
-                    </Grid>
-                    <TextBlock Text="{Binding RailStatus}" Margin="8,0,0,0" VerticalAlignment="Center"
-                               FontSize="11" FontWeight="Medium" Foreground="{StaticResource Brush.Paper}"/>
-                    <Border Style="{StaticResource ModePill}"
-                            Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding ModeText}" Style="{StaticResource ModePillText}"/>
-                    </Border>
-                    <!-- Scout has its own switch, so it is said beside the response mode whether or not an engine is live -->
-                    <Border Style="{StaticResource Pill}" Margin="6,0,0,0" Padding="7,1"
-                            Background="{Binding Scout.StatusLevel, Converter={StaticResource LevelDim}}"
-                            BorderBrush="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
-                            ToolTip="{Binding Scout.StatusTooltip}">
-                        <TextBlock Text="{Binding Scout.StatusBarText}" Style="{StaticResource Pill.Text}"
-                                   Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
-                                   AutomationProperties.Name="Scout status"/>
-                    </Border>
-                    <Border Style="{StaticResource Pill}" Margin="6,0,0,0" Padding="7,1"
-                            Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}"
-                            Visibility="{Binding IsReplay, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="REPLAY" Style="{StaticResource Pill.Text}" Foreground="{StaticResource Brush.Accent}"/>
-                    </Border>
-
-                    <Border Style="{StaticResource Metric.Sep}"/>
+                    <!-- The monitoring state, the response mode, Scout and a replay are chips in the page header (above); this bar keeps the counts. -->
                     <TextBlock Text="SIGNALS/SEC" Style="{StaticResource Metric.Label}"/>
                     <TextBlock Text="{Binding SignalRate}" Style="{StaticResource Metric.Value}"
                                Foreground="{StaticResource Brush.Accent}"/>
