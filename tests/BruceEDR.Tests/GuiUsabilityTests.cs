@@ -375,12 +375,18 @@ public class GuiUsabilityTests
         var setup = XDocument.Parse(Gui("Views", "SetupView.xaml"));
         Assert.Equal("Level1", (string?)setup.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == "Set up BruceEDR").Attribute("AutomationProperties.HeadingLevel"));
 
-        // Settings is the longest page: each of its sections is a level 2 heading.
+        // Settings is the longest page: each of its panels is a level 2 heading (Section.Panel draws its title with Section.Title, a
+        // level 2 heading), one or two panels under each row of the secondary menu.
         var settings = XDocument.Parse(Gui("Views", "SettingsView.xaml"));
-        foreach (var section in new[] { "Response", "Detection", "Trusted publishers", "Alert forwarding", "Kernel enforcement", "Interface", "Assistant" })
-            Assert.Equal("Level2", (string?)settings.Descendants(Wpf + "TextBlock")
-                .Single(t => (string?)t.Attribute("Text") == section && (string?)t.Attribute("Style") == "{StaticResource Text.Title}")
-                .Attribute("AutomationProperties.HeadingLevel"));
+        var panels = settings.Descendants(Wpf + "HeaderedContentControl")
+            .Where(h => (string?)h.Attribute("Style") == "{StaticResource Section.Panel}").Select(h => (string?)h.Attribute("Header")).ToList();
+        foreach (var panel in new[] { "Automatic response", "Recovery", "Scoring thresholds", "Containment and scanning", "Trusted publishers", "Syslog",
+                     "Webhook (SIEM)", "What the config check says", "Kernel enforcement", "Interface", "Keyboard shortcuts", "Incident explanations", "Provider credentials" })
+            Assert.Contains(panel, panels);
+        var sectionTitle = XDocument.Parse(Gui("Themes", "Frame.xaml")).Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Section.Title");
+        Assert.Equal("Level2", (string?)sectionTitle.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "AutomationProperties.HeadingLevel").Attribute("Value"));
+        // The seven menu rows are named for a screen reader (the group they open).
+        Assert.Equal(7, settings.Descendants(Wpf + "ListBoxItem").Count(i => i.Attribute("AutomationProperties.Name") is not null));
     }
 
     [Fact]

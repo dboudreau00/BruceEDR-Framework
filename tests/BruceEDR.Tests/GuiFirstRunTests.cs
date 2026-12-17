@@ -176,8 +176,10 @@ public class GuiFirstRunTests
         int banner = xaml.IndexOf("Binding HasConfigProblem", StringComparison.Ordinal);
         Assert.True(banner > 0);
         Assert.Contains("Save is off", xaml);
-        // The banner sits above the first field.
-        Assert.True(banner < xaml.IndexOf("SaveCommand", StringComparison.Ordinal));
+        // The banner sits above the first field (Save is in the page header now, above the banner, as in the 3.10 design).
+        Assert.True(banner < xaml.IndexOf("IsChecked=\"{Binding Enforce}\"", StringComparison.Ordinal));
+        Assert.True(banner < xaml.IndexOf("Binding WarnThreshold", StringComparison.Ordinal));
+        Assert.Contains("Command=\"{Binding SaveCommand}\"", xaml);
     }
 
     // ------------------------------------------------------------ X1: a failed start names the log
@@ -262,7 +264,7 @@ public class GuiFirstRunTests
     {
         string settings = Gui("Views", "SettingsView.xaml");
         Assert.Contains("Text=\"Ctrl+,\"", settings);
-        Assert.Contains("open Settings", settings);
+        Assert.Contains("open Settings", settings, StringComparison.OrdinalIgnoreCase);   // the shortcut table says "Open Settings"
 
         string events = Gui("Views", "EventsView.xaml");
         Assert.Contains("Local time. Export writes UTC.", events);
