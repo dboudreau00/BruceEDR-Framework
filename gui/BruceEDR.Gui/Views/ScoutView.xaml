@@ -200,16 +200,16 @@
             </Style.Triggers>
         </Style>
 
-        <!-- A block of the schedule; its colour says what kind of step it is -->
+        <!-- A block of the schedule; its colour says what kind of step it is (and the badge and the line in it say it in words) -->
         <Style x:Key="BlockCard" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource Brush.Panel}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
+            <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Look}" Value="host">
                     <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Watch}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Look}" Value="danger">
                     <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
@@ -221,28 +221,21 @@
                     <Setter Property="BorderThickness" Value="2"/>
                 </DataTrigger>
                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentHover}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="BadgePill" TargetType="Border" BasedOn="{StaticResource Pill}">
-            <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Brush.Watch}"/>
+        <Style x:Key="BadgePill" TargetType="Border" BasedOn="{StaticResource Tag.Watch}">
+            <Setter Property="Margin" Value="0,1,0,0"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Look}" Value="danger">
-                    <Setter Property="Background" Value="{StaticResource Brush.Threat}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Threat}"/>
+                    <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="BadgeText" TargetType="TextBlock" BasedOn="{StaticResource Pill.Text}">
-            <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Look}" Value="danger">
-                    <Setter Property="Foreground" Value="{StaticResource Brush.OnAccent}"/>
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+        <Style x:Key="BadgeText" TargetType="TextBlock" BasedOn="{StaticResource Tag.Text}"/>
 
         <!-- The dim sheet behind a modal -->
         <Style x:Key="Scrim" TargetType="Grid">
@@ -809,29 +802,25 @@
                             </Border>
 
                             <!-- THE SCHEDULE -->
-                            <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                            <Border Style="{StaticResource Section.Card}">
                                 <StackPanel>
-                                    <Grid Margin="0,0,0,4">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0">
-                                            <TextBlock Text="SCHEDULE" Style="{StaticResource Lbl}" Margin="0"/>
-                                            <TextBlock Style="{StaticResource Cap}" Margin="0,3,0,0"
+                                    <v:FlowPanel Gap="14" RowGap="12">
+                                        <StackPanel v:FlowPanel.Basis="260" v:FlowPanel.Grow="1">
+                                            <TextBlock Text="Schedule" Style="{StaticResource CardTitle}"/>
+                                            <TextBlock Style="{StaticResource Cap}" Margin="0,6,0,0"
                                                        Text="The top block runs first and the bottom one last. The time on the left is the earliest start, counted from the moment the program is seen: a step starts then, or when the step above it has finished, whichever is later."/>
                                         </StackPanel>
-                                        <Button Grid.Column="1" Style="{StaticResource Btn.Primary}" VerticalAlignment="Top" Margin="14,0,0,0" Command="{Binding OpenAddStepCommand}"
+                                        <Button Style="{StaticResource Btn.Secondary}" VerticalAlignment="Top" HorizontalAlignment="Left" Command="{Binding OpenAddStepCommand}"
                                                 AutomationProperties.Name="Add a step to the schedule">
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                                 <TextBlock Text="Add step"/>
                                             </StackPanel>
                                         </Button>
-                                    </Grid>
-                                    <TextBlock Style="{StaticResource Cap}" Margin="0,2,0,8"
+                                    </v:FlowPanel>
+                                    <TextBlock Style="{StaticResource Cap}" Margin="0,10,0,14"
                                                Text="Reorder with the Up and Down buttons, by dragging the grip, or with Alt+Up and Alt+Down on the block you clicked or reached with Tab. Moving a block up takes the earlier time of the block it passes."/>
-                                    <TextBlock Text="No steps yet. Add the first one." Style="{StaticResource Cap}" Margin="0,8,0,8"
+                                    <TextBlock Text="No steps yet. Add the first one." Style="{StaticResource Cap}" Margin="0,4,0,6"
                                                Visibility="{Binding SelectedRule.NoSteps, Converter={StaticResource BoolToVis}}"/>
 
                                     <ItemsControl x:Name="StepsList" ItemsSource="{Binding Steps}" Focusable="False">
@@ -839,26 +828,26 @@
                                             <DataTemplate DataType="{x:Type vm:ScoutStepRow}">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="100"/>
+                                                        <ColumnDefinition Width="84"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
 
                                                     <!-- the time ruler -->
                                                     <Grid Grid.Column="0">
                                                         <Border HorizontalAlignment="Right" Width="2" Margin="0,0,5,0" Background="{StaticResource Brush.Line}"/>
-                                                        <Ellipse HorizontalAlignment="Right" Width="10" Height="10" Margin="0,16,1,0" VerticalAlignment="Top"
-                                                                 Fill="{StaticResource Brush.Accent}" Stroke="{StaticResource Brush.Ink}" StrokeThickness="2"/>
-                                                        <StackPanel HorizontalAlignment="Right" Margin="0,5,16,0" VerticalAlignment="Top">
-                                                            <TextBlock Text="{Binding GapText}" HorizontalAlignment="Right" FontFamily="{StaticResource Font.Data}" FontSize="10"
+                                                        <Ellipse HorizontalAlignment="Right" Width="10" Height="10" Margin="0,18,1,0" VerticalAlignment="Top"
+                                                                 Fill="{StaticResource Brush.Accent}" Stroke="{StaticResource Brush.Panel}" StrokeThickness="2"/>
+                                                        <StackPanel HorizontalAlignment="Right" Margin="0,8,16,0" VerticalAlignment="Top">
+                                                            <TextBlock Text="{Binding GapText}" HorizontalAlignment="Right" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.DataSmall}"
                                                                        Foreground="{StaticResource Brush.Faint}" Margin="0,0,0,3"
                                                                        Visibility="{Binding HasGap, Converter={StaticResource BoolToVis}}"/>
-                                                            <TextBlock Text="{Binding RulerLabel}" HorizontalAlignment="Right" FontFamily="{StaticResource Font.Data}" FontSize="12"
+                                                            <TextBlock Text="{Binding RulerLabel}" HorizontalAlignment="Right" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
                                                                        FontWeight="SemiBold" Foreground="{StaticResource Brush.Paper}"/>
                                                         </StackPanel>
                                                     </Grid>
 
                                                     <!-- the block -->
-                                                    <Border x:Name="Block" Grid.Column="1" Style="{StaticResource BlockCard}" Margin="0,0,0,10" Padding="10,8"
+                                                    <Border x:Name="Block" Grid.Column="1" Style="{StaticResource BlockCard}" Margin="0,0,0,10" Padding="12,10"
                                                             Focusable="True" AllowDrop="True"
                                                             AutomationProperties.Name="{Binding AutomationName}"
                                                             AutomationProperties.HelpText="{Binding Sentence}"
@@ -866,68 +855,71 @@
                                                             MouseLeftButtonDown="OnBlockMouseDown"
                                                             PreviewKeyDown="OnBlockKeyDown">
                                                         <StackPanel>
-                                                            <Grid>
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="Auto"/>
-                                                                    <ColumnDefinition Width="Auto"/>
-                                                                    <ColumnDefinition Width="*"/>
-                                                                    <ColumnDefinition Width="Auto"/>
-                                                                </Grid.ColumnDefinitions>
-                                                                <!-- drag handle -->
-                                                                <Border Grid.Column="0" Width="22" Height="30" Background="Transparent" Cursor="SizeAll" Margin="0,0,4,0"
-                                                                        ToolTip="Drag to reorder" PreviewMouseLeftButtonDown="OnHandleMouseDown" PreviewMouseMove="OnHandleMouseMove">
-                                                                    <TextBlock Text="&#xE76F;" Style="{StaticResource Icon}" FontSize="13" HorizontalAlignment="Center"
-                                                                               Foreground="{StaticResource Brush.Faint}"/>
-                                                                </Border>
-                                                                <Border Grid.Column="1" Style="{StaticResource IconWell}" Width="28" Height="28" Margin="0,0,10,0" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="12" HorizontalAlignment="Center"
-                                                                               Foreground="{StaticResource Brush.Mist}"/>
-                                                                </Border>
-                                                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                                                    <WrapPanel>
-                                                                        <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" Margin="0,0,8,0"/>
-                                                                        <Border Style="{StaticResource BadgePill}" Margin="0,1,0,0"
-                                                                                Visibility="{Binding IsHostLevel, Converter={StaticResource BoolToVis}}">
-                                                                            <TextBlock Text="{Binding HostBadge}" Style="{StaticResource BadgeText}"/>
-                                                                        </Border>
-                                                                    </WrapPanel>
-                                                                    <TextBlock Text="{Binding Summary}" Style="{StaticResource Cap}" Margin="0,1,0,0" FontFamily="{StaticResource Font.Data}" FontSize="10.5"
-                                                                               Visibility="{Binding Summary, Converter={StaticResource NonEmptyToVis}}"/>
-                                                                </StackPanel>
-                                                                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                                                                    <StackPanel Margin="0,0,8,0">
-                                                                        <TextBox x:Name="OffsetBox" Style="{StaticResource MiniInput}" Width="96" HorizontalContentAlignment="Right"
-                                                                                 Text="{Binding OffsetText, UpdateSourceTrigger=LostFocus}"
-                                                                                 ToolTip="Earliest start, after the program is seen. Type 30, 2 min or 1 h, then press Enter. The block moves to where its time belongs."
-                                                                                 PreviewKeyDown="OnOffsetKeyDown"
-                                                                                 AutomationProperties.Name="Earliest start in seconds, minutes or hours"/>
+                                                            <v:FlowPanel Gap="10" RowGap="8">
+                                                                <Grid v:FlowPanel.Basis="190" v:FlowPanel.Grow="1">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <!-- drag handle -->
+                                                                    <Border Grid.Column="0" Width="22" Height="32" Background="Transparent" Cursor="SizeAll" Margin="0,0,4,0" VerticalAlignment="Top"
+                                                                            ToolTip="Drag to reorder" PreviewMouseLeftButtonDown="OnHandleMouseDown" PreviewMouseMove="OnHandleMouseMove">
+                                                                        <TextBlock Text="&#xE76F;" Style="{StaticResource Icon}" FontSize="13" HorizontalAlignment="Center"
+                                                                                   Foreground="{StaticResource Brush.Faint}"/>
+                                                                    </Border>
+                                                                    <Border Grid.Column="1" Style="{StaticResource IconWell}" Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Top">
+                                                                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="13" HorizontalAlignment="Center"
+                                                                                   Foreground="{StaticResource Brush.Mist}"/>
+                                                                    </Border>
+                                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                                        <WrapPanel>
+                                                                            <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                                            <Border Style="{StaticResource BadgePill}" Visibility="{Binding IsHostLevel, Converter={StaticResource BoolToVis}}">
+                                                                                <TextBlock Text="{Binding HostBadge}" Style="{StaticResource BadgeText}"/>
+                                                                            </Border>
+                                                                        </WrapPanel>
+                                                                        <TextBlock Text="{Binding Summary}" Style="{StaticResource Cap}" Margin="0,2,0,0" FontFamily="{StaticResource Font.Data}"
+                                                                                   FontSize="{StaticResource Size.DataSmall}"
+                                                                                   Visibility="{Binding Summary, Converter={StaticResource NonEmptyToVis}}"/>
                                                                     </StackPanel>
-                                                                    <Button Style="{StaticResource Btn.Icon}" Width="28" Height="28" Content="&#xE70E;" Margin="0,0,3,0" ToolTip="Move up (Alt+Up)"
+                                                                </Grid>
+                                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
+                                                                    <TextBox x:Name="OffsetBox" Style="{StaticResource MiniInput}" Width="96" HorizontalContentAlignment="Right" Margin="0,0,8,0"
+                                                                             Text="{Binding OffsetText, UpdateSourceTrigger=LostFocus}"
+                                                                             ToolTip="Earliest start, after the program is seen. Type 30, 2 min or 1 h, then press Enter. The block moves to where its time belongs."
+                                                                             PreviewKeyDown="OnOffsetKeyDown"
+                                                                             AutomationProperties.Name="Earliest start in seconds, minutes or hours"/>
+                                                                    <Button Style="{StaticResource Btn.Icon}" Width="32" Height="32" Content="&#xE70E;" Margin="0,2,3,0" ToolTip="Move up (Alt+Up)"
                                                                             Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
                                                                         <AutomationProperties.Name><Binding Path="Position" StringFormat="Move step {0} up"/></AutomationProperties.Name>
                                                                     </Button>
-                                                                    <Button Style="{StaticResource Btn.Icon}" Width="28" Height="28" Content="&#xE70D;" Margin="0,0,3,0" ToolTip="Move down (Alt+Down)"
+                                                                    <Button Style="{StaticResource Btn.Icon}" Width="32" Height="32" Content="&#xE70D;" Margin="0,2,3,0" ToolTip="Move down (Alt+Down)"
                                                                             Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
                                                                         <AutomationProperties.Name><Binding Path="Position" StringFormat="Move step {0} down"/></AutomationProperties.Name>
                                                                     </Button>
-                                                                    <Button Style="{StaticResource Btn.Icon}" Width="28" Height="28" Content="&#xE712;" Margin="0,0,3,0" ToolTip="Show or hide this step's settings"
+                                                                    <Button Style="{StaticResource Btn.Icon}" Width="32" Height="32" Content="&#xE712;" Margin="0,2,3,0" ToolTip="Show or hide this step's settings"
                                                                             Command="{Binding DataContext.ToggleExpandCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
                                                                         <AutomationProperties.Name><Binding Path="Position" StringFormat="Settings of step {0}"/></AutomationProperties.Name>
                                                                     </Button>
-                                                                    <Button Style="{StaticResource Btn.Icon}" Width="28" Height="28" Content="&#xE74D;" ToolTip="Remove this step"
+                                                                    <Button Style="{StaticResource Btn.Icon}" Width="32" Height="32" Content="&#xE74D;" Margin="0,2,0,0" ToolTip="Remove this step"
                                                                             Command="{Binding DataContext.RemoveStepCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
                                                                         <AutomationProperties.Name><Binding Path="Position" StringFormat="Remove step {0}"/></AutomationProperties.Name>
                                                                     </Button>
                                                                 </StackPanel>
-                                                            </Grid>
+                                                            </v:FlowPanel>
 
                                                             <TextBlock Text="{Binding OffsetError}" Style="{StaticResource Err}" HorizontalAlignment="Right"
                                                                        Visibility="{Binding OffsetError, Converter={StaticResource NonEmptyToVis}}"/>
-                                                            <TextBlock Text="{Binding Sentence}" Style="{StaticResource Cap}" Margin="0,7,0,0"/>
+                                                            <TextBlock Text="{Binding Sentence}" Style="{StaticResource Cap}" Margin="0,8,0,0"/>
 
-                                                            <!-- what a host-level step does to the machine, in the warning colour -->
-                                                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsHostLevel, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="&#xE7BA;" FontSize="12" Margin="0,1,7,0" VerticalAlignment="Top">
+                                                            <!-- what a host-level step does to the machine, in the warning colour, with the icon beside it -->
+                                                            <Grid Margin="0,8,0,0" Visibility="{Binding IsHostLevel, Converter={StaticResource BoolToVis}}">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="&#xE7BA;" FontSize="12" Margin="0,2,8,0" VerticalAlignment="Top">
                                                                     <TextBlock.Style>
                                                                         <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
                                                                             <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
@@ -939,10 +931,9 @@
                                                                         </Style>
                                                                     </TextBlock.Style>
                                                                 </TextBlock>
-                                                                <TextBlock Text="{Binding HostLine}" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="560">
+                                                                <TextBlock Grid.Column="1" Text="{Binding HostLine}" FontWeight="SemiBold" TextWrapping="Wrap">
                                                                     <TextBlock.Style>
-                                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                                                                            <Setter Property="FontSize" Value="11.5"/>
+                                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
                                                                             <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
                                                                             <Style.Triggers>
                                                                                 <DataTrigger Binding="{Binding Look}" Value="danger">
@@ -952,50 +943,54 @@
                                                                         </Style>
                                                                     </TextBlock.Style>
                                                                 </TextBlock>
-                                                            </StackPanel>
-                                                            <TextBlock Text="{Binding InactiveNote}" Style="{StaticResource Cap}" FontStyle="Italic" Margin="0,4,0,0"
+                                                            </Grid>
+                                                            <TextBlock Text="{Binding InactiveNote}" Style="{StaticResource Cap}" FontStyle="Italic" Margin="0,6,0,0"
                                                                        Visibility="{Binding HasInactiveNote, Converter={StaticResource BoolToVis}}"/>
 
                                                             <!-- the settings of the step -->
-                                                            <StackPanel Margin="0,10,0,0" Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
-                                                                <Border Height="1" Background="{StaticResource Brush.LineSoft}" Margin="0,0,0,10"/>
+                                                            <StackPanel Margin="0,12,0,0" Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
+                                                                <Border Style="{StaticResource Divider}" Margin="0,0,0,14"/>
 
-                                                                <StackPanel Visibility="{Binding ShowMessage, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                                <StackPanel Visibility="{Binding ShowMessage, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                                                                     <TextBlock Text="MESSAGE" Style="{StaticResource Lbl}"/>
-                                                                    <TextBox Style="{StaticResource Input}" FontSize="11.5" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="32" MaxLength="500"
+                                                                    <TextBox Style="{StaticResource Input}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="37" MaxLength="500"
                                                                              Text="{Binding MessageText, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Message text"/>
-                                                                    <TextBlock Text="Up to 500 characters. Empty uses the default text." Style="{StaticResource Cap}" FontSize="10.5"/>
+                                                                    <TextBlock Text="Up to 500 characters. Empty uses the default text." Style="{StaticResource Cap}"/>
                                                                     <TextBlock Text="{Binding MessageError}" Style="{StaticResource Err}" Visibility="{Binding MessageError, Converter={StaticResource NonEmptyToVis}}"/>
                                                                 </StackPanel>
 
-                                                                <StackPanel Visibility="{Binding ShowSessions, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                                <StackPanel Visibility="{Binding ShowSessions, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                                                                     <TextBlock Text="SESSIONS" Style="{StaticResource Lbl}"/>
-                                                                    <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" HorizontalAlignment="Left" MinWidth="300"
+                                                                    <ComboBox Style="{StaticResource FieldPicker}" HorizontalAlignment="Stretch" MaxWidth="420"
                                                                               ItemsSource="{Binding SessionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
                                                                               SelectedValue="{Binding SessionsValue, Mode=TwoWay}" AutomationProperties.Name="Which sessions"/>
                                                                     <TextBlock Text="{Binding SessionsError}" Style="{StaticResource Err}" Visibility="{Binding SessionsError, Converter={StaticResource NonEmptyToVis}}"/>
                                                                 </StackPanel>
 
-                                                                <StackPanel Visibility="{Binding ShowRecordCache, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10" Orientation="Horizontal">
-                                                                    <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding RecordCache, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,10,0"
+                                                                <Grid Visibility="{Binding ShowRecordCache, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding RecordCache, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,12,0"
                                                                                   AutomationProperties.Name="Record the cached names before flushing"/>
-                                                                    <StackPanel>
-                                                                        <TextBlock Text="Record the cached names first" Style="{StaticResource Text.Body}" FontWeight="Medium"/>
-                                                                        <TextBlock Text="The names go into the step's result and to every sink, so they show this PC's recent browsing." Style="{StaticResource Cap}" MaxWidth="470"/>
+                                                                    <StackPanel Grid.Column="1">
+                                                                        <TextBlock Text="Record the cached names first" Style="{StaticResource SwitchWords}"/>
+                                                                        <TextBlock Text="The names go into the step's result and to every sink, so they show this PC's recent browsing." Style="{StaticResource Cap}"/>
                                                                     </StackPanel>
-                                                                </StackPanel>
+                                                                </Grid>
 
-                                                                <StackPanel Visibility="{Binding ShowMaxMegabytes, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                                <StackPanel Visibility="{Binding ShowMaxMegabytes, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                                                                     <TextBlock Text="LARGEST PROCESS TO DUMP (MB)" Style="{StaticResource Lbl}"/>
-                                                                    <TextBox Style="{StaticResource MiniInput}" Width="90" HorizontalAlignment="Left"
+                                                                    <TextBox Style="{StaticResource FieldMono}" Width="110" HorizontalAlignment="Left"
                                                                              Text="{Binding MaxMegabytesText, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Largest process to dump in megabytes"/>
-                                                                    <TextBlock Text="16 to 512. Empty uses 256. A bigger process is refused, not cut short." Style="{StaticResource Cap}" FontSize="10.5"/>
+                                                                    <TextBlock Text="16 to 512. Empty uses 256. A bigger process is refused, not cut short." Style="{StaticResource Cap}"/>
                                                                     <TextBlock Text="{Binding MaxMegabytesError}" Style="{StaticResource Err}" Visibility="{Binding MaxMegabytesError, Converter={StaticResource NonEmptyToVis}}"/>
                                                                 </StackPanel>
 
-                                                                <StackPanel Visibility="{Binding ShowAdapters, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                                <StackPanel Visibility="{Binding ShowAdapters, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                                                                     <TextBlock Text="ADAPTERS TO TURN OFF" Style="{StaticResource Lbl}"/>
-                                                                    <ItemsControl ItemsSource="{Binding AdapterChoices}">
+                                                                    <ItemsControl ItemsSource="{Binding AdapterChoices}" Focusable="False">
                                                                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                                                         <ItemsControl.ItemTemplate>
                                                                             <DataTemplate>
@@ -1009,57 +1004,73 @@
                                                                             </DataTemplate>
                                                                         </ItemsControl.ItemTemplate>
                                                                     </ItemsControl>
-                                                                    <TextBlock Style="{StaticResource Cap}" FontSize="10.5"
+                                                                    <TextBlock Style="{StaticResource Cap}"
                                                                                Text="Nothing chosen: every enabled hardware adapter is turned off (not virtual switches or VPNs). An adapter that is disabled now is listed too and marked, so you can choose it while the network is cut. Chosen adapters are stored by their GUID, so a renamed adapter still matches."/>
-                                                                    <TextBlock Style="{StaticResource Cap}" FontSize="10.5" Margin="0,4,0,0"
+                                                                    <TextBlock Style="{StaticResource Cap}" Margin="0,4,0,0"
                                                                                Text="No hardware network adapter was found on this PC, so there is nothing to choose from. The step still turns off every enabled hardware adapter it finds when it runs."
                                                                                Visibility="{Binding NoAdapterChoices, Converter={StaticResource BoolToVis}}"/>
                                                                     <TextBlock Text="{Binding AdaptersError}" Style="{StaticResource Err}" Visibility="{Binding AdaptersError, Converter={StaticResource NonEmptyToVis}}"/>
                                                                 </StackPanel>
 
-                                                                <StackPanel Visibility="{Binding ShowUsb, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
-                                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                                                        <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding IncludeConnected, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,10,0"
+                                                                <StackPanel Visibility="{Binding ShowUsb, Converter={StaticResource BoolToVis}}" Margin="0,0,0,6">
+                                                                    <Grid Margin="0,0,0,12">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="Auto"/>
+                                                                            <ColumnDefinition Width="*"/>
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding IncludeConnected, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,12,0"
                                                                                       AutomationProperties.Name="Also block USB drives that are plugged in now"/>
-                                                                        <StackPanel>
-                                                                            <TextBlock Text="Also block drives plugged in now" Style="{StaticResource Text.Body}" FontWeight="Medium"/>
-                                                                            <TextBlock Text="Off: only drives plugged in later are blocked. Keyboards and mice are never touched." Style="{StaticResource Cap}" MaxWidth="470"/>
+                                                                        <StackPanel Grid.Column="1">
+                                                                            <TextBlock Text="Also block drives plugged in now" Style="{StaticResource SwitchWords}"/>
+                                                                            <TextBlock Text="Off: only drives plugged in later are blocked. Keyboards and mice are never touched." Style="{StaticResource Cap}"/>
                                                                         </StackPanel>
-                                                                    </StackPanel>
-                                                                    <StackPanel Orientation="Horizontal">
-                                                                        <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding DenyRemovableStorage, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,10,0"
+                                                                    </Grid>
+                                                                    <Grid Margin="0,0,0,8">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="Auto"/>
+                                                                            <ColumnDefinition Width="*"/>
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding DenyRemovableStorage, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,12,0"
                                                                                       AutomationProperties.Name="Also deny read and write on removable storage by policy"/>
-                                                                        <StackPanel>
-                                                                            <TextBlock Text="Also deny read and write by policy" Style="{StaticResource Text.Body}" FontWeight="Medium"/>
-                                                                            <TextBlock Text="Covers phones and media players too. Some devices need a replug." Style="{StaticResource Cap}" MaxWidth="470"/>
+                                                                        <StackPanel Grid.Column="1">
+                                                                            <TextBlock Text="Also deny read and write by policy" Style="{StaticResource SwitchWords}"/>
+                                                                            <TextBlock Text="Covers phones and media players too. Some devices need a replug." Style="{StaticResource Cap}"/>
                                                                         </StackPanel>
-                                                                    </StackPanel>
+                                                                    </Grid>
                                                                 </StackPanel>
 
-                                                                <StackPanel Visibility="{Binding ShowAllowOnPhysicalHost, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
-                                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                                                        <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding AllowOnPhysicalHost, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,10,0"
+                                                                <StackPanel Visibility="{Binding ShowAllowOnPhysicalHost, Converter={StaticResource BoolToVis}}" Margin="0,0,0,6">
+                                                                    <Grid Margin="0,0,0,12">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="Auto"/>
+                                                                            <ColumnDefinition Width="*"/>
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding AllowOnPhysicalHost, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,12,0"
                                                                                       AutomationProperties.Name="Allow on a physical machine"/>
-                                                                        <StackPanel>
-                                                                            <TextBlock Text="Allow on a physical machine" Style="{StaticResource Text.Body}" FontWeight="Medium"/>
-                                                                            <TextBlock Text="Off: PowerOff runs only on a virtual machine. A forced shutdown loses unsaved work and what was in memory." Style="{StaticResource Cap}" MaxWidth="470"/>
+                                                                        <StackPanel Grid.Column="1">
+                                                                            <TextBlock Text="Allow on a physical machine" Style="{StaticResource SwitchWords}"/>
+                                                                            <TextBlock Text="Off: PowerOff runs only on a virtual machine. A forced shutdown loses unsaved work and what was in memory." Style="{StaticResource Cap}"/>
                                                                         </StackPanel>
-                                                                    </StackPanel>
-                                                                    <StackPanel Orientation="Horizontal" Visibility="{Binding ShowImmediate, Converter={StaticResource BoolToVis}}">
-                                                                        <ToggleButton x:Name="ImmediateSwitch" Style="{StaticResource Switch}" IsChecked="{Binding Immediate, Mode=OneWay}" VerticalAlignment="Top" Margin="0,1,10,0"
+                                                                    </Grid>
+                                                                    <Grid Margin="0,0,0,8" Visibility="{Binding ShowImmediate, Converter={StaticResource BoolToVis}}">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="Auto"/>
+                                                                            <ColumnDefinition Width="*"/>
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <ToggleButton x:Name="ImmediateSwitch" Style="{StaticResource Switch}" IsChecked="{Binding Immediate, Mode=OneWay}" VerticalAlignment="Top" Margin="0,1,12,0"
                                                                                       Click="OnImmediateClick" AutomationProperties.Name="Immediate power off"/>
-                                                                        <StackPanel>
-                                                                            <TextBlock Text="Immediate" Style="{StaticResource Text.Body}" FontWeight="Medium"/>
-                                                                            <TextBlock Text="Powers off at once and tells no program first, instead of the forced shutdown request. Turning it on asks you to read four consequences first." Style="{StaticResource Cap}" MaxWidth="470"/>
+                                                                        <StackPanel Grid.Column="1">
+                                                                            <TextBlock Text="Immediate" Style="{StaticResource SwitchWords}"/>
+                                                                            <TextBlock Text="Powers off at once and tells no program first, instead of the forced shutdown request. Turning it on asks you to read four consequences first." Style="{StaticResource Cap}"/>
                                                                         </StackPanel>
-                                                                    </StackPanel>
+                                                                    </Grid>
                                                                 </StackPanel>
 
-                                                                <StackPanel Visibility="{Binding ShowCommand, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                                <StackPanel Visibility="{Binding ShowCommand, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                                                                     <TextBlock Text="PROGRAM OR SCRIPT" Style="{StaticResource Lbl}"/>
-                                                                    <TextBox Style="{StaticResource Input}" FontFamily="{StaticResource Font.Data}" FontSize="11.5"
+                                                                    <TextBox Style="{StaticResource FieldMono}"
                                                                              Text="{Binding CommandText, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Command: a file name or a full path"/>
-                                                                    <ItemsControl ItemsSource="{Binding CommandFiles}" Margin="0,6,0,0">
+                                                                    <ItemsControl ItemsSource="{Binding CommandFiles}" Margin="0,8,0,0" Focusable="False">
                                                                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                                                         <ItemsControl.ItemTemplate>
                                                                             <DataTemplate>
@@ -1082,49 +1093,58 @@
                                                                                                 </Style>
                                                                                             </TextBlock.Style>
                                                                                         </TextBlock>
-                                                                                        <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Font.Data}" FontSize="11"/>
+                                                                                        <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.DataSmall}"/>
                                                                                     </StackPanel>
                                                                                 </Button>
                                                                             </DataTemplate>
                                                                         </ItemsControl.ItemTemplate>
                                                                     </ItemsControl>
                                                                     <TextBlock Text="Pick a file from the scout\commands folder, or type a full path to a file on a local drive that only administrators can change. Never a command line: arguments go below."
-                                                                               Style="{StaticResource Cap}" FontSize="10.5"/>
-                                                                    <TextBlock Text="{Binding CommandVerdict}" Style="{StaticResource Cap}" FontSize="10.5" Margin="0,3,0,0"
+                                                                               Style="{StaticResource Cap}"/>
+                                                                    <TextBlock Text="{Binding CommandVerdict}" Style="{StaticResource Cap}" Margin="0,3,0,0"
                                                                                Visibility="{Binding CommandVerdict, Converter={StaticResource NonEmptyToVis}}"/>
                                                                     <TextBlock Text="{Binding CommandError}" Style="{StaticResource Err}" Visibility="{Binding CommandError, Converter={StaticResource NonEmptyToVis}}"/>
                                                                 </StackPanel>
 
-                                                                <StackPanel Visibility="{Binding ShowArguments, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                                <StackPanel Visibility="{Binding ShowArguments, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                                                                     <TextBlock Text="ARGUMENTS, ONE PER LINE" Style="{StaticResource Lbl}"/>
-                                                                    <TextBox Style="{StaticResource Input}" FontFamily="{StaticResource Font.Data}" FontSize="11.5" AcceptsReturn="True" MinHeight="32" MaxHeight="110"
+                                                                    <TextBox Style="{StaticResource Input}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
+                                                                             AcceptsReturn="True" MinHeight="37" MaxHeight="120"
                                                                              VerticalScrollBarVisibility="Auto" Text="{Binding ArgumentsText, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Arguments, one per line"/>
                                                                     <TextBlock Text="Passed one by one, fixed. Nothing about the matched program is put here: the script reads it from the BRUCE_SCOUT_ environment variables."
-                                                                               Style="{StaticResource Cap}" FontSize="10.5"/>
+                                                                               Style="{StaticResource Cap}"/>
                                                                     <TextBlock Text="{Binding ArgumentsError}" Style="{StaticResource Err}" Visibility="{Binding ArgumentsError, Converter={StaticResource NonEmptyToVis}}"/>
                                                                 </StackPanel>
 
-                                                                <StackPanel Visibility="{Binding ShowTimeout, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                                <StackPanel Visibility="{Binding ShowTimeout, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                                                                     <TextBlock Text="TIMEOUT (SECONDS)" Style="{StaticResource Lbl}"/>
-                                                                    <TextBox Style="{StaticResource MiniInput}" Width="90" HorizontalAlignment="Left"
+                                                                    <TextBox Style="{StaticResource FieldMono}" Width="110" HorizontalAlignment="Left"
                                                                              Text="{Binding TimeoutText, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Timeout in seconds"/>
-                                                                    <TextBlock Text="1 to 600. Empty uses 30. At the timeout the command and everything it started are ended." Style="{StaticResource Cap}" FontSize="10.5"/>
+                                                                    <TextBlock Text="1 to 600. Empty uses 30. At the timeout the command and everything it started are ended." Style="{StaticResource Cap}"/>
                                                                     <TextBlock Text="{Binding TimeoutError}" Style="{StaticResource Err}" Visibility="{Binding TimeoutError, Converter={StaticResource NonEmptyToVis}}"/>
                                                                 </StackPanel>
 
-                                                                <StackPanel Orientation="Horizontal">
-                                                                    <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding StopOnFailure, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,10,0"
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding StopOnFailure, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,12,0"
                                                                                   AutomationProperties.Name="If this step fails, cancel the rest of the schedule"/>
-                                                                    <TextBlock Text="If this step fails, cancel the rest of the schedule" Style="{StaticResource Text.Body}" FontSize="11.5"/>
-                                                                </StackPanel>
+                                                                    <TextBlock Grid.Column="1" Text="If this step fails, cancel the rest of the schedule" Style="{StaticResource SwitchWords}"/>
+                                                                </Grid>
                                                             </StackPanel>
 
                                                             <!-- warnings, and errors with no field of their own -->
-                                                            <ItemsControl ItemsSource="{Binding BlockIssues}" Margin="0,8,0,0" Visibility="{Binding HasBlockIssues, Converter={StaticResource BoolToVis}}">
+                                                            <ItemsControl ItemsSource="{Binding BlockIssues}" Margin="0,10,0,0" Focusable="False" Visibility="{Binding HasBlockIssues, Converter={StaticResource BoolToVis}}">
                                                                 <ItemsControl.ItemTemplate>
                                                                     <DataTemplate>
-                                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
-                                                                            <TextBlock FontSize="11" Margin="0,2,7,0" VerticalAlignment="Top">
+                                                                        <Grid Margin="0,0,0,3">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="Auto"/>
+                                                                                <ColumnDefinition Width="*"/>
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock FontSize="12" Margin="0,2,8,0" VerticalAlignment="Top">
                                                                                 <TextBlock.Style>
                                                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
                                                                                         <Setter Property="Text" Value="&#xE7BA;"/>
@@ -1138,8 +1158,8 @@
                                                                                     </Style>
                                                                                 </TextBlock.Style>
                                                                             </TextBlock>
-                                                                            <TextBlock Text="{Binding Display}" Style="{StaticResource Cap}" MaxWidth="540"/>
-                                                                        </StackPanel>
+                                                                            <TextBlock Grid.Column="1" Text="{Binding Display}" Style="{StaticResource Cap}"/>
+                                                                        </Grid>
                                                                     </DataTemplate>
                                                                 </ItemsControl.ItemTemplate>
                                                             </ItemsControl>
