@@ -100,6 +100,8 @@
     <!-- Scout's example rules (every one a dry run), loaded when scout.loadStarterRules is true. -->
     <None Update="scout\starter-rules.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Replay\scenarios\**\*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The rule-writing challenge definitions (Education/challenges, read by the rule-challenge command); their replays are under Replay\scenarios\challenges. -->
+    <None Update="Education\challenges\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="intel\feeds\**\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- Offline geo assets for the network map (public-domain sources; see intel/geo/README.md). -->
     <None Update="intel\geo\ipv4-country.bin" CopyToOutputDirectory="PreserveNewest" />

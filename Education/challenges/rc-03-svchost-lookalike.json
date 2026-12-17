@@ -1,0 +1,41 @@
+{
+  "id": "rc-03",
+  "order": 3,
+  "title": "A fourth service host",
+  "techniques": ["T1036.005"],
+  "brief": "Windows starts a handful of service host programs and every one of them is called svchost.exe. In this replay three start the usual way. Later a downloaded program starts another program with the same name. The name is all it borrows. Write a rule that flags the impostor and leaves every real service host alone, including one you may not expect to be real. A rule on the name alone cannot tell them apart; look at what else the events say about each one.",
+  "scenario": "rc-03-svchost-lookalike.jsonl",
+  "attackPids": [3310],
+  "benignPids": [1100, 1180, 1260],
+  "hints": [
+    "Look at where each svchost.exe lives on disk (the image path in the events, --events) and at what started it (the parent). The real ones come from a Windows folder that only administrators can write to, and all of them are started by the same program.",
+    "A rule on the name flags all four. You need the name and a condition that is not the name. Two choices work: where the file is, or what started it. If you choose the folder, the real service host exists in more than one Windows folder, so be careful what you leave out. Exclusions go in the 'none' list of a clause.",
+    "Match processName svchost.exe, and put in 'none' an imagePath that starts with C:\\Windows\\System32\\ and one that starts with C:\\Windows\\SysWOW64\\ (double the backslashes in JSON). Or put parentName services.exe in 'none'. Score it about 45."
+  ],
+  "solution": {
+    "id": "svchost-outside-windows-folder",
+    "title": "svchost.exe running from outside the Windows folders",
+    "description": "A program called svchost.exe started from a folder that is not one of the two Windows system folders. The real service host only ever runs from System32 or SysWOW64, both writable only by administrators, so a copy anywhere else is borrowing the name to look like part of Windows. Check where the file is, who started it, and what it connects to.",
+    "severity": "high",
+    "score": 45,
+    "techniques": ["T1036.005"],
+    "references": ["https://attack.mitre.org/techniques/T1036/005/"],
+    "kinds": ["ProcessStart"],
+    "detection": [
+      {
+        "all": [
+          { "field": "processName", "op": "in", "values": ["svchost.exe"] }
+        ],
+        "none": [
+          { "field": "imagePath", "op": "startsWith", "value": "C:\\Windows\\System32\\" },
+          { "field": "imagePath", "op": "startsWith", "value": "C:\\Windows\\SysWOW64\\" }
+        ]
+      }
+    ],
+    "falsePositives": [
+      "Windows installed on another drive letter: the folders then start with that letter.",
+      "A Windows setup or servicing image that is staged in a work folder."
+    ]
+  },
+  "solutionNote": "The name is the bait, so the rule keeps the name and removes everything that proves a real service host: the two folders Windows keeps it in. Leaving out only System32 would flag the 32 bit service host in SysWOW64, which is real. The same idea works from the parent: a real service host is started by services.exe. What it misses: an impostor with another name (the list of names is the weakness), one dropped into a folder the rule trusts, and Windows on another drive. Writing to System32 needs administrator rights, which is why the folder can be trusted and a folder in a user profile cannot."
+}

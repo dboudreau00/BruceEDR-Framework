@@ -59,6 +59,8 @@ if (mode == LaunchMode.SigmaReport)
 // needs no administrator and no config, changes nothing on this PC; it writes only the report and the certificate.
 if (mode == LaunchMode.Exercise)
     return ExerciseCommandLine.Run(args, Console.In, Console.Out);
+if (mode == LaunchMode.RuleChallenge)
+    return RuleChallengeCommandLine.Run(args, Console.Out);
 if (mode == LaunchMode.VerifyCertificate)
     return ExerciseCommandLine.Verify(LaunchModes.Value(args, "--verify-certificate") ?? "", Console.Out);
 
@@ -506,6 +508,11 @@ static void PrintUsage()
         "      --learner <file>                 play a scripted learner (a JSON script, or model-answer) instead of typing\n" +
         "      --out <dir>                      where to write the report and the certificate\n" +
         "  BruceEDR.exe --verify-certificate <file>   check that an exercise certificate was not edited\n" +
+        "  BruceEDR.exe --rule-challenge [<id>]   the Mastery rule-writing challenges: list them, or show one (rc-01 to rc-05); a replay, nothing runs (no admin)\n" +
+        "      --events                         read the events of the replay a rule can match on\n" +
+        "      --hint <n>                       hint 1, 2 or 3 (each helps more)\n" +
+        "      --rule <file>                    check a rule file you wrote and print the grade out of 100\n" +
+        "      --reveal                         show the reference rule\n" +
         "  BruceEDR.exe --set-virustotal-key   store the VirusTotal API key where only SYSTEM and Administrators can read it (admin)\n" +
         "  BruceEDR.exe --set-unpacme-key      store the UnpacMe API key the same way (admin; UnpacMe is not reached in this version)\n" +
         "  BruceEDR.exe --lookup <file|sha256>  look one SHA-256 up at VirusTotal; sends the hash only, never the file\n" +

@@ -105,6 +105,9 @@ $scoutStray = Get-ChildItem (Join-Path $stage "scout") -File | Where-Object Name
 if ($scoutStray) { throw "staged scout folder holds more than the starter rules: $($scoutStray.Name -join ', ')" }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "Replay") | Out-Null
 Copy-Item (Join-Path $root "Replay/scenarios") (Join-Path $stage "Replay/scenarios") -Recurse -Force
+# The rule-writing challenges (--rule-challenge): the definitions here, their replays are under Replay/scenarios/challenges above.
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "Education") | Out-Null
+Copy-Item (Join-Path $root "Education/challenges") (Join-Path $stage "Education/challenges") -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "intel") | Out-Null
 Copy-Item (Join-Path $root "intel/feeds") (Join-Path $stage "intel/feeds") -Recurse -Force
 # intel/geo is what the GUI's Network map resolves addresses against. Without it the tab
