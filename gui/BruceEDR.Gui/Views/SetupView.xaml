@@ -42,7 +42,8 @@
         </Style>
         <Style x:Key="Field.Number" TargetType="TextBox" BasedOn="{StaticResource Input}">
             <Setter Property="Height" Value="37"/>
-            <Setter Property="Padding" Value="10,9"/>
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
             <Setter Property="Validation.ErrorTemplate" Value="{StaticResource Validation.Inline}"/>
         </Style>
@@ -224,7 +225,7 @@
             <StackPanel Style="{StaticResource Page.Content}">
                 <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Set up BruceEDR"
                                         Tag="Choose how BruceEDR responds, then start monitoring.">
-                    <Button Style="{StaticResource Btn.Secondary}" Command="{Binding ReviewSettingsCommand}"
+                    <Button AutomationProperties.Name="All settings" Style="{StaticResource Btn.Secondary}" Command="{Binding ReviewSettingsCommand}"
                             ToolTip="Saves these choices and opens the full Settings page without starting anything">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE713;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
@@ -244,8 +245,13 @@
                         <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
                         <StackPanel Grid.Column="1">
                             <TextBlock Text="The BruceEDR service is already monitoring this PC" Style="{StaticResource Notice.Title}"/>
-                            <TextBlock Text="{Binding Setup.ServiceNotice}" Style="{StaticResource Notice.Text}"
-                                       AutomationProperties.Name="The BruceEDR service is running"/>
+                            <TextBlock Text="Only one engine can run at a time, so Start here is refused while it runs. Replaying a recorded attack needs no engine and works now."
+                                       Style="{StaticResource Notice.Text}"/>
+                            <Expander Header="How to monitor from this app instead" Margin="0,8,0,0" Foreground="{StaticResource Brush.Mist}"
+                                      FontSize="{StaticResource Size.Control}" AutomationProperties.Name="How to monitor from this app instead">
+                                <TextBlock Text="{Binding Setup.ServiceNotice}" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
+                                           AutomationProperties.Name="The BruceEDR service is running"/>
+                            </Expander>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -316,6 +322,7 @@
                                     <Button x:Name="StartButton" Command="{Binding StartCommand}" Padding="18,9" Margin="0,0,10,8">
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource Btn.Primary}">
+                                                <Setter Property="AutomationProperties.Name" Value="Start monitoring"/>
                                                 <Setter Property="Content">
                                                     <Setter.Value>
                                                         <StackPanel Orientation="Horizontal">
@@ -341,7 +348,7 @@
                                             </Style>
                                         </Button.Style>
                                     </Button>
-                                    <Button Content="Set up again" Style="{StaticResource Btn.Subtle}" Margin="0,0,0,8" Padding="14,9"
+                                    <Button AutomationProperties.Name="Set up again" Content="Set up again" Style="{StaticResource Btn.Subtle}" Margin="0,0,0,8" Padding="14,9"
                                             ToolTip="Put the mode, profile, scores and trusted publishers back to a fresh install's and scan again. Nothing is uninstalled; the config is backed up first."
                                             Command="{Binding Setup.SetUpAgainCommand}"/>
                                 </WrapPanel>
@@ -385,7 +392,9 @@
                     <StackPanel Grid.Column="0">
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Response mode">
                             <StackPanel>
-                                <RadioButton GroupName="mode" Style="{StaticResource Choice}" IsChecked="{Binding Setup.Monitor}"
+                                <!-- Side by side when the column is wide enough for two cards (300 DIP each), stacked when it is not -->
+                                <v:FlowPanel Gap="14" RowGap="14" DefaultBasis="300" DefaultGrow="1" Margin="0,0,0,14">
+                                <RadioButton GroupName="mode" Style="{StaticResource Choice}" Margin="0" IsChecked="{Binding Setup.Monitor}"
                                              AutomationProperties.Name="Monitor only">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -404,7 +413,7 @@
                                     </Grid>
                                 </RadioButton>
 
-                                <RadioButton GroupName="mode" Style="{StaticResource Choice}" IsChecked="{Binding Setup.Enforce}"
+                                <RadioButton GroupName="mode" Style="{StaticResource Choice}" Margin="0" IsChecked="{Binding Setup.Enforce}"
                                              AutomationProperties.Name="Enforce">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -425,9 +434,10 @@
                                         </StackPanel>
                                     </Grid>
                                 </RadioButton>
+                                </v:FlowPanel>
 
                                 <!-- Scout has its own switch, so it is said here, apart from the choice above, with the honest words for each state -->
-                                <Border Style="{StaticResource Notice.Neutral}" Margin="0,6,0,0">
+                                <Border Style="{StaticResource Notice.Neutral}" Margin="0,0,0,0">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
@@ -594,7 +604,7 @@
                                     </TextBlock.Style>
                                 </TextBlock>
 
-                                <Button Style="{StaticResource Btn.Secondary}" Margin="0,4,0,0" HorizontalAlignment="Stretch"
+                                <Button AutomationProperties.Name="Replay selected scenario" Style="{StaticResource Btn.Secondary}" Margin="0,4,0,0" HorizontalAlignment="Stretch"
                                         Command="{Binding StartReplayCommand}">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"
@@ -744,7 +754,7 @@
 
                 <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Signing authorities">
                     <HeaderedContentControl.Tag>
-                        <Button Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.Setup.TrustVerifiedPublishersCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        <Button AutomationProperties.Name="Add verified authorities" Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.Setup.TrustVerifiedPublishersCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                 Visibility="{Binding DataContext.Setup.HasDiscoveredPublishers, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}"
                                 ToolTip="Add every Authenticode signing authority found on admin-installed software on this PC">
                             <TextBlock Text="+ Add verified authorities"/>
@@ -764,7 +774,7 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Button Command="{Binding TogglePublisherCommand}" ToolTip="{Binding ChipTooltip}"
+                                    <Button AutomationProperties.Name="{Binding ChipLabel}" Command="{Binding TogglePublisherCommand}" ToolTip="{Binding ChipTooltip}"
                                             Margin="0,0,8,8" Padding="11,6">
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource Chip}">
@@ -807,7 +817,7 @@
                 <!-- The programs found on this PC: scan, filter, search, and choose Trusted, Default or Untrusted for each -->
                 <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Programs on this PC">
                     <HeaderedContentControl.Tag>
-                        <Button Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.Setup.ScanBaselineCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        <Button AutomationProperties.Name="Scan PC &amp; apps" Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.Setup.ScanBaselineCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                 ToolTip="Re-scan currently running processes, parent tree and installed applications">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Font.Icon}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -827,11 +837,11 @@
                             </Grid.ColumnDefinitions>
                             <Border Grid.Column="0" Style="{StaticResource Filter.Well}" VerticalAlignment="Center">
                                 <WrapPanel>
-                                    <Button Content="All" Style="{StaticResource Filter.Chip}" Tag="ALL" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="ALL"/>
-                                    <Button Content="Running tree" Style="{StaticResource Filter.Chip}" Tag="RUNNING" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="RUNNING"/>
-                                    <Button Content="Installed apps" Style="{StaticResource Filter.Chip}" Tag="APPS" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="APPS"/>
-                                    <Button Content="Unsigned" Style="{StaticResource Filter.Chip.Watch}" Tag="UNSIGNED" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="UNSIGNED"/>
-                                    <Button Content="Marked" Style="{StaticResource Filter.Chip}" Tag="MARKED" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="MARKED"/>
+                                    <Button AutomationProperties.Name="All" Content="All" Style="{StaticResource Filter.Chip}" Tag="ALL" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="ALL"/>
+                                    <Button AutomationProperties.Name="Running tree" Content="Running tree" Style="{StaticResource Filter.Chip}" Tag="RUNNING" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="RUNNING"/>
+                                    <Button AutomationProperties.Name="Installed apps" Content="Installed apps" Style="{StaticResource Filter.Chip}" Tag="APPS" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="APPS"/>
+                                    <Button AutomationProperties.Name="Unsigned" Content="Unsigned" Style="{StaticResource Filter.Chip.Watch}" Tag="UNSIGNED" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="UNSIGNED"/>
+                                    <Button AutomationProperties.Name="Marked" Content="Marked" Style="{StaticResource Filter.Chip}" Tag="MARKED" Command="{Binding Setup.SetBaselineFilterCommand}" CommandParameter="MARKED"/>
                                 </WrapPanel>
                             </Border>
                             <TextBox Grid.Column="2" Style="{StaticResource Input.Search}" Height="37"
@@ -910,7 +920,7 @@
                                         <!-- 3-state Trust Toggle: Trusted / Default / Untrusted -->
                                         <Border Grid.Column="2" Style="{StaticResource Filter.Well}" HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal">
-                                                <Button Content="Trusted" Command="{Binding SetTrustedCommand}"
+                                                <Button AutomationProperties.Name="Trusted" Content="Trusted" Command="{Binding SetTrustedCommand}"
                                                         ToolTip="Allow this program (by admin path, or SHA-256 if in a user-writable folder)">
                                                     <Button.Style>
                                                         <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
@@ -924,7 +934,7 @@
                                                         </Style>
                                                     </Button.Style>
                                                 </Button>
-                                                <Button Content="Default" Command="{Binding SetDefaultCommand}"
+                                                <Button AutomationProperties.Name="Default" Content="Default" Command="{Binding SetDefaultCommand}"
                                                         ToolTip="Use normal behavioural rules and publisher trust">
                                                     <Button.Style>
                                                         <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
@@ -938,7 +948,7 @@
                                                         </Style>
                                                     </Button.Style>
                                                 </Button>
-                                                <Button Content="Untrusted" Command="{Binding SetUntrustedCommand}"
+                                                <Button AutomationProperties.Name="Untrusted" Content="Untrusted" Command="{Binding SetUntrustedCommand}"
                                                         IsEnabled="{Binding CanMarkUntrusted}" ToolTip="{Binding UntrustedTooltip}">
                                                     <Button.Style>
                                                         <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
@@ -966,11 +976,11 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding Setup.BaselineSelectionSummary}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center"/>
                             <WrapPanel Grid.Column="1" Margin="14,0,0,0" HorizontalAlignment="Right">
-                                <Button Style="{StaticResource Btn.Subtle}" Margin="0,0,8,0" Command="{Binding Setup.TrustSignedAppsCommand}"
+                                <Button AutomationProperties.Name="Trust signed apps" Style="{StaticResource Btn.Subtle}" Margin="0,0,8,0" Command="{Binding Setup.TrustSignedAppsCommand}"
                                         ToolTip="Mark every Authenticode-signed third-party app discovered on this PC as Trusted">
                                     <TextBlock Text="Trust signed apps"/>
                                 </Button>
-                                <Button Style="{StaticResource Btn.Subtle}" Command="{Binding Setup.ResetBaselineChoicesCommand}"
+                                <Button AutomationProperties.Name="Reset choices" Style="{StaticResource Btn.Subtle}" Command="{Binding Setup.ResetBaselineChoicesCommand}"
                                         ToolTip="Reset Trusted / Untrusted overrides back to Default scoring">
                                     <TextBlock Text="Reset choices"/>
                                 </Button>

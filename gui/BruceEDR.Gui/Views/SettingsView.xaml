@@ -29,7 +29,7 @@
 
         <!-- The secondary menu: a card of rows, the chosen row has the violet bar (List.Item) -->
         <Style x:Key="Menu.Card" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Padding" Value="0,5"/>
+            <Setter Property="Padding" Value="0,5,0,0"/>
             <Setter Property="Width" Value="266"/>
             <Setter Property="VerticalAlignment" Value="Top"/>
             <Style.Triggers>
@@ -82,7 +82,8 @@
         </Style>
         <Style x:Key="Field.Text" TargetType="TextBox" BasedOn="{StaticResource Input}">
             <Setter Property="Height" Value="37"/>
-            <Setter Property="Padding" Value="10,9"/>
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
         <Style x:Key="Field.Data" TargetType="TextBox" BasedOn="{StaticResource Field.Text}">
             <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
@@ -126,13 +127,13 @@
         <HeaderedContentControl Grid.Row="0" Style="{StaticResource Page.Header}" Header="Settings"
                                 Tag="Manage how BruceEDR monitors and responds on this PC.">
             <StackPanel Orientation="Horizontal">
-                <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,8,0" Command="{Binding ReloadCommand}">
+                <Button AutomationProperties.Name="Reload from disk" Style="{StaticResource Btn.Secondary}" Margin="0,0,8,0" Command="{Binding ReloadCommand}">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                         <TextBlock Text="Reload from disk"/>
                     </StackPanel>
                 </Button>
-                <Button Style="{StaticResource Btn.Primary}" Command="{Binding SaveCommand}">
+                <Button AutomationProperties.Name="Save changes" Style="{StaticResource Btn.Primary}" Command="{Binding SaveCommand}">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                         <TextBlock Text="Save changes"/>
@@ -197,7 +198,10 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Grid Grid.Row="2">
+        <!-- ONE scroll bar for the body: the menu and the chosen group scroll together (a bar of their own each, plus the notice
+             strip's, was three nested bars at 980 x 560). -->
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="-3" Padding="3" Focusable="False">
+        <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
@@ -205,7 +209,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- The secondary menu: the existing settings groups, one row each -->
-            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="-3" Padding="3" Focusable="False">
+            <Grid Grid.Column="0">
                 <Border Style="{StaticResource Menu.Card}">
                     <ListBox Style="{StaticResource List.Plain}" SelectedIndex="{Binding Group, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}"
                              AutomationProperties.Name="Settings groups">
@@ -254,25 +258,15 @@
                         </ListBoxItem>
                     </ListBox>
                 </Border>
-            </ScrollViewer>
+            </Grid>
 
             <!-- The chosen group -->
-            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="-3" Padding="3" Focusable="False">
+            <Grid Grid.Column="2">
                 <Grid>
 
                     <!-- 0: Response -->
                     <StackPanel Style="{StaticResource Group.Host}" Tag="0">
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Automatic response">
-                            <HeaderedContentControl.Tag>
-                                <Grid>
-                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding DataContext.Enforce, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource NotToVis}}">
-                                        <TextBlock Text="Monitor only" Style="{StaticResource Tag.Text}"/>
-                                    </Border>
-                                    <Border Style="{StaticResource Tag.Threat}" Visibility="{Binding DataContext.Enforce, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="Enforcing" Style="{StaticResource Tag.Text}"/>
-                                    </Border>
-                                </Grid>
-                            </HeaderedContentControl.Tag>
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -282,7 +276,37 @@
                                     </Grid.ColumnDefinitions>
                                     <Border Style="{StaticResource Setting.Tile}"><TextBlock Text="&#xEA18;" Style="{StaticResource Setting.Glyph}"/></Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Act on threats automatically (enforce mode)" Style="{StaticResource Setting.Title}"/>
+                                        <!-- ONE tag whose look and word follow Enforce. It sits in the body, where the view model is the inherited
+                                             DataContext (the switch below binds the same way), not in the panel's Tag: two borders in one cell,
+                                             each shown by its own lookup of Enforce, drew "Enforcing" over "Monitor only" at every size. -->
+                                        <WrapPanel>
+                                            <TextBlock Text="Act on threats automatically (enforce mode)" Style="{StaticResource Setting.Title}" Margin="0,0,12,0"/>
+                                            <Border x:Name="ModeTag" AutomationProperties.Name="Response mode" VerticalAlignment="Center">
+                                                <Border.Style>
+                                                    <Style TargetType="Border" BasedOn="{StaticResource Tag.Safe}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Enforce}" Value="True">
+                                                                <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                                                                <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                                                                <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock>
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Tag.Text}">
+                                                            <Setter Property="Text" Value="Monitor only"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Enforce}" Value="True">
+                                                                    <Setter Property="Text" Value="Enforcing"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+                                        </WrapPanel>
                                         <TextBlock Text="Off is monitor mode: threats are logged with what would have been done, and no process is suspended, blocked or ended and no file is moved to the vault. Applies live."
                                                    Style="{StaticResource Setting.Caption}"/>
                                     </StackPanel>
@@ -329,7 +353,7 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                    <Button Style="{StaticResource Btn.Secondary}" HorizontalAlignment="Left" Margin="0,14,0,0"
+                                    <Button AutomationProperties.Name="Clean up" Style="{StaticResource Btn.Secondary}" HorizontalAlignment="Left" Margin="0,14,0,0"
                                             Command="{Binding RemoveFirewallRulesCommand}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
@@ -599,7 +623,7 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <Button Style="{StaticResource Btn.Secondary}" HorizontalAlignment="Left" Command="{Binding Outputs.AddHeaderCommand}">
+                                <Button AutomationProperties.Name="Add header" Style="{StaticResource Btn.Secondary}" HorizontalAlignment="Left" Command="{Binding Outputs.AddHeaderCommand}">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                         <TextBlock Text="Add header"/>
@@ -636,7 +660,7 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Button Style="{StaticResource Btn.Subtle}" Margin="0,0,8,4" Padding="11,5" ToolTip="{Binding Hint}"
+                                                <Button AutomationProperties.Name="{Binding Label}" Style="{StaticResource Btn.Subtle}" Margin="0,0,8,4" Padding="11,5" ToolTip="{Binding Hint}"
                                                         Command="{Binding DataContext.Outputs.UsePrefixCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding}">
                                                     <TextBlock Text="{Binding Label}"/>
@@ -676,9 +700,9 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <PasswordBox x:Name="WebhookSecretBox" Grid.Column="0" Style="{StaticResource Input.Password}" Height="37" Padding="10,9"
+                                    <PasswordBox x:Name="WebhookSecretBox" Grid.Column="0" Style="{StaticResource Input.Password}" Height="37" Padding="10,3" VerticalContentAlignment="Center"
                                                  AutomationProperties.Name="Webhook secret"/>
-                                    <Button Grid.Column="1" Style="{StaticResource Btn.Secondary}" Margin="10,0,0,0" Height="37"
+                                    <Button AutomationProperties.Name="Set secret" Grid.Column="1" Style="{StaticResource Btn.Secondary}" Margin="10,0,0,0" Height="37"
                                             Command="{Binding SetWebhookSecretCommand}" CommandParameter="{Binding ElementName=WebhookSecretBox}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
@@ -811,8 +835,12 @@
                                 <Border Style="{StaticResource Setting.Tile}"><TextBlock Text="&#xE950;" Style="{StaticResource Setting.Glyph}"/></Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <TextBlock Text="Block access via the minifilter driver" Style="{StaticResource Setting.Title}"/>
-                                    <TextBlock Text="Needs the signed BruceFilter driver. Refuses browser and wallet stores to any program not trusted for them, which can include an app installed per user."
-                                               Style="{StaticResource Setting.Caption}" Foreground="{StaticResource Brush.Watch}"/>
+                                    <TextBlock Text="Needs the signed BruceFilter driver." Style="{StaticResource Setting.Caption}"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                        <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12" Foreground="{StaticResource Brush.Watch}" Margin="0,2,8,0" VerticalAlignment="Top"/>
+                                        <TextBlock Text="Refuses browser and wallet stores to any program not trusted for them, which can include an app installed per user."
+                                                   Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Watch}" MaxWidth="640"/>
+                                    </StackPanel>
                                 </StackPanel>
                                 <ToggleButton Grid.Column="2" Style="{StaticResource Switch}" Margin="18,0,0,0" VerticalAlignment="Center"
                                               IsChecked="{Binding KernelBlocking}" AutomationProperties.Name="Kernel blocking"/>
@@ -855,13 +883,13 @@
                                 </Grid>
                                 <Border Style="{StaticResource Rule}"/>
                                 <WrapPanel>
-                                    <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,10,8" ToolTip="Reveal gui.log in File Explorer" Command="{Binding OpenLogCommand}">
+                                    <Button AutomationProperties.Name="Open app log" Style="{StaticResource Btn.Secondary}" Margin="0,0,10,8" ToolTip="Reveal gui.log in File Explorer" Command="{Binding OpenLogCommand}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE9F9;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                             <TextBlock Text="Open app log"/>
                                         </StackPanel>
                                     </Button>
-                                    <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,0,8" ToolTip="Reveal bruce.config.json in File Explorer"
+                                    <Button AutomationProperties.Name="Open config file" Style="{StaticResource Btn.Secondary}" Margin="0,0,0,8" ToolTip="Reveal bruce.config.json in File Explorer"
                                             Command="{Binding OpenConfigCommand}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE838;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
@@ -997,24 +1025,24 @@
                                 </Border>
 
                                 <TextBlock Text="API KEY" Style="{StaticResource Field.Label}"/>
-                                <PasswordBox x:Name="AssistantKey" Style="{StaticResource Input.Password}" Height="37" Padding="10,9"
+                                <PasswordBox x:Name="AssistantKey" Style="{StaticResource Input.Password}" Height="37" Padding="10,3" VerticalContentAlignment="Center"
                                              AutomationProperties.Name="API key"/>
 
                                 <WrapPanel Margin="0,14,0,0">
-                                    <Button Style="{StaticResource Btn.Primary}" Margin="0,0,10,8"
+                                    <Button AutomationProperties.Name="Save key" Style="{StaticResource Btn.Primary}" Margin="0,0,10,8"
                                             Command="{Binding SaveAssistantKeyCommand}" CommandParameter="{Binding ElementName=AssistantKey}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                             <TextBlock Text="Save key"/>
                                         </StackPanel>
                                     </Button>
-                                    <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,10,8" Command="{Binding TestAssistantCommand}">
+                                    <Button AutomationProperties.Name="Test" Style="{StaticResource Btn.Secondary}" Margin="0,0,10,8" Command="{Binding TestAssistantCommand}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                             <TextBlock Text="Test"/>
                                         </StackPanel>
                                     </Button>
-                                    <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,10,8" Command="{Binding RemoveAssistantKeyCommand}">
+                                    <Button AutomationProperties.Name="Remove key" Style="{StaticResource Btn.Secondary}" Margin="0,0,10,8" Command="{Binding RemoveAssistantKeyCommand}">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                             <TextBlock Text="Remove key"/>
@@ -1041,7 +1069,8 @@
                     </StackPanel>
 
                 </Grid>
-            </ScrollViewer>
+            </Grid>
         </Grid>
+        </ScrollViewer>
     </Grid>
 </UserControl>

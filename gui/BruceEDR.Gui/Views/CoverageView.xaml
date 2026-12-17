@@ -170,8 +170,8 @@
                 <Border Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1"
                         CornerRadius="{StaticResource Radius.Control}" Padding="3" VerticalAlignment="Top" HorizontalAlignment="Right">
                     <StackPanel Orientation="Horizontal">
-                        <Button Style="{StaticResource Segment}" Tag="matrix" Content="Matrix"/>
-                        <Button Style="{StaticResource Segment}" Tag="list" Content="List"/>
+                        <Button AutomationProperties.Name="Matrix view" Style="{StaticResource Segment}" Tag="matrix" Content="Matrix"/>
+                        <Button AutomationProperties.Name="List view" Style="{StaticResource Segment}" Tag="list" Content="List"/>
                     </StackPanel>
                 </Border>
             </HeaderedContentControl>
