@@ -2,32 +2,39 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Find a page" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        ResizeMode="NoResize" Width="460" Height="438" Background="{StaticResource Brush.Ink}"
+        ResizeMode="NoResize" Width="540" Height="580" Background="{StaticResource Brush.Panel}"
         FontFamily="{StaticResource Font.Ui}" PreviewKeyDown="OnKey" PreviewTextInput="OnText"
         FocusManager.FocusedElement="{Binding ElementName=Query}">
-    <DockPanel Margin="16">
+    <DockPanel Margin="22,22,22,18">
         <TextBox DockPanel.Dock="Top" x:Name="Query" Style="{StaticResource Input.Search}"
-                 AutomationProperties.Name="Search pages" TextChanged="Filter" Height="36"/>
-        <TextBlock DockPanel.Dock="Bottom" Margin="0,10,0,0" Style="{StaticResource Text.Body}"
-                   Foreground="{StaticResource Brush.Mist}" Text="Use the arrow keys to choose, Enter to open or Esc to cancel."/>
-        <Grid Margin="0,10,0,0">
+                 AutomationProperties.Name="Search pages" TextChanged="Filter" Height="37"/>
+        <TextBlock DockPanel.Dock="Bottom" Margin="0,14,0,0" Style="{StaticResource Text.Caption}"
+                   Text="Use the arrow keys to choose, Enter to open or Esc to cancel."/>
+        <Grid Margin="0,14,0,0">
             <ListBox x:Name="Results" Background="Transparent" BorderThickness="0"
                      AutomationProperties.Name="Matching pages" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+                        <Setter Property="AutomationProperties.AcceleratorKey" Value="{Binding Shortcut}"/>
                         <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+                        <Setter Property="Margin" Value="0,0,0,2"/>
+                        <Setter Property="Cursor" Value="Hand"/>
                         <EventSetter Event="MouseLeftButtonUp" Handler="OpenPage"/>
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
-                                    <Border x:Name="Row" Background="Transparent" Padding="12,9" CornerRadius="7">
+                                    <Border x:Name="Row" Background="Transparent" Padding="14,10" CornerRadius="{StaticResource Radius.Control}">
                                         <DockPanel>
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Shortcut}" VerticalAlignment="Center"
-                                                       FontFamily="{StaticResource Font.Data}" Foreground="{StaticResource Brush.Mist}"/>
-                                            <TextBlock Text="{Binding Icon}" Style="{StaticResource Icon}" Margin="0,0,12,0"
-                                                       Foreground="{StaticResource Brush.SelectionText}"/>
-                                            <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Body}"/>
+                                            <Border DockPanel.Dock="Right" Style="{StaticResource Tag.Neutral}" Margin="14,0,0,0"
+                                                    Visibility="{Binding Shortcut, Converter={StaticResource NonEmptyToVis}}">
+                                                <TextBlock Text="{Binding Shortcut}" Style="{StaticResource Tag.Text}"
+                                                           FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.DataSmall}"/>
+                                            </Border>
+                                            <TextBlock x:Name="Glyph" Text="{Binding Icon}" Style="{StaticResource Icon}" FontSize="15" Width="20"
+                                                       TextAlignment="Center" Margin="0,0,14,0" Foreground="{StaticResource Brush.Mist}"/>
+                                            <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" VerticalAlignment="Center"/>
                                         </DockPanel>
                                     </Border>
                                     <ControlTemplate.Triggers>
@@ -35,7 +42,8 @@
                                             <Setter TargetName="Row" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Row" Property="Background" Value="{StaticResource Brush.Selection}"/>
+                                            <Setter TargetName="Row" Property="Background" Value="{StaticResource Brush.RowSelected}"/>
+                                            <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -47,7 +55,7 @@
             <TextBlock Text="No matching pages. Try a shorter name." HorizontalAlignment="Center"
                        VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite">
                 <TextBlock.Style>
-                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Muted}">
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding HasItems, ElementName=Results}" Value="True">
                                 <Setter Property="Visibility" Value="Collapsed"/>
