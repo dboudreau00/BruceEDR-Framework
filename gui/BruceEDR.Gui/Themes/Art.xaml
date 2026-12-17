@@ -1,0 +1,275 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+                    mc:Ignorable="po">
+
+    <!-- ============================================================
+         ARTWORK. Vector drawings of the logo and of the two page illustrations, converted by hand from the
+         handoff's Brand.svg, Exercises.svg and Setup.svg. Every value below (coordinates, colours, stops, stroke
+         widths, dashes, opacities) is the SVG's own; the SVG user units are the drawing units, so the images
+         scale to any size without a bitmap.
+
+         Public keys (use them as an Image Source):
+           Art.Brand      the shield logo, 40 x 44 units
+           Art.Exercises  the Learn and Exercises hero illustration (play shield on the stack), 440 x 220 units
+           Art.Setup      the Set up page hero illustration (check shield on the stack), 440 x 220 units
+
+         Everything here is frozen (po:Freeze), so the images are cheap to share and safe on any thread. The Art.Geo,
+         Art.Pen and Art.Part keys are the building blocks the three images share. A StaticResource must be defined
+         before it is used, so the building blocks come first.
+
+         Two WPF behaviours the conversion works around, so the pictures match the SVG pixel for pixel:
+         a gradient given in "relative to bounding box" units has its bands perpendicular to the gradient line in
+         the final shape in WPF, but perpendicular in the box's unit square (so skewed with the shape) in the SVG;
+         the three gradients are therefore written in unit space (MappingMode Absolute) and stretched onto the
+         shape's own bounds by a brush Transform (36 x 42 at 2,1 for the logo shield; 202 x 101 at -101,-50.5 for the
+         top slab face; 94 x 112 at 201,22 for the big shield). And a WPF pen's dash cap defaults to Square, which
+         lengthens every dash by the pen thickness; the dashed pens say Flat, as the SVG's butt caps do.
+
+         Differences from the SVG, on purpose: the faint isometric lattice is an SVG pattern tile; here it is written
+         out as its 21 lines (a tiled brush can show seams when an image is scaled), clipped to the same 440 x 220
+         box, with the same fade from left to right. Dash lengths are in units of the pen thickness in WPF; every
+         dashed pen here is 1 thick, so they equal the SVG's lengths.
+         ============================================================ -->
+
+    <!-- ===== Art.Brand: the logo. SVG viewBox 0 0 40 44 ===== -->
+    <DrawingImage x:Key="Art.Brand" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <DrawingGroup ClipGeometry="M0,0 L40,0 L40,44 L0,44 Z" po:Freeze="True">
+                <!-- the SVG viewBox, so the image keeps the logo's margin and a 40 x 44 shape whatever the artwork touches -->
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0 L40,0 L40,44 L0,44 Z"/>
+                <!-- the shield: gradient x2=.75 y2=1, stops #d2c7ff, #9782ff at .63, #7064ec -->
+                <GeometryDrawing Geometry="M20,1 L38,7 L38,20 Q37,34 20,43 Q3,34 2,20 L2,7 Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="0.75,1" Transform="36,0,0,42,2,1">
+                            <GradientStop Color="#D2C7FF" Offset="0"/>
+                            <GradientStop Color="#9782FF" Offset="0.63"/>
+                            <GradientStop Color="#7064EC" Offset="1"/>
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+                <!-- the glyph, even-odd: the outline, then the small window cut out of its top bar -->
+                <GeometryDrawing Brush="#19162B"
+                                 Geometry="F0 M10,11 L21,11 L28,15 L28,19 L24,21 L29,24 L29,27 L20,35 L10,27 L15,24 L20,29 L23,26 L10,19 Z M16,16 L20,18 L23,17 L20,16 Z"/>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+    <!-- ===== Shared building blocks of the two illustrations ===== -->
+
+    <!-- the stack's slabs, drawn in the slab's own coordinates (the SVG translates each to its place) -->
+    <StreamGeometry x:Key="Art.Geo.SlabSide" po:Freeze="True">M-101,0 V9 Q-101,13 -93,17 L-8,59 Q0,63 8,59 L94,17 Q101,13 101,9 V0 Z</StreamGeometry>
+    <StreamGeometry x:Key="Art.Geo.SlabTop" po:Freeze="True">M-95,-6 L-10,-48 Q0,-53 10,-48 L95,-6 Q107,0 95,6 L10,48 Q0,53 -10,48 L-95,6 Q-107,0 -95,-6 Z</StreamGeometry>
+    <StreamGeometry x:Key="Art.Geo.SlabRing" po:Freeze="True">M-81,0 L0,40 L81,0 L0,-40 Z</StreamGeometry>
+    <StreamGeometry x:Key="Art.Geo.SlabMark" po:Freeze="True">M58,31 L78,21</StreamGeometry>
+
+    <Pen x:Key="Art.Pen.SlabSide" Brush="#7965C6" Thickness="1" po:Freeze="True"/>
+    <Pen x:Key="Art.Pen.SlabTop" Brush="#AC9BFF" Thickness="1.3" po:Freeze="True"/>
+    <Pen x:Key="Art.Pen.SlabRing" Brush="#BDACFF" Thickness="1" DashCap="Flat" po:Freeze="True">
+        <Pen.DashStyle>
+            <DashStyle Dashes="3 4"/>
+        </Pen.DashStyle>
+    </Pen>
+    <Pen x:Key="Art.Pen.SlabMark" Brush="#77FAE2" Thickness="3" po:Freeze="True"/>
+
+    <!-- a lower slab: side #28234a, top #373065 -->
+    <DrawingGroup x:Key="Art.Part.SlabLower" po:Freeze="True">
+        <GeometryDrawing Brush="#28234A" Geometry="{StaticResource Art.Geo.SlabSide}" Pen="{StaticResource Art.Pen.SlabSide}"/>
+        <GeometryDrawing Brush="#373065" Geometry="{StaticResource Art.Geo.SlabTop}" Pen="{StaticResource Art.Pen.SlabTop}"/>
+        <GeometryDrawing Geometry="{StaticResource Art.Geo.SlabRing}" Pen="{StaticResource Art.Pen.SlabRing}"/>
+        <GeometryDrawing Geometry="{StaticResource Art.Geo.SlabMark}" Pen="{StaticResource Art.Pen.SlabMark}"/>
+    </DrawingGroup>
+
+    <!-- the top slab: side #483493, top filled by the tile gradient (x2=.9 y2=1, #a995ff, #7251e3 at .49, #352d6c) -->
+    <DrawingGroup x:Key="Art.Part.SlabTop" po:Freeze="True">
+        <GeometryDrawing Brush="#483493" Geometry="{StaticResource Art.Geo.SlabSide}" Pen="{StaticResource Art.Pen.SlabSide}"/>
+        <GeometryDrawing Geometry="{StaticResource Art.Geo.SlabTop}" Pen="{StaticResource Art.Pen.SlabTop}">
+            <GeometryDrawing.Brush>
+                <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="0.9,1" Transform="202,0,0,101,-101,-50.5">
+                    <GradientStop Color="#A995FF" Offset="0"/>
+                    <GradientStop Color="#7251E3" Offset="0.49"/>
+                    <GradientStop Color="#352D6C" Offset="1"/>
+                </LinearGradientBrush>
+            </GeometryDrawing.Brush>
+        </GeometryDrawing>
+        <GeometryDrawing Geometry="{StaticResource Art.Geo.SlabRing}" Pen="{StaticResource Art.Pen.SlabRing}"/>
+        <GeometryDrawing Geometry="{StaticResource Art.Geo.SlabMark}" Pen="{StaticResource Art.Pen.SlabMark}"/>
+    </DrawingGroup>
+
+    <!-- the four small markers around the stack, in their own coordinates; the dot's colour differs per marker -->
+    <StreamGeometry x:Key="Art.Geo.PylonCap" po:Freeze="True">M-14,0 L0,-7 L14,0 L0,7 Z</StreamGeometry>
+    <StreamGeometry x:Key="Art.Geo.PylonSide" po:Freeze="True">M-14,0 V8 L0,15 L14,8 V0 L0,7 Z</StreamGeometry>
+    <StreamGeometry x:Key="Art.Geo.PylonStem" po:Freeze="True">M0,-8 V-32</StreamGeometry>
+    <EllipseGeometry x:Key="Art.Geo.PylonDot" Center="0,-34" RadiusX="3" RadiusY="3" po:Freeze="True"/>
+
+    <Pen x:Key="Art.Pen.PylonCap" Brush="#AE9FFB" Thickness="1" po:Freeze="True"/>
+    <Pen x:Key="Art.Pen.PylonSide" Brush="#9480EE" Thickness="1" po:Freeze="True"/>
+    <Pen x:Key="Art.Pen.PylonStem" Brush="#8F7BE8" Thickness="1" DashCap="Flat" po:Freeze="True">
+        <Pen.DashStyle>
+            <DashStyle Dashes="3 3"/>
+        </Pen.DashStyle>
+    </Pen>
+
+    <DrawingGroup x:Key="Art.Part.Pylon" po:Freeze="True">
+        <GeometryDrawing Brush="#6C54CC" Geometry="{StaticResource Art.Geo.PylonCap}" Pen="{StaticResource Art.Pen.PylonCap}"/>
+        <GeometryDrawing Brush="#453A88" Geometry="{StaticResource Art.Geo.PylonSide}" Pen="{StaticResource Art.Pen.PylonSide}"/>
+        <GeometryDrawing Geometry="{StaticResource Art.Geo.PylonStem}" Pen="{StaticResource Art.Pen.PylonStem}"/>
+    </DrawingGroup>
+
+    <!-- everything in the illustrations that sits under the shield's picture: lattice, three slabs, the three dashed
+         drop lines, the shield and its inner plate. SVG order is kept. -->
+    <DrawingGroup x:Key="Art.Part.HeroBase" po:Freeze="True">
+        <!-- the lattice (SVG pattern "iso": 80 x 40 tile, stroke #9582ff at .17) faded in by mask "mesh":
+             white at alpha 0 on the left to alpha 1 at 40% of the width, then solid -->
+        <DrawingGroup>
+            <DrawingGroup.OpacityMask>
+                <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="440,0">
+                    <GradientStop Color="#00FFFFFF" Offset="0"/>
+                    <GradientStop Color="#FFFFFFFF" Offset="0.4"/>
+                </LinearGradientBrush>
+            </DrawingGroup.OpacityMask>
+            <GeometryDrawing Geometry="M40,0 L0,20 M120,0 L0,60 M200,0 L0,100 M280,0 L0,140 M360,0 L0,180 M440,0 L0,220 M440,40 L80,220 M440,80 L160,220 M440,120 L240,220 M440,160 L320,220 M440,200 L400,220 M360,0 L440,40 M280,0 L440,80 M200,0 L440,120 M120,0 L440,160 M40,0 L440,200 M0,20 L400,220 M0,60 L320,220 M0,100 L240,220 M0,140 L160,220 M0,180 L80,220">
+                <GeometryDrawing.Pen>
+                    <Pen Thickness="1">
+                        <Pen.Brush>
+                            <SolidColorBrush Color="#9582FF" Opacity="0.17"/>
+                        </Pen.Brush>
+                    </Pen>
+                </GeometryDrawing.Pen>
+            </GeometryDrawing>
+        </DrawingGroup>
+
+        <!-- the stack: translate(248 161), (248 139), (248 117), bottom to top -->
+        <DrawingGroup Transform="1,0,0,1,248,161">
+            <DrawingGroup.Children>
+                <DrawingCollection>
+                    <StaticResource ResourceKey="Art.Part.SlabLower"/>
+                </DrawingCollection>
+            </DrawingGroup.Children>
+        </DrawingGroup>
+        <DrawingGroup Transform="1,0,0,1,248,139">
+            <DrawingGroup.Children>
+                <DrawingCollection>
+                    <StaticResource ResourceKey="Art.Part.SlabLower"/>
+                </DrawingCollection>
+            </DrawingGroup.Children>
+        </DrawingGroup>
+        <DrawingGroup Transform="1,0,0,1,248,117">
+            <DrawingGroup.Children>
+                <DrawingCollection>
+                    <StaticResource ResourceKey="Art.Part.SlabTop"/>
+                </DrawingCollection>
+            </DrawingGroup.Children>
+        </DrawingGroup>
+
+        <!-- the three drop lines from the stack: stroke #cfbcff at .6, dashes 3 5 -->
+        <GeometryDrawing Geometry="M248,125 V39 M186,129 V65 M307,129 V65">
+            <GeometryDrawing.Pen>
+                <Pen Thickness="1" DashCap="Flat">
+                    <Pen.Brush>
+                        <SolidColorBrush Color="#CFBCFF" Opacity="0.6"/>
+                    </Pen.Brush>
+                    <Pen.DashStyle>
+                        <DashStyle Dashes="3 5"/>
+                    </Pen.DashStyle>
+                </Pen>
+            </GeometryDrawing.Pen>
+        </GeometryDrawing>
+
+        <!-- the big shield: stroke #f4efff 1.7, gradient x2=.5 y2=1 from #ded6ff to #9482ff; then the inner plate #302561 -->
+        <GeometryDrawing Geometry="M248,22 L295,39 V73 Q295,112 248,134 Q201,112 201,73 V39 Z">
+            <GeometryDrawing.Brush>
+                <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="0.5,1" Transform="94,0,0,112,201,22">
+                    <GradientStop Color="#DED6FF" Offset="0"/>
+                    <GradientStop Color="#9482FF" Offset="1"/>
+                </LinearGradientBrush>
+            </GeometryDrawing.Brush>
+            <GeometryDrawing.Pen>
+                <Pen Brush="#F4EFFF" Thickness="1.7"/>
+            </GeometryDrawing.Pen>
+        </GeometryDrawing>
+        <GeometryDrawing Brush="#302561" Geometry="M248,34 L284,47 V73 Q284,103 248,121 Q212,103 212,73 V47 Z"/>
+    </DrawingGroup>
+
+    <!-- the four markers, drawn last: translate(120 80) teal dot, (369 94) pale dot, (350 35) teal dot, (113 153) pale dot -->
+    <DrawingGroup x:Key="Art.Part.HeroPylons" po:Freeze="True">
+        <DrawingGroup Transform="1,0,0,1,120,80">
+            <DrawingGroup.Children>
+                <DrawingCollection>
+                    <StaticResource ResourceKey="Art.Part.Pylon"/>
+                    <GeometryDrawing Brush="#74EBD1" Geometry="{StaticResource Art.Geo.PylonDot}"/>
+                </DrawingCollection>
+            </DrawingGroup.Children>
+        </DrawingGroup>
+        <DrawingGroup Transform="1,0,0,1,369,94">
+            <DrawingGroup.Children>
+                <DrawingCollection>
+                    <StaticResource ResourceKey="Art.Part.Pylon"/>
+                    <GeometryDrawing Brush="#C5B8FF" Geometry="{StaticResource Art.Geo.PylonDot}"/>
+                </DrawingCollection>
+            </DrawingGroup.Children>
+        </DrawingGroup>
+        <DrawingGroup Transform="1,0,0,1,350,35">
+            <DrawingGroup.Children>
+                <DrawingCollection>
+                    <StaticResource ResourceKey="Art.Part.Pylon"/>
+                    <GeometryDrawing Brush="#74EBD1" Geometry="{StaticResource Art.Geo.PylonDot}"/>
+                </DrawingCollection>
+            </DrawingGroup.Children>
+        </DrawingGroup>
+        <DrawingGroup Transform="1,0,0,1,113,153">
+            <DrawingGroup.Children>
+                <DrawingCollection>
+                    <StaticResource ResourceKey="Art.Part.Pylon"/>
+                    <GeometryDrawing Brush="#C5B8FF" Geometry="{StaticResource Art.Geo.PylonDot}"/>
+                </DrawingCollection>
+            </DrawingGroup.Children>
+        </DrawingGroup>
+    </DrawingGroup>
+
+    <!-- ===== Art.Exercises: SVG viewBox 0 0 440 220, a play triangle on the shield ===== -->
+    <DrawingImage x:Key="Art.Exercises" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <DrawingGroup ClipGeometry="M0,0 L440,0 L440,220 L0,220 Z" po:Freeze="True">
+                <DrawingGroup.Children>
+                    <DrawingCollection>
+                        <!-- the SVG viewBox, so the image is always 440 x 220 -->
+                        <GeometryDrawing Brush="Transparent" Geometry="M0,0 L440,0 L440,220 L0,220 Z"/>
+                        <StaticResource ResourceKey="Art.Part.HeroBase"/>
+                        <!-- fill and stroke #e0d9ff, stroke 3, round joins -->
+                        <GeometryDrawing Brush="#E0D9FF" Geometry="M238,56 V94 L267,75 Z">
+                            <GeometryDrawing.Pen>
+                                <Pen Brush="#E0D9FF" Thickness="3" LineJoin="Round"/>
+                            </GeometryDrawing.Pen>
+                        </GeometryDrawing>
+                        <StaticResource ResourceKey="Art.Part.HeroPylons"/>
+                    </DrawingCollection>
+                </DrawingGroup.Children>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+    <!-- ===== Art.Setup: SVG viewBox 0 0 440 220, a check mark on the shield ===== -->
+    <DrawingImage x:Key="Art.Setup" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <DrawingGroup ClipGeometry="M0,0 L440,0 L440,220 L0,220 Z" po:Freeze="True">
+                <DrawingGroup.Children>
+                    <DrawingCollection>
+                        <!-- the SVG viewBox, so the image is always 440 x 220 -->
+                        <GeometryDrawing Brush="Transparent" Geometry="M0,0 L440,0 L440,220 L0,220 Z"/>
+                        <StaticResource ResourceKey="Art.Part.HeroBase"/>
+                        <!-- no fill, stroke #7df2d3, width 7, round caps -->
+                        <GeometryDrawing Geometry="M230,74 L243,87 L267,58">
+                            <GeometryDrawing.Pen>
+                                <Pen Brush="#7DF2D3" Thickness="7" StartLineCap="Round" EndLineCap="Round"/>
+                            </GeometryDrawing.Pen>
+                        </GeometryDrawing>
+                        <StaticResource ResourceKey="Art.Part.HeroPylons"/>
+                    </DrawingCollection>
+                </DrawingGroup.Children>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+</ResourceDictionary>
