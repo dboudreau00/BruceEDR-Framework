@@ -74,7 +74,7 @@ public partial class LearnView : UserControl
         }
         // Back on the four modules: the card of the module just left takes the focus, so the keyboard does not start over.
         string? id = vm.Module?.Id;
-        var card = id is null ? null : FindButton(this, b => b.Tag is string tag && tag == id && b.Command is not null);
+        var card = id is null ? null : FindButton(this, b => b.IsVisible && b.Tag is string tag && tag == id && b.Command is not null);
         card?.Focus();
     }
 

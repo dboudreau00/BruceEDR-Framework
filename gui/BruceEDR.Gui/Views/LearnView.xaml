@@ -574,8 +574,13 @@
             <Border Style="{StaticResource Learn.ModuleBox}">
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,18,0,0">
+                        <!-- One primary button on the page: the card that is up next. The others are secondary. -->
                         <Button Content="{Binding PrimaryLabel}" Style="{StaticResource Btn.Primary}" Command="{Binding OpenCommand}" Tag="{Binding Id}"
-                                MinWidth="112" AutomationProperties.Name="{Binding AutomationName}"/>
+                                MinWidth="112" AutomationProperties.Name="{Binding AutomationName}"
+                                Visibility="{Binding IsRecommended, Converter={StaticResource BoolToVis}}"/>
+                        <Button Content="{Binding PrimaryLabel}" Style="{StaticResource Btn.Secondary}" Command="{Binding OpenCommand}" Tag="{Binding Id}"
+                                MinWidth="112" AutomationProperties.Name="{Binding AutomationName}"
+                                Visibility="{Binding IsRecommended, Converter={StaticResource NotToVis}}"/>
                     </StackPanel>
                     <StackPanel>
                         <Grid>
@@ -615,8 +620,12 @@
                                 <TextBlock Text="{Binding BestGradeLine}" Style="{StaticResource Tag.Text}"/>
                             </Border>
                         </WrapPanel>
-                        <TextBlock Text="{Binding CertificateLine}" Style="{StaticResource Learn.CertificateText}" Margin="0,10,0,0"
-                                   Visibility="{Binding CertificateLine, Converter={StaticResource NonEmptyToVis}}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0" Visibility="{Binding CertificateLine, Converter={StaticResource NonEmptyToVis}}">
+                            <!-- The tick pairs the colour with a shape, so "earned" is not told by green alone -->
+                            <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="13" Margin="0,2,6,0" VerticalAlignment="Top"
+                                       Visibility="{Binding CertificateEarned, Converter={StaticResource BoolToVis}}" Foreground="{StaticResource Brush.Safe}"/>
+                            <TextBlock Text="{Binding CertificateLine}" Style="{StaticResource Learn.CertificateText}" TextWrapping="Wrap"/>
+                        </StackPanel>
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -779,8 +788,13 @@
                 <!-- Where the learner stands -->
                 <Border Style="{StaticResource Learn.Hero}" Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVis}}">
                     <Grid>
-                        <Rectangle Fill="{StaticResource Learn.Glow}" RadiusX="13" RadiusY="13" IsHitTestVisible="False"/>
-                        <Image Source="{StaticResource Art.Exercises}" Style="{StaticResource Learn.HeroArt}"/>
+                        <!-- The art has its own column, so the words never run under it -->
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="58*"/>
+                            <ColumnDefinition Width="42*"/>
+                        </Grid.ColumnDefinitions>
+                        <Rectangle Grid.ColumnSpan="2" Fill="{StaticResource Learn.Glow}" RadiusX="13" RadiusY="13" IsHitTestVisible="False"/>
+                        <Image Grid.Column="1" Source="{StaticResource Art.Exercises}" Style="{StaticResource Learn.HeroArt}"/>
                         <StackPanel Margin="28,24" MaxWidth="560" HorizontalAlignment="Left" VerticalAlignment="Center">
                             <TextBlock Text="YOUR PROGRESS" Style="{StaticResource Learn.Eyebrow}"/>
                             <TextBlock Text="{Binding Home.OverallLine}" Style="{StaticResource Text.Title}" FontSize="19" TextWrapping="Wrap" LineHeight="27"
@@ -789,6 +803,10 @@
                         </StackPanel>
                     </Grid>
                 </Border>
+
+                <!-- Everything that was read, in one sentence (the notice above shows only when something went wrong) -->
+                <TextBlock Text="{Binding ReadyLine}" Style="{StaticResource Text.Caption}" Margin="2,-6,0,14"
+                           Visibility="{Binding ReadyLine, Converter={StaticResource NonEmptyToVis}}"/>
 
                 <!-- What next -->
                 <Border Style="{StaticResource Learn.Notice}" Tag="accent" Margin="{StaticResource Layout.SectionBelow}"
@@ -1121,8 +1139,8 @@
                                         <TextBlock Text="{Binding StateLine}" Style="{StaticResource Tag.Text}"/>
                                     </Border>
                                 </WrapPanel>
-                                <TextBlock Text="{Binding Brief}" Style="{StaticResource Learn.Para}"/>
-                                <TextBlock Text="{Binding HowItIsChecked}" Style="{StaticResource Text.Caption}" MaxWidth="640" HorizontalAlignment="Left"/>
+                                <TextBlock Text="{Binding Brief}" Style="{StaticResource Learn.Para}" MaxWidth="760"/>
+                                <TextBlock Text="{Binding HowItIsChecked}" Style="{StaticResource Text.Caption}" MaxWidth="760" HorizontalAlignment="Left"/>
                             </StackPanel>
                         </HeaderedContentControl>
                     </StackPanel>

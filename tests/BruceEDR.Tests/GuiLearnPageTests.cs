@@ -327,7 +327,7 @@ public sealed class GuiLearnPageTests
             // the page
             "Page", "PageTitle", "PageSummary", "BackLabel", "BackCommand", "HomeCommand", "NoticeLine", "NoticeLevel", "IsHome", "IsLesson", "IsChallenge",
             // the four modules
-            "LoadLine", "LoadLevel", "IsLoaded", "IsLoading", "ReloadCommand", "ProblemGroups", "HasProblems", "Heading", "Lines", "More", "HasMore",
+            "LoadLine", "LoadLevel", "ReadyLine", "IsLoaded", "IsLoading", "ReloadCommand", "ProblemGroups", "HasProblems", "Heading", "Lines", "More", "HasMore",
             "OverallLine", "ProgressNote", "NextLine", "NextLabel", "NextCommand", "CanGoNext", "Cards", "ResetProgressCommand", "ResetLine", "ResetLevel",
             "Number", "Name", "Audience", "CountsLine", "ProgressPercent", "ProgressLine", "BestGrade", "BestGradeLine", "CertificateLine", "CertificateEarned",
             "StateText", "StateLevel", "State", "PrimaryLabel", "OpenCommand", "AutomationName", "IsRecommended", "Id",
@@ -703,7 +703,10 @@ public sealed class GuiLearnPageTests
         foreach (var box in view.Descendants().Where(e => e.Name.LocalName is "TextBox" or "ListBox"))
             Assert.Equal("PassWheelOn", (string?)box.Attribute("PreviewMouseWheel"));
         // The module card's button carries the module's id in its Tag, which is how the focus finds it again.
-        Assert.Equal("{Binding Id}", (string?)view.Descendants(Wpf + "Button").Single(b => (string?)b.Attribute("Command") == "{Binding OpenCommand}" && b.Attribute("Tag") is not null).Attribute("Tag"));
+        // (there are two, a primary and a secondary, and only one is visible: the focus search takes the visible one)
+        Assert.All(view.Descendants(Wpf + "Button").Where(b => (string?)b.Attribute("Command") == "{Binding OpenCommand}" && b.Attribute("Tag") is not null),
+            b => Assert.Equal("{Binding Id}", (string?)b.Attribute("Tag")));
+        Assert.Contains("b.IsVisible && b.Tag is string tag", code);
     }
 
     // ------------------------------------------------------------------ the words the colour is drawn from
@@ -768,10 +771,15 @@ public sealed class GuiLearnPageTests
         Assert.Equal("{StaticResource Art.Exercises}", (string?)hero.Descendants(Wpf + "Image").Single().Attribute("Source"));
 
         // The primary button of a card says Start, Continue or Review from the view model, and the reader hears what it opens.
-        var primary = view.Descendants(Wpf + "Button").Single(b => (string?)b.Attribute("Command") == "{Binding OpenCommand}" && b.Attribute("Tag") is not null);
-        Assert.Equal("{Binding PrimaryLabel}", (string?)primary.Attribute("Content"));
-        Assert.Equal("{StaticResource Btn.Primary}", (string?)primary.Attribute("Style"));
-        Assert.Equal("{Binding AutomationName}", (string?)primary.Attribute("AutomationProperties.Name"));
+        // Only the card that is up next is a primary button; the others are secondary (structure changed in wave 3: two buttons, one shown).
+        var openers = view.Descendants(Wpf + "Button").Where(b => (string?)b.Attribute("Command") == "{Binding OpenCommand}" && b.Attribute("Tag") is not null).ToList();
+        Assert.Equal(2, openers.Count);
+        Assert.Equal(new[] { "{StaticResource Btn.Primary}", "{StaticResource Btn.Secondary}" }, openers.Select(b => (string?)b.Attribute("Style")).ToArray());
+        Assert.All(openers, primary =>
+        {
+            Assert.Equal("{Binding PrimaryLabel}", (string?)primary.Attribute("Content"));
+            Assert.Equal("{Binding AutomationName}", (string?)primary.Attribute("AutomationProperties.Name"));
+        });
 
         // Reset is quiet (the subtle button) and goes through the view model, which asks first.
         var reset = view.Descendants(Wpf + "Button").Single(b => (string?)b.Attribute("Command") == "{Binding Home.ResetProgressCommand}");

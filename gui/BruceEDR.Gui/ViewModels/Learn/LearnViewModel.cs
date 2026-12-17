@@ -168,6 +168,10 @@ public sealed class LearnViewModel : ScoutObservable, IDisposable
     private string _loadLine = "Reading the lessons and incidents...";
     public string LoadLine { get => _loadLine; private set => Set(ref _loadLine, value); }
 
+    private string _readyLine = "";
+    /// <summary>"18 lessons, 23 incidents and 5 rule challenges are ready." once everything loaded, shown under the hero; empty otherwise (the notice says what went wrong).</summary>
+    public string ReadyLine { get => _readyLine; private set => Set(ref _readyLine, value); }
+
     private string _loadLevel = "plain";
     /// <summary>plain, watch, safe or threat: how the <see cref="LoadLine"/> is coloured, with the same words the other pages use.</summary>
     public string LoadLevel { get => _loadLevel; private set => Set(ref _loadLevel, value); }
@@ -276,6 +280,7 @@ public sealed class LearnViewModel : ScoutObservable, IDisposable
         IsLoading = true;
         LoadLine = "Reading the lessons and incidents...";
         LoadLevel = "plain";
+        ReadyLine = "";
         try
         {
             var (library, progress) = await Task.Run(() => (_source.Load(), _source.Progress.Load()), _lifetime.Token);
@@ -292,6 +297,7 @@ public sealed class LearnViewModel : ScoutObservable, IDisposable
             {
                 LoadLine = $"{Count(lessons.Count, "lesson")}, {Count(incidents.Count, "incident")} and {Count(challenges.Count, "rule challenge")} are ready.";
                 LoadLevel = "safe";
+                ReadyLine = LoadLine;
             }
             else
             {

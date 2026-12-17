@@ -164,6 +164,9 @@ public sealed class GuiLearnTests : IDisposable
         Assert.False(vm.Home.HasProgress);
         Assert.False(vm.HasProblems);
         Assert.Equal("safe", vm.LoadLevel);
+        Assert.Equal(vm.LoadLine, vm.ReadyLine);                                           // the sentence under the hero
+        Assert.EndsWith(" are ready.", vm.ReadyLine);
+        Assert.Contains("rule challenges", vm.ReadyLine);
     }
 
     [Fact]
