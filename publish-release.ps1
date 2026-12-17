@@ -105,6 +105,11 @@ $scoutStray = Get-ChildItem (Join-Path $stage "scout") -File | Where-Object Name
 if ($scoutStray) { throw "staged scout folder holds more than the starter rules: $($scoutStray.Name -join ', ')" }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "Replay") | Out-Null
 Copy-Item (Join-Path $root "Replay/scenarios") (Join-Path $stage "Replay/scenarios") -Recurse -Force
+# Education/lessons holds the lessons the Learn page and --lessons read. Copy that subfolder only: the Education
+# folder beside it holds source files, and a release without the lessons is a bug, not a smaller release.
+if (-not (Test-Path (Join-Path $root "Education/lessons"))) { throw "Education/lessons is missing: the release would ship no lessons" }
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "Education") | Out-Null
+Copy-Item (Join-Path $root "Education/lessons") (Join-Path $stage "Education/lessons") -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "intel") | Out-Null
 Copy-Item (Join-Path $root "intel/feeds") (Join-Path $stage "intel/feeds") -Recurse -Force
 # intel/geo is what the GUI's Network map resolves addresses against. Without it the tab

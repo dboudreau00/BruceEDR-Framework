@@ -41,7 +41,7 @@ public sealed class EducationShippedTests
     [Fact]
     public void The_model_answer_contains_every_attack_in_time_and_earns_full_marks()
     {
-        var list = Shipped();
+        var list = ExerciseCatalog.StarterSet(Shipped());
         var s = new ExerciseSession(list, TeachingFixtures.ShippedRules(), ExerciseCatalog.StarterSetName, fullSet: true);
         ExercisePlayer.RunToEnd(s, ScriptedLearner.ModelAnswer(list));
         var r = ExerciseReportBuilder.Build(s, new DateOnly(2026, 12, 13), "3.8.0");
@@ -62,7 +62,7 @@ public sealed class EducationShippedTests
     [Fact]
     public void A_learner_who_does_nothing_misses_every_attack_and_loses_the_ransomware_data()
     {
-        var s = new ExerciseSession(Shipped(), TeachingFixtures.ShippedRules(), ExerciseCatalog.StarterSetName, fullSet: true);
+        var s = new ExerciseSession(ExerciseCatalog.StarterSet(Shipped()), TeachingFixtures.ShippedRules(), ExerciseCatalog.StarterSetName, fullSet: true);
         ExercisePlayer.RunToEnd(s, null);
         var r = ExerciseReportBuilder.Build(s, new DateOnly(2026, 12, 13), "3.8.0");
         Assert.Equal(9, r.Metrics.Misses);

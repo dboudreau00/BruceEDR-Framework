@@ -45,6 +45,10 @@ public enum LaunchMode
     Exercise,
     /// <summary>--verify-certificate &lt;file&gt;: check an exercise certificate against its verification code.</summary>
     VerifyCertificate,
+    /// <summary>--lessons [&lt;id&gt; [--answers &lt;list&gt;]]: list the lessons, print one, or grade the answers to its questions. Reads files only.</summary>
+    Lessons,
+    /// <summary>--progress [--reset]: print the learner's education progress in plain words, or forget it. One small file in the app's data folder.</summary>
+    Progress,
     /// <summary>--set-virustotal-key: store the VirusTotal API key where only SYSTEM and Administrators can read it.</summary>
     SetVirusTotalKey,
     /// <summary>--set-unpacme-key: store the UnpacMe API key where only SYSTEM and Administrators can read it.</summary>
@@ -99,6 +103,11 @@ public static class LaunchModes
         if (Has(args, "--set-unpacme-key")) return LaunchMode.SetUnpacMeKey;
         if (Has(args, "--lookup")) return LaunchMode.Lookup;
         if (Has(args, "--submit")) return LaunchMode.Submit;
+        // The words that only make sense beside --exercise, --lessons or --progress still reach that command, which says what is missing,
+        // rather than falling through to a bare launch of the desktop app.
+        if (Has(args, "--module")) return LaunchMode.Exercise;
+        if (Has(args, "--lessons") || Has(args, "--answers")) return LaunchMode.Lessons;
+        if (Has(args, "--progress") || Has(args, "--reset")) return LaunchMode.Progress;
         if (runningAsService) return LaunchMode.Service;
         return Has(args, "--console") ? LaunchMode.Console : LaunchMode.DesktopApp;
     }
@@ -116,9 +125,9 @@ public static class LaunchModes
     /// <summary>Commands that take two values: an input and an output.</summary>
     private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
     /// <summary>Commands whose value may be left out: --exercise alone plays the whole set, --exercise 3 one incident.</summary>
-    private static readonly string[] CommandsWithOptionalValue = { "--exercise" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json" };
-    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service" };
+    private static readonly string[] CommandsWithOptionalValue = { "--exercise", "--lessons" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset" };
+    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service", "--module", "--answers" };
 
     /// <summary>
     /// What is wrong with <paramref name="args"/>, in a sentence for the person who typed them, or null when every
@@ -136,7 +145,7 @@ public static class LaunchModes
                 // The next word is this option's value unless it is another option, so "--rules --scenarios x" is a
                 // missing value rather than a rules folder called "--scenarios".
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                    return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--speed", StringComparison.OrdinalIgnoreCase) ? "<n>" : "<path>")}";
+                    return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--speed", StringComparison.OrdinalIgnoreCase) ? "<n>" : string.Equals(a, "--module", StringComparison.OrdinalIgnoreCase) ? "<name>" : string.Equals(a, "--answers", StringComparison.OrdinalIgnoreCase) ? "<list>" : "<path>")}";
                 i++;
                 continue;
             }

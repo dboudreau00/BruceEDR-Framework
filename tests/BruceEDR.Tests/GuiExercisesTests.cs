@@ -75,10 +75,13 @@ public sealed class GuiExercisesTests
         await vm.EnsureLoadedAsync();
 
         Assert.True(vm.IsChoosing);
-        Assert.Equal("10 incidents are ready.", vm.LoadLine);
-        Assert.Equal(11, vm.Choices.Count);
+        var catalog = ExerciseCatalog.LoadDirectory(TeachingFixtures.RepoFile("Replay", "scenarios", "education"), out _);
+        int starter = ExerciseCatalog.StarterSet(catalog).Count;   // "the whole set" is the starter set; the rest are offered one by one
+        Assert.Equal(10, starter);
+        Assert.Equal($"{catalog.Count} incidents are ready.", vm.LoadLine);
+        Assert.Equal(catalog.Count + 1, vm.Choices.Count);
         Assert.Null(vm.Choices[0].Incident);
-        Assert.Equal("The whole set: 10 incidents", vm.Choices[0].Label);
+        Assert.Equal($"The whole set: {starter} incidents", vm.Choices[0].Label);
         Assert.Same(vm.Choices[0], vm.SelectedChoice);
         Assert.Contains("earns the PDF certificate", vm.ChoiceDetail);
         Assert.StartsWith("Incident 1: ", vm.Choices[1].Label);
@@ -159,7 +162,7 @@ public sealed class GuiExercisesTests
         Assert.Equal("F", vm.Grade);
         Assert.Equal("threat", vm.GradeLevel);
         Assert.Contains(vm.SetMetrics, m => m.Name == "Missed attacks" && m.Value == "9");
-        Assert.Equal(10, vm.IncidentReports.Count);
+        Assert.Equal(10, vm.IncidentReports.Count);   // the whole set is the starter set of ten, however many incidents ship
         Assert.All(vm.Incidents, r => Assert.StartsWith($"Incident {r.Number}: ", r.Heading));
 
         string id = MachineIdentifier.Derive(MachineGuid);

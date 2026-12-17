@@ -184,6 +184,15 @@
           <Directory Id="ShippedEducationDir" Name="education" />
         </Directory>
       </Directory>
+      <!-- The lessons the Learn page and the lessons command read: Education\lessons\<module>\NN-slug.json. -->
+      <Directory Id="ShippedLessonsRootDir" Name="Education">
+        <Directory Id="ShippedLessonsDir" Name="lessons">
+          <Directory Id="ShippedLessonsBeginnerDir" Name="beginner" />
+          <Directory Id="ShippedLessonsIntermediateDir" Name="intermediate" />
+          <Directory Id="ShippedLessonsAdvancedDir" Name="advanced" />
+          <Directory Id="ShippedLessonsMasteryDir" Name="mastery" />
+        </Directory>
+      </Directory>
     </DirectoryRef>
 
     <!-- Deletes, just before the files are written, what an install over an older copy would otherwise
@@ -238,6 +247,10 @@
         <RemoveFile Id="StaleEducation15" Directory="ShippedEducationDir" Name="15-uac-bypass-service-install.jsonl" On="install" />
         <RemoveFile Id="StaleEducation16" Directory="ShippedEducationDir" Name="16-injection-trusted-program.jsonl" On="install" />
         <RemoveFile Id="StaleEducation17" Directory="ShippedEducationDir" Name="17-trusted-updater-second-stage.jsonl" On="install" />
+
+        <!-- One row per shipped lesson file, by exact name, under the module's directory id (ShippedLessons<Module>Dir),
+             for example: <RemoveFile Id="StaleLessonB01" Directory="ShippedLessonsBeginnerDir" Name="01-reading-an-alert.json" On="install" />.
+             A test keeps this list equal to Education\lessons\<module>\*.json. -->
 
         <RemoveFile Id="LegacyAgentDll" Directory="InstallDir" Name="BruceEDR.dll" On="install" />
         <RemoveFile Id="LegacyGuiDll" Directory="InstallDir" Name="BruceEDR.Gui.dll" On="install" />
