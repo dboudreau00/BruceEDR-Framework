@@ -419,7 +419,7 @@
                             <TextBlock Text="Open the live console" Style="{StaticResource HeaderLabel}"/>
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource Btn.Danger}" Command="{Binding FinishCommand}" Margin="8,0,0,0"
+                    <Button Style="{StaticResource Btn.Secondary}" Command="{Binding FinishCommand}" Margin="8,0,0,0"
                             Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}"
                             ToolTip="Ends now. What was still to come plays at once, so the report shows what an incident left alone would have done."
                             AutomationProperties.Name="End the exercise now">
