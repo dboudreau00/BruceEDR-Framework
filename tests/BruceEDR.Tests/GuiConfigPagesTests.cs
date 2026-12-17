@@ -27,6 +27,7 @@ public class GuiConfigPagesTests
         new object[] { "CoverageView", "ViewModels/MainViewModel.cs" },
         new object[] { "IntegrationsView", "ViewModels/Status/IntegrationsViewModel.cs" },
         new object[] { "WatchlistView", "ViewModels/WatchlistViewModel.cs" },
+        new object[] { "ScoutView", "ViewModels/ScoutEditor/ScoutViewModel.cs" },
     };
 
     // ---------------------------------------------------------------- the wrapping row
@@ -226,5 +227,65 @@ public class GuiConfigPagesTests
         // Form fields are 37 DIP high.
         Assert.Matches(@"x:Key=""CellInput""[\s\S]*?Property=""Height"" Value=""37""", xaml);
         Assert.Matches(@"x:Key=""CellPicker""[\s\S]*?Property=""Height"" Value=""37""", xaml);
+    }
+
+    // ---------------------------------------------------------------- Scout
+    [Fact]
+    public void Scout_Keeps_Its_Save_Bar_The_Three_Modes_And_The_Rule_Editor_In_A_Wrapping_Row()
+    {
+        string xaml = Gui("Views", "ScoutView.xaml");
+
+        // Save is in view at any height: the bar is docked at the bottom, outside the scrolling page.
+        Assert.Matches(@"<Border DockPanel\.Dock=""Bottom""[\s\S]*?Command=""\{Binding SaveCommand\}""[\s\S]*?</Border>\s*<ScrollViewer Style=""\{StaticResource Page\.Scroll\}"">", xaml);
+        Assert.Contains("Command=\"{Binding ReloadCommand}\"", xaml);
+
+        // Off, Dry run and Armed, for Scout and for the selected rule, say what they are in words.
+        foreach (var (name, parameter) in new[] { ("Scout mode: off", "off"), ("Scout mode: dry run", "dryrun"), ("Scout mode: armed", "armed"),
+                                                  ("This rule: off", "off"), ("This rule: dry run", "dryrun"), ("This rule: armed", "armed") })
+            Assert.Contains($"CommandParameter=\"{parameter}\"", xaml);
+        foreach (var name in new[] { "Scout mode: off", "Scout mode: dry run", "Scout mode: armed", "This rule: off", "This rule: dry run", "This rule: armed" })
+            Assert.Contains($"AutomationProperties.Name=\"{name}\"", xaml);
+        Assert.Contains("AutomationProperties.ItemStatus\" Value=\"Selected\"", xaml);
+
+        // The rule list and the editor are one flowing row: side by side with room, stacked without.
+        Assert.Contains("<v:FlowPanel Gap=\"18\" RowGap=\"18\">", xaml);
+        Assert.Contains("v:FlowPanel.Basis=\"266\"", xaml);
+        Assert.Contains("Visibility=\"{Binding HasSelectedRule, Converter={StaticResource BoolToVis}}\"", xaml);
+    }
+
+    [Fact]
+    public void Scout_Takes_The_Unlock_Password_Only_In_A_Password_Box_And_The_Modals_Open_On_Cancel()
+    {
+        string xaml = Gui("Views", "ScoutView.xaml");
+        string overlay = xaml[xaml.IndexOf("<Grid x:Name=\"PasswordOverlay\"", StringComparison.Ordinal)..];
+
+        foreach (var box in new[] { "CurrentPassword", "NewPassword", "ConfirmPassword" })
+            Assert.Matches($@"<PasswordBox x:Name=""{box}"" Style=""\{{StaticResource KeyBox\}}""", overlay);
+        Assert.DoesNotContain("<TextBox", overlay);                       // no field of the password dialog can show what is typed
+        Assert.DoesNotContain("Password=\"{Binding", xaml);               // and no password sits in a bindable string
+        var key = XDocument.Parse(xaml).Root!.Descendants(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "KeyBox");
+        Assert.Equal("PasswordBox", (string?)key.Attribute("TargetType"));
+        Assert.Equal("{StaticResource Input.Password}", (string?)key.Attribute("BasedOn"));
+        Assert.Contains("_vm.SetPassword(_vm.PasswordNeedsCurrent ? CurrentPassword.Password : null, NewPassword.Password, ConfirmPassword.Password)", Gui("Views", "ScoutView.xaml.cs"));
+
+        // Every confirmation still has a Cancel that is the default button, and the dim sheet is the ground colour, not a literal.
+        Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(xaml, "AutomationProperties.AutomationId=\"ModalCancel\"").Count);
+        Assert.Contains("<SolidColorBrush Color=\"{StaticResource Ink}\" Opacity=\"0.82\"/>", xaml);
+    }
+
+    [Fact]
+    public void Scout_Fields_Are_37_High_And_Every_Single_Line_Field_Uses_One_Of_The_Field_Styles()
+    {
+        var doc = XDocument.Parse(Gui("Views", "ScoutView.xaml"));
+        foreach (var key in new[] { "FieldText", "FieldPicker", "KeyBox" })
+        {
+            var style = doc.Root!.Descendants(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == key);
+            Assert.Equal("37", (string?)style.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "Height").Attribute("Value"));
+        }
+        var loose = doc.Descendants(Wpf + "TextBox")
+            .Where(t => (string?)t.Attribute("AcceptsReturn") != "True")
+            .Where(t => !((string?)t.Attribute("Style") ?? "").Contains("Field") && !((string?)t.Attribute("Style") ?? "").Contains("MiniInput"))
+            .Select(t => (string?)t.Attribute("AutomationProperties.Name")).ToList();
+        Assert.Empty(loose);
     }
 }

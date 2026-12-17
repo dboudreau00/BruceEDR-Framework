@@ -141,20 +141,24 @@
         <Style x:Key="Tick" TargetType="CheckBox">
             <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
             <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
-            <Setter Property="FontSize" Value="{StaticResource Size.Body}"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <StackPanel Orientation="Horizontal" Background="Transparent">
-                            <Border x:Name="box" Width="20" Height="20" CornerRadius="4" BorderThickness="1.5"
-                                    Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Mist}">
+                        <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="box" Width="20" Height="20" CornerRadius="{StaticResource Radius.Chip}" BorderThickness="1.5" VerticalAlignment="Top" Margin="0,1,0,0"
+                                    Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.Mist}">
                                 <TextBlock x:Name="tick" Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="12" Visibility="Collapsed"
                                            HorizontalAlignment="Center" Foreground="{StaticResource Brush.OnAccent}"/>
                             </Border>
-                            <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
+                            <ContentPresenter Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="box" Property="Background" Value="{StaticResource Brush.Accent}"/>
@@ -162,7 +166,7 @@
                                 <Setter TargetName="tick" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
+                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Brush.AccentHover}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -237,36 +241,48 @@
         </Style>
         <Style x:Key="BadgeText" TargetType="TextBlock" BasedOn="{StaticResource Tag.Text}"/>
 
-        <!-- The dim sheet behind a modal -->
+        <!-- The dim sheet behind a modal: the ground colour at 82%, so the page shows through and is plainly out of reach -->
         <Style x:Key="Scrim" TargetType="Grid">
-            <Setter Property="Background" Value="#B0070910"/>
+            <Setter Property="Background">
+                <Setter.Value>
+                    <SolidColorBrush Color="{StaticResource Ink}" Opacity="0.82"/>
+                </Setter.Value>
+            </Setter>
             <Setter Property="Visibility" Value="Collapsed"/>
             <Setter Property="Panel.ZIndex" Value="50"/>
         </Style>
         <Style x:Key="ModalCard" TargetType="Border" BasedOn="{StaticResource Card}">
             <Setter Property="Background" Value="{StaticResource Brush.Panel}"/>
-            <Setter Property="MaxWidth" Value="660"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.LineStrong}"/>
+            <Setter Property="MaxWidth" Value="620"/>
             <Setter Property="Margin" Value="24"/>
-            <Setter Property="Padding" Value="22,18"/>
+            <Setter Property="Padding" Value="24"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="HorizontalAlignment" Value="Center"/>
             <Setter Property="Effect">
                 <Setter.Value>
-                    <DropShadowEffect BlurRadius="28" ShadowDepth="6" Opacity="0.7" Color="Black"/>
+                    <DropShadowEffect BlurRadius="32" ShadowDepth="8" Opacity="0.7" Color="Black"/>
                 </Setter.Value>
             </Setter>
+        </Style>
+        <Style x:Key="ModalTitle" TargetType="TextBlock" BasedOn="{StaticResource Text.Title}">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="AutomationProperties.HeadingLevel" Value="Level2"/>
         </Style>
 
         <!-- A row of the add-step list: the whole row is the button, its content runs from the left -->
         <Style x:Key="ChoiceRow" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Margin" Value="0,0,0,5"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd" CornerRadius="6" BorderThickness="1" Padding="10,8"
-                                Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}">
+                        <Border x:Name="bd" CornerRadius="{StaticResource Radius.Control}" BorderThickness="1" Padding="14,11"
+                                Background="{StaticResource Brush.InkRaised}" BorderBrush="{TemplateBinding BorderBrush}">
                             <ContentPresenter HorizontalAlignment="Stretch"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -283,12 +299,18 @@
             </Setter>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Look}" Value="host">
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Watch}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Look}" Value="danger">
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Threat}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
                 </DataTrigger>
             </Style.Triggers>
+        </Style>
+
+        <!-- A password box that is a form field: the real secure control, 37 DIP high -->
+        <Style x:Key="KeyBox" TargetType="PasswordBox" BasedOn="{StaticResource Input.Password}">
+            <Setter Property="Height" Value="37"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
 
         <!-- Fields are 37 DIP high, the text in the middle -->
@@ -1239,19 +1261,21 @@
         <!-- ============================ the add-step list ============================ -->
         <Grid x:Name="AddStepOverlay" Style="{StaticResource Scrim}" MouseLeftButtonDown="OnScrimClick"
               Visibility="{Binding IsAddStepOpen, Converter={StaticResource BoolToVis}}">
-            <Border Style="{StaticResource ModalCard}" MaxWidth="700" MaxHeight="520" VerticalAlignment="Center" MouseLeftButtonDown="OnModalCardClick">
+            <Border Style="{StaticResource ModalCard}" MaxWidth="700" MaxHeight="580" VerticalAlignment="Center" MouseLeftButtonDown="OnModalCardClick">
                 <DockPanel>
-                    <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-                        <TextBlock Text="Add a step" Style="{StaticResource Text.Title}"/>
-                        <Button Style="{StaticResource Btn.Subtle}" Padding="10,3" FontSize="11" HorizontalAlignment="Right" Command="{Binding CloseAddStepCommand}"
-                                AutomationProperties.Name="Close the list of actions">
-                            <TextBlock Text="Close"/>
-                        </Button>
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Add a step" Style="{StaticResource ModalTitle}" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Style="{StaticResource Btn.Icon}" Content="&#xE711;" Margin="12,0,0,0" ToolTip="Close"
+                                Command="{Binding CloseAddStepCommand}" AutomationProperties.Name="Close the list of actions"/>
                     </Grid>
-                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Cap}" Margin="0,0,0,8"
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Cap}" Margin="0,0,0,14"
                                Text="Each step is added at the bottom. Host-level steps act on the whole PC and are marked."/>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding ActionChoices}">
+                        <ItemsControl ItemsSource="{Binding ActionChoices}" Focusable="False">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="{x:Type vm:ScoutActionChoice}">
                                     <Button Style="{StaticResource ChoiceRow}" IsEnabled="{Binding IsEnabled}"
@@ -1259,14 +1283,14 @@
                                             AutomationProperties.Name="{Binding AutomationName}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="34"/>
+                                                <ColumnDefinition Width="36"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="15" VerticalAlignment="Top" Margin="0,2,0,0"
                                                        Foreground="{StaticResource Brush.Mist}"/>
                                             <StackPanel Grid.Column="1">
                                                 <WrapPanel>
-                                                    <TextBlock Text="{Binding Action}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" Margin="0,0,8,0"/>
+                                                    <TextBlock Text="{Binding Action}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                                     <Border Style="{StaticResource BadgePill}" Visibility="{Binding IsHostLevel, Converter={StaticResource BoolToVis}}">
                                                         <TextBlock Text="{Binding HostBadge}" Style="{StaticResource BadgeText}"/>
                                                     </Border>
@@ -1287,62 +1311,77 @@
 
         <!-- ============================ arming confirmation ============================ -->
         <Grid x:Name="ArmOverlay" Style="{StaticResource Scrim}" Visibility="{Binding IsArmConfirmOpen, Converter={StaticResource BoolToVis}}">
-            <ContentControl Content="{Binding PendingArm}">
+            <ContentControl Content="{Binding PendingArm}" IsTabStop="False">
                 <ContentControl.ContentTemplate>
                     <DataTemplate DataType="{x:Type vm:ScoutArmRequest}">
-                        <Border Style="{StaticResource ModalCard}" MaxHeight="620" BorderBrush="{StaticResource Brush.Ember}">
+                        <Border Style="{StaticResource ModalCard}" MaxHeight="640" BorderBrush="{StaticResource Brush.EmberLine}">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                                    <Button Style="{StaticResource Btn.Subtle}" IsDefault="True" Margin="0,0,10,0" Padding="16,7"
+                                <Grid DockPanel.Dock="Bottom" Margin="0,18,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Style="{StaticResource Btn.Subtle}" IsDefault="True"
                                             Command="{Binding DataContext.CancelArmCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             AutomationProperties.AutomationId="ModalCancel" AutomationProperties.Name="Cancel, do not arm">
                                         <TextBlock Text="Cancel"/>
                                     </Button>
-                                    <Button Style="{StaticResource Btn.Danger}" Padding="16,7"
+                                    <Button Grid.Column="2" Style="{StaticResource Btn.Danger}"
                                             Command="{Binding DataContext.ConfirmArmCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             AutomationProperties.Name="Arm now">
                                         <TextBlock Text="Arm now"/>
                                     </Button>
-                                </StackPanel>
+                                </Grid>
                                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                                     <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Ember}" Margin="0,2,10,0"/>
-                                            <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Title}" FontSize="16"/>
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding Intro}" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource Brush.Ember}" Margin="0,3,12,0" VerticalAlignment="Top"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" Style="{StaticResource ModalTitle}"/>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Intro}" Style="{StaticResource Text.Body}" FontSize="{StaticResource Size.Control}" TextWrapping="Wrap" Margin="0,12,0,0"/>
                                         <TextBlock Text="{Binding GlobalNote}" Style="{StaticResource Cap}" Margin="0,6,0,0"/>
-                                        <TextBlock Text="{Binding HostNote}" Style="{StaticResource Err}" Foreground="{StaticResource Brush.Watch}"
-                                                   Visibility="{Binding HasHostNote, Converter={StaticResource BoolToVis}}"/>
-                                        <ItemsControl ItemsSource="{Binding Rules}" Margin="0,12,0,0">
+                                        <Border Style="{StaticResource Notice.Watch}" Margin="0,12,0,0" Visibility="{Binding HasHostNote, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{Binding HostNote}" Style="{StaticResource Notice.Text}" Margin="0"/>
+                                        </Border>
+                                        <ItemsControl ItemsSource="{Binding Rules}" Margin="0,14,0,0" Focusable="False">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate DataType="{x:Type vm:ScoutArmRuleInfo}">
-                                                    <Border Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1" CornerRadius="8"
-                                                            Padding="12,10" Margin="0,0,0,8">
+                                                    <Border Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1"
+                                                            CornerRadius="{StaticResource Radius.Control}" Padding="16,13" Margin="0,0,0,10">
                                                         <StackPanel>
                                                             <WrapPanel>
-                                                                <TextBlock Text="Rule" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                                <TextBlock Text="RULE" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                                 <TextBlock Text="{Binding Id}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" Margin="0,0,10,0"/>
-                                                                <TextBlock Text="{Binding Names}" Style="{StaticResource Cap}" FontFamily="{StaticResource Font.Data}"/>
+                                                                <TextBlock Text="{Binding Names}" Style="{StaticResource Cap}" FontFamily="{StaticResource Font.Data}" VerticalAlignment="Center"/>
                                                             </WrapPanel>
 
-                                                            <TextBlock Text="{Binding PowerOffWarning}" Style="{StaticResource Err}" FontWeight="Bold" FontSize="12"
-                                                                       Visibility="{Binding HasPowerOffWarning, Converter={StaticResource BoolToVis}}"/>
+                                                            <Border Style="{StaticResource Notice.Threat}" Margin="0,10,0,0" Padding="12,9"
+                                                                    Visibility="{Binding HasPowerOffWarning, Converter={StaticResource BoolToVis}}">
+                                                                <TextBlock Text="{Binding PowerOffWarning}" Style="{StaticResource Notice.Text}" FontWeight="Bold" Margin="0"/>
+                                                            </Border>
 
-                                                            <TextBlock Text="HOST-LEVEL STEPS IN THIS RULE" Style="{StaticResource Lbl}" Margin="0,10,0,4"
+                                                            <TextBlock Text="HOST-LEVEL STEPS IN THIS RULE" Style="{StaticResource Lbl}" Margin="0,12,0,5"
                                                                        Visibility="{Binding HasHostSteps, Converter={StaticResource BoolToVis}}"/>
-                                                            <ItemsControl ItemsSource="{Binding HostSteps}" Visibility="{Binding HasHostSteps, Converter={StaticResource BoolToVis}}">
+                                                            <ItemsControl ItemsSource="{Binding HostSteps}" Focusable="False" Visibility="{Binding HasHostSteps, Converter={StaticResource BoolToVis}}">
                                                                 <ItemsControl.ItemTemplate>
                                                                     <DataTemplate>
-                                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
-                                                                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="11" Margin="0,2,7,0" VerticalAlignment="Top" Foreground="{StaticResource Brush.Watch}"/>
-                                                                            <TextBlock Text="{Binding}" Style="{StaticResource Text.Body}" FontSize="11.5" TextWrapping="Wrap" MaxWidth="560"
-                                                                                       Foreground="{StaticResource Brush.Watch}"/>
-                                                                        </StackPanel>
+                                                                        <Grid Margin="0,0,0,4">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="Auto"/>
+                                                                                <ColumnDefinition Width="*"/>
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12" Margin="0,2,8,0" VerticalAlignment="Top" Foreground="{StaticResource Brush.Watch}"/>
+                                                                            <TextBlock Grid.Column="1" Text="{Binding}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Watch}"/>
+                                                                        </Grid>
                                                                     </DataTemplate>
                                                                 </ItemsControl.ItemTemplate>
                                                             </ItemsControl>
-                                                            <TextBlock Text="No host-level steps in this rule." Margin="0,8,0,0">
+                                                            <TextBlock Text="No host-level steps in this rule." Margin="0,10,0,0">
                                                                 <TextBlock.Style>
                                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource Cap}">
                                                                         <Setter Property="Visibility" Value="Collapsed"/>
@@ -1355,21 +1394,26 @@
                                                                 </TextBlock.Style>
                                                             </TextBlock>
 
-                                                            <TextBlock Text="RUNNING NOW WITH A WATCHED NAME: ARMING ACTS ON THESE AT ONCE" Style="{StaticResource Lbl}" Margin="0,10,0,4"/>
-                                                            <ItemsControl ItemsSource="{Binding Running}" Visibility="{Binding HasRunning, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="RUNNING NOW WITH A WATCHED NAME: ARMING ACTS ON THESE AT ONCE" Style="{StaticResource Lbl}" Margin="0,12,0,5"/>
+                                                            <ItemsControl ItemsSource="{Binding Running}" Focusable="False" Visibility="{Binding HasRunning, Converter={StaticResource BoolToVis}}">
                                                                 <ItemsControl.ItemTemplate>
                                                                     <DataTemplate>
-                                                                        <TextBlock Text="{Binding}" FontFamily="{StaticResource Font.Data}" FontSize="11.5" Foreground="{StaticResource Brush.Ember}" Margin="0,0,0,2"/>
+                                                                        <TextBlock Text="{Binding}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
+                                                                                   Foreground="{StaticResource Brush.Ember}" TextWrapping="Wrap" Margin="0,0,0,3"/>
                                                                     </DataTemplate>
                                                                 </ItemsControl.ItemTemplate>
                                                             </ItemsControl>
                                                             <TextBlock Text="{Binding MoreText}" Style="{StaticResource Cap}" Visibility="{Binding HasMoreRunning, Converter={StaticResource BoolToVis}}"/>
                                                             <TextBlock Text="None of the watched programs is running now." Style="{StaticResource Cap}" Visibility="{Binding NothingRunning, Converter={StaticResource BoolToVis}}"/>
-                                                            <StackPanel Orientation="Horizontal" Visibility="{Binding ScanFailed, Converter={StaticResource BoolToVis}}">
-                                                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="11" Margin="0,2,7,0" VerticalAlignment="Top" Foreground="{StaticResource Brush.Watch}"/>
-                                                                <TextBlock Style="{StaticResource Cap}" Foreground="{StaticResource Brush.Watch}" MaxWidth="540"
+                                                            <Grid Visibility="{Binding ScanFailed, Converter={StaticResource BoolToVis}}">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12" Margin="0,2,8,0" VerticalAlignment="Top" Foreground="{StaticResource Brush.Watch}"/>
+                                                                <TextBlock Grid.Column="1" Style="{StaticResource Cap}" Foreground="{StaticResource Brush.Watch}"
                                                                            Text="{Binding ScanProblem, StringFormat='The running programs could not be listed ({0}). If one is running, arming acts on it.'}"/>
-                                                            </StackPanel>
+                                                            </Grid>
                                                         </StackPanel>
                                                     </Border>
                                                 </DataTemplate>
@@ -1386,34 +1430,43 @@
 
         <!-- ============================ custom commands ============================ -->
         <Grid x:Name="CustomOverlay" Style="{StaticResource Scrim}" Visibility="{Binding IsCustomModalOpen, Converter={StaticResource BoolToVis}}">
-            <Border Style="{StaticResource ModalCard}" MaxHeight="640" BorderBrush="{StaticResource Brush.Threat}">
+            <Border Style="{StaticResource ModalCard}" MaxHeight="660" BorderBrush="{StaticResource Brush.ThreatLine}">
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                        <Button x:Name="CustomCancel" Style="{StaticResource Btn.Subtle}" IsDefault="True" Margin="0,0,10,0" Padding="16,7"
+                    <Grid DockPanel.Dock="Bottom" Margin="0,18,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="CustomCancel" Style="{StaticResource Btn.Subtle}" IsDefault="True"
                                 Command="{Binding CancelCustomCommandsCommand}"
                                 AutomationProperties.AutomationId="ModalCancel" AutomationProperties.Name="Cancel, keep custom commands off">
                             <TextBlock Text="Cancel"/>
                         </Button>
-                        <Button x:Name="CustomTurnOn" Style="{StaticResource Btn.Danger}" Padding="16,7" Command="{Binding ConfirmCustomCommandsCommand}"
+                        <Button x:Name="CustomTurnOn" Grid.Column="2" Style="{StaticResource Btn.Danger}" Command="{Binding ConfirmCustomCommandsCommand}"
                                 AutomationProperties.Name="Turn on custom commands">
                             <TextBlock Text="Turn on"/>
                         </Button>
-                    </StackPanel>
+                    </Grid>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Threat}" Margin="0,2,10,0"/>
-                                <TextBlock Text="{Binding CustomTitle}" Style="{StaticResource Text.Title}" FontSize="16"/>
-                            </StackPanel>
-                            <TextBlock Text="{Binding CustomWarning}" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Margin="0,12,0,0"/>
-                            <Border Background="{StaticResource Brush.ThreatDim}" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,12,0,0">
-                                <TextBlock Text="{Binding CustomAccountLine}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource Brush.Threat}" Margin="0,3,12,0" VerticalAlignment="Top"/>
+                                <TextBlock Grid.Column="1" Text="{Binding CustomTitle}" Style="{StaticResource ModalTitle}"/>
+                            </Grid>
+                            <TextBlock Text="{Binding CustomWarning}" Style="{StaticResource Text.Body}" FontSize="{StaticResource Size.Control}" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                            <Border Style="{StaticResource Notice.Threat}" Margin="0,14,0,0" Padding="14,11">
+                                <TextBlock Text="{Binding CustomAccountLine}" Style="{StaticResource Notice.Text}" FontWeight="SemiBold" Margin="0"/>
                             </Border>
-                            <Expander Margin="0,10,0,0" Header="What this means" Foreground="{StaticResource Brush.Mist}">
+                            <Expander Margin="0,12,0,0" Header="What this means" Foreground="{StaticResource Brush.Mist}" FontSize="{StaticResource Size.Control}">
                                 <TextBlock Text="{Binding CustomDetails}" Style="{StaticResource Cap}" Margin="0,8,0,0"/>
                             </Expander>
-                            <TextBlock Text="{Binding CustomPhraseLabel}" Style="{StaticResource Lbl}" Margin="0,14,0,5"/>
-                            <TextBox x:Name="PhraseBox" Style="{StaticResource Input}" FontFamily="{StaticResource Font.Data}"
+                            <TextBlock Text="{Binding CustomPhraseLabel}" Style="{StaticResource Lbl}" Margin="0,16,0,7"/>
+                            <TextBox x:Name="PhraseBox" Style="{StaticResource FieldMono}"
                                      Text="{Binding TypedPhrase, UpdateSourceTrigger=PropertyChanged}"
                                      AutomationProperties.Name="Type the phrase to continue"/>
                             <TextBlock Text="{Binding CustomModalError}" Style="{StaticResource Err}" Visibility="{Binding CustomModalError, Converter={StaticResource NonEmptyToVis}}"/>
@@ -1425,72 +1478,80 @@
 
         <!-- ============================ power off: four consequences ============================ -->
         <Grid x:Name="PowerOffOverlay" Style="{StaticResource Scrim}" Visibility="{Binding IsPowerOffModalOpen, Converter={StaticResource BoolToVis}}">
-            <ContentControl Content="{Binding PowerOffModal}">
+            <ContentControl Content="{Binding PowerOffModal}" IsTabStop="False">
                 <ContentControl.ContentTemplate>
                     <DataTemplate DataType="{x:Type vm:ScoutPowerOffModal}">
-                        <Border Style="{StaticResource ModalCard}" MaxHeight="620" BorderBrush="{StaticResource Brush.Threat}" MinWidth="520">
+                        <Border Style="{StaticResource ModalCard}" MaxHeight="640" BorderBrush="{StaticResource Brush.ThreatLine}">
                             <DockPanel>
-                                <Grid DockPanel.Dock="Bottom" Margin="0,16,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{Binding TickedText}" Style="{StaticResource Cap}" VerticalAlignment="Center"/>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                        <Button Style="{StaticResource Btn.Subtle}" IsDefault="True" Margin="0,0,10,0" Padding="16,7"
+                                <StackPanel DockPanel.Dock="Bottom" Margin="0,18,0,0">
+                                    <TextBlock Text="{Binding TickedText}" Style="{StaticResource Cap}" Margin="0,0,0,12"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Button Style="{StaticResource Btn.Subtle}" IsDefault="True"
                                                 Command="{Binding DataContext.CancelPowerOffCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 AutomationProperties.AutomationId="ModalCancel" AutomationProperties.Name="Cancel, leave it off">
                                             <TextBlock Text="Cancel"/>
                                         </Button>
-                                        <Button Style="{StaticResource Btn.Subtle}" Margin="0,0,10,0" Padding="16,7"
-                                                Command="{Binding DataContext.PowerOffBackCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                AutomationProperties.Name="Back to the previous consequence">
-                                            <TextBlock Text="Back"/>
-                                        </Button>
-                                        <Button Style="{StaticResource Btn.Primary}" Padding="16,7"
-                                                Command="{Binding DataContext.PowerOffNextCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                Visibility="{Binding IsConsequenceStage, Converter={StaticResource BoolToVis}}"
-                                                AutomationProperties.Name="Next consequence">
-                                            <TextBlock Text="Next"/>
-                                        </Button>
-                                        <Button Style="{StaticResource Btn.Danger}" Padding="16,7"
-                                                Command="{Binding DataContext.ConfirmPowerOffCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                Visibility="{Binding IsReview, Converter={StaticResource BoolToVis}}"
-                                                AutomationProperties.Name="Confirm and turn it on">
-                                            <TextBlock Text="Turn it on"/>
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                            <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,10,0"
+                                                    Command="{Binding DataContext.PowerOffBackCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    AutomationProperties.Name="Back to the previous consequence">
+                                                <TextBlock Text="Back"/>
+                                            </Button>
+                                            <Button Style="{StaticResource Btn.Primary}"
+                                                    Command="{Binding DataContext.PowerOffNextCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Visibility="{Binding IsConsequenceStage, Converter={StaticResource BoolToVis}}"
+                                                    AutomationProperties.Name="Next consequence">
+                                                <TextBlock Text="Next"/>
+                                            </Button>
+                                            <Button Style="{StaticResource Btn.Danger}"
+                                                    Command="{Binding DataContext.ConfirmPowerOffCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Visibility="{Binding IsReview, Converter={StaticResource BoolToVis}}"
+                                                    AutomationProperties.Name="Confirm and turn it on">
+                                                <TextBlock Text="Turn it on"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
                                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                                     <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE7E8;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Threat}" Margin="0,2,10,0"/>
-                                            <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Title}" FontSize="16"/>
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding Subject}" Style="{StaticResource Cap}" Margin="0,6,0,0"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE7E8;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource Brush.Threat}" Margin="0,3,12,0" VerticalAlignment="Top"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" Style="{StaticResource ModalTitle}"/>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Subject}" Style="{StaticResource Cap}" Margin="0,8,0,0"/>
 
                                         <!-- one consequence at a time -->
-                                        <StackPanel Visibility="{Binding IsConsequenceStage, Converter={StaticResource BoolToVis}}" Margin="0,14,0,0">
+                                        <StackPanel Visibility="{Binding IsConsequenceStage, Converter={StaticResource BoolToVis}}" Margin="0,16,0,0">
                                             <TextBlock Text="{Binding StageText, StringFormat='CONSEQUENCE {0}'}" Style="{StaticResource Lbl}"/>
-                                            <Border Background="{StaticResource Brush.ThreatDim}" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="1" CornerRadius="8" Padding="14,12">
-                                                <TextBlock Text="{Binding Current.Text}" Style="{StaticResource Text.Body}" FontSize="13.5" TextWrapping="Wrap" LineHeight="20"/>
+                                            <Border Style="{StaticResource Notice.Threat}" Padding="16,14">
+                                                <TextBlock Text="{Binding Current.Text}" Style="{StaticResource Notice.Text}" FontSize="{StaticResource Size.Body}" Margin="0" LineHeight="21"/>
                                             </Border>
-                                            <CheckBox Style="{StaticResource Tick}" Margin="0,14,0,0" IsChecked="{Binding Current.IsTicked, Mode=TwoWay}"
+                                            <CheckBox Style="{StaticResource Tick}" Margin="0,16,0,0" IsChecked="{Binding Current.IsTicked, Mode=TwoWay}"
                                                       Content="I have read this and I accept it."
                                                       AutomationProperties.Name="I have read this consequence and I accept it"/>
                                         </StackPanel>
 
                                         <!-- the review: all four, each with its own box -->
-                                        <StackPanel Visibility="{Binding IsReview, Converter={StaticResource BoolToVis}}" Margin="0,14,0,0">
+                                        <StackPanel Visibility="{Binding IsReview, Converter={StaticResource BoolToVis}}" Margin="0,16,0,0">
                                             <TextBlock Text="REVIEW" Style="{StaticResource Lbl}"/>
-                                            <TextBlock Style="{StaticResource Cap}" Margin="0,0,0,8"
+                                            <TextBlock Style="{StaticResource Cap}" Margin="0,0,0,10"
                                                        Text="All four boxes must be ticked before this can be turned on. Untick one and the button switches off again."/>
-                                            <ItemsControl ItemsSource="{Binding Consequences}">
+                                            <ItemsControl ItemsSource="{Binding Consequences}" Focusable="False">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate DataType="{x:Type vm:ScoutConsequence}">
-                                                        <Border Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,0,0,6">
+                                                        <Border Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1"
+                                                                CornerRadius="{StaticResource Radius.Control}" Padding="14,11" Margin="0,0,0,8">
                                                             <CheckBox Style="{StaticResource Tick}" IsChecked="{Binding IsTicked, Mode=TwoWay}" AutomationProperties.Name="{Binding Label}">
-                                                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="540" Style="{StaticResource Text.Body}" FontSize="12"/>
+                                                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Style="{StaticResource Text.Body}" FontSize="{StaticResource Size.Control}"/>
                                                             </CheckBox>
                                                         </Border>
                                                     </DataTemplate>
@@ -1508,30 +1569,37 @@
 
         <!-- ============================ set the unlock password ============================ -->
         <Grid x:Name="PasswordOverlay" Style="{StaticResource Scrim}" Visibility="{Binding IsSetPasswordOpen, Converter={StaticResource BoolToVis}}">
-            <Border Style="{StaticResource ModalCard}" MaxWidth="480" MinWidth="420">
-                <StackPanel>
-                    <TextBlock Text="Unlock password" Style="{StaticResource Text.Title}" FontSize="16"/>
-                    <TextBlock Text="{Binding PasswordRule}" Style="{StaticResource Cap}" Margin="0,6,0,0"/>
-                    <StackPanel Visibility="{Binding PasswordNeedsCurrent, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
-                        <TextBlock Text="CURRENT PASSWORD" Style="{StaticResource Lbl}"/>
-                        <PasswordBox x:Name="CurrentPassword" Style="{StaticResource Input.Password}" AutomationProperties.Name="Current unlock password"/>
+            <Border Style="{StaticResource ModalCard}" MaxWidth="500">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="Unlock password" Style="{StaticResource ModalTitle}"/>
+                        <TextBlock Text="{Binding PasswordRule}" Style="{StaticResource Cap}" Margin="0,8,0,0"/>
+                        <StackPanel Visibility="{Binding PasswordNeedsCurrent, Converter={StaticResource BoolToVis}}" Margin="0,16,0,0">
+                            <TextBlock Text="CURRENT PASSWORD" Style="{StaticResource Lbl}"/>
+                            <PasswordBox x:Name="CurrentPassword" Style="{StaticResource KeyBox}" AutomationProperties.Name="Current unlock password"/>
+                        </StackPanel>
+                        <TextBlock Text="NEW PASSWORD" Style="{StaticResource Lbl}" Margin="0,16,0,7"/>
+                        <PasswordBox x:Name="NewPassword" Style="{StaticResource KeyBox}" AutomationProperties.Name="New unlock password"/>
+                        <TextBlock Text="TYPE IT AGAIN" Style="{StaticResource Lbl}" Margin="0,16,0,7"/>
+                        <PasswordBox x:Name="ConfirmPassword" Style="{StaticResource KeyBox}" AutomationProperties.Name="New unlock password again"/>
+                        <TextBlock Text="{Binding PasswordMessage}" Style="{StaticResource Err}" Visibility="{Binding PasswordMessage, Converter={StaticResource NonEmptyToVis}}"/>
+                        <TextBlock Text="{Binding UnlockNote}" Style="{StaticResource Cap}" Margin="0,12,0,0"/>
+                        <Grid Margin="0,18,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="PasswordCancel" Style="{StaticResource Btn.Subtle}" IsDefault="True" Command="{Binding CancelSetPasswordCommand}"
+                                    AutomationProperties.AutomationId="ModalCancel">
+                                <TextBlock Text="Cancel"/>
+                            </Button>
+                            <Button Grid.Column="2" Style="{StaticResource Btn.Primary}" Click="OnSetPasswordClick" AutomationProperties.Name="Set the unlock password">
+                                <TextBlock Text="Set password"/>
+                            </Button>
+                        </Grid>
                     </StackPanel>
-                    <TextBlock Text="NEW PASSWORD" Style="{StaticResource Lbl}" Margin="0,12,0,5"/>
-                    <PasswordBox x:Name="NewPassword" Style="{StaticResource Input.Password}" AutomationProperties.Name="New unlock password"/>
-                    <TextBlock Text="TYPE IT AGAIN" Style="{StaticResource Lbl}" Margin="0,12,0,5"/>
-                    <PasswordBox x:Name="ConfirmPassword" Style="{StaticResource Input.Password}" AutomationProperties.Name="New unlock password again"/>
-                    <TextBlock Text="{Binding PasswordMessage}" Style="{StaticResource Err}" Visibility="{Binding PasswordMessage, Converter={StaticResource NonEmptyToVis}}"/>
-                    <TextBlock Text="{Binding UnlockNote}" Style="{StaticResource Cap}" Margin="0,10,0,0"/>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                        <Button x:Name="PasswordCancel" Style="{StaticResource Btn.Subtle}" IsDefault="True" Margin="0,0,10,0" Padding="16,7" Command="{Binding CancelSetPasswordCommand}"
-                                AutomationProperties.AutomationId="ModalCancel">
-                            <TextBlock Text="Cancel"/>
-                        </Button>
-                        <Button Style="{StaticResource Btn.Primary}" Padding="16,7" Click="OnSetPasswordClick" AutomationProperties.Name="Set the unlock password">
-                            <TextBlock Text="Set password"/>
-                        </Button>
-                    </StackPanel>
-                </StackPanel>
+                </ScrollViewer>
             </Border>
         </Grid>
     </Grid>
