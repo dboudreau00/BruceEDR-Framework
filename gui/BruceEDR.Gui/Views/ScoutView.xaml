@@ -113,39 +113,29 @@
             </Style.Triggers>
         </Style>
 
-        <!-- The pill that names a rule's mode (and Invalid), coloured by ChipLevel -->
-        <Style x:Key="ModeChip" TargetType="Border" BasedOn="{StaticResource Pill}">
-            <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
+        <!-- The tag that names a rule's mode (and Invalid), coloured by ChipLevel; the words are always in it -->
+        <Style x:Key="ModeChip" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+            <Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding ChipLevel}" Value="ember">
                     <Setter Property="Background" Value="{StaticResource Brush.EmberDim}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Ember}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.EmberLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Ember}"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding ChipLevel}" Value="threat">
                     <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Threat}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding ChipLevel}" Value="info">
                     <Setter Property="Background" Value="{StaticResource Brush.InfoDim}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Info}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.InfoLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Info}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="ModeChipText" TargetType="TextBlock" BasedOn="{StaticResource Pill.Text}">
-            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding ChipLevel}" Value="ember">
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Ember}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding ChipLevel}" Value="threat">
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding ChipLevel}" Value="info">
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Info}"/>
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+        <Style x:Key="ModeChipText" TargetType="TextBlock" BasedOn="{StaticResource Tag.Text}"/>
 
         <!-- A check box for the acknowledgement: a square that holds a tick -->
         <Style x:Key="Tick" TargetType="CheckBox">
@@ -180,29 +170,32 @@
             </Setter>
         </Style>
 
-        <!-- A rule in the list on the left -->
+        <!-- A rule in the list on the left: a row with a hairline under it; the chosen one is the violet-barred row -->
         <Style x:Key="RuleCard" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Margin" Value="0,0,0,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd" CornerRadius="8" BorderThickness="1" Padding="10,8"
-                                Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}">
-                            <ContentPresenter/>
+                        <Border x:Name="bd" Background="Transparent" BorderBrush="{StaticResource Brush.LineSoft}" BorderThickness="0,1,0,0"
+                                Padding="20,13">
+                            <ContentPresenter HorizontalAlignment="Stretch"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
                             </Trigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.RowSelected}"/>
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
+                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -582,68 +575,69 @@
                     </Border>
 
                     <!-- ========================= rules and the editor ========================= -->
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="210"/>
-                            <ColumnDefinition Width="14"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
+                    <v:FlowPanel Gap="18" RowGap="18">
 
                         <!-- Rules -->
-                        <StackPanel Grid.Column="0">
-                            <Grid Margin="0,0,0,8">
-                                <TextBlock Text="RULES" Style="{StaticResource Text.Label}" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button Style="{StaticResource Btn.Icon}" Width="26" Height="26" Content="&#xE710;" Margin="0,0,4,0" ToolTip="Add a rule"
-                                            AutomationProperties.Name="Add a rule" Command="{Binding AddRuleCommand}"/>
-                                    <Button Style="{StaticResource Btn.Icon}" Width="26" Height="26" Content="&#xE8C8;" Margin="0,0,4,0" ToolTip="Duplicate this rule (the copy starts as a dry run)"
-                                            AutomationProperties.Name="Duplicate the selected rule" Command="{Binding DuplicateRuleCommand}"/>
-                                    <Button Style="{StaticResource Btn.Icon}" Width="26" Height="26" Content="&#xE74D;" ToolTip="Delete this rule"
-                                            AutomationProperties.Name="Delete the selected rule" Command="{Binding DeleteRuleCommand}"/>
-                                </StackPanel>
-                            </Grid>
-                            <TextBlock Text="No rules yet. Add one with the plus button." Style="{StaticResource Cap}"
-                                       Visibility="{Binding NoRules, Converter={StaticResource BoolToVis}}"/>
-                            <ItemsControl ItemsSource="{Binding Rules}" Focusable="False">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Style="{StaticResource RuleCard}"
-                                                Command="{Binding DataContext.SelectRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}">
-                                            <AutomationProperties.Name>
-                                                <MultiBinding StringFormat="Rule {0}, {1}">
-                                                    <Binding Path="Title"/>
-                                                    <Binding Path="ChipText"/>
-                                                </MultiBinding>
-                                            </AutomationProperties.Name>
-                                            <StackPanel>
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <Border Grid.Column="1" Style="{StaticResource ModeChip}" Margin="6,0,0,0" Padding="7,1">
-                                                        <TextBlock Text="{Binding ChipText}" Style="{StaticResource ModeChipText}"/>
-                                                    </Border>
-                                                </Grid>
-                                                <TextBlock Text="{Binding NameSummary}" Style="{StaticResource Cap}" FontFamily="{StaticResource Font.Data}"
-                                                           FontSize="10.5" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,3,0,0"/>
-                                                <TextBlock Text="{Binding PowerOffChipText}" Style="{StaticResource Cap}" Foreground="{StaticResource Brush.Threat}"
-                                                           FontWeight="SemiBold" Margin="0,3,0,0"
-                                                           Visibility="{Binding HasPowerOffChip, Converter={StaticResource BoolToVis}}"/>
-                                                <TextBlock Text="{Binding FirstError}" Style="{StaticResource Err}" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                                           ToolTip="{Binding FirstError}"
-                                                           Visibility="{Binding HasFirstError, Converter={StaticResource BoolToVis}}"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
+                        <Border Style="{StaticResource Card}" Padding="0" VerticalAlignment="Top" v:FlowPanel.Basis="266" v:FlowPanel.Grow="0">
+                            <StackPanel>
+                                <Grid Margin="20,18,20,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Rules" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0">
+                                        <Button Style="{StaticResource Btn.Icon}" Content="&#xE710;" Margin="0,0,6,0" ToolTip="Add a rule"
+                                                AutomationProperties.Name="Add a rule" Command="{Binding AddRuleCommand}"/>
+                                        <Button Style="{StaticResource Btn.Icon}" Content="&#xE8C8;" Margin="0,0,6,0" ToolTip="Duplicate this rule (the copy starts as a dry run)"
+                                                AutomationProperties.Name="Duplicate the selected rule" Command="{Binding DuplicateRuleCommand}"/>
+                                        <Button Style="{StaticResource Btn.Icon}" Content="&#xE74D;" ToolTip="Delete this rule"
+                                                AutomationProperties.Name="Delete the selected rule" Command="{Binding DeleteRuleCommand}"/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Text="No rules yet. Add one with the plus button." Style="{StaticResource Cap}" Margin="20,0,20,18"
+                                           Visibility="{Binding NoRules, Converter={StaticResource BoolToVis}}"/>
+                                <ItemsControl ItemsSource="{Binding Rules}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource RuleCard}"
+                                                    Command="{Binding DataContext.SelectRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}">
+                                                <AutomationProperties.Name>
+                                                    <MultiBinding StringFormat="Rule {0}, {1}">
+                                                        <Binding Path="Title"/>
+                                                        <Binding Path="ChipText"/>
+                                                    </MultiBinding>
+                                                </AutomationProperties.Name>
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                        <Border Grid.Column="1" Style="{StaticResource ModeChip}">
+                                                            <TextBlock Text="{Binding ChipText}" Style="{StaticResource ModeChipText}"/>
+                                                        </Border>
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding NameSummary}" Style="{StaticResource Cap}" FontFamily="{StaticResource Font.Data}"
+                                                               FontSize="{StaticResource Size.DataSmall}" Margin="0,5,0,0"/>
+                                                    <TextBlock Text="{Binding PowerOffChipText}" Style="{StaticResource Cap}" Foreground="{StaticResource Brush.Threat}"
+                                                               FontWeight="SemiBold" Margin="0,4,0,0"
+                                                               Visibility="{Binding HasPowerOffChip, Converter={StaticResource BoolToVis}}"/>
+                                                    <TextBlock Text="{Binding FirstError}" Style="{StaticResource Err}" Margin="0,4,0,0"
+                                                               ToolTip="{Binding FirstError}"
+                                                               Visibility="{Binding HasFirstError, Converter={StaticResource BoolToVis}}"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
 
                         <!-- The selected rule -->
-                        <StackPanel Grid.Column="2" Visibility="{Binding HasSelectedRule, Converter={StaticResource BoolToVis}}">
+                        <StackPanel v:FlowPanel.Basis="400" v:FlowPanel.Grow="1" Visibility="{Binding HasSelectedRule, Converter={StaticResource BoolToVis}}">
 
                             <!-- Id, note, mode -->
                             <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
@@ -1200,7 +1194,7 @@
                                 </StackPanel>
                             </Border>
                         </StackPanel>
-                    </Grid>
+                    </v:FlowPanel>
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>
