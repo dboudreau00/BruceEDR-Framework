@@ -25,6 +25,7 @@ public class GuiConfigPagesTests
     public static IEnumerable<object[]> Pages() => new[]
     {
         new object[] { "CoverageView", "ViewModels/MainViewModel.cs" },
+        new object[] { "IntegrationsView", "ViewModels/Status/IntegrationsViewModel.cs" },
     };
 
     // ---------------------------------------------------------------- the wrapping row
