@@ -1,0 +1,90 @@
+{
+  "id": "a4-writing-the-report-an-incident-manager-can-act-on",
+  "module": "advanced",
+  "order": 4,
+  "title": "Writing the report an incident manager can act on",
+  "minutes": 7,
+  "summary": "Write a short incident report that leads with the answer, uses TTD, TTA, TTC and dwell time correctly, and separates theft from loss.",
+  "sections": [
+    {
+      "heading": "Who reads it",
+      "text": "An incident manager decides what happens next: whether to tell the business, rebuild a machine, call someone. They are busy and are not reading the logs. The report has to let them act after one minute, and let a reviewer check every claim after ten."
+    },
+    {
+      "heading": "The four times",
+      "text": "Four measures keep their meaning from one incident to the next. Time to detect, TTD, is from the attack's first step to the first warn or contain verdict. The engine decides that, not you. Time to acknowledge, TTA, is how long the first alert waited before you acted on it. Time to contain, TTC, is from the first alert to the containment that actually stopped the attack, and a wrong containment does not stop the clock. Dwell time is how long the attacker was active: from the first attack step until it was contained.\n\nPut numbers on it. Say the first attack step was at 09:00:00, the first alert at 09:00:20, you acted at 09:03:20 and the attack was stopped at 09:07:20. TTD is 20 seconds. TTA is 3 minutes. TTC is 7 minutes. Dwell time is 7 minutes and 20 seconds. TTC starts at the alert and dwell time starts at the attack, which is why they differ."
+    },
+    {
+      "heading": "Averages, with care",
+      "text": "Teams also report MTTD, MTTA and MTTR, where the M means mean: the average over the incidents that have a value. In the lab the R in MTTR is respond, from alert to containment. Some teams use R for recover, so say which one you mean. The lab's numbers are simulated, and real incidents have unclear start times, slower restores and people to coordinate."
+    },
+    {
+      "heading": "What to put in it",
+      "text": "Lead with what happened and what you need, in two or three sentences. Then give the facts in time order, with the time of each. Then the impact, in words the manager uses: which machine, which account, whether data left, whether any was lost, and whether the machine is back. Then what was done and by whom, and what has not been checked. Finish with the decisions you need.\n\nKeep facts apart from judgement. \"The archive was uploaded to 203.0.113.80 at 14:00\" is a fact. \"The attacker is probably a competitor\" is a guess, and has to be labelled as one."
+    },
+    {
+      "heading": "Theft is not loss",
+      "text": "If an attacker copied data but destroyed nothing, there is nothing to restore from backup, and RPO does not measure it. That does not make it small. Stolen data is a breach of confidentiality that no backup can undo. A good report says separately that data left the machine, what it was, and who has to be told."
+    },
+    {
+      "heading": "Try it",
+      "text": "After any incident, open the report and read its measures. Then write your own five-line version for a manager, in this order: what happened, how bad it was, what was done and when, what has not been checked, and what you need decided. Compare it with the report's walkthrough, and ask which of your lines the manager could act on alone."
+    }
+  ],
+  "keyPoints": [
+    "TTD is attack start to first alert. TTA is the alert's wait. TTC is alert to the containment that worked. Dwell is attack start to containment.",
+    "Lead with what happened, what it cost and what you need decided.",
+    "Time every fact. Mark guesses as guesses.",
+    "Say separately whether data left the machine. RPO does not measure theft."
+  ],
+  "check": [
+    {
+      "question": "The first attack step is at 09:00:00 and the first alert at 09:00:20. You act at 09:03:20 and the attack is stopped at 09:07:20. What is the dwell time?",
+      "options": [
+        "20 seconds, measured from the first attack step to the first alert.",
+        "7 minutes, measured from the first alert to the containment.",
+        "7 minutes and 20 seconds, measured from the first attack step."
+      ],
+      "answer": 2,
+      "why": "Dwell time starts when the attacker became active, not when you found out. Seven minutes is the time to contain, which starts at the alert. Twenty seconds is the time to detect."
+    },
+    {
+      "question": "The manager has one minute. Which opening is best?",
+      "options": [
+        "A laptop was compromised by a phishing macro and contained 7 minutes after the first alert. No files were lost. We need a decision on blocking macros.",
+        "At 09:00 the EDR raised an alert on powershell.exe, pid 1530. At 09:03 the analyst acknowledged it and at 09:07 a kill was issued, then recovery started.",
+        "A laptop had a number of events that are all recorded in the attached log, which the manager can read at leisure."
+      ],
+      "answer": 0,
+      "why": "The first line answers the questions the manager has: what happened, how bad, what is needed. A list of times and pids is correct and belongs further down, for the reviewer. A pointer to a log asks the manager to do the analyst's work."
+    },
+    {
+      "question": "An attacker uploaded finance files to an address but encrypted and deleted nothing. What does the report say about data loss?",
+      "options": [
+        "Nothing. Nothing was lost, so there is nothing about data to report.",
+        "RPO does not apply, but the report says separately that data left the machine.",
+        "RPO is missed, because the stolen data counts as lost data."
+      ],
+      "answer": 1,
+      "why": "Theft and loss are different. Nothing has to come back from backup, so the recovery measure does not apply. The breach is real, though, and the people who decide whom to notify need to read that data left."
+    }
+  ],
+  "tryIncidents": [
+    8,
+    10
+  ],
+  "terms": [
+    {
+      "term": "TTD, TTA, TTC",
+      "meaning": "Time to detect, acknowledge and contain."
+    },
+    {
+      "term": "Dwell time",
+      "meaning": "How long the attacker was active: from the first attack step until it was contained."
+    },
+    {
+      "term": "MTTD, MTTA, MTTR",
+      "meaning": "The mean of those times over several incidents."
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "id": "m4-authorisation-scope-and-the-authorised-tester",
+  "module": "mastery",
+  "order": 4,
+  "title": "Authorisation, scope and the authorised tester",
+  "minutes": 7,
+  "summary": "Decide whether activity that looks exactly like an attack is authorised, and what to do if you cannot tell.",
+  "sections": [
+    {
+      "heading": "The same behaviour, a different permission",
+      "text": "A penetration tester or a red team uses the techniques of attackers, on purpose, under an agreement. An EDR cannot tell the difference between that and an attack, and it should not try. The signals are the same: credential access, a remote service, a download. What differs is permission, and permission is not a thing the engine can see. It is a fact about the world that a person has to check."
+    },
+    {
+      "heading": "What authorisation looks like",
+      "text": "A real authorisation can be checked. It comes from someone with authority over the systems, it is written, and it states the scope: which hosts and accounts, which dates and times, what is allowed and what is not, and who to call. It also names the people doing the work and a way to confirm them.\n\nAbsence of those is itself information. A message that says \"this is the pen test, ignore it\" is not authorisation. It is a claim, and it arrives by the channel an attacker can also write to."
+    },
+    {
+      "heading": "Check it by another route",
+      "text": "Verify through a channel you already trust: the engagement owner's known contact, the ticket in the change system, the signed scope. Not through the contact details in the alert or the message. Compare what you see with what was agreed: the host, the account, the source address and the time.\n\nIf you cannot verify it, treat it as real. Security products fail closed: when something is unknown they deny. The same holds for people, and an unverified claim of permission is not permission. The cost of containing a real test is a short delay and an apology. The cost of ignoring a real attack is the incident."
+    },
+    {
+      "heading": "Scope is part of the permission",
+      "text": "Authorisation covers what it says and no more. If a tester is authorised for certain hosts over a weekend, the same tool on another host on Tuesday is not covered. A technique outside the agreed list, or data taken that the agreement did not allow, is an incident, and the engagement owner needs to hear about it.\n\nBe careful with exemptions. An exemption for the tester's tool or account on every host is the best hiding place an attacker could ask for. Prefer leaving the alerts on and closing each against the signed scope, or a short exemption for the named hosts and dates that is removed when the test ends."
+    },
+    {
+      "heading": "Your own testing",
+      "text": "The same principle applies when you practise. Test only on machines you own or are authorised to test. BruceEDR's replays touch nothing on your PC. If you record real activity, do it in a disposable virtual machine with a snapshot, never on a computer you use, and use enforce mode only there."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 23. Read every line of it, including what it says about who is acting and why, and decide what the incident itself supports. Then write down what you would have checked in real life, through which channel, before you closed it."
+    }
+  ],
+  "keyPoints": [
+    "An EDR sees behaviour. Authorisation is a fact that a person must verify.",
+    "A real authorisation is written, comes from someone with authority and states hosts, accounts, dates and limits.",
+    "Verify through a channel you already trust, not the contact in the alert. If you cannot verify, treat it as real.",
+    "Scope is part of the permission. Activity outside it is an incident.",
+    "Do not exempt the tester's tool everywhere. Close alerts against the signed scope instead."
+  ],
+  "check": [
+    {
+      "question": "An alert shows credential dumping and a remote service on a workstation. A note in the ticket says: \"This is the pen test, ignore it.\" What do you do?",
+      "options": [
+        "Close the alert, because a note in the ticket says that the test was agreed.",
+        "Check through a contact you already trust, against the signed scope. Contain if it cannot be confirmed.",
+        "Contain it at once and do not contact anyone, whatever the scope says."
+      ],
+      "answer": 1,
+      "why": "A note in a ticket is a claim from a place an attacker could also write. Checking costs a few minutes. If you cannot confirm, the safe assumption is that it is real. Containing without asking at all may stop a legitimate test for no reason."
+    },
+    {
+      "question": "A tester is authorised for hosts in one range for a weekend. On Tuesday the same tool appears on a host outside that range. Is it a false positive?",
+      "options": [
+        "No. It is outside the agreed hosts and dates, so treat it as an incident.",
+        "Yes, because it is the same tester using the same tool as on the weekend.",
+        "Yes, as long as the tool does the same things on this host as it did before."
+      ],
+      "answer": 0,
+      "why": "Permission covers the scope it names. The tool is the same, and the authorisation does not reach this host or this day. It may still be the tester who made a mistake, which is a thing the owner needs to know, or it may not be the tester at all."
+    },
+    {
+      "question": "Which way of handling the tester's alerts leaves the least hiding place?",
+      "options": [
+        "A permanent exemption for the tester's tool on every host.",
+        "Exempt the whole network range for a year, so the testers are never interrupted.",
+        "Leave the alerts on and close each one against the signed scope."
+      ],
+      "answer": 2,
+      "why": "Alerts that fire are also evidence that your detections work, and each one can be closed with a reference. A wide or permanent exemption is a gap that stays open after the test ends, and an attacker who learns of it gets to use it."
+    }
+  ],
+  "tryIncidents": [
+    23,
+    22
+  ],
+  "terms": [
+    {
+      "term": "Authorisation",
+      "meaning": "Permission to do something, from someone with authority, ideally written."
+    },
+    {
+      "term": "Scope",
+      "meaning": "The hosts, accounts, dates and techniques that a permission covers."
+    },
+    {
+      "term": "Fail closed",
+      "meaning": "When you do not know, take the safe action. For an unverified claim of permission, that is to treat it as real."
+    }
+  ]
+}

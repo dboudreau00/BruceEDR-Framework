@@ -1,0 +1,94 @@
+{
+  "id": "b1-what-an-edr-and-a-soc-do",
+  "module": "beginner",
+  "order": 1,
+  "title": "What an EDR and a SOC do",
+  "minutes": 6,
+  "summary": "Explain in your own words what an EDR watches, what a SOC analyst decides, and why the two are different jobs.",
+  "sections": [
+    {
+      "heading": "What an EDR is",
+      "text": "EDR stands for endpoint detection and response. An endpoint is an ordinary computer, such as a laptop or a server. An EDR is software that runs on that computer, watches what programs do, works out which of it looks like an attack, and can respond.\n\nIt watches behaviour rather than names: which program started which, which files were opened, which addresses a program connected to, which registry values were written. BruceEDR gets most of this from Windows itself, through Event Tracing for Windows (ETW), the built-in stream of what the system is doing."
+    },
+    {
+      "heading": "From something that happened to a verdict",
+      "text": "BruceEDR turns each thing that happens into a signal: a process started, a file was created, a DNS name was looked up. The detection engine reads the signals one at a time. When one looks wrong, a rule adds points and says why, for example \"Word started PowerShell, 45 points\". The running total for a process is its score.\n\nWhen the score reaches the warn line, the engine raises a warn verdict. When it reaches the contain line, it raises the contain verdict. A verdict is a decision, not an action. What happens next is a separate step called the response, and it is the part you will learn to choose."
+    },
+    {
+      "heading": "What a SOC is",
+      "text": "A SOC is a security operations centre: the team that watches the alerts, decides what each one is, and responds. The software does the watching at machine speed. People do the judging, because a program that looks odd is sometimes an attack and sometimes somebody's ordinary work, and only context tells you which.\n\nA SOC analyst works one alert at a time through the same few steps. Acknowledge it, which means you have seen it and you are on it. Triage it, which means decide what it is. If it is an attack, contain it and then recover the machine. If it is not, close it as a false positive. The exercises in this app use exactly these words, and they are the commands you give in the live console."
+    },
+    {
+      "heading": "Monitor mode and enforce mode",
+      "text": "BruceEDR can run in two modes. In monitor mode it detects, scores and records, and does nothing else. When a process reaches the contain verdict, the log says what enforce mode would have done and leaves the process alone. In enforce mode it runs its response rules by itself, for example suspending the process. Use enforce mode only in a virtual machine you can throw away.\n\nBruceEDR is a learning project with limits. It sees one computer, with no fleet view, and only what Windows reports to it. A score is a suspicion, not a proof."
+    },
+    {
+      "heading": "What the exercises are",
+      "text": "The incidents in each module are replays. Hand-written records of what a computer did are played through the real detection engine on a clock, while you act as the analyst. No malware runs, no monitor starts and nothing on your PC is changed. A containment you choose is compared with the right answers and is never done to a real process."
+    },
+    {
+      "heading": "Try it",
+      "text": "Press Try incident 1 and start at the slowest speed. The live console shows every event as it happens: the time on the exercise clock, the incident number, the process and its pid, what it did, the rules that scored it with their points, how the score moved, and the verdict. Do not rush to act. Find the first line where a verdict appears and note which process it is on.\n\nThen acknowledge the incident, and notice that acknowledging changes nothing about the attack. It only says that you are on it. In the desktop app the actions are buttons. At the command line they are typed words: ack, triage, contain, recover and fp."
+    }
+  ],
+  "keyPoints": [
+    "An EDR watches what programs do on one computer and scores it.",
+    "A signal is one thing that happened. A reason is what a rule added to the score. The verdict is the engine's decision.",
+    "A verdict is a decision. The response, the action taken because of it, is a separate step.",
+    "A SOC analyst acknowledges, triages, contains and recovers, or closes the alert as a false positive.",
+    "In monitor mode BruceEDR records what it would have done and does nothing."
+  ],
+  "check": [
+    {
+      "question": "A monitor reports that a program started. In BruceEDR, what is that report called and what happens to it next?",
+      "options": [
+        "An alert. It goes straight to the analyst, who then decides what it is.",
+        "A signal. The engine reads it and rules may add points to the score.",
+        "A verdict. The playbook reads it and runs its actions on the process."
+      ],
+      "answer": 1,
+      "why": "A signal is the raw record of one thing that happened. Most signals change nothing. Only when rules add reasons does the score move, and only a score that reaches the warn or contain line becomes a verdict that an analyst sees as an alert. Treating every signal as an alert would bury the analyst."
+    },
+    {
+      "question": "BruceEDR is in monitor mode and a process reaches the contain verdict. What happens to the process?",
+      "options": [
+        "It is suspended, because the contain verdict always suspends the process.",
+        "It is recorded as allowed, because monitor mode never raises the contain verdict.",
+        "Nothing. The log records what enforce mode would have done."
+      ],
+      "answer": 2,
+      "why": "The contain verdict is the engine's decision, and monitor mode still makes decisions. What monitor mode withholds is the action. That is why it is the safe way to judge a response on your own machine before you arm it."
+    },
+    {
+      "question": "Which of these jobs belongs to the SOC analyst, not to the EDR software?",
+      "options": [
+        "Deciding whether an alert is an attack or ordinary work, and what to do.",
+        "Producing the signals that Windows reports to the engine for every process.",
+        "Adding up the points that each process has earned from the rules."
+      ],
+      "answer": 0,
+      "why": "Software produces signals and adds points faster than any person can. The decision about what the activity means in this company, on this day, for this person, needs context that the software does not have. That judgement is the analyst's job, and the exercises grade it."
+    }
+  ],
+  "tryIncidents": [
+    1
+  ],
+  "terms": [
+    {
+      "term": "EDR",
+      "meaning": "Endpoint detection and response: software on a computer that watches what programs do, scores it and can respond."
+    },
+    {
+      "term": "Signal",
+      "meaning": "One thing that happened, in a fixed shape, such as a process start or a file created."
+    },
+    {
+      "term": "Verdict",
+      "meaning": "The engine's decision after a signal: allow, warn or contain. A decision, not an action."
+    },
+    {
+      "term": "SOC",
+      "meaning": "Security operations centre: the team that watches alerts, decides what they are and responds."
+    }
+  ]
+}

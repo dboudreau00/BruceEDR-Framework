@@ -1,0 +1,90 @@
+{
+  "id": "i4-beaconing-and-exfiltration",
+  "module": "intermediate",
+  "order": 4,
+  "title": "Beaconing and exfiltration: rhythm, volume and staging",
+  "minutes": 7,
+  "summary": "Tell a beacon from ordinary traffic, and follow the gather, pack, send and delete steps of data theft.",
+  "sections": [
+    {
+      "heading": "Beaconing: the rhythm is the evidence",
+      "text": "A remote access trojan, or RAT, lets the attacker work on the machine from far away. It has to stay in touch with its controller, so it connects out on a schedule. That check-in is a beacon. In incident 6 a program running from the AppData folder connects to the same address on the same port every 20 seconds or so. Each connection on its own looks like any program checking for updates. The pattern is the evidence."
+    },
+    {
+      "heading": "How BruceEDR measures a rhythm",
+      "text": "No real implant sleeps for exactly the same time, because they add random delay, called jitter, and networks add their own noise. So BruceEDR does not look for equal gaps. It takes the median gap between connections to one address, then the median absolute deviation (MAD) of the gaps around it, and compares the two. If the spread is under about a quarter of the gap, and there are enough connections, which by default is six, it reports a beacon. The median is used because one missed check-in must not hide the pattern.\n\nBe honest about the limits. A program that sleeps for a random time over a wide range, say 30 seconds to ten minutes, will not look regular. A check-in once a day never collects enough samples. And plenty of harmless software beacons perfectly, such as update checkers and monitoring agents. A beacon alert is a lead. You join it with where the program runs from, who signed it, and what else it did."
+    },
+    {
+      "heading": "Exfiltration: gather, pack, send, delete",
+      "text": "Data theft is usually done in four steps, and each one is ordinary on its own. In incident 9, from a command prompt, robocopy gathers spreadsheets and documents from a Finance folder into C:\\ProgramData\\bk, a folder nobody browses. 7z.exe packs them and a Contracts folder into one archive with a password and with the file names hidden, so that nothing can look inside. curl.exe uploads the archive to an address over FTP. And the command prompt deletes the archive, which is its own clue.\n\nGathering copies many documents to an unusual place. Packing uses a password. Sending goes to an address no colleague uses. Deleting removes the evidence. The order is the pattern."
+    },
+    {
+      "heading": "Volume and timing",
+      "text": "A beacon is small and regular. An upload is large and once. When data leaves, the moment it finishes is the moment it is gone, whatever you do afterwards. So the action that matters is the one taken before it ends: cut the network, isolate the host, or end the uploading process.\n\nStolen data is not lost data. Nothing has to be restored from backup, so the recovery objective for data does not measure it, and a report has to say separately that data left the machine."
+    },
+    {
+      "heading": "What to do when you see a beacon",
+      "text": "Treat a beacon alert as a lead and follow it. Where does the program run from, and is that a folder a user can write? Who signed it, if anyone? What else did it do: modules it loaded, pipes it opened, autostarts it wrote? Where does it connect, and is that an address any colleague has a reason to use?\n\nIf the answers say attack, end the process and remove its autostart, or isolate the host when a person may have been at the keyboard."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 6 and watch the connection lines. Note the time of the first connection and of the next ones. How many does it take before BruceEDR calls it a beacon? Then play incident 9 and write the four steps in order, with their times."
+    }
+  ],
+  "keyPoints": [
+    "A beacon is a program checking in at a rhythm. One connection proves nothing, the pattern does.",
+    "BruceEDR uses the median gap and the spread around it, because real beacons add jitter.",
+    "A beacon alert is a lead. Update checkers beacon too, so check where the program runs from and who signed it.",
+    "Exfiltration is gather, pack, send, delete. Cut the network before the upload finishes."
+  ],
+  "check": [
+    {
+      "question": "Why does BruceEDR use the median gap and the median absolute deviation, rather than checking for equal gaps?",
+      "options": [
+        "Equal gaps cost too much to calculate on a busy machine, so a median is cheaper.",
+        "Real implants add random delay, and one missed check-in must not hide them.",
+        "An average gap works just as well, so the choice makes no difference."
+      ],
+      "answer": 1,
+      "why": "Beacons almost never connect at exactly equal gaps, so an equality test would miss nearly all of them. The median and the median absolute deviation survive a few outliers, such as a laptop lid closing, where an average would be thrown off by them."
+    },
+    {
+      "question": "A program connects to one address every 5 minutes for hours. Is it malware?",
+      "options": [
+        "Not necessarily. Update checkers beacon too, so check the program and where it connects.",
+        "Yes. A regular rhythm always means a beacon, so the program should be contained.",
+        "No. Only an irregular rhythm is ever suspicious, so this one is fine and can be ignored."
+      ],
+      "answer": 0,
+      "why": "A regular rhythm is a lead, not a verdict. Plenty of ordinary software does the same. The decision comes from the rest of the story: a program in a user-writable folder, a hidden VNC module, a pipe with a framework's default name."
+    },
+    {
+      "question": "In incident 9, at what point is the stolen data gone, whatever you do next?",
+      "options": [
+        "When the archive is deleted from the staging folder.",
+        "When robocopy copies the files into the staging folder on the PC.",
+        "When the upload finishes and the data has left the machine."
+      ],
+      "answer": 2,
+      "why": "Copying and packing keep the data on the machine, and cutting the network before the upload ends keeps it there. The delete is clean-up of the attacker's copy and happens after. Once the upload is complete, the data is in the attacker's hands."
+    }
+  ],
+  "tryIncidents": [
+    6,
+    9
+  ],
+  "terms": [
+    {
+      "term": "Beacon",
+      "meaning": "A program connecting out at a steady rhythm to check in with its operator."
+    },
+    {
+      "term": "Jitter",
+      "meaning": "Random delay that implants add to their rhythm so it is less regular."
+    },
+    {
+      "term": "Staging",
+      "meaning": "Gathering what will be stolen into one place before it is sent."
+    }
+  ]
+}

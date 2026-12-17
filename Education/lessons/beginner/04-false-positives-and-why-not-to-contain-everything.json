@@ -1,0 +1,92 @@
+{
+  "id": "b4-false-positives-and-why-not-to-contain-everything",
+  "module": "beginner",
+  "order": 4,
+  "title": "False positives, and why not to contain everything",
+  "minutes": 7,
+  "summary": "Decide when an alert is a false positive, close it properly, and fix the noise without creating a blind spot.",
+  "sections": [
+    {
+      "heading": "What a false positive is",
+      "text": "A false positive is an alert on something harmless. It is not a failure of the tool so much as a cost of watching behaviour: attackers and ordinary people use the same programs. A rule that looks for downloaders will also catch the developer whose build script downloads a tool.\n\nEvery shipped rule lists what its own false positives look like. A rule with no known false positives has usually not been tested."
+    },
+    {
+      "heading": "Why not contain everything that warns",
+      "text": "It can feel safer to contain every alert. It is not. Containing a process ends or freezes real work: a build, a document, a backup. Each wrong containment costs a person part of their day, and a team that is contained by its own EDR every week learns to distrust it, ask for it to be switched off, or ignore its alerts.\n\nThe opposite mistake is just as real. An attack that you close as a false positive keeps running. So the skill is neither \"contain\" nor \"ignore\", it is reading context quickly and being right."
+    },
+    {
+      "heading": "Reading the context",
+      "text": "Incident 5 is the practice. A rule warns because curl.exe wrote nuget.exe into a Temp folder. Four questions settle it. Who ran it? A developer, from the code editor. From where? A build script in the team's own source folder. What was downloaded, and from where? A well-known build tool, from the team's artifact server over HTTPS. What happened next? A build and a zip. Nothing read credentials, nothing wrote an autostart, nothing connected to an unknown address.\n\nNotice that the alert is not wrong. The behaviour is exactly what the rule describes. The context is what makes it harmless."
+    },
+    {
+      "heading": "Closing it and tuning it",
+      "text": "Close the alert as a false positive with a note that says what you checked. Then fix the noise so that you do not have to read it again, and fix it narrowly. A good exception names the tool, the server and the folder, so that a download from anywhere else still alerts.\n\nA bad exception is wide. Switching off the rule, or allowing curl.exe everywhere by name, also silences the same rule for the attacker who uses curl.exe to download their own tool tomorrow. A fix for a false positive must not become a hiding place."
+    },
+    {
+      "heading": "How the exercise scores it",
+      "text": "In the exercises, a false-positive control is worth 15 points of the grade. Marking it as a false positive and not containing it earns the full mark. Leaving it alone without a decision earns half. Containing it earns nothing. An attack that you close as a false positive is a miss, and it scores nothing on the part that checks that no attack was missed."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 5 and write your decision before you read the report: attack or false positive, and the three facts that support it. Then check the explanation. If you chose to contain, read what that would have cost.\n\nThen play incident 12, another false-positive control with a different story, and ask what the two have in common and what would have made either of them an attack."
+    }
+  ],
+  "keyPoints": [
+    "A false positive is an alert on harmless activity. It is a cost of watching behaviour.",
+    "Containing a false positive stops real work and, repeated, teaches people to ignore alerts.",
+    "Ask who ran it, from where, what it fetched, and what happened next.",
+    "Close the alert with a note, then tune with a narrow exception: this tool, this server, this folder.",
+    "A wide exception, such as allowing a program by name everywhere, is a hiding place."
+  ],
+  "check": [
+    {
+      "question": "A rule warns because curl.exe wrote nuget.exe into a Temp folder. The developer ran the team's bootstrap script from the code editor, from the team's own artifact server over HTTPS. What is the best next step?",
+      "options": [
+        "Check the source and the file, ask the developer, and close it as a false positive with a note.",
+        "Contain it at once. A downloader writing a program into Temp is exactly the technique attackers use.",
+        "Switch the rule off for everyone, because a rule that warns on ordinary builds is too noisy to keep."
+      ],
+      "answer": 0,
+      "why": "The behaviour matches the rule, but the context does not match an attack, and a quick check with the developer confirms it. Containing it would stop the build for nothing. Switching the rule off would also stop it warning on real downloaders on everyone's PC."
+    },
+    {
+      "question": "You want to stop the same alert from coming back for the developer's build. Which exception is best?",
+      "options": [
+        "Allow curl.exe everywhere by name, so that it never alerts again.",
+        "Raise the contain score for the whole PC until the alert stops.",
+        "Allow only that tool from that artifact server, in that build folder."
+      ],
+      "answer": 2,
+      "why": "A narrow exception removes this noise and keeps the rule useful for every other download. Allowing a program by name everywhere lets anyone with a renamed or borrowed curl.exe through, and moving the contain line for the whole PC changes how readily every program is judged."
+    },
+    {
+      "question": "Why is containing everything that warns, just to be safe, a poor policy?",
+      "options": [
+        "Because the engine refuses to contain anything below a score of 70 anyway.",
+        "Because containment is free, but it takes too long to type each command.",
+        "Because containment cannot be undone, even for a process that was only suspended.",
+        "Because each wrong containment stops somebody's work and teaches people to ignore alerts."
+      ],
+      "answer": 3,
+      "why": "Containment has a cost, which is borne by a real person and a real task. A tool that contains harmless work gets switched off, and then it protects nobody. The skill an analyst is trained for is reading the context and being right in both directions. Nor is every containment permanent: a suspended process can be released, while an ended one cannot, which is one reason to choose the gentler action when you are unsure."
+    }
+  ],
+  "tryIncidents": [
+    5,
+    12
+  ],
+  "terms": [
+    {
+      "term": "False positive",
+      "meaning": "An alert on something harmless."
+    },
+    {
+      "term": "Tuning",
+      "meaning": "Changing a rule or adding an exception so that a known harmless activity stops alerting."
+    },
+    {
+      "term": "Hiding place",
+      "meaning": "An exception so wide that an attacker can use it too."
+    }
+  ]
+}

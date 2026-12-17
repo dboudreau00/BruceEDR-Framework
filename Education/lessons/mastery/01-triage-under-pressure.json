@@ -1,0 +1,88 @@
+{
+  "id": "m1-triage-under-pressure",
+  "module": "mastery",
+  "order": 1,
+  "title": "Triage under pressure: what first, when two things burn",
+  "minutes": 7,
+  "summary": "Choose what to act on first when two incidents are open, using the next step that cannot be undone.",
+  "sections": [
+    {
+      "heading": "The real shift is not one alert at a time",
+      "text": "In the earlier modules each incident had your attention to itself. A real shift does not. In the lab the next incident starts 30 seconds after the previous one's last event, so a new alert can arrive while you are still working on the last. The Mastery incidents go further, and one of them puts two fires in front of you at once. The skill is not speed alone. It is choosing, in the first few seconds, where the next minute of your time is worth most."
+    },
+    {
+      "heading": "Ask three things about each fire",
+      "text": "What is the next step that cannot be undone? An upload that finishes, an encryption that starts, a credential that is used on another machine. How long until it? Seconds, a minute, hours. And what is the cheapest action that stops it? Usually that is cutting the network or isolating the host, which can be reversed, not a long investigation.\n\nRank the fires by what can still be prevented and how soon, not by which looks scarier. An attack that has already done its harm, a credential dump that finished last hour, cannot be stopped by speed in the next minute, although it still needs containing. An attack that is about to do harm, a ransomware preparation with a minute to go, can."
+    },
+    {
+      "heading": "Acknowledge first, then act",
+      "text": "Acknowledging an alert costs seconds and does two things. It tells the rest of the team that this one has an owner, so nobody assumes it is waiting, and it stops the alert's waiting clock, which is the time to acknowledge in the report. In the lab any action counts as acknowledging, and a command such as status lists every incident and its state at once. Acknowledge both, then spend your time on the one with the nearest irreversible step."
+    },
+    {
+      "heading": "Do not tunnel, and do not spend on the quiet one",
+      "text": "Two traps. The first is tunnel vision: you pick the first fire and stay on it for ten minutes while the second runs. Set yourself a short check, a minute or two, and look at the other board before you go deeper. The second is spending containment on the fire that is probably a false positive, because it is the loudest. Close it in a sentence when you are sure, or leave it for later when you are not and nothing about it is urgent.\n\nThe lab shows both costs in the grade: acknowledging late costs points, and containing a false positive costs more."
+    },
+    {
+      "heading": "Hand over what you know",
+      "text": "When you pass an incident to someone else, they must be able to continue without asking you. Write what you know as facts with times, what you did and when, what you have not checked, and what has to be decided next. Do not hand over only a process id, because it names a process only while it runs."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 22, which puts two incidents in front of you at once. Before you touch anything, write down for each: the next irreversible step, how long you think you have, and the cheapest action that stops it. Then act. Afterwards, look at how long each alert waited before your first action.\n\nThen play incident 18, the long one, and watch for the trap of staying too long on one part of it."
+    }
+  ],
+  "keyPoints": [
+    "With two fires, rank by the next step that cannot be undone and how soon it comes.",
+    "Use the cheapest reversible action that stops it, such as cutting the network, before a long investigation.",
+    "Acknowledge both so the team knows they are owned, then act on the nearest irreversible step.",
+    "Check the other board every minute or two, and do not spend containment on the likely false positive.",
+    "A handover carries facts with times, what was done, what is unchecked and what is next."
+  ],
+  "check": [
+    {
+      "question": "Two alerts arrive together. On one machine a program has just added a Defender exclusion and deleted the shadow copies, and files usually start being renamed within a minute. On another, a program has connected to the same address every 20 seconds for the last hour, with nothing else unusual. Which do you act on first?",
+      "options": [
+        "The ransomware preparation. Its irreversible step is a minute away.",
+        "The beacon. It has been running longer, so the attacker has had more time to do harm.",
+        "Whichever alert you opened first, because an analyst should finish what was started."
+      ],
+      "answer": 0,
+      "why": "The beacon is worth a response soon, and it has already been running for an hour, so a few minutes more cost little. The preparation has a window of about a minute before data is destroyed, and isolating is quick. Act there first, then come back to the beacon at once. How long something has been running is not the measure. What can still be prevented is."
+    },
+    {
+      "question": "You have two alerts and can act on only one right now. What is the best use of the first seconds?",
+      "options": [
+        "Pick the one that looks more interesting and leave the other until you are done.",
+        "Acknowledge both, then act on the one with the nearest irreversible step.",
+        "Apply the strongest containment to both without reading them, so you cannot be wrong."
+      ],
+      "answer": 1,
+      "why": "An acknowledgement is cheap, and it stops each alert's waiting clock and tells the team that nobody can assume it is untouched. Ignoring the other leaves it with no owner. Containing both unread brings back the cost of wrong containment from the first module."
+    },
+    {
+      "question": "You hand an open incident to the next analyst. Which note is the best?",
+      "options": [
+        "Process id 1530 is the problem. Please deal with it as soon as you can.",
+        "My opinion of who the attacker is and what they probably want next.",
+        "The whole log of every event, so that nothing at all is left out of it.",
+        "Facts with times, what I did, what I have not checked and what is next."
+      ],
+      "answer": 3,
+      "why": "A handover is a transfer of a working state. A pid is only valid while the process runs, an opinion cannot be checked, and a full log leaves the next person to find the point themselves. Facts with times, actions taken, the gaps and the next decision let the next person continue with no questions."
+    }
+  ],
+  "tryIncidents": [
+    22,
+    18
+  ],
+  "terms": [
+    {
+      "term": "Triage",
+      "meaning": "Deciding what an alert is and what to do about it, and in what order."
+    },
+    {
+      "term": "Irreversible step",
+      "meaning": "The next thing the attacker does that cannot be undone, such as an upload finishing or encryption starting."
+    }
+  ]
+}

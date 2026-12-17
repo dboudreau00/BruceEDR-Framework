@@ -1,0 +1,86 @@
+{
+  "id": "i5-trust-and-the-signer-discount",
+  "module": "intermediate",
+  "order": 5,
+  "title": "Trust and the signer discount: a signature is not innocence",
+  "minutes": 6,
+  "summary": "Explain what the trusted-signer discount does, and why a valid signature does not make a program innocent.",
+  "sections": [
+    {
+      "heading": "Four words that get mixed up",
+      "text": "Signed means that a program's file carries a signature that verifies. Any publisher counts. Trusted means that it is signed by a publisher on your trusted-publisher list and the signature verifies. Allowed means that this exact file is never scored at all, which is a blind spot you chose. Safe process means that containment never touches the program, though it is still scored. They are different things, and the set-up screen's Trusted button actually marks one program as allowed."
+    },
+    {
+      "heading": "What the discount does",
+      "text": "A trusted program has points taken off its score before the verdict is decided. The default is 30. If a signed program has a raw score of 85, the engine decides on 55. In the lab's terms, 85 would be a contain verdict, and 55 is a warn. The score never goes below zero, and the alert shows both numbers.\n\nThe discount exists because well-known software sometimes behaves in ways that look odd, and without it the alerts would be unreadable. It is a judgement that this publisher is less likely to be the problem.\n\nThe alert shows the discount as a reason of its own, \"Signed by a trusted publisher\", worth minus 30. The engine applies it when the verdict is decided, and it checks the signature only once the score is high enough to matter, because checking is slow. Some points are never discounted. The points for switching off Windows recovery, such as deleting the shadow copies, stay in full for a signed program, because vssadmin is signed by Microsoft and a valid signature is no evidence that deleting the shadow copies is harmless. A program that sets off the ransomware check gets no discount at all."
+    },
+    {
+      "heading": "Why a signature is not innocence",
+      "text": "The discount applies to the program, not to what it did. A signature is placed on a file by its maker. It says nothing about what the program is told to do afterwards. Windows tools are signed by Microsoft, and attackers use them for exactly that reason. A script host is signed by Microsoft whatever script it runs, and the response rules know this: one of them contains a script host that touches stored credentials whoever signed it.\n\nSigned programs can also be made to run attacker code without being modified. A genuine program can load a library that an attacker placed beside it, which is called DLL side-loading. A genuine updater can fetch and run a file that is not genuine. The program passes every check, and the behaviour is wrong."
+    },
+    {
+      "heading": "Keeping trust narrow",
+      "text": "You can make trust narrower. Thumbprint pinning trusts one exact certificate instead of a publisher name, so a look-alike name cannot inherit trust. A watchlist entry is a floor on the verdict, applied after scoring, so a program you named stays contained even if it is signed.\n\nAnd be careful with the strongest form of trust. An allowed program is never scored, so nothing it does can ever be seen. That is a hole you chose to leave, and you should leave it only on purpose."
+    },
+    {
+      "heading": "Try it",
+      "text": "In the lab nothing is trusted, so the discount is never in play. Play incident 3 and look at the scores in the stream. Then imagine your own PC, which trusts Microsoft by default. Take one of the scores and subtract 30. Which of the alerts would still reach the warn line of 40? What would have to be true of the process for the alert to survive?\n\nWhen incident 14 is available, play it and ask which parts of the story a signature check would have approved."
+    }
+  ],
+  "keyPoints": [
+    "Signed, trusted, allowed and safe process are four different things.",
+    "The trusted-signer discount takes 30 points off the score before the verdict. It is not a pass.",
+    "A valid signature says who made the file. It says nothing about what the program was just told to do.",
+    "Pin a thumbprint to trust one exact certificate. Treat allowed as a blind spot you chose."
+  ],
+  "check": [
+    {
+      "question": "A program signed by a trusted publisher has a raw score of 85. The discount is 30, and the lab's lines are warn 40 and contain 70. What is the verdict?",
+      "options": [
+        "Warn. The verdict is decided on 55, which is above 40 and below 70.",
+        "Allow, because programs from a trusted publisher are never scored at all.",
+        "The contain verdict, because the raw score of 85 is above the line of 70."
+      ],
+      "answer": 0,
+      "why": "The discount is taken off before the verdict, so the engine decides on 55. A trusted program is still scored, and it still alerts. The program that is never scored is an allowed one."
+    },
+    {
+      "question": "Which of these means that one exact file is never scored?",
+      "options": [
+        "Trusted: a file signed by a publisher on your list, which is never scored.",
+        "Signed: a file with a valid signature from any publisher, which is never scored.",
+        "Allowed: a file you chose to leave out of scoring, which is a blind spot."
+      ],
+      "answer": 2,
+      "why": "Allowed is the only one that switches scoring off. Signed and trusted change what a score earns, and a safe process is still scored. The set-up screen's Trusted button marks one program allowed, not its publisher trusted, which is easy to mistake."
+    },
+    {
+      "question": "What does thumbprint pinning protect against?",
+      "options": [
+        "A trusted certificate that has expired and has not yet been renewed.",
+        "A look-alike certificate with a matching publisher name inheriting trust.",
+        "An unsigned program that runs from the Downloads folder and starts an upload."
+      ],
+      "answer": 1,
+      "why": "Trust by name can be satisfied by anyone who obtains a certificate with a similar name. Pinning ties trust to one exact certificate, identified by its fingerprint. An unsigned program is not trusted anyway, and expiry is a separate check."
+    }
+  ],
+  "tryIncidents": [
+    3,
+    14
+  ],
+  "terms": [
+    {
+      "term": "Trusted publisher",
+      "meaning": "A publisher on your list. A program with a verifying signature from one earns the discount."
+    },
+    {
+      "term": "Trust discount",
+      "meaning": "Points taken off a trusted program's score before the verdict. 30 by default."
+    },
+    {
+      "term": "DLL side-loading",
+      "meaning": "Making a genuine program load an attacker's library, usually by placing it in the program's own folder."
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "id": "b3-parents-children-and-the-process-tree",
+  "module": "beginner",
+  "order": 3,
+  "title": "Parents, children and the process tree",
+  "minutes": 6,
+  "summary": "Read a parent and child chain, spot a pair that does not belong, and choose the right process to act on.",
+  "sections": [
+    {
+      "heading": "Every program is started by another",
+      "text": "On Windows every process has a parent: the process that started it. When you double-click a file, Explorer starts the program, so Explorer is the parent. When that program starts a helper, the helper is its child. Put the pairs together and you get a tree, which BruceEDR calls the lineage of a process. An alert can show it as a chain such as winword.exe, then powershell.exe.\n\nEach process also has a process id, or pid, which is only a number Windows hands out."
+    },
+    {
+      "heading": "Pairs that belong and pairs that do not",
+      "text": "Most pairs are ordinary. Explorer starts what the user opens. A code editor starts a build. What matters are the pairs that have no routine reason to exist.\n\nIn incident 1 the parent of powershell.exe is winword.exe. Word has no everyday reason to start a shell, so this pair is the strongest clue in the whole incident, although both programs are normal on their own.\n\nIn incident 8 the parent of a hidden PowerShell is wmiprvse.exe, the WMI provider host. That means somebody ran the command from another machine through WMI, which is a remote command.\n\nIn incident 4 wscript.exe, the Windows script host, runs a script from the Downloads folder. A script that arrived from the internet running with the user's full rights is worth a second look."
+    },
+    {
+      "heading": "Why the parent is often the right one to stop",
+      "text": "A child can be a short-lived tool that the real problem uses and discards. In incident 3 the parent mshta.exe starts a certutil that downloads a file, a second certutil that decodes it, and a regsvr32 that runs a remote script. Ending one certutil stops one step. Ending mshta.exe stops the parent that starts every later one. The kill action in the lab ends a process and the programs it started.\n\nSometimes the child has already finished by the time you read the alert. Then ending the child does nothing, and the parent is the only thing left to act on."
+    },
+    {
+      "heading": "A pid names a process only while it runs",
+      "text": "Windows gives a pid to a running process and takes it back when the process ends. Soon after, it can give the same number to a different program. A pid in a log is therefore only meaningful together with a time. BruceEDR starts a fresh record at every process start for exactly this reason."
+    },
+    {
+      "heading": "Lineage is a claim, not a proof",
+      "text": "The parent is reported by the monitor, and an attacker can sometimes choose it. A technique called PPID spoofing lets a program pick another parent, so that a real Word to PowerShell chain can look like Explorer to PowerShell. Lineage is excellent context, and it is never proof. The command line, the path, the files and the connections have to agree with it."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 1 and incident 4. For each first alert, write the chain from the top: who started the process on the alert, and who started that one. In incident 1, ask which pair does not belong. In incident 4, notice that the script host has stopped by the end of the incident, and say what is still there to act on.\n\nThen ask the question of the lesson: which process, if you ended it, would stop the most?"
+    }
+  ],
+  "keyPoints": [
+    "The parent is the process that started a process. The chain of parents is its lineage.",
+    "A normal program starting an unusual child, such as Word starting PowerShell, is a strong clue.",
+    "Act on the parent that starts the later steps, not on a short-lived child.",
+    "A pid names a process only while it runs, so always read it with a time.",
+    "Lineage is context. A parent can be spoofed, so check it against what the process does."
+  ],
+  "check": [
+    {
+      "question": "An alert is on powershell.exe, started by winword.exe. Why does the parent matter more than the name PowerShell?",
+      "options": [
+        "PowerShell is always a sign of an attack, whoever starts it and why.",
+        "Word has no routine reason to start a shell, so the pair stands out.",
+        "Word is an old program that nobody should run on a modern PC at all."
+      ],
+      "answer": 1,
+      "why": "PowerShell is a normal Windows tool that administrators use every day, so its name alone proves nothing. The unusual part is who started it. An Office program starting a shell is rare in ordinary work, which is why a rule scores that pair."
+    },
+    {
+      "question": "In incident 3, mshta.exe starts two certutil processes and a regsvr32. You can end only one process. Which ends the most of the attack?",
+      "options": [
+        "mshta.exe, the parent that starts every later step.",
+        "One of the certutil processes, because certutil does the downloading.",
+        "regsvr32, because it is the process that runs the remote script."
+      ],
+      "answer": 0,
+      "why": "Ending a process also ends the programs it started. Any child you end leaves the parent free to start another. The parent is the common cause, so it is the right target, and a security team would also block mshta where nobody needs it."
+    },
+    {
+      "question": "A log line says that pid 4210 started a program an hour ago. Why is the pid alone not enough to identify that process today?",
+      "options": [
+        "Pids are secret, so only an administrator is allowed to read them in a log file.",
+        "A pid changes every time the program writes a file to disk or to the registry.",
+        "Windows can reuse the pid for a different program once the first has ended."
+      ],
+      "answer": 2,
+      "why": "A pid is a ticket number for a running process, not a name. Once the process has ended, the number can be reused. A pid in a log has to be read with the time beside it, which is why the lab uses made-up pids and the real app refuses analyst actions during a replay."
+    }
+  ],
+  "tryIncidents": [
+    1,
+    4
+  ],
+  "terms": [
+    {
+      "term": "Parent, child",
+      "meaning": "The parent is the process that started another. The one it started is its child."
+    },
+    {
+      "term": "Lineage",
+      "meaning": "The chain of parents behind a process. Shown as a chain such as winword.exe, then powershell.exe."
+    },
+    {
+      "term": "Pid",
+      "meaning": "The process id: a number Windows gives to a running process and may later give to another."
+    }
+  ]
+}
