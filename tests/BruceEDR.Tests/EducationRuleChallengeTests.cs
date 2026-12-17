@@ -155,7 +155,7 @@ public sealed class EducationRuleChallengeTests : IDisposable
         {
             ["rc-01"] = new[] { "resize", "shadowstorage", "(?i)" },
             ["rc-02"] = new[] { "state off", "state\\s", "advfirewall\\s" },
-            ["rc-03"] = new[] { "System32", "SysWOW64", "services.exe", "startsWith" },
+            ["rc-03"] = new[] { "System32", "SysWOW64", "startsWith", "WindowsPowerShell" },
             ["rc-04"] = new[] { "Authentication Packages", "Security Packages", "Notification Packages", "\\Control\\Lsa", "RegistryWrite" },
             ["rc-05"] = new[] { "exrmm-agent.exe", "Example RMM\\scripts", "ancestry contains" }
         };
@@ -418,22 +418,21 @@ public sealed class EducationRuleChallengeTests : IDisposable
             "", "loads,fires,quiet-look-alikes,quiet-day,specific,documented,score", true);
 
         // rc-03
-        yield return W("rc-03", "program name only",
-            Rule("w03a", """[{"all":[{"field":"processName","op":"in","values":["svchost.exe"]}]}]""", techniques: "[\"T1036.005\"]"),
-            "quiet-look-alikes,specific", "loads,fires,quiet-day", false);
+        yield return W("rc-03", "shell names only",
+            Rule("w03a", """[{"all":[{"field":"processName","op":"in","values":["powershell.exe","cmd.exe"]}]}]""", techniques: "[\"T1036.003\"]"),
+            "quiet-look-alikes,quiet-day,specific", "loads,fires", false);
         yield return W("rc-03", "a folder alone",
-            Rule("w03b", """[{"all":[{"field":"imagePath","op":"startsWith","value":"C:\\Users\\"}]}]""", techniques: "[\"T1036.005\"]"),
+            Rule("w03b", """[{"all":[{"field":"imagePath","op":"startsWith","value":"C:\\Users\\"}]}]""", techniques: "[\"T1036.003\"]"),
             "specific", "loads,fires,quiet-look-alikes", true);
-        yield return W("rc-03", "forgets the 32 bit service host",
-            Rule("w03c", """[{"all":[{"field":"processName","op":"in","values":["svchost.exe"]}],"none":[{"field":"imagePath","op":"startsWith","value":"C:\\Windows\\System32\\"}]}]""", techniques: "[\"T1036.005\"]"),
+        yield return W("rc-03", "forgets the 32 bit PowerShell",
+            Rule("w03c", """[{"all":[{"field":"processName","op":"in","values":["powershell.exe","cmd.exe"]}],"none":[{"field":"imagePath","op":"startsWith","value":"C:\\Windows\\System32\\"}]}]""", techniques: "[\"T1036.003\"]"),
             "quiet-look-alikes", "loads,fires,quiet-day", false);
-        yield return W("rc-03", "the parent works as well as the folder",
-            Rule("w03d", """[{"all":[{"field":"processName","op":"in","values":["svchost.exe"]}],"none":[{"field":"parentName","op":"equals","value":"services.exe"}]}]""", techniques: "[\"T1036.005\"]"),
+        yield return W("rc-03", "one pattern for both folders works as well as two prefixes",
+            Rule("w03d", """[{"all":[{"field":"processName","op":"in","values":["powershell.exe","cmd.exe"]}],"none":[{"field":"imagePath","op":"regex","value":"(?i)^C:\\\\Windows\\\\(System32|SysWOW64)\\\\"}]}]""", techniques: "[\"T1036.003\"]"),
             "", "loads,fires,quiet-look-alikes,quiet-day,specific,documented,score", true);
-        yield return W("rc-03", "anything not started by services",
-            Rule("w03e", """[{"all":[{"field":"imagePath","op":"exists"}],"none":[{"field":"parentName","op":"equals","value":"services.exe"}]}]""", techniques: "[\"T1036.005\"]"),
+        yield return W("rc-03", "anything that does not run from the Windows folder",
+            Rule("w03e", """[{"all":[{"field":"imagePath","op":"exists"}],"none":[{"field":"imagePath","op":"regex","value":"(?i)^C:\\\\Windows\\\\"}]}]""", techniques: "[\"T1036.003\"]"),
             "quiet-day", "loads,fires,quiet-look-alikes", false);
-
         // rc-04
         yield return W("rc-04", "program name only",
             Rule("w04a", """[{"all":[{"field":"processName","op":"in","values":["powershell.exe"]}]}]""", kinds: "[\"RegistryWrite\"]", techniques: "[\"T1547.002\"]"),
