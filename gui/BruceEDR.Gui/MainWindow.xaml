@@ -38,16 +38,18 @@
     </Window.InputBindings>
 
     <Window.Resources>
+        <!-- Words in capitals from the view model read as sentence case in the header chips ("Monitor only"): the SentenceCase converter. -->
+        <v:SentenceCaseConverter x:Key="SentenceCase"/>
+
+        <!-- The response mode chip: neutral while the mode is monitor only (nothing is acted on, which is not "good" or "bad"), violet
+             while it is enforcing. Green and red are kept for states that are healthy or wrong. -->
         <Style x:Key="ModePill" TargetType="Border" BasedOn="{StaticResource Pill}">
             <Setter Property="ToolTip" Value="{Binding MonitorOnlyTooltip}"/>
-            <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
             <Setter Property="Margin" Value="8,0,0,0"/>
             <Setter Property="Padding" Value="9,4"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsMonitorOnly}" Value="False">
-                    <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -66,10 +68,10 @@
             </Style.Triggers>
         </Style>
         <Style x:Key="ModePillText" TargetType="TextBlock" BasedOn="{StaticResource Pill.Text}">
-            <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsMonitorOnly}" Value="False">
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -111,6 +113,9 @@
         </Style>
     </Window.Resources>
 
+    <!-- The window is the shell and, over it, the dialog layer (Dialogs): the page finder and the Submit sample confirmation show there,
+         under one scrim that dims everything, the rail and the header included. -->
+    <Grid>
     <!-- Shell is the shared-size scope of the rail's column (SharedSizeGroup NavRail), and its width decides compact mode
          (OnShellSizeChanged): below 1080 DIP the rail is an icon column. -->
     <Grid x:Name="Shell" Grid.IsSharedSizeScope="True" SizeChanged="OnShellSizeChanged">
@@ -331,6 +336,32 @@
                 </TabItem>
             </TabControl>
 
+            <!-- A Scout dialog (arm, custom commands, power-off, password, add a step) dims its page; this dims the rail too, so the
+                 whole window reads as behind the dialog. It only dims: the rail stays as clickable as it was. Scout is tab 11. -->
+            <Border Grid.Column="0" IsHitTestVisible="False" Panel.ZIndex="40" Background="{StaticResource Brush.Scrim}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding SelectedTabIndex}" Value="11"/>
+                                    <Condition Binding="{Binding Scout.IsModalOpen}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding SelectedTabIndex}" Value="11"/>
+                                    <Condition Binding="{Binding Scout.IsAddStepOpen}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+            </Border>
+
             <!-- The page header: where you are (the group, then the page) and the state of the window. It never shows the preview's
                  sample words: every chip is read from the view model. -->
             <Border x:Name="PageHeader" Grid.Column="1" VerticalAlignment="Top" Height="{StaticResource Layout.Header}"
@@ -344,11 +375,26 @@
                     <!-- Breadcrumb: the group, then the page. While the set-up stage is open it reads Start, then Set up BruceEDR. -->
                     <Grid Grid.Column="0" VerticalAlignment="Center" AutomationProperties.Name="Where you are">
                         <StackPanel Orientation="Horizontal" Visibility="{Binding ShowSetup, Converter={StaticResource NotToVis}}">
-                            <TextBlock Text="{Binding SelectedItem.(v:Nav.Group), ElementName=Pages}" Style="{StaticResource Text.Body}"
-                                       FontSize="13" Foreground="{StaticResource Brush.Mist}" VerticalAlignment="Center"/>
-                            <Path Data="M 0,0 L 4,4 L 0,8" Stroke="{StaticResource Brush.Faint}" StrokeThickness="1.5" Margin="11,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="{Binding SelectedItem.Header, ElementName=Pages}" Style="{StaticResource Text.Body}"
-                                       FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            <!-- The group, then the page. A page that only repeats its group ("Learn > Learn") shows the group once, as the page. -->
+                            <TextBlock Text="{Binding SelectedItem.(v:Nav.Group), ElementName=Pages}" VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                        <Setter Property="FontSize" Value="13"/>
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedItem.(v:Nav.Crumb), ElementName=Pages}" Value="">
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <StackPanel Orientation="Horizontal" Visibility="{Binding SelectedItem.(v:Nav.Crumb), ElementName=Pages, Converter={StaticResource NonEmptyToVis}}">
+                                <Path Data="M 0,0 L 4,4 L 0,8" Stroke="{StaticResource Brush.Faint}" StrokeThickness="1.5" Margin="11,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding SelectedItem.(v:Nav.Crumb), ElementName=Pages}" Style="{StaticResource Text.Body}"
+                                           FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Visibility="{Binding ShowSetup, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="Start" Style="{StaticResource Text.Body}" FontSize="13" Foreground="{StaticResource Brush.Mist}"
@@ -358,7 +404,7 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- Chips, right to left of importance: the monitoring state, the response mode, Scout, a replay. -->
+                    <!-- Chips, right to left of importance: the monitoring state (it says "Replay" in a replay, so a replay has no chip of its own), the response mode, Scout. -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
                         <Border Style="{StaticResource Pill}" Margin="8,0,0,0" Padding="9,4" ToolTip="{Binding RailDetail}">
                             <StackPanel Orientation="Horizontal">
@@ -374,20 +420,16 @@
                         </Border>
                         <Border Style="{StaticResource ModePill}"
                                 Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{Binding ModeText}" Style="{StaticResource ModePillText}"/>
+                            <TextBlock Text="{Binding ModeText, Converter={StaticResource SentenceCase}}" Style="{StaticResource ModePillText}"/>
                         </Border>
                         <!-- Scout has its own switch, so it is said beside the response mode whether or not an engine is live -->
                         <Border Style="{StaticResource Pill}" Margin="8,0,0,0" Padding="9,4"
                                 Background="{Binding Scout.StatusLevel, Converter={StaticResource LevelDim}}"
                                 BorderBrush="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
                                 ToolTip="{Binding Scout.StatusTooltip}">
-                            <TextBlock Text="{Binding Scout.StatusBarText}" Style="{StaticResource Pill.Text}"
+                            <TextBlock Text="{Binding Scout.StatusBarText, Converter={StaticResource SentenceCase}}" Style="{StaticResource Pill.Text}"
                                        Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
                                        AutomationProperties.Name="Scout status"/>
-                        </Border>
-                        <Border Style="{StaticResource Tag.Accent}" Margin="8,0,0,0" Padding="9,4"
-                                Visibility="{Binding IsReplay, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="REPLAY" Style="{StaticResource Pill.Text}" Foreground="{StaticResource Brush.AccentHover}"/>
                         </Border>
                     </StackPanel>
                 </Grid>
@@ -557,5 +599,8 @@
                 </StackPanel>
             </Grid>
         </Border>
+    </Grid>
+
+    <v:DialogHost x:Name="Dialogs"/>
     </Grid>
 </Window>

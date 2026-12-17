@@ -48,18 +48,15 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="HeaderedContentControl">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" VerticalAlignment="Top">
+                    <!-- A wrapping row, not two columns: the title block takes what is left, and when the buttons no longer fit beside it
+                         they drop under the title instead of drawing over it (narrow windows, 200 % scaling). -->
+                    <v:FlowPanel Gap="18" RowGap="12">
+                        <StackPanel v:FlowPanel.Basis="240" v:FlowPanel.Grow="1" VerticalAlignment="Top">
                             <Label Content="{TemplateBinding Header}" Style="{StaticResource Page.Heading}"/>
                             <TextBlock x:Name="sentence" Text="{TemplateBinding Tag}" Style="{StaticResource Page.Subtitle}"/>
                         </StackPanel>
-                        <ContentPresenter Grid.Column="1" ContentSource="Content" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                          Margin="18,4,0,0"/>
-                    </Grid>
+                        <ContentPresenter ContentSource="Content" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,4,0,0"/>
+                    </v:FlowPanel>
                     <ControlTemplate.Triggers>
                         <Trigger Property="Tag" Value="{x:Null}">
                             <Setter TargetName="sentence" Property="Visibility" Value="Collapsed"/>
@@ -312,9 +309,29 @@
     </Style>
     <Style x:Key="Notice.Text" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
         <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
-        <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
         <Setter Property="TextWrapping" Value="Wrap"/>
         <Setter Property="Margin" Value="0,3,0,0"/>
+    </Style>
+
+    <!-- ============================ Dialog card ============================ -->
+
+    <!-- The card of an in-window dialog (DialogHost): a rounded panel, radius 14, centred over the scrim, with a soft shadow. -->
+    <Style x:Key="Dialog.Card" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource Brush.Panel}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.LineStrong}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="{StaticResource Radius.Card}"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="24"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect BlurRadius="40" ShadowDepth="10" Opacity="0.6" Color="Black"/>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- ============================ Empty state ============================ -->

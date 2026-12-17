@@ -527,6 +527,9 @@
         </Setter>
     </Style>
 
+    <!-- The group label with a thin space between its letters (the reference letter-spaces its small capitals) -->
+    <v:LetterSpacedConverter x:Key="Nav.Spaced"/>
+
     <Style x:Key="Nav.Item" TargetType="TabItem">
         <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
         <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
@@ -542,9 +545,12 @@
             <Setter.Value>
                 <ControlTemplate TargetType="TabItem">
                     <StackPanel>
-                        <Border x:Name="sectionBox" Margin="24,19,12,8" IsHitTestVisible="False">
-                            <TextBlock x:Name="section" Text="{Binding Path=(v:Nav.Section), RelativeSource={RelativeSource TemplatedParent}}"
-                                       FontFamily="{StaticResource Font.Ui}" FontSize="10" FontWeight="Bold"
+                        <!-- The group label: small capitals, letter-spaced as in the reference (1.6 DIP at 10 DIP). WPF has no letter spacing,
+                             so the converter puts a thin space between the letters; a screen reader gets the plain word. -->
+                        <Border x:Name="sectionBox" Margin="24,16,12,6" IsHitTestVisible="False">
+                            <TextBlock x:Name="section" Text="{Binding Path=(v:Nav.Section), RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Nav.Spaced}}"
+                                       AutomationProperties.Name="{Binding Path=(v:Nav.Section), RelativeSource={RelativeSource TemplatedParent}}"
+                                       FontFamily="{StaticResource Font.Ui}" FontSize="10" FontWeight="SemiBold"
                                        Foreground="{StaticResource Brush.Faint}"/>
                         </Border>
                         <Border x:Name="bd" Background="Transparent" CornerRadius="{StaticResource Radius.Control}" BorderBrush="Transparent"
@@ -577,19 +583,20 @@
                                                        Foreground="{StaticResource Brush.Paper}"/>
                                         </Border>
                                     </StackPanel>
-                                    <Border x:Name="badge" Grid.Column="2" CornerRadius="5" MinWidth="20" Height="18" Padding="6,0"
-                                            Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}"
-                                            BorderThickness="1" VerticalAlignment="Center">
+                                    <!-- The one rail badge, as in the reference (.count): a small red tint, red mono figures, radius 5.
+                                         Every count looks the same; what it counts is in the item's name and tooltip. -->
+                                    <Border x:Name="badge" Grid.Column="2" CornerRadius="5" MinWidth="20" Padding="6,1"
+                                            Background="{StaticResource Brush.ThreatDim}" VerticalAlignment="Center">
                                         <TextBlock x:Name="badgeText" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                    Text="{Binding Path=(v:Nav.Badge), RelativeSource={RelativeSource TemplatedParent}}"
-                                                   FontFamily="{StaticResource Font.Data}" FontSize="11" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource Brush.Mist}"/>
+                                                   FontFamily="{StaticResource Font.Data}" FontSize="11"
+                                                   Foreground="{StaticResource Brush.Threat}"/>
                                     </Border>
                                 </Grid>
                                 <!-- Compact mode has no room for the count: a dot of the badge's colour stands for it, and the
                                      count is in the item's name and tooltip. -->
                                 <Border x:Name="dot" Width="8" Height="8" CornerRadius="4" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                        Margin="0,6,7,0" Visibility="Collapsed" Background="{StaticResource Brush.Accent}"/>
+                                        Margin="0,6,7,0" Visibility="Collapsed" Background="{StaticResource Brush.Threat}"/>
                             </Grid>
                         </Border>
                     </StackPanel>
@@ -599,18 +606,6 @@
                         </Trigger>
                         <Trigger Property="v:Nav.Flag" Value="">
                             <Setter TargetName="flag" Property="Visibility" Value="Collapsed"/>
-                        </Trigger>
-                        <Trigger Property="v:Nav.BadgeLevel" Value="threat">
-                            <Setter TargetName="badge" Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
-                            <Setter TargetName="badge" Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
-                            <Setter TargetName="badgeText" Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                            <Setter TargetName="dot" Property="Background" Value="{StaticResource Brush.Threat}"/>
-                        </Trigger>
-                        <Trigger Property="v:Nav.BadgeLevel" Value="watch">
-                            <Setter TargetName="badge" Property="Background" Value="{StaticResource Brush.WatchDim}"/>
-                            <Setter TargetName="badge" Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
-                            <Setter TargetName="badgeText" Property="Foreground" Value="{StaticResource Brush.Watch}"/>
-                            <Setter TargetName="dot" Property="Background" Value="{StaticResource Brush.Watch}"/>
                         </Trigger>
                         <!-- Compact: icon only. A group heading becomes a hairline. This trigger comes before the Badge=0 one, which
                              wins where both apply, so an item with no count shows no dot. -->
@@ -651,8 +646,15 @@
                             <Setter TargetName="icon" Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
                             <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                         </Trigger>
+                        <!-- A dimmed rail (the set-up stage is open) marks no page as the chosen one: the selection wash, bar and bright icon
+                             belong to a rail you can use. This comes last so it wins over IsSelected. -->
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="bd" Property="Opacity" Value="0.5"/>
+                            <Setter TargetName="bd" Property="Background" Value="Transparent"/>
+                            <Setter TargetName="bd" Property="BorderBrush" Value="Transparent"/>
+                            <Setter TargetName="bar" Property="Background" Value="Transparent"/>
+                            <Setter TargetName="icon" Property="Foreground" Value="{StaticResource Brush.Faint}"/>
+                            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -718,11 +720,11 @@
                                         AutomationProperties.Name="{Binding MachineName}" AutomationProperties.HelpText="{Binding RailStatus}">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Padding" Value="16,13"/>
+                                            <Setter Property="Padding" Value="16,12"/>
+                                            <Setter Property="ToolTip" Value="{Binding AppVersion}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=DockPanel}, Converter={StaticResource Nav.Short}, ConverterParameter=620}" Value="True">
                                                     <Setter Property="Padding" Value="16,8"/>
-                                                    <Setter Property="ToolTip" Value="{Binding AppVersion}"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -753,17 +755,15 @@
                                             <TextBlock Text="{Binding RailDetail}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
                                                        FontFamily="{StaticResource Font.Data}" FontSize="10"
                                                        Foreground="{StaticResource Brush.Faint}" Style="{StaticResource Nav.ShortHidden}"/>
-                                            <TextBlock Text="{Binding AppVersion}" Margin="0,4,0,0"
-                                                       FontFamily="{StaticResource Font.Data}" FontSize="9.5"
-                                                       Foreground="{StaticResource Brush.Faint}" Style="{StaticResource Nav.ShortHidden}"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
 
-                                <!-- The tabs scroll: sixteen of them and five headings do not fit under 700 px, and a
-                                     laptop screen would lose Settings. The selected one scrolls itself into view (Nav.cs). -->
+                                <!-- Only the items scroll: the brand, the search box and the machine card stay where they are. Sixteen items and
+                                     five headings do not fit in a short window. The selected one scrolls itself into view whenever it is
+                                     chosen and whenever the list is resized (Nav.KeepSelectedInView), so it is never left under the box or the card. -->
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                              Focusable="False" Margin="0,2,0,0">
+                                              Focusable="False" Margin="0,2,0,0" v:Nav.KeepSelectedInView="True">
                                     <v:RailPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once"
                                                  KeyboardNavigation.DirectionalNavigation="Cycle"/>
                                 </ScrollViewer>
@@ -1022,19 +1022,21 @@
 
     <!-- ============================ Pills (squared tags) ============================ -->
     <!-- The original tag: neutral, radius 6. The state variants (Tag.Safe and the rest) are in the page frame section below. -->
+    <!-- A small filled chip as in the reference (.pill): a tint of its own colour, no outline, 11.5 DIP medium text, radius 6.
+         Words are written in sentence case ("Monitor only"), never in capitals. -->
     <Style x:Key="Pill" TargetType="Border">
         <Setter Property="CornerRadius" Value="{StaticResource Radius.Chip}"/>
-        <Setter Property="Padding" Value="8,3"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="8,4"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="HorizontalAlignment" Value="Left"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
-        <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
+        <Setter Property="Background" Value="{StaticResource Brush.Control}"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
     </Style>
     <Style x:Key="Pill.Text" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
-        <Setter Property="FontSize" Value="{StaticResource Size.Label}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="{StaticResource Size.Tag}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
     </Style>

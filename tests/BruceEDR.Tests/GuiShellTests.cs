@@ -456,11 +456,11 @@ public class GuiShellTests
 
         var texts = header.Descendants(Wpf + "TextBlock").Select(t => (string?)t.Attribute("Text") ?? "").ToList();
         Assert.Contains("{Binding SelectedItem.(v:Nav.Group), ElementName=Pages}", texts);   // the group, then the page
-        Assert.Contains("{Binding SelectedItem.Header, ElementName=Pages}", texts);
+        Assert.Contains("{Binding SelectedItem.(v:Nav.Crumb), ElementName=Pages}", texts);   // the page, unless it only repeats the group ("Learn > Learn")
         Assert.Contains("{Binding RailStatus}", texts);                                       // the monitoring state
-        Assert.Contains("{Binding ModeText}", texts);                                         // the response mode
-        Assert.Contains("{Binding Scout.StatusBarText}", texts);
-        Assert.Contains("REPLAY", texts);
+        Assert.Contains("{Binding ModeText, Converter={StaticResource SentenceCase}}", texts);   // the response mode, in sentence case
+        Assert.Contains("{Binding Scout.StatusBarText, Converter={StaticResource SentenceCase}}", texts);
+        Assert.DoesNotContain("REPLAY", texts);                                               // a replay says "Replay" once, in the status chip
         Assert.Contains("Start", texts);                                                      // the set-up stage's own breadcrumb
         Assert.Contains("Set up BruceEDR", texts);
 
@@ -524,9 +524,12 @@ public class GuiShellTests
         Assert.Equal("{TemplateBinding Tag}", (string?)template.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute(X + "Name") == "sentence").Attribute("Text"));
         Assert.Equal("{StaticResource Brush.Mist}", Setter(Style(palette, "Text.Muted"), "Foreground"));
         Assert.Equal("{StaticResource Text.Muted}", (string?)Style(frame, "Page.Subtitle").Attribute("BasedOn"));
+        // The title block and the buttons sit in a wrapping row, not in two columns: when the buttons no longer fit beside the title
+        // (a narrow window, 200 % scaling) they drop under it instead of drawing over it. The title block takes what is left.
         var buttons = template.Descendants(Wpf + "ContentPresenter").Single();
-        Assert.Equal("Right", (string?)buttons.Attribute("HorizontalAlignment"));
-        Assert.Equal("1", (string?)buttons.Attribute("Grid.Column"));
+        Assert.Equal("FlowPanel", buttons.Parent!.Name.LocalName);
+        Assert.Equal("1", template.Descendants(Wpf + "StackPanel").First().Attributes().Single(a => a.Name.LocalName == "FlowPanel.Grow").Value);
+        Assert.Null(buttons.Attribute("Grid.Column"));
 
         // A section title is a 16 DIP level 2 heading.
         var section = Style(frame, "Section.Title");

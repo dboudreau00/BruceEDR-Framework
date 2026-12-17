@@ -292,7 +292,7 @@ public class GuiServiceWatchTests
         Assert.Contains("Command=\"{Binding OpenServiceEventsCommand}\"", dash);
 
         string window = Gui("MainWindow.xaml.cs");
-        Assert.Contains("!_vm.IsLive ? _vm.ServiceWatch.TrayLine", window);
+        Assert.Contains("TrayTooltip.Compose(_vm.IsLive, _vm.IsMonitorOnly, _vm.ServiceWatch.TrayLine, _vm.Scout.TrayLine)", window);   // with no engine here, the service's own line
         Assert.Contains("nameof(MainViewModel.ServiceWatch)", window);
         Assert.Contains("if (service is { ServiceRunning: true })", Gui("Services", "TrayIcon.cs"));
     }

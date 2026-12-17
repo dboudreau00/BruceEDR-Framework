@@ -285,7 +285,8 @@ public class GuiConfigBTests
         // A line is a tab (Page) or a place somewhere else (Target); the Learn lines are added with one more .Concat after the tabs.
         Assert.Contains("private sealed record Entry(TabItem? Page, string Title, string Icon, string Shortcut, string Target = \"\");", code);
         Assert.Contains("public string Target =>", code);
-        Assert.Contains("if (Results.SelectedItem is Entry) DialogResult = true;", code);
+        Assert.Contains("if (Results.SelectedItem is Entry) Done(true);", code);
+        Assert.Contains("public partial class PageFinder : UserControl", code);   // a card in the window's dialog layer, not a window of its own
 
         string xaml = Gui("Views", "PageFinder.xaml");
         Assert.Contains("x:Name=\"Query\"", xaml);
@@ -299,14 +300,50 @@ public class GuiConfigBTests
     [Fact]
     public void After_Esc_The_Page_Finder_Gives_The_Focus_Back_And_After_A_Choice_It_Does_Not_Take_It_From_The_Page()
     {
+        // The finder closes with Esc itself; the dialog layer remembers what had the focus when it opened and gives it back.
         string code = Gui("Views", "PageFinder.xaml.cs");
-        Assert.Contains("_returnFocusTo = Keyboard.FocusedElement;", code);
-        Assert.Contains("Closed += (_, _) => RestoreFocus();", code);
-        string restore = code[code.IndexOf("private void RestoreFocus()", StringComparison.Ordinal)..];
-        restore = restore[..restore.IndexOf("\n    }", StringComparison.Ordinal)];
-        Assert.Contains("if (DialogResult == true", restore);   // a chosen page is focused by the window, not here
-        Assert.Contains("element.Focus()", restore);
-        Assert.Contains("case Key.Escape: DialogResult = false; break;", code);
+        Assert.Contains("case Key.Escape: Done(false); break;", code);
+        string host = Gui("Views", "DialogHost.cs");
+        Assert.Contains("_returnFocusTo = Keyboard.FocusedElement;", host);
+        string close = host[host.IndexOf("public void Close(bool result)", StringComparison.Ordinal)..];
+        close = close[..close.IndexOf("\n    }", StringComparison.Ordinal)];
+        Assert.Contains("element.Focus()", close);
+        Assert.Contains("answer.TrySetResult(result);", close);
+        // A chosen page is focused by the window (MainWindow.FindPage), which runs after the answer.
+        Assert.Contains("page.Focus();", Gui("MainWindow.xaml.cs"));
+    }
+
+    [Fact]
+    public void The_Page_Finder_And_The_Sample_Dialog_Are_In_Window_Cards_Over_One_Scrim_That_Covers_The_Rail()
+    {
+        // No system title bar and no window of their own: a rounded card (radius 14) in the dialog layer, over a scrim that covers
+        // the whole window, the rail and the header included.
+        string main = Gui("MainWindow.xaml");
+        Assert.Contains("<v:DialogHost x:Name=\"Dialogs\"/>", main);
+        var root = XDocument.Parse(main).Root!;
+        var content = root.Elements().Last(e => !e.Name.LocalName.Contains('.'));
+        Assert.Equal("Grid", content.Name.LocalName);                                                    // the layer is a sibling of the shell, over all of it
+        Assert.Contains(content.Elements(), e => e.Name.LocalName == "DialogHost");
+        Assert.Contains(content.Elements(), e => (string?)e.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "Shell");
+        Assert.DoesNotContain("ShowDialog()", Gui("Views", "PageFinder.xaml.cs"));
+        Assert.DoesNotContain("ShowDialog()", Gui("Views", "SubmitSampleDialog.cs"));
+        Assert.DoesNotContain("new Window", Gui("Views", "SubmitSampleDialog.cs"));
+        string frame = Gui("Themes", "Frame.xaml");
+        var card = XDocument.Parse(frame).Descendants(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Dialog.Card");
+        Assert.Equal("{StaticResource Radius.Card}", (string?)card.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "CornerRadius").Attribute("Value"));
+        Assert.Contains("Brush.Scrim", Gui("Themes", "Palette.xaml"));
+
+        // Modal like a window was: one at a time, Esc and the scrim answer no, Tab stays in the card, the shortcuts do nothing.
+        string host = Gui("Views", "DialogHost.cs");
+        Assert.Contains("if (_answer is not null) return Task.FromResult(false);", host);
+        Assert.Contains("if (e.Key != Key.Escape) return;", host);
+        Assert.Contains("KeyboardNavigationMode.Cycle", host);
+        Assert.Contains("MainWindow { Dialogs.IsOpen: true }", host);
+        // The finder cannot be opened again from under itself.
+        Assert.Contains("&& !Dialogs.IsOpen", Gui("MainWindow.xaml.cs"));
+        // The Scout dialogs live inside their page: a second scrim dims the rail while one of them is open.
+        Assert.Contains("Scout.IsModalOpen", main);
+        Assert.Contains("Scout.IsAddStepOpen", main);
     }
 
     // ------------------------------------------------------------------ Submit sample
@@ -350,7 +387,7 @@ public class GuiConfigBTests
         string dialog = Gui("Views", "SubmitSampleDialog.cs");
         // Cancel is the default and the Escape button, takes the focus when the window opens, and is the one with the primary weight.
         Assert.Contains("Content = \"Cancel\", MinWidth = 96, IsDefault = true, IsCancel = true", dialog);
-        Assert.Contains("window.Loaded += (_, _) => cancel.Focus();", dialog);
+        Assert.Contains("await host.ShowAsync(page, cancel);", dialog);   // Cancel takes the focus when the card opens
         Assert.Contains("cancel.Style = primary", dialog);
         Assert.Contains("submit.Style = danger", dialog);
         // Submit is not the default and not the cancel button, and only its own click says "submitted".
@@ -360,7 +397,8 @@ public class GuiConfigBTests
         Assert.DoesNotContain("IsDefault", submitLine);
         Assert.DoesNotContain("IsCancel", submitLine);
         Assert.Single(Regex.Matches(dialog, @"submitted = true"));
-        Assert.Contains("submit.Click += (_, _) => { submitted = true; window.Close(); };", dialog);
+        Assert.Contains("submit.Click += (_, _) => { submitted = true; host.Close(true); };", dialog);
+        Assert.Contains("if (host is null) return false;", dialog);   // no place to ask is no answer: nothing is uploaded
         // Cancel and Submit sit in opposite corners.
         Assert.Contains("Grid.SetColumn(cancel, 0);", dialog);
         Assert.Contains("Grid.SetColumn(submit, 2);", dialog);
@@ -368,7 +406,7 @@ public class GuiConfigBTests
         Assert.Contains("The whole file would leave this PC", dialog);
         Assert.Contains("Look up hash", dialog);
         // A text that could not be cut is still shown, in full.
-        Assert.Contains("if (parts is null) body.Children.Add(Plain(text));", dialog);
+        Assert.Contains("body.Children.Add(Plain(text));", dialog);
     }
 
     [Fact]

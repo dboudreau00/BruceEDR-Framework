@@ -76,6 +76,14 @@ public static class RailLayout
         return at < Entries.Count && (at == 0 || Entries[at - 1].Group != Entries[at].Group);
     }
 
+    /// <summary>
+    /// The second part of the header's breadcrumb ("Monitor > Dashboard"): the page's title, or "" when it would only repeat the group
+    /// ("Learn > Learn", a page that is its group's only entry or carries the group's name), so the header names the place once.
+    /// </summary>
+    public static string Crumb(string group, string title)
+        => string.Equals(group.Trim(), title.Trim(), StringComparison.OrdinalIgnoreCase) || Members(group).Count <= 1 && Members(group).All(m => m.Title == title)
+            ? "" : title;
+
     /// <summary>The heading drawn above a group: its name in capitals.</summary>
     public static string Heading(string group) => group.ToUpperInvariant();
 }

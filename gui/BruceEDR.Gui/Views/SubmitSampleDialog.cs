@@ -10,31 +10,20 @@ namespace BruceEDR.Gui.Views;
 /// <summary>
 /// The confirmation before a file leaves the PC: the text from <see cref="BruceEDR.Security.Samples.SampleConfirmation"/>
 /// (the file, its size and SHA-256, the service, what will be shared) and two buttons, Submit and Cancel. Cancel is the
-/// default and Escape cancels, so a stray Enter or a closed window never uploads anything.
-/// The words are the ones the command line shows; this window only lays them out: a warning, a card of facts about the
+/// default and Escape cancels, so a stray Enter or a closed dialog never uploads anything.
+/// The words are the ones the command line shows; this card only lays them out: a warning, a card of facts about the
 /// file, and a note. A text of an unexpected shape is shown whole.
+/// It is shown in the window's own dialog layer (<see cref="DialogHost"/>), over a scrim that dims the whole window, not in a
+/// window of its own. With no main window to show it in nothing is uploaded: the answer is "no".
 /// </summary>
 public static class SubmitSampleDialog
 {
     /// <summary>True only when the person pressed Submit.</summary>
-    public static bool Confirm(Window? owner, string title, string text)
+    public static async Task<bool> ConfirmAsync(Window? owner, string title, string text)
     {
+        var host = (owner as MainWindow ?? Application.Current?.MainWindow as MainWindow)?.Dialogs;
+        if (host is null) return false;   // fail closed: no place to ask is no answer
         bool submitted = false;
-        var window = new Window
-        {
-            Title = title,
-            Width = 580,
-            SizeToContent = SizeToContent.Height,
-            MaxHeight = Math.Max(360, SystemParameters.WorkArea.Height - 40),
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false,
-        };
-        if (owner is not null && owner.IsVisible) window.Owner = owner;
-        var ground = Paint("Brush.Panel") ?? Paint("Brush.Ink");
-        if (ground is not null) window.Background = ground;
-        if (Application.Current?.TryFindResource("Font.Ui") is FontFamily ui) window.FontFamily = ui;
-        TitleBar.UseAppColours(window);
 
         var submit = new Button { Content = "Submit", MinWidth = 96, Padding = new Thickness(14, 8, 14, 8) };
         var cancel = new Button { Content = "Cancel", MinWidth = 96, IsDefault = true, IsCancel = true, Padding = new Thickness(14, 8, 14, 8) };
@@ -43,8 +32,8 @@ public static class SubmitSampleDialog
         if (Application.Current?.TryFindResource("Btn.Primary") is Style primary) cancel.Style = primary;
         AutomationProperties.SetName(submit, "Submit: upload this file");
         AutomationProperties.SetName(cancel, "Cancel: send nothing");
-        submit.Click += (_, _) => { submitted = true; window.Close(); };
-        cancel.Click += (_, _) => window.Close();
+        submit.Click += (_, _) => { submitted = true; host.Close(true); };
+        cancel.Click += (_, _) => host.Close(false);
 
         // Cancel at the left, Submit at the right, apart: a slip of the mouse does not swap them.
         var buttons = new Grid { Margin = new Thickness(26, 16, 26, 22) };
@@ -58,7 +47,14 @@ public static class SubmitSampleDialog
 
         var body = new StackPanel { Margin = new Thickness(26, 22, 26, 0) };
         var parts = SampleConfirmationLayout.Parse(text);
-        if (parts is null) body.Children.Add(Plain(text));
+        if (parts is null)
+        {
+            var heading = Words(title, "Text.Title", 0);
+            AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
+            heading.Margin = new Thickness(0, 0, 0, 14);
+            body.Children.Add(heading);
+            body.Children.Add(Plain(text));
+        }
         else Lay(body, parts);
 
         var scroller = new ScrollViewer
@@ -67,13 +63,12 @@ public static class SubmitSampleDialog
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = body,
         };
-        var page = new DockPanel();
+        var page = new DockPanel { Width = 580 };
+        AutomationProperties.SetName(page, title);
         DockPanel.SetDock(buttons, Dock.Bottom);
         page.Children.Add(buttons);
         page.Children.Add(scroller);
-        window.Content = page;
-        window.Loaded += (_, _) => cancel.Focus();
-        window.ShowDialog();
+        await host.ShowAsync(page, cancel);   // Cancel takes the focus, so Enter alone never uploads
         return submitted;
     }
 
