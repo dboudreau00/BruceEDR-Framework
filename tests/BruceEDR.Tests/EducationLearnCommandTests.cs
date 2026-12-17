@@ -338,7 +338,7 @@ public sealed class EducationLearnCommandTests : IDisposable
         Assert.Contains("lesson t-reading-an-alert: passed", t1);
         Assert.Contains("Next: Play incident 1 in the Beginner module.", t1);
         Assert.Contains(Path.Combine(ProgressFolder, "education-progress.json"), t1);
-        Assert.DoesNotContain('—', t1);
+        Assert.DoesNotContain('\u2014', t1);
 
         var (e2, t2) = Progress(new[] { "--progress", "--reset" });
         Assert.Equal(0, e2);

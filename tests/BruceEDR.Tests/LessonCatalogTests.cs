@@ -230,8 +230,8 @@ public sealed class LessonCatalogTests : IDisposable
         foreach (var l in lessons)
         {
             string text = File.ReadAllText(l.File);
-            Assert.DoesNotContain('—', text);
-            Assert.DoesNotContain('–', text);
+            Assert.DoesNotContain('\u2014', text);
+            Assert.DoesNotContain('\u2013', text);
             Assert.Matches(@"^[0-9]{2}-[a-z0-9-]+\.json$", Path.GetFileName(l.File));
             Assert.All(l.Check, q => Assert.True(q.Why.Length > 20, l.Id + ": the explanation is too short"));
         }

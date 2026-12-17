@@ -395,7 +395,7 @@ public sealed class EducationProgressTests : IDisposable
         Assert.Contains("incident 1: not played", text);
         Assert.Contains("Mastery module: not started", text);
         Assert.Contains("Next: Read the lesson \"Reading an alert\" in the Beginner module and pass its questions.", text);
-        Assert.DoesNotContain('—', text);
-        Assert.DoesNotContain('–', text);
+        Assert.DoesNotContain('\u2014', text);
+        Assert.DoesNotContain('\u2013', text);
     }
 }

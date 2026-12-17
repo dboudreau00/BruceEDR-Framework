@@ -39,8 +39,8 @@ public class EducationModuleTests
         {
             Assert.EndsWith(".", m.Audience);
             Assert.True(m.Audience.Length is > 30 and < 200, m.Id);
-            Assert.DoesNotContain('—', m.Audience);
-            Assert.DoesNotContain('–', m.Audience);
+            Assert.DoesNotContain('\u2014', m.Audience);
+            Assert.DoesNotContain('\u2013', m.Audience);
             Assert.DoesNotContain(". ", m.Audience);
         }
     }
