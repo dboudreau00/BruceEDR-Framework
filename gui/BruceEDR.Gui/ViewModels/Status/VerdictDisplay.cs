@@ -129,11 +129,14 @@ public static class VerdictDisplay
             ? "Enforce mode would not contain this process: " + s.WouldNotContain.TrimEnd('.') + ". The verdict is recorded either way."
             : "";
 
-    /// <summary>safe | watch | threat | ended: the colour of the row, from the score the verdict used.</summary>
+    /// <summary>
+    /// neutral | watch | threat | ended: the colour of the row, from the score the verdict used. A row is on the list because the engine
+    /// flagged it, so none of them is "safe": a program a trusted publisher signed is neutral (grey), and green is left to what is healthy.
+    /// </summary>
     public static string Severity(ProfileSnapshot s, int containAt, int trustDiscount)
         => s.Terminated || s.Exited ? "ended"
          : s.Contained ? "threat"
-         : s.Trusted ? "safe"
+         : s.Trusted ? "neutral"
          : Score(s, trustDiscount) >= containAt ? "threat"
          : "watch";
 
