@@ -744,8 +744,8 @@
 
                 <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Signing authorities">
                     <HeaderedContentControl.Tag>
-                        <Button Style="{StaticResource Btn.Secondary}" Command="{Binding Setup.TrustVerifiedPublishersCommand}"
-                                Visibility="{Binding Setup.HasDiscoveredPublishers, Converter={StaticResource BoolToVis}}"
+                        <Button Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.Setup.TrustVerifiedPublishersCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                Visibility="{Binding DataContext.Setup.HasDiscoveredPublishers, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}"
                                 ToolTip="Add every Authenticode signing authority found on admin-installed software on this PC">
                             <TextBlock Text="+ Add verified authorities"/>
                         </Button>
@@ -807,7 +807,7 @@
                 <!-- The programs found on this PC: scan, filter, search, and choose Trusted, Default or Untrusted for each -->
                 <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Programs on this PC">
                     <HeaderedContentControl.Tag>
-                        <Button Style="{StaticResource Btn.Secondary}" Command="{Binding Setup.ScanBaselineCommand}"
+                        <Button Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.Setup.ScanBaselineCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                 ToolTip="Re-scan currently running processes, parent tree and installed applications">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Font.Icon}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>

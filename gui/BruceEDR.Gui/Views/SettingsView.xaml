@@ -7,6 +7,8 @@
         <TranslateTransform/>
     </UserControl.RenderTransform>
     <UserControl.Resources>
+        <!-- The state tags at the right of a panel title are built in the panel's Tag, which is shown by the panel's template: they read the
+             view model through the page (DataContext.X from the UserControl), not through an inherited DataContext. -->
         <!-- One settings group is on screen at a time: the secondary menu sets SettingsView.Group and each group host
              (Tag = its number) shows itself when the two match. Every field of every group stays in the tree, so a value typed
              in one group is still there, and still checked on save, while another group is showing. -->
@@ -263,10 +265,10 @@
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Automatic response">
                             <HeaderedContentControl.Tag>
                                 <Grid>
-                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding Enforce, Converter={StaticResource NotToVis}}">
+                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding DataContext.Enforce, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource NotToVis}}">
                                         <TextBlock Text="Monitor only" Style="{StaticResource Tag.Text}"/>
                                     </Border>
-                                    <Border Style="{StaticResource Tag.Threat}" Visibility="{Binding Enforce, Converter={StaticResource BoolToVis}}">
+                                    <Border Style="{StaticResource Tag.Threat}" Visibility="{Binding DataContext.Enforce, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
                                         <TextBlock Text="Enforcing" Style="{StaticResource Tag.Text}"/>
                                     </Border>
                                 </Grid>
@@ -383,7 +385,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Style="{StaticResource Setting.Tile}"><TextBlock Text="&#xE814;" Style="{StaticResource Setting.Glyph}"/></Border>
+                                    <Border Style="{StaticResource Setting.Tile}"><TextBlock Text="&#xE711;" Style="{StaticResource Setting.Glyph}"/></Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock Text="Automatically end processes that reach the contain score" Style="{StaticResource Setting.Title}"/>
                                         <TextBlock Text="Enforce mode only. A score is a suspicion, not a confirmation. Off (recommended) suspends a contained process so a false positive can be released, unless a playbook rule orders an end."
@@ -456,10 +458,10 @@
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Syslog">
                             <HeaderedContentControl.Tag>
                                 <Grid>
-                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding Outputs.SyslogEnabled, Converter={StaticResource BoolToVis}}">
+                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding DataContext.Outputs.SyslogEnabled, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
                                         <TextBlock Text="On" Style="{StaticResource Tag.Text}"/>
                                     </Border>
-                                    <Border Style="{StaticResource Tag.Neutral}" Visibility="{Binding Outputs.SyslogEnabled, Converter={StaticResource NotToVis}}">
+                                    <Border Style="{StaticResource Tag.Neutral}" Visibility="{Binding DataContext.Outputs.SyslogEnabled, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource NotToVis}}">
                                         <TextBlock Text="Off" Style="{StaticResource Tag.Text}"/>
                                     </Border>
                                 </Grid>
@@ -547,10 +549,10 @@
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Webhook (SIEM)">
                             <HeaderedContentControl.Tag>
                                 <Grid>
-                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding Outputs.WebhookEnabled, Converter={StaticResource BoolToVis}}">
+                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding DataContext.Outputs.WebhookEnabled, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
                                         <TextBlock Text="On" Style="{StaticResource Tag.Text}"/>
                                     </Border>
-                                    <Border Style="{StaticResource Tag.Neutral}" Visibility="{Binding Outputs.WebhookEnabled, Converter={StaticResource NotToVis}}">
+                                    <Border Style="{StaticResource Tag.Neutral}" Visibility="{Binding DataContext.Outputs.WebhookEnabled, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource NotToVis}}">
                                         <TextBlock Text="Off" Style="{StaticResource Tag.Text}"/>
                                     </Border>
                                 </Grid>
@@ -792,10 +794,10 @@
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Kernel enforcement">
                             <HeaderedContentControl.Tag>
                                 <Grid>
-                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding KernelBlocking, Converter={StaticResource BoolToVis}}">
+                                    <Border Style="{StaticResource Tag.Safe}" Visibility="{Binding DataContext.KernelBlocking, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
                                         <TextBlock Text="On" Style="{StaticResource Tag.Text}"/>
                                     </Border>
-                                    <Border Style="{StaticResource Tag.Neutral}" Visibility="{Binding KernelBlocking, Converter={StaticResource NotToVis}}">
+                                    <Border Style="{StaticResource Tag.Neutral}" Visibility="{Binding DataContext.KernelBlocking, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource NotToVis}}">
                                         <TextBlock Text="Off" Style="{StaticResource Tag.Text}"/>
                                     </Border>
                                 </Grid>
