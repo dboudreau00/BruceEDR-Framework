@@ -58,9 +58,11 @@ public sealed class InsightsViewModel : ViewModelBase
     public ProcessMetric Measure
     {
         get => _measure;
-        set { if (Set(ref _measure, value)) { OnPropertyChanged(nameof(MeasureKey)); TopProcesses = InsightsData.TopProcesses(_snap, _measure, 15); } }
+        set { if (Set(ref _measure, value)) { OnPropertyChanged(nameof(MeasureKey)); OnPropertyChanged(nameof(MeasureTitle)); TopProcesses = InsightsData.TopProcesses(_snap, _measure, 15); } }
     }
     public string MeasureKey => _measure.ToString();
+    /// <summary>What the ranked list counts, in words ("Everything", "File changes"), for the tag on the Top processes card.</summary>
+    public string MeasureTitle => Measures.FirstOrDefault(m => m.Key == MeasureKey)?.Title ?? "";
 
     public bool IsEmpty => _snap.IsEmpty;
     public bool HasData => !IsEmpty;
