@@ -110,7 +110,7 @@ public sealed class EducationLearnCommandTests : IDisposable
         string pdf = Directory.GetFiles(Out, "*.pdf").Single();
         var verify = new StringWriter();
         Assert.Equal(0, ExerciseCommandLine.Verify(pdf, verify));
-        Assert.Contains("BruceEDR Beginner module (4 incidents)", verify.ToString());
+        Assert.Contains($"BruceEDR Beginner module ({beginner.Count} incidents)", verify.ToString());
         Assert.Contains("Grade        : A (100%", verify.ToString());
         Assert.Contains("0123-4567-89AB-CDEF", verify.ToString());
 
