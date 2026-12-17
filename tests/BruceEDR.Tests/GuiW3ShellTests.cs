@@ -198,4 +198,23 @@ public sealed class GuiW3ShellTests
         string host = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "DialogHost.cs"));
         Assert.Contains("++tries > 12", host);   // the card keeps taking the keyboard focus until it has it
     }
+
+    [Theory]
+    [InlineData("ViewModels/Rows.cs", "class ThreatRow")]
+    [InlineData("ViewModels/TriageViewModel.cs", "class StepItem")]
+    [InlineData("ViewModels/FileMapViewModel.cs", "class FateChip")]
+    [InlineData("ViewModels/Learn/LearnHome.cs", "class LearnModuleCard")]
+    [InlineData("ViewModels/WatchlistViewModel.cs", "class WatchRow")]
+    [InlineData("ViewModels/Status/IntegrationsViewModel.cs", "class ScannerRow")]
+    [InlineData("ViewModels/Status/IntegrationsViewModel.cs", "class SecurityProductRow")]
+    [InlineData("ViewModels/Status/SampleActions.cs", "class SampleServiceRow")]
+    [InlineData("Views/MapCanvas.cs", "record LegendItem")]
+    public void A_Row_Type_Shown_In_A_List_Reads_As_Its_Content_Not_As_Its_Type_Name(string file, string declaration)
+    {
+        // 3.10 lab: a screen reader announced "BruceEDR.Gui.ViewModels.ThreatRow" and similar for rows that had no automation name.
+        string src = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", file.Replace('/', Path.DirectorySeparatorChar)));
+        int at = src.IndexOf("public sealed " + declaration, StringComparison.Ordinal);
+        Assert.True(at >= 0, declaration);
+        Assert.Contains("public override string ToString()", src[at..Math.Min(src.Length, at + 900)]);
+    }
 }

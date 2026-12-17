@@ -207,7 +207,7 @@
             <StackPanel Orientation="Horizontal">
                 <Button Style="{StaticResource Btn.Secondary}" MinWidth="104"
                         ToolTip="Hold the feed to read; buffered events flush on resume"
-                        Command="{Binding TogglePauseCommand}">
+                        Command="{Binding TogglePauseCommand}" AutomationProperties.Name="Pause or resume the live feed">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock FontSize="12" Margin="0,0,8,0">
                             <TextBlock.Style>
@@ -225,14 +225,14 @@
                     </StackPanel>
                 </Button>
                 <Button Style="{StaticResource Btn.Secondary}" Margin="8,0,0,0"
-                        ToolTip="Save the filtered feed as CSV or JSON" Command="{Binding ExportEventsCommand}">
+                        ToolTip="Save the filtered feed as CSV or JSON" Command="{Binding ExportEventsCommand}" AutomationProperties.Name="Export the filtered events">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xEDE1;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                         <TextBlock Text="Export"/>
                     </StackPanel>
                 </Button>
                 <Button Style="{StaticResource Btn.Secondary}" Margin="8,0,0,0" Command="{Binding ClearEventsCommand}"
-                        ToolTip="Clear the feed (the activity chart keeps its counts)">
+                        ToolTip="Clear the feed (the activity chart keeps its counts)" AutomationProperties.Name="Clear the live feed">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                         <TextBlock Text="Clear"/>

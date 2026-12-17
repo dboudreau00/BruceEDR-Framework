@@ -9,7 +9,11 @@ using BruceEDR.Activity;
 
 namespace BruceEDR.Gui.Views;
 
-public sealed record LegendItem(string Level, string Text);
+public sealed record LegendItem(string Level, string Text)
+{
+    /// <summary>What a screen reader says for a legend entry: its words, not the type name.</summary>
+    public override string ToString() => Text;
+}
 
 /// <summary>
 /// The surface the process map and the file map are drawn on: a mind map you can pan, zoom and fold,

@@ -64,6 +64,9 @@ public interface IIntegrationsSource
 
 public sealed class SecurityProductRow
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}: {State}";
+
     public SecurityProductRow(SecurityProductInfo p)
     {
         Name = p.Name;
@@ -100,6 +103,9 @@ public sealed class SecurityProductRow
 
 public sealed class ScannerRow
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}: {State}";
+
     public ScannerRow(ScannerInfo s)
     {
         Name = s.Name;

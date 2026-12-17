@@ -29,6 +29,9 @@ public sealed record IncidentStep
 /// </summary>
 public sealed record StepReason(string Points, string Text)
 {
+    /// <summary>What a screen reader says for a reason: the points and the words, not the type name.</summary>
+    public override string ToString() => $"{Points} {Text}";
+
     private static readonly Regex Line = new(@"^([+-]?\d+)\s+(.*)$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
     public static StepReason Parse(string evidence)

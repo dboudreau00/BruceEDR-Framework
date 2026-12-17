@@ -22,6 +22,9 @@ public enum LearnModuleState
 /// </summary>
 public sealed class LearnModuleCard : ScoutObservable
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Name} module";
+
     private readonly LearnViewModel _owner;
 
     internal LearnModuleCard(LearnViewModel owner, EducationModule module)

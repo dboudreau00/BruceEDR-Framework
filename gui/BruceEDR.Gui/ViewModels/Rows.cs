@@ -68,6 +68,9 @@ public sealed record LineageStep(string Name, bool IsSubject);
 /// <summary>A single process in the threat table. Severity drives the row signal colour.</summary>
 public sealed class ThreatRow : ViewModelBase
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}, process id {Pid}, {State}, score {Score}";
+
     public int Pid { get; }
     /// <summary>
     /// Which process this row is about. A pid names a process only while it runs, and Windows gives it to the next
