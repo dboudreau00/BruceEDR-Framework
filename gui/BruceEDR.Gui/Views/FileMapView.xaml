@@ -112,10 +112,11 @@
         </Style>
     </UserControl.Resources>
 
-    <!-- The page scrolls when the window is shorter than the map needs: the body is as tall as the window (Height follows the viewport)
-         and never shorter than MinHeight. The inspector scrolls inside itself, so a long path never stretches the map. -->
+    <!-- The page scrolls when the window is shorter than the map needs: the body is as tall as the window and never shorter than the
+         rows above the map plus MapPage.MinMapHeight (set in code, MapPage.Follow), so the map is never squeezed. The inspector
+         scrolls inside itself, so a long path never stretches the map. -->
     <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
-        <Grid Style="{StaticResource Page.Content}" MinHeight="590" Height="{Binding ViewportHeight, ElementName=Scroller}">
+        <Grid x:Name="Body" Style="{StaticResource Page.Content}" MinHeight="590">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -143,14 +144,32 @@
             </Border>
 
             <!-- Toolbar -->
-            <Grid Grid.Row="3" Margin="0,0,0,10">
+            <Grid Grid.Row="3" x:Name="Toolbar" Margin="0,0,0,10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <WrapPanel Grid.Row="0">
-                    <StackPanel Orientation="Horizontal" Margin="0,0,18,8">
-                        <TextBlock Text="GROUP BY" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <!-- One row down to the narrowest window: the GROUP BY label drops out below 900 DIP of page width (the choice keeps its name),
+                     and the search box takes what is left (130 to 240 DIP). -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="1*"/>
+                    <ColumnDefinition Width="3*" MinWidth="130" MaxWidth="240"/>
+                </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,18,8">
+                        <TextBlock Text="GROUP BY" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ActualWidth, ElementName=Scroller, Converter={StaticResource LessThan}, ConverterParameter=900}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <Border Style="{StaticResource SegWell}" AutomationProperties.Name="Group by">
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="What happened" Tag="Operation" Style="{StaticResource GroupChip}" ToolTip="Melted, deleted, renamed, created"/>
@@ -159,7 +178,7 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,18,8">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,18,8">
                         <Border Style="{StaticResource SegWell}" AutomationProperties.Name="Layout">
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
@@ -168,9 +187,9 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
-                    <TextBox Style="{StaticResource Input.Search}" Width="240" Height="37" Margin="0,0,0,8" AutomationProperties.Name="Search files by path or name"
+                    <TextBox Grid.Column="3" Style="{StaticResource Input.Search}" Height="37" Margin="0,0,0,8" AutomationProperties.Name="Search files by path or name"
                              Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" ToolTip="Part of a path or a file name"/>
-                </WrapPanel>
+                </Grid>
 
                 <DockPanel Grid.Row="1" Margin="0,2,0,0">
                     <TextBlock Text="SHOW" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -270,7 +289,8 @@
                             </WrapPanel>
                         </StackPanel>
 
-                        <v:MapKey Grid.Row="3" Items="{Binding Legend}" Zoom="{Binding ZoomLabel, ElementName=Map}"/>
+                        <v:MapKey Grid.Row="3" Items="{Binding Legend}" Zoom="{Binding ZoomLabel, ElementName=Map}"
+                                  Compact="{Binding ActualHeight, ElementName=Scroller, Converter={StaticResource LessThan}, ConverterParameter=700}"/>
                     </Grid>
                 </Border>
 

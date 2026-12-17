@@ -208,7 +208,7 @@ public sealed class MapCanvas : FrameworkElement
         }
         else
         {
-            // The reference draws a node's name at 16 and its second line at 11; the camera never shows less than ReadableScale of that.
+            // The reference draws a node's name at 16 and its second line at 11; the automatic framing never shrinks the map below AutoMinScale.
             double labelSize = n.Kind is MapKind.Root ? 16 : n.Kind == MapKind.Group ? 15 : n.Kind == MapKind.File ? 14 : 15;
             bool bold = n.Kind != MapKind.File && n.Kind != MapKind.More;
             v.Label = Text(n.Label, labelSize, n.Ghost ? Mist : Paper, bold, maxWidth: 250);
@@ -290,8 +290,14 @@ public sealed class MapCanvas : FrameworkElement
 
     // ---------------------------------------------------------------- camera
 
-    /// <summary>Below this the labels are too small to read, so the automatic framing stops shrinking.</summary>
-    private const double ReadableScale = 0.9;
+    /// <summary>
+    /// The automatic framing never shrinks the map below this, so a very big map is not a smudge. Above it the
+    /// whole map is fitted; below it the camera stops here and keeps the root in view.
+    /// </summary>
+    private const double AutoMinScale = 0.25;
+    private const double FitMinScale = 0.12;
+    /// <summary>A small map is not blown up past the size the reference draws it at.</summary>
+    private const double FitMaxScale = 1.0;
     // A fixed 56 px on each edge can consume most of the canvas in a compact window.
     private double FitMargin => Math.Min(56, Math.Min(ActualWidth, ActualHeight) * 0.1);
 
@@ -299,82 +305,37 @@ public sealed class MapCanvas : FrameworkElement
     public void FitToView(bool animate = true)
     {
         _wholeMap = true;
-        Frame(animate, readable: false);
+        Frame(animate);
     }
 
     /// <summary>
-    /// The automatic framing. The whole map when it can be read at that size; otherwise a window on what
-    /// matters (what is lit, the selection, and the path back to the root), so a long process chain or a
-    /// big folder never opens as a smudge you have to zoom into.
+    /// The automatic framing, after the map or the layout changed: the whole map in the card with a margin and the root in view.
+    /// The camera keeps following the map and the window until the person zooms or pans by hand (<see cref="AutoFitting"/>).
     /// </summary>
     public void FocusView(bool animate = true)
     {
         _wholeMap = false;
-        Frame(animate, readable: true);
+        Frame(animate);
     }
 
+    /// <summary>True while the camera refits by itself; a manual zoom or pan turns it off, Fit or a new layout turns it on again.</summary>
+    public bool AutoFitting => !_userMoved;
+
     /// <summary>The refit after the map or the window changed: whichever of the two the person last asked for.</summary>
-    private void Reframe(bool animate) => Frame(animate, readable: !_wholeMap);
+    private void Reframe(bool animate) => Frame(animate);
 
-    private double FitScale(MapBounds b, double top, double bottom)
-        => Math.Min((ActualWidth - 2 * FitMargin) / Math.Max(1, b.Width), (ActualHeight - top - bottom) / Math.Max(1, b.Height));
-
-    private void Frame(bool animate, bool readable)
+    private void Frame(bool animate)
     {
         _userMoved = false;
         if (ActualWidth < 10 || ActualHeight < 10 || _bounds.Width <= 0) return;
-        double top = FitMargin;
-        double bottom = FitMargin;
-
-        var box = _bounds;
-        double scale = Math.Clamp(FitScale(box, top, bottom), 0.12, 1.15);
-        bool windowed = readable && scale < ReadableScale;
-        if (windowed)
-        {
-            // Stay at the smallest size that reads, so as much as possible is in view, and centre on what matters.
-            scale = ReadableScale;
-            var (lit, trail) = FocusBoxes();
-            box = FitScale(trail, top, bottom) >= ReadableScale ? trail : lit;
-        }
-
-        double cx = (box.Left + box.Right) / 2, cy = (box.Top + box.Bottom) / 2;
-        if (windowed)
-        {
-            // Never scroll past the edge of the map to do it.
-            double viewW = (ActualWidth - 2 * FitMargin) / scale, viewH = (ActualHeight - top - bottom) / scale;
-            cx = _bounds.Width > viewW ? Math.Clamp(cx, _bounds.Left + viewW / 2, _bounds.Right - viewW / 2) : (_bounds.Left + _bounds.Right) / 2;
-            cy = _bounds.Height > viewH ? Math.Clamp(cy, _bounds.Top + viewH / 2, _bounds.Bottom - viewH / 2) : (_bounds.Top + _bounds.Bottom) / 2;
-        }
-        double midY = top + (ActualHeight - top - bottom) / 2;
-        _goalScale = scale;
-        _goalTx = ActualWidth / 2 - cx * scale;
-        _goalTy = midY - cy * scale;
+        MapBounds? rootBox = _nodes.Count > 0 && _visuals.TryGetValue(_nodes[0], out var rv)
+            ? new MapBounds(rv.Rect.Left, rv.Rect.Top, rv.Rect.Right, rv.Rect.Bottom) : null;
+        var cam = MapFit.Fit(_bounds, ActualWidth, ActualHeight, FitMargin, _wholeMap ? FitMinScale : AutoMinScale, FitMaxScale, rootBox);
+        _goalScale = cam.Scale;
+        _goalTx = cam.Tx;
+        _goalTy = cam.Ty;
         if (!animate) { _scale = _goalScale; _tx = _goalTx; _ty = _goalTy; _cameraMoving = false; Redraw(); }
         else { _cameraMoving = true; WantFrames(); }
-    }
-
-    /// <summary>What is lit or selected, and the same with every ancestor added. With nothing lit, the first levels.</summary>
-    private (MapBounds Lit, MapBounds Trail) FocusBoxes()
-    {
-        var lit = _nodes.Where(n => n.Kind is not (MapKind.Root or MapKind.Group or MapKind.More)
-                                    && (Hot(n.Level) || n.Level == "watch" || n.Key == SelectedKey)).ToList();
-        if (lit.Count == 0) lit = _nodes.Where(n => n.Depth <= 2).ToList();
-        var trail = new HashSet<MapNode>(lit);
-        foreach (var n in lit)
-            for (var up = n.Parent; up is not null; up = up.Parent) trail.Add(up);
-        return (Union(lit), Union(trail));
-    }
-
-    private MapBounds Union(IEnumerable<MapNode> nodes)
-    {
-        double l = double.MaxValue, t = double.MaxValue, r = double.MinValue, b = double.MinValue;
-        foreach (var n in nodes)
-        {
-            var rect = _visuals[n].Rect;
-            l = Math.Min(l, rect.Left); r = Math.Max(r, rect.Right);
-            t = Math.Min(t, rect.Top); b = Math.Max(b, rect.Bottom);
-        }
-        return l > r ? _bounds : new MapBounds(l, t, r, b);
     }
 
     public void ZoomBy(double factor) => ZoomAt(new Point(ActualWidth / 2, ActualHeight / 2), factor);
@@ -880,5 +841,33 @@ public sealed class MapCanvas : FrameworkElement
         dc.DrawRoundedRectangle(CardFill, InkOf(n.Level).Card, card, 9, 9);
         dc.DrawText(title, new Point(card.X + 12, card.Y + 10));
         if (body.Length > 0) dc.DrawText(text, new Point(card.X + 12, card.Y + 10 + title.Height + 6));
+    }
+}
+
+/// <summary>
+/// Gives a map page its height: as tall as the window, but never so short that the map card is squeezed. Below that the
+/// page scrolls. (The body keeps a fixed Height so the inspector scrolls inside itself instead of stretching the page.)
+/// </summary>
+public static class MapPage
+{
+    /// <summary>The least height of the map card (title row, canvas, key, scrubber) on a short window.</summary>
+    public const double MinMapHeight = 440;
+
+    /// <summary>The body height for a viewport: the whole viewport, or the rows above the map plus <see cref="MinMapHeight"/> when that is more.</summary>
+    public static double BodyHeight(double viewportHeight, double chromeHeight) => Math.Max(viewportHeight, chromeHeight + MinMapHeight);
+
+    /// <summary>Keeps <paramref name="body"/> at that height as the window and the rows above the map (the toolbar wraps, a banner shows) change.</summary>
+    public static void Follow(System.Windows.Controls.ScrollViewer scroller, System.Windows.Controls.Grid body, int chromeRows)
+    {
+        void Update()
+        {
+            double chrome = 0;
+            for (int i = 0; i < chromeRows && i < body.RowDefinitions.Count; i++) chrome += body.RowDefinitions[i].ActualHeight;
+            double h = BodyHeight(scroller.ViewportHeight, chrome);
+            if (h > 0 && !double.IsNaN(h) && !(Math.Abs(body.Height - h) < 0.5)) body.Height = h;
+        }
+        scroller.SizeChanged += (_, _) => Update();
+        body.LayoutUpdated += (_, _) => Update();
+        scroller.Loaded += (_, _) => Update();
     }
 }

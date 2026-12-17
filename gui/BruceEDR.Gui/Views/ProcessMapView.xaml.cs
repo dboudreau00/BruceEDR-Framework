@@ -9,6 +9,7 @@ public partial class ProcessMapView : UserControl
     public ProcessMapView()
     {
         InitializeComponent();
+        MapPage.Follow(Scroller, Body, 3);
         Map.Describe = n => (DataContext as ProcessMapViewModel)?.Describe(n);
         Map.NodeActivated += (_, n) => (DataContext as ProcessMapViewModel)?.Toggle(n);
         DataContextChanged += (_, e) =>

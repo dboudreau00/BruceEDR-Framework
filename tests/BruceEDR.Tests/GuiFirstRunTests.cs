@@ -75,7 +75,8 @@ public class GuiFirstRunTests
         {
             var search = XDocument.Parse(Gui("Views", file)).Descendants(Wpf + "TextBox")
                 .Single(t => (string?)t.Attribute("Style") == "{StaticResource Input.Search}");
-            Assert.Equal("WrapPanel", search.Parent!.Name.LocalName);
+            // Wave 4: the first toolbar row is a Grid (one row down to 980 DIP, the search box shrinking), not a wrapping panel.
+            Assert.Equal("Grid", search.Parent!.Name.LocalName);
         }
     }
 

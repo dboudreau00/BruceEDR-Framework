@@ -3,7 +3,18 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Name="Self">
     <!-- The key under a map: what each colour means, and how to move around. Its own strip (the foot of the map card), so it never covers the map. -->
-    <Border Padding="20,10" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0">
+    <Border Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="Padding" Value="20,10"/>
+                <Style.Triggers>
+                    <!-- Compact: on a short page the strip gives up height to the map; the colours and the zoom readout stay -->
+                    <DataTrigger Binding="{Binding Compact, ElementName=Self}" Value="True">
+                        <Setter Property="Padding" Value="20,4"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -31,6 +42,9 @@
                     <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding ActualWidth, ElementName=Self, Converter={StaticResource LessThan}, ConverterParameter=530}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Compact, ElementName=Self}" Value="True">
                                 <Setter Property="Visibility" Value="Collapsed"/>
                             </DataTrigger>
                         </Style.Triggers>

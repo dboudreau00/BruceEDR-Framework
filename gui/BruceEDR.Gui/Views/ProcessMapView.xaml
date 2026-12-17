@@ -112,10 +112,11 @@
         </Style>
     </UserControl.Resources>
 
-    <!-- The page scrolls when the window is shorter than the map needs: the body is as tall as the window (Height follows the viewport)
-         and never shorter than MinHeight. The inspector scrolls inside itself, so a long command line never stretches the map. -->
+    <!-- The page scrolls when the window is shorter than the map needs: the body is as tall as the window and never shorter than the
+         rows above the map plus MapPage.MinMapHeight (set in code, MapPage.Follow), so the map is never squeezed. The inspector
+         scrolls inside itself, so a long command line never stretches the map. -->
     <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
-        <Grid Style="{StaticResource Page.Content}" MinHeight="540" Height="{Binding ViewportHeight, ElementName=Scroller}">
+        <Grid x:Name="Body" Style="{StaticResource Page.Content}" MinHeight="540">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -132,9 +133,15 @@
 
             <v:SourceBar Grid.Row="1" DataContext="{Binding Hub}" Margin="0,0,0,14"/>
 
-            <!-- Toolbar -->
-            <WrapPanel Grid.Row="2" Margin="0,0,0,10">
-                <StackPanel Orientation="Horizontal" Margin="0,0,12,8">
+            <!-- Toolbar: one row down to the narrowest window; the search box takes what is left (130 to 240 DIP) -->
+            <Grid Grid.Row="2" x:Name="Toolbar" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="1*"/>
+                    <ColumnDefinition Width="3*" MinWidth="130" MaxWidth="240"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,12,8">
                     <Border Style="{StaticResource SegWell}" AutomationProperties.Name="Show">
                         <StackPanel Orientation="Horizontal">
                             <Button Content="Flagged" Tag="Flagged" Style="{StaticResource FilterChip}" ToolTip="What the engine scored, what made or removed a file, and the lineage around them"/>
@@ -143,20 +150,20 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,0,12,8">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,12,8">
                     <Border Style="{StaticResource SegWell}" AutomationProperties.Name="Layout">
                         <StackPanel Orientation="Horizontal">
-                            <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per process, indented under its parent. Stays readable however deep the chain."/>
                             <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
+                            <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per process, indented under its parent. Stays readable however deep the chain."/>
                             <Button Content="Radial" Tag="radial" Style="{StaticResource LayoutChip}" ToolTip="A mind map, with this computer in the middle. Drawn as an outline above 300 nodes."/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <TextBox Style="{StaticResource Input.Search}" Width="240" Height="37" Margin="0,0,0,8"
+                <TextBox Grid.Column="3" Style="{StaticResource Input.Search}" Height="37" Margin="0,0,0,8"
                          AutomationProperties.Name="Search processes by name, command line, path or ID"
                          Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
                          ToolTip="A name, part of a command line or path, or a pid"/>
-            </WrapPanel>
+            </Grid>
 
             <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions>
@@ -221,11 +228,22 @@
                             </WrapPanel>
                         </StackPanel>
 
-                        <v:MapKey Grid.Row="3" Items="{Binding Legend}" Zoom="{Binding ZoomLabel, ElementName=Map}"/>
+                        <v:MapKey Grid.Row="3" Items="{Binding Legend}" Zoom="{Binding ZoomLabel, ElementName=Map}"
+                                  Compact="{Binding ActualHeight, ElementName=Scroller, Converter={StaticResource LessThan}, ConverterParameter=700}"/>
 
                         <!-- Time scrubber: its own row under the map, so it never covers the nodes -->
-                        <Border Grid.Row="4" Padding="20,10" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0"
+                        <Border Grid.Row="4" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0"
                                 Visibility="{Binding CanScrub, Converter={StaticResource BoolToVis}}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Padding" Value="20,10"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ActualHeight, ElementName=Scroller, Converter={StaticResource LessThan}, ConverterParameter=700}" Value="True">
+                                            <Setter Property="Padding" Value="20,4"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
