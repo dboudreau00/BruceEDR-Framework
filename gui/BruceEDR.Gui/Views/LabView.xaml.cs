@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using BruceEDR.Gui.Services;
 using BruceEDR.Gui.ViewModels;
 
@@ -80,5 +82,40 @@ public partial class LabView : UserControl
         MessageBox.Show(Window.GetWindow(this)!,
             $"The guide was not found beside this copy of the app.\n\nIt is {guide} in the BruceEDR folder you downloaded, and in the project's repository.",
             "BruceEDR guide", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// <summary>
+    /// A result list that cannot move any further the way the wheel turns, and a table well that scrolls only sideways, hand the wheel on to the
+    /// page. Without this the pointer over a table would stop the page: a scroll viewer takes the wheel whether it can use it or not.
+    /// </summary>
+    private void Wheel_Preview(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled || sender is not FrameworkElement owner) return;
+        // The list under the pointer scrolls first, while it still can.
+        var list = Ancestor<ListBox>(e.OriginalSource as DependencyObject) ?? sender as ListBox;
+        var scroller = list is null ? null : Descendant<ScrollViewer>(list);
+        if (scroller is { ScrollableHeight: > 0 } && (e.Delta > 0 ? scroller.VerticalOffset > 0 : scroller.VerticalOffset < scroller.ScrollableHeight)) return;
+
+        e.Handled = true;
+        var forward = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent, Source = owner };
+        (VisualTreeHelper.GetParent(owner) as UIElement)?.RaiseEvent(forward);
+    }
+
+    private static T? Ancestor<T>(DependencyObject? from) where T : DependencyObject
+    {
+        for (var d = from; d is not null; d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (d is T found) return found;
+        return null;
+    }
+
+    private static T? Descendant<T>(DependencyObject from) where T : DependencyObject
+    {
+        for (int i = 0, n = VisualTreeHelper.GetChildrenCount(from); i < n; i++)
+        {
+            var child = VisualTreeHelper.GetChild(from, i);
+            if (child is T found) return found;
+            if (Descendant<T>(child) is { } deeper) return deeper;
+        }
+        return null;
     }
 }

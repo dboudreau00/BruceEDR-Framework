@@ -22,9 +22,31 @@ public sealed class GuiLearnViewTextTests
     private static string Gui(params string[] parts)
         => File.ReadAllText(TeachingFixtures.RepoFile(new[] { "gui", "BruceEDR.Gui" }.Concat(parts).ToArray()));
 
-    /// <summary>Every {Binding Name ...} path in a XAML text (the first segment), without ElementName or RelativeSource bindings.</summary>
-    private static IEnumerable<string> BindingPaths(string xaml)
-        => Regex.Matches(xaml, @"\{Binding\s+([A-Za-z_][A-Za-z0-9_.]*)").Select(m => m.Groups[1].Value.Split('.')[0]).Distinct();
+    /// <summary>
+    /// Every {Binding Name ...} path in a XAML text (the first segment), without ElementName, Source or RelativeSource bindings: the
+    /// pages read their own width through <c>{Binding ActualWidth, ElementName=Page}</c>, which names no member of a view model.
+    /// The braces are counted, so a nested converter or format does not end the binding early.
+    /// </summary>
+    internal static IEnumerable<string> BindingPaths(string xaml)
+    {
+        const string open = "{Binding";
+        var found = new List<string>();
+        for (int at = xaml.IndexOf(open, StringComparison.Ordinal); at >= 0; at = xaml.IndexOf(open, at + 1, StringComparison.Ordinal))
+        {
+            int depth = 0, end = -1;
+            for (int i = at; i < xaml.Length; i++)
+            {
+                if (xaml[i] == '{') depth++;
+                else if (xaml[i] == '}' && --depth == 0) { end = i; break; }
+            }
+            if (end < 0) continue;
+            string body = xaml[(at + open.Length)..end].Trim();
+            if (Regex.IsMatch(body, @"\b(ElementName|Source|RelativeSource)=")) continue;
+            var path = Regex.Match(body, @"^(?:Path=)?([A-Za-z_][A-Za-z0-9_.]*)\s*(?:,|$)");
+            if (path.Success) found.Add(path.Groups[1].Value.Split('.')[0]);
+        }
+        return found.Distinct();
+    }
 
     private static HashSet<string> Members(params Type[] types)
         => types.SelectMany(t => t.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)).Select(p => p.Name).ToHashSet();
@@ -109,7 +131,7 @@ public sealed class GuiLearnViewTextTests
     public void Every_binding_on_the_Exercises_page_names_a_member_of_the_view_model_or_of_its_row()
     {
         string xaml = Gui("Views", "ExercisesView.xaml");
-        var known = Members(typeof(ExercisesViewModel), typeof(ExerciseIncidentRow), typeof(ExerciseChoice), typeof(LabOption<int>), typeof(ContainOption),
+        var known = Members(typeof(ExercisesViewModel), typeof(ExerciseIncidentRow), typeof(ExerciseChoice), typeof(ModuleChoice), typeof(LabOption<int>), typeof(ContainOption),
             typeof(ProcessChoice), typeof(GradePartRow), typeof(MetricRow), typeof(IncidentReportRow), typeof(WalkRow), typeof(MetricExplanation));
         var paths = BindingPaths(xaml).ToList();
         Assert.True(paths.Count >= 50, "the page binds its three stages");
@@ -123,11 +145,14 @@ public sealed class GuiLearnViewTextTests
             "ContainOptions", "SelectedContain", "Processes", "SelectedProcess", "ContainHint",
             "Grade", "GradeLine", "GradeParts", "Bands", "SetMetrics", "IncidentReports", "Walkthrough", "Explanations", "Honesty",
             "MachineLine", "CertificateLine", "CanSaveCertificate", "SaveLine", "NewExerciseCommand",
+            // the module choice, the Learn page's note, the stage and the progress line
+            "ModuleChoices", "SelectedModuleChoice", "FullSession", "SingleSession", "StartLabel", "ChoiceDetail", "ChoiceNote", "ChoiceNoteLevel",
+            "ProgressLine", "ProgressLevel", "CardText", "Available",
         })
             Assert.Contains(needed, paths);
 
         ListsBindTheirRows(xaml,
-            ("Choices", typeof(ExerciseChoice)), ("Incidents", typeof(ExerciseIncidentRow)), ("GradeParts", typeof(GradePartRow)),
+            ("Choices", typeof(ExerciseChoice)), ("ModuleChoices", typeof(ModuleChoice)), ("Incidents", typeof(ExerciseIncidentRow)), ("GradeParts", typeof(GradePartRow)),
             ("SetMetrics", typeof(MetricRow)), ("IncidentReports", typeof(IncidentReportRow)), ("Explanations", typeof(MetricExplanation)),
             ("Facts", typeof(MetricRow)), ("Walkthrough", typeof(WalkRow)), ("ContainOptions", typeof(ContainOption)),
             ("Processes", typeof(ProcessChoice)), ("Bands", typeof(string)));
