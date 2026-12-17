@@ -1,7 +1,8 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:v="clr-namespace:BruceEDR.Gui.Views"
-                    xmlns:local="clr-namespace:BruceEDR.Gui">
+                    xmlns:local="clr-namespace:BruceEDR.Gui"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
 
     <!-- ============================ Icons (defined first: the rail template below it uses it; a StaticResource inside a template needs its key above) ============================ -->
     <Style x:Key="Icon" TargetType="TextBlock">
@@ -489,7 +490,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="bd" Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.FieldLine}"
-                            BorderThickness="1" CornerRadius="{StaticResource Radius.Control}" Padding="10,8">
+                            BorderThickness="1" CornerRadius="{StaticResource Radius.Control}" Padding="10,6">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -527,8 +528,24 @@
         </Setter>
     </Style>
 
+    <!-- The rail's vertical measures, in DIP. Brand 73, the search box 34 + 6, the items (a row is Nav.ItemHeight plus a gap above and below),
+         the group headings (top gap + a fixed-height line + bottom gap), the machine card 74 and the 2 above the list: 16 items and five
+         headings come to 868 DIP, which fits the 900 DIP a 1440 x 960 window gives the rail with room to spare (a test adds them up). -->
+    <sys:Double x:Key="Nav.BrandHeight">73</sys:Double>
+    <sys:Double x:Key="Nav.FindHeight">34</sys:Double>
+    <sys:Double x:Key="Nav.CardHeight">74</sys:Double>
+    <sys:Double x:Key="Nav.CardHeightShort">58</sys:Double>
+    <sys:Double x:Key="Nav.ItemHeight">32</sys:Double>
+    <sys:Double x:Key="Nav.ItemGap">1</sys:Double>
+    <sys:Double x:Key="Nav.HeadingLine">13</sys:Double>
+    <Thickness x:Key="Nav.ItemMargin">12,1</Thickness>
+    <Thickness x:Key="Nav.ItemMarginCompact">10,1</Thickness>
+    <Thickness x:Key="Nav.HeadingMargin">24,10,12,4</Thickness>
+
     <!-- The group label with a thin space between its letters (the reference letter-spaces its small capitals) -->
     <v:LetterSpacedConverter x:Key="Nav.Spaced"/>
+
+    <v:RailNameConverter x:Key="Nav.Name"/>
 
     <Style x:Key="Nav.Item" TargetType="TabItem">
         <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
@@ -538,7 +555,15 @@
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
         <!-- The item is named by its page title in every mode, so a screen reader and a test can find it when the words are hidden. -->
-        <Setter Property="AutomationProperties.Name" Value="{Binding Header, RelativeSource={RelativeSource Self}}"/>
+        <!-- and, when it has a count, by what it counts ("Process map, flagged processes: 3"): the dot carries no number, so the name does. -->
+        <Setter Property="AutomationProperties.Name">
+            <Setter.Value>
+                <MultiBinding Converter="{StaticResource Nav.Name}">
+                    <Binding Path="Header" RelativeSource="{RelativeSource Self}"/>
+                    <Binding Path="(v:Nav.Badge)" RelativeSource="{RelativeSource Self}"/>
+                </MultiBinding>
+            </Setter.Value>
+        </Setter>
         <!-- The tooltip is the item's shortcut (Ctrl+4): a screen reader says it as the shortcut, not only as help text. -->
         <Setter Property="AutomationProperties.AcceleratorKey" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="Template">
@@ -547,14 +572,21 @@
                     <StackPanel>
                         <!-- The group label: small capitals, letter-spaced as in the reference (1.6 DIP at 10 DIP). WPF has no letter spacing,
                              so the converter puts a thin space between the letters; a screen reader gets the plain word. -->
-                        <Border x:Name="sectionBox" Margin="24,16,12,6" IsHitTestVisible="False">
+                        <Border x:Name="sectionBox" Margin="{StaticResource Nav.HeadingMargin}" IsHitTestVisible="False">
                             <TextBlock x:Name="section" Text="{Binding Path=(v:Nav.Section), RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Nav.Spaced}}"
                                        AutomationProperties.Name="{Binding Path=(v:Nav.Section), RelativeSource={RelativeSource TemplatedParent}}"
                                        FontFamily="{StaticResource Font.Ui}" FontSize="10" FontWeight="SemiBold"
-                                       Foreground="{StaticResource Brush.Faint}"/>
+                                       Height="{StaticResource Nav.HeadingLine}" Foreground="{StaticResource Brush.Faint}"/>
                         </Border>
                         <Border x:Name="bd" Background="Transparent" CornerRadius="{StaticResource Radius.Control}" BorderBrush="Transparent"
-                                BorderThickness="1" Margin="12,1" MinHeight="36">
+                                BorderThickness="1" Margin="{StaticResource Nav.ItemMargin}" Height="{StaticResource Nav.ItemHeight}">
+                            <Border.ToolTip>
+                                <MultiBinding Converter="{StaticResource Nav.Name}">
+                                    <Binding Path="Header" RelativeSource="{RelativeSource TemplatedParent}"/>
+                                    <Binding Path="(v:Nav.Badge)" RelativeSource="{RelativeSource TemplatedParent}"/>
+                                    <Binding Path="ToolTip" RelativeSource="{RelativeSource TemplatedParent}"/>
+                                </MultiBinding>
+                            </Border.ToolTip>
                             <Grid>
                                 <Border x:Name="bar" Width="3" Height="16" CornerRadius="0,2,2,0" Margin="-1,0,0,0"
                                         HorizontalAlignment="Left" VerticalAlignment="Center" Background="Transparent"/>
@@ -592,6 +624,10 @@
                                                    FontFamily="{StaticResource Font.Data}" FontSize="11"
                                                    Foreground="{StaticResource Brush.Threat}"/>
                                     </Border>
+                                    <!-- Every count but two is a quiet dot (the reference has one number, on Incident triage): the count and what
+                                         it counts are in the item's name and tooltip. -->
+                                    <Ellipse x:Name="quiet" Grid.Column="2" Width="7" Height="7" Margin="6,0,2,0" VerticalAlignment="Center"
+                                             Fill="{StaticResource Brush.Mist}" Visibility="Collapsed" IsHitTestVisible="False"/>
                                 </Grid>
                                 <!-- Compact mode has no room for the count: a dot of the badge's colour stands for it, and the
                                      count is in the item's name and tooltip. -->
@@ -607,6 +643,11 @@
                         <Trigger Property="v:Nav.Flag" Value="">
                             <Setter TargetName="flag" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
+                        <!-- Only the numbered items (RailCounts.ShowsNumber) show their count as a number; the others show a dot. -->
+                        <Trigger Property="v:Nav.Numbered" Value="False">
+                            <Setter TargetName="badge" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="quiet" Property="Visibility" Value="Visible"/>
+                        </Trigger>
                         <!-- Compact: icon only. A group heading becomes a hairline. This trigger comes before the Badge=0 one, which
                              wins where both apply, so an item with no count shows no dot. -->
                         <Trigger Property="v:Nav.Compact" Value="True">
@@ -616,22 +657,24 @@
                             <Setter TargetName="sectionBox" Property="BorderThickness" Value="0,1,0,0"/>
                             <Setter TargetName="titleBox" Property="Visibility" Value="Collapsed"/>
                             <Setter TargetName="badge" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="quiet" Property="Visibility" Value="Collapsed"/>
                             <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
                             <Setter TargetName="icon" Property="Margin" Value="0"/>
                             <Setter TargetName="row" Property="Margin" Value="0"/>
                             <Setter TargetName="row" Property="HorizontalAlignment" Value="Center"/>
-                            <Setter TargetName="bd" Property="Margin" Value="10,1"/>
-                            <Setter TargetName="bd" Property="ToolTip">
-                                <Setter.Value>
-                                    <MultiBinding StringFormat="{}{0}  ({1})">
-                                        <Binding Path="Header" RelativeSource="{RelativeSource TemplatedParent}"/>
-                                        <Binding Path="ToolTip" RelativeSource="{RelativeSource TemplatedParent}"/>
-                                    </MultiBinding>
-                                </Setter.Value>
-                            </Setter>
+                            <Setter TargetName="bd" Property="Margin" Value="{StaticResource Nav.ItemMarginCompact}"/>
                         </Trigger>
+                        <!-- In compact mode the corner dot of an item that is not numbered is quiet too. -->
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="v:Nav.Compact" Value="True"/>
+                                <Condition Property="v:Nav.Numbered" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="dot" Property="Background" Value="{StaticResource Brush.Mist}"/>
+                        </MultiTrigger>
                         <Trigger Property="v:Nav.Badge" Value="0">
                             <Setter TargetName="badge" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="quiet" Property="Visibility" Value="Collapsed"/>
                             <Setter TargetName="dot" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -687,7 +730,7 @@
                         <Border x:Name="rail" Grid.Column="0" Width="{StaticResource Layout.Rail}" Background="{StaticResource Brush.InkRaised}"
                                 BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,0,1,0">
                             <DockPanel>
-                                <Grid x:Name="brandRow" DockPanel.Dock="Top" Height="73" Margin="20,0,12,0">
+                                <Grid x:Name="brandRow" DockPanel.Dock="Top" Height="{StaticResource Nav.BrandHeight}" Margin="20,0,12,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
@@ -708,7 +751,7 @@
                                                AutomationProperties.Name="BruceEDR"><Run Text="Bruce"/><Run Text="EDR" Foreground="{StaticResource Brush.AccentHover}"/></TextBlock>
                                 </Grid>
 
-                                <Button x:Name="find" DockPanel.Dock="Top" Style="{StaticResource Nav.Find}" Margin="14,0,14,6"
+                                <Button x:Name="find" DockPanel.Dock="Top" Style="{StaticResource Nav.Find}" Margin="14,0,14,6" Height="{StaticResource Nav.FindHeight}"
                                         Command="{x:Static v:Nav.FindPage}" AutomationProperties.Name="Find a page"
                                         AutomationProperties.AcceleratorKey="Ctrl+K" ToolTip="Find a page (Ctrl+K)"/>
 
@@ -720,11 +763,13 @@
                                         AutomationProperties.Name="{Binding MachineName}" AutomationProperties.HelpText="{Binding RailStatus}">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Padding" Value="16,12"/>
+                                            <Setter Property="Height" Value="{StaticResource Nav.CardHeight}"/>
+                                            <Setter Property="Padding" Value="16,8"/>
                                             <Setter Property="ToolTip" Value="{Binding AppVersion}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=DockPanel}, Converter={StaticResource Nav.Short}, ConverterParameter=620}" Value="True">
-                                                    <Setter Property="Padding" Value="16,8"/>
+                                                    <Setter Property="Height" Value="{StaticResource Nav.CardHeightShort}"/>
+                                                    <Setter Property="Padding" Value="16,6"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -760,13 +805,36 @@
                                 </Border>
 
                                 <!-- Only the items scroll: the brand, the search box and the machine card stay where they are. Sixteen items and
-                                     five headings do not fit in a short window. The selected one scrolls itself into view whenever it is
-                                     chosen and whenever the list is resized (Nav.KeepSelectedInView), so it is never left under the box or the card. -->
-                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                              Focusable="False" Margin="0,2,0,0" v:Nav.KeepSelectedInView="True">
-                                    <v:RailPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once"
-                                                 KeyboardNavigation.DirectionalNavigation="Cycle"/>
-                                </ScrollViewer>
+                                     five headings fit a 1440 x 960 window with no scroll bar (Nav.* measures); a shorter window scrolls them one
+                                     whole row at a time (RailPanel snaps to row tops, so no row is cut at the top and no heading is sliced).
+                                     The selected one scrolls itself into view whenever it is chosen and whenever the list is resized
+                                     (Nav.KeepSelectedInView). A hairline and a short fade at an edge that has more behind it make the cut
+                                     there a deliberate one. -->
+                                <Grid Margin="0,2,0,0">
+                                    <ScrollViewer x:Name="railScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                  CanContentScroll="True" Focusable="False" v:Nav.KeepSelectedInView="True">
+                                        <v:RailPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once"
+                                                     KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                    </ScrollViewer>
+                                    <Border x:Name="fadeTop" Height="12" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed"
+                                            BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#FF10121C" Offset="0"/>
+                                                <GradientStop Color="#0010121C" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                    <Border x:Name="fadeBottom" Height="12" VerticalAlignment="Bottom" IsHitTestVisible="False" Visibility="Collapsed"
+                                            BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,0,0,1">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#0010121C" Offset="0"/>
+                                                <GradientStop Color="#FF10121C" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                </Grid>
                             </DockPanel>
                         </Border>
                         <!-- WPF's TabItemAutomationPeer uses this template part to expose the selected page. The first row is
@@ -780,6 +848,12 @@
                         </Grid>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding ElementName=railScroll, Path=(v:Nav.MoreAbove)}" Value="True">
+                            <Setter TargetName="fadeTop" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding ElementName=railScroll, Path=(v:Nav.MoreBelow)}" Value="True">
+                            <Setter TargetName="fadeBottom" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
                         <Trigger Property="v:Nav.Compact" Value="True">
                             <Setter TargetName="rail" Property="Width" Value="{StaticResource Layout.RailCompact}"/>
                             <Setter TargetName="brandRow" Property="Margin" Value="0"/>
