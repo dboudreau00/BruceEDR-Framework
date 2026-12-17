@@ -263,41 +263,41 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <WrapPanel Grid.Column="0" VerticalAlignment="Center">
-                        <Button Style="{StaticResource FilterChip}" Tag="ALL">
+                        <Button Style="{StaticResource FilterChip}" Tag="ALL" AutomationProperties.Name="Show all events">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="All events"/>
                                 <TextBlock Text="{Binding CountAll}" Style="{StaticResource ChipCount}"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FilterChip}" Tag="QUARANTINE">
+                        <Button Style="{StaticResource FilterChip}" Tag="QUARANTINE" AutomationProperties.Name="Show only contain verdicts">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource ChipDot}" Background="{StaticResource Brush.Threat}"/>
                                 <TextBlock Text="Contain verdict"/>
                                 <TextBlock Text="{Binding CountQuarantine}" Style="{StaticResource ChipCount}"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FilterChip}" Tag="WARN">
+                        <Button Style="{StaticResource FilterChip}" Tag="WARN" AutomationProperties.Name="Show only warnings">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource ChipDot}" Background="{StaticResource Brush.Watch}"/>
                                 <TextBlock Text="Warn"/>
                                 <TextBlock Text="{Binding CountWarn}" Style="{StaticResource ChipCount}"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FilterChip}" Tag="ACTION">
+                        <Button Style="{StaticResource FilterChip}" Tag="ACTION" AutomationProperties.Name="Show only actions">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource ChipDot}" Background="{StaticResource Brush.Info}"/>
                                 <TextBlock Text="Action"/>
                                 <TextBlock Text="{Binding CountAction}" Style="{StaticResource ChipCount}"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FilterChip}" Tag="INFO">
+                        <Button Style="{StaticResource FilterChip}" Tag="INFO" AutomationProperties.Name="Show only information lines">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource ChipDot}" Background="{StaticResource Brush.Faint}"/>
                                 <TextBlock Text="Info"/>
                                 <TextBlock Text="{Binding CountInfo}" Style="{StaticResource ChipCount}"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FilterChip}" Tag="ERROR">
+                        <Button Style="{StaticResource FilterChip}" Tag="ERROR" AutomationProperties.Name="Show only errors">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource ChipDot}" Background="{StaticResource Brush.Threat}"/>
                                 <TextBlock Text="Error"/>

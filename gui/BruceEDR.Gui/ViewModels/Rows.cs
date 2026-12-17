@@ -268,6 +268,9 @@ public sealed class EventRow
     public string Category { get; }
     public string Text { get; }
 
+    /// <summary>What a screen reader says for the row: its time, level, process and the line, not the type name.</summary>
+    public override string ToString() => $"{Time}, {LevelLabel}, {(Process.Length > 0 ? Process + ", " : "")}{Text}";
+
     public bool HasProcess { get; }
     public string Process { get; }
     public int Pid { get; }

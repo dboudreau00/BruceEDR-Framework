@@ -185,4 +185,17 @@ public sealed class GuiW3ShellTests
         string window = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "MainWindow.xaml.cs"));
         Assert.Contains("page.Focus();", window);   // the caller places the focus itself when a page was chosen
     }
+
+    [Fact]
+    public void Live_Events_Filter_Chips_And_Rows_Have_Names_A_Screen_Reader_Can_Say()
+    {
+        // 3.10 lab: nine buttons on Live events had no name, and the rows were announced by their type name.
+        string xaml = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "EventsView.xaml"));
+        foreach (var tag in new[] { "ALL", "QUARANTINE", "WARN", "ACTION", "INFO", "ERROR" })
+            Assert.Matches("<Button Style=\"\\{StaticResource FilterChip\\}\" Tag=\"" + tag + "\" AutomationProperties.Name=\"[A-Za-z ]+\">", xaml);
+        string rows = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "Rows.cs"));
+        Assert.Contains("public override string ToString() => $\"{Time}, {LevelLabel}", rows);
+        string host = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "DialogHost.cs"));
+        Assert.Contains("++tries > 12", host);   // the card keeps taking the keyboard focus until it has it
+    }
 }

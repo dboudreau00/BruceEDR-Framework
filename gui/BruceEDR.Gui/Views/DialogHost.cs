@@ -59,8 +59,23 @@ public sealed class DialogHost : Grid
         UpdateLayout();
         var target = focus ?? content;
         target.Focus();
-        // Belt and braces: if the card was not ready for the focus yet, take it as soon as it is.
-        Dispatcher.BeginInvoke(() => { if (IsOpen && !target.IsKeyboardFocusWithin) target.Focus(); }, System.Windows.Threading.DispatcherPriority.Loaded);
+        // Belt and braces: if the card was not ready for the focus yet (at 200% the lab saw Enter go to the control behind it), take it as
+        // soon as it is, and try again a few times until the keyboard really is inside the card.
+        void Take()
+        {
+            if (!IsOpen || target.IsKeyboardFocusWithin) return;
+            target.Focus();
+            Keyboard.Focus(target);
+        }
+        Dispatcher.BeginInvoke(Take, System.Windows.Threading.DispatcherPriority.Loaded);
+        var retry = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        int tries = 0;
+        retry.Tick += (_, _) =>
+        {
+            if (!IsOpen || target.IsKeyboardFocusWithin || ++tries > 12) { retry.Stop(); return; }
+            Take();
+        };
+        retry.Start();
         return _answer.Task;
     }
 
