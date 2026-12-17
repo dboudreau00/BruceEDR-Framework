@@ -8,6 +8,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <ItemsControl Focusable="False" ItemsSource="{Binding Items, ElementName=Self}" VerticalAlignment="Center"
                           AutomationProperties.Name="Map key">
@@ -36,6 +37,11 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <!-- The camera's zoom, as in the reference's foot of the map: it follows the buttons, the wheel and the +/- keys -->
+            <TextBlock Grid.Column="2" Text="{Binding Zoom, ElementName=Self}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Mist}"
+                       VerticalAlignment="Center" Margin="16,0,0,0" MinWidth="44" TextAlignment="Right"
+                       AutomationProperties.Name="Zoom" ToolTip="Zoom. Scroll, or use the minus and plus buttons."
+                       Visibility="{Binding Zoom, ElementName=Self, Converter={StaticResource NonEmptyToVis}}"/>
         </Grid>
     </Border>
 </UserControl>

@@ -115,7 +115,7 @@
     <!-- The page scrolls when the window is shorter than the map needs: the body is as tall as the window (Height follows the viewport)
          and never shorter than MinHeight. The inspector scrolls inside itself, so a long path never stretches the map. -->
     <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
-        <Grid Style="{StaticResource Page.Content}" MinHeight="690" Height="{Binding ViewportHeight, ElementName=Scroller}">
+        <Grid Style="{StaticResource Page.Content}" MinHeight="590" Height="{Binding ViewportHeight, ElementName=Scroller}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -151,7 +151,7 @@
                 <WrapPanel Grid.Row="0">
                     <StackPanel Orientation="Horizontal" Margin="0,0,18,8">
                         <TextBlock Text="GROUP BY" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                        <Border Style="{StaticResource SegWell}">
+                        <Border Style="{StaticResource SegWell}" AutomationProperties.Name="Group by">
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="What happened" Tag="Operation" Style="{StaticResource GroupChip}" ToolTip="Melted, deleted, renamed, created"/>
                                 <Button Content="Program" Tag="Process" Style="{StaticResource GroupChip}" ToolTip="Under the program that ran or changed it"/>
@@ -160,8 +160,7 @@
                         </Border>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,18,8">
-                        <TextBlock Text="LAYOUT" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                        <Border Style="{StaticResource SegWell}">
+                        <Border Style="{StaticResource SegWell}" AutomationProperties.Name="Layout">
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
                                 <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per file, indented under its group. The most compact."/>
@@ -223,9 +222,17 @@
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Text="File activity" Style="{StaticResource Section.Title}" Margin="20,0" MinHeight="52"
+                        <TextBlock Grid.Row="0" Text="File activity" Style="{StaticResource Section.Title}" Margin="20,0"
                                    HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Margin="20,0">
+                        <StackPanel Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Margin="20,10">
+                            <Button Style="{StaticResource Btn.Icon}" Width="32" Height="32" Margin="0,0,6,0" Click="ZoomOut_Click"
+                                    AutomationProperties.Name="Zoom out" ToolTip="Zoom out (minus key)">
+                                <TextBlock Text="&#xE738;" Style="{StaticResource Icon}" FontSize="12"/>
+                            </Button>
+                            <Button Style="{StaticResource Btn.Icon}" Width="32" Height="32" Margin="0,0,6,0" Click="ZoomIn_Click"
+                                    AutomationProperties.Name="Zoom in" ToolTip="Zoom in (plus key)">
+                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12"/>
+                            </Button>
                             <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Padding="12,6" Command="{Binding FitCommand}"
                                     ToolTip="Show the whole map (F). Scroll to zoom, drag to move, double-click a group to fold it."/>
                         </StackPanel>
@@ -263,7 +270,7 @@
                             </WrapPanel>
                         </StackPanel>
 
-                        <v:MapKey Grid.Row="3" Items="{Binding Legend}"/>
+                        <v:MapKey Grid.Row="3" Items="{Binding Legend}" Zoom="{Binding ZoomLabel, ElementName=Map}"/>
                     </Grid>
                 </Border>
 

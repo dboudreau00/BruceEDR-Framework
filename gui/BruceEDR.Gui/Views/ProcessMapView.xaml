@@ -115,7 +115,7 @@
     <!-- The page scrolls when the window is shorter than the map needs: the body is as tall as the window (Height follows the viewport)
          and never shorter than MinHeight. The inspector scrolls inside itself, so a long command line never stretches the map. -->
     <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
-        <Grid Style="{StaticResource Page.Content}" MinHeight="610" Height="{Binding ViewportHeight, ElementName=Scroller}">
+        <Grid Style="{StaticResource Page.Content}" MinHeight="540" Height="{Binding ViewportHeight, ElementName=Scroller}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -134,9 +134,8 @@
 
             <!-- Toolbar -->
             <WrapPanel Grid.Row="2" Margin="0,0,0,10">
-                <StackPanel Orientation="Horizontal" Margin="0,0,18,8">
-                    <TextBlock Text="SHOW" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <Border Style="{StaticResource SegWell}">
+                <StackPanel Orientation="Horizontal" Margin="0,0,12,8">
+                    <Border Style="{StaticResource SegWell}" AutomationProperties.Name="Show">
                         <StackPanel Orientation="Horizontal">
                             <Button Content="Flagged" Tag="Flagged" Style="{StaticResource FilterChip}" ToolTip="What the engine scored, what made or removed a file, and the lineage around them"/>
                             <Button Content="Running" Tag="Live" Style="{StaticResource FilterChip}" ToolTip="Processes that have not ended"/>
@@ -144,9 +143,8 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,0,18,8">
-                    <TextBlock Text="LAYOUT" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <Border Style="{StaticResource SegWell}">
+                <StackPanel Orientation="Horizontal" Margin="0,0,12,8">
+                    <Border Style="{StaticResource SegWell}" AutomationProperties.Name="Layout">
                         <StackPanel Orientation="Horizontal">
                             <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per process, indented under its parent. Stays readable however deep the chain."/>
                             <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
@@ -177,14 +175,22 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Text="Process tree" Style="{StaticResource Section.Title}" Margin="20,0" MinHeight="52"
+                        <TextBlock Grid.Row="0" Text="Process tree" Style="{StaticResource Section.Title}" Margin="20,0"
                                    HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Margin="20,0"
+                        <StackPanel Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Margin="20,10"
                                     Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
-                            <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Padding="12,6" Command="{Binding FitCommand}"
-                                    ToolTip="Show the whole map (F). Scroll to zoom, drag to move, double-click a process to fold it." Margin="0,0,6,0"/>
                             <Button Content="Unfold all" Style="{StaticResource Btn.Subtle}" Padding="12,6" Command="{Binding ExpandAllCommand}" Margin="0,0,6,0"/>
                             <Button Content="Fold all" Style="{StaticResource Btn.Subtle}" Padding="12,6" Command="{Binding CollapseAllCommand}"/>
+                            <Button Style="{StaticResource Btn.Icon}" Width="32" Height="32" Margin="14,0,6,0" Click="ZoomOut_Click"
+                                    AutomationProperties.Name="Zoom out" ToolTip="Zoom out (minus key)">
+                                <TextBlock Text="&#xE738;" Style="{StaticResource Icon}" FontSize="12"/>
+                            </Button>
+                            <Button Style="{StaticResource Btn.Icon}" Width="32" Height="32" Margin="0,0,6,0" Click="ZoomIn_Click"
+                                    AutomationProperties.Name="Zoom in" ToolTip="Zoom in (plus key)">
+                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12"/>
+                            </Button>
+                            <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Padding="12,6" Command="{Binding FitCommand}"
+                                    ToolTip="Show the whole map (F). Scroll to zoom, drag to move, double-click a process to fold it."/>
                         </StackPanel>
 
                         <Border Grid.Row="1" Style="{StaticResource Notice.Watch}" Padding="14,9" Margin="20,0,20,12"
@@ -215,7 +221,7 @@
                             </WrapPanel>
                         </StackPanel>
 
-                        <v:MapKey Grid.Row="3" Items="{Binding Legend}"/>
+                        <v:MapKey Grid.Row="3" Items="{Binding Legend}" Zoom="{Binding ZoomLabel, ElementName=Map}"/>
 
                         <!-- Time scrubber: its own row under the map, so it never covers the nodes -->
                         <Border Grid.Row="4" Padding="20,10" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0"
