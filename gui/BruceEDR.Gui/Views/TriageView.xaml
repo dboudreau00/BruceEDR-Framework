@@ -52,19 +52,20 @@
             </Style.Triggers>
         </Style>
 
+        <!-- The score tile: a dim fill and a hairline of the severity colour (the theme's *Dim and *Line brushes) -->
         <Style x:Key="Sev.Tile" TargetType="Border">
-            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Background" Value="{StaticResource Brush.InfoDim}"/>
-            <Setter Property="BorderBrush" Value="#4D4C8DFF"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.InfoLine}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Severity}" Value="watch">
                     <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
-                    <Setter Property="BorderBrush" Value="#4DF2B33D"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Severity}" Value="threat">
                     <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
-                    <Setter Property="BorderBrush" Value="#4DF2555A"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -96,7 +97,7 @@
         <!-- REPLAY (violet) or LIVE (green) -->
         <Style x:Key="Source.Pill" TargetType="Border" BasedOn="{StaticResource Pill}">
             <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
-            <Setter Property="BorderBrush" Value="#4D34D399"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsReplay}" Value="True">
                     <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
@@ -115,11 +116,11 @@
 
         <Style x:Key="State.Pill" TargetType="Border" BasedOn="{StaticResource Pill}">
             <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
-            <Setter Property="BorderBrush" Value="#4DF2B33D"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Severity}" Value="threat">
                     <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
-                    <Setter Property="BorderBrush" Value="#4DF2555A"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -132,7 +133,8 @@
             </Style.Triggers>
         </Style>
 
-        <!-- Reader picker: a row of glyphs, the chosen one opens to show its label -->
+        <!-- Reader picker: a row of glyphs, the chosen one opens to show its label. Same well and same chosen look as the
+             theme's Segmented control (a dark well, squared segments, the violet wash and hairline for the chosen one). -->
         <Style x:Key="Reader.Item" TargetType="ListBoxItem">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
@@ -141,25 +143,25 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="bd" Height="26" MinWidth="30" Padding="8,0" CornerRadius="5"
+                        <Border x:Name="bd" Height="26" MinWidth="30" Padding="8,0" CornerRadius="{StaticResource Radius.Chip}"
                                 Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                 <TextBlock x:Name="glyph" Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="13"
                                            Foreground="{StaticResource Brush.Faint}"/>
                                 <TextBlock x:Name="label" Text="{Binding Label}" Visibility="Collapsed" Margin="7,0,1,0"
-                                           FontFamily="{StaticResource Font.Ui}" FontSize="12" FontWeight="Medium"
-                                           Foreground="{StaticResource Brush.Paper}" VerticalAlignment="Center"/>
+                                           FontFamily="{StaticResource Font.Ui}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource Brush.SelectionText}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
-                                <Setter TargetName="glyph" Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.ControlHover}"/>
+                                <Setter TargetName="glyph" Property="Foreground" Value="{StaticResource Brush.Paper}"/>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
                                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                                <Setter TargetName="glyph" Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
+                                <Setter TargetName="glyph" Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                                 <Setter TargetName="label" Property="Visibility" Value="Visible"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -183,8 +185,8 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBox">
-                        <Border Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}"
-                                BorderThickness="1" CornerRadius="7" Padding="2">
+                        <Border Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.Line}"
+                                BorderThickness="1" CornerRadius="{StaticResource Radius.Control}" Padding="2">
                             <ItemsPresenter/>
                         </Border>
                     </ControlTemplate>
@@ -200,17 +202,18 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="bd" Margin="0,0,0,4" Padding="10,10,10,10" CornerRadius="8"
+                        <Border x:Name="bd" Margin="0,0,0,4" Padding="10,10,10,10" CornerRadius="{StaticResource Radius.Control}"
                                 Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
                             <ContentPresenter/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.InkRaised}"/>
-                            </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                            </Trigger>
+                            <!-- The chosen detection reads like the chosen item of the rail: the violet wash and its hairline -->
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.SelectionLine}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -316,9 +319,9 @@
                             <Binding Path="Tag" RelativeSource="{RelativeSource Self}"/>
                         </MultiBinding>
                     </DataTrigger.Binding>
-                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -413,7 +416,7 @@
             <Setter Property="CornerRadius" Value="4.5"/>
             <Setter Property="Margin" Value="0,0,0,9"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
-            <Setter Property="Background" Value="#2B3347"/>
+            <Setter Property="Background" Value="{StaticResource Brush.ControlHover}"/>
         </Style>
 
         <!-- Message block for the nokey, error and refused states -->
@@ -426,7 +429,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="22,20,22,16">
+    <Grid Margin="{StaticResource Layout.PageInset}">
 
         <!-- ============================ Library ============================ -->
         <Grid Style="{StaticResource Page}" Visibility="{Binding IsLibraryOpen, Converter={StaticResource BoolToVis}}">
@@ -435,8 +438,8 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0" Margin="0,0,0,14">
-                <Label Content="Incident triage" Tag="&#xE945;" Style="{StaticResource Page.Heading}" VerticalAlignment="Center"/>
+            <Grid Grid.Row="0" Margin="0,0,0,23">
+                <Label Content="Incident triage" Style="{StaticResource Page.Heading}" VerticalAlignment="Center"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBlock Text="READER" Style="{StaticResource Eyebrow}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <ListBox Style="{StaticResource Reader.List}" ItemsSource="{Binding PersonaOptions}"
@@ -465,7 +468,7 @@
                     <TextBlock Text="Start monitoring or replay a recorded attack from set-up to walk through a detection here."
                                Style="{StaticResource Text.Body}" Margin="0,5,0,0" MaxWidth="360" TextWrapping="Wrap" TextAlignment="Center"
                                Foreground="{StaticResource Brush.Faint}" HorizontalAlignment="Center"/>
-                    <Button Content="Go to set-up" Style="{StaticResource Btn.Subtle}" Margin="0,14,0,0" HorizontalAlignment="Center"
+                    <Button Content="Go to set-up" Style="{StaticResource Btn.Secondary}" Margin="0,14,0,0" HorizontalAlignment="Center"
                             Command="{Binding DataContext.OpenSetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                             Visibility="{Binding DataContext.ShowStartPrompt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
@@ -479,7 +482,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Detections -->
-                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,7,0">
+                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,9,0">
                     <DockPanel>
                         <Grid DockPanel.Dock="Top" Margin="16,12,10,10">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -539,7 +542,7 @@
                                                        FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
                                             <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource Source.Pill}" Padding="6,1"
                                                     ToolTip="{Binding Source}">
-                                                <TextBlock Text="{Binding SourceLabel}" Style="{StaticResource Source.Text}" FontSize="9"/>
+                                                <TextBlock Text="{Binding SourceLabel}" Style="{StaticResource Source.Text}"/>
                                             </Border>
                                             <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Mono}" FontSize="10.5"
                                                        Margin="0,3,0,0" Foreground="{StaticResource Brush.Faint}"
@@ -576,7 +579,7 @@
                 </Border>
 
                 <!-- Selected detection and its logs -->
-                <Border Grid.Column="1" Style="{StaticResource Card}" Padding="0" Margin="7,0,0,0">
+                <Border Grid.Column="1" Style="{StaticResource Card}" Padding="0" Margin="9,0,0,0">
                     <Grid>
                         <TextBlock Text="Select a detection" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock.Style>
@@ -603,7 +606,7 @@
                                     <StackPanel VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Score}" Style="{StaticResource Sev.Text}" FontSize="18"
                                                    HorizontalAlignment="Center"/>
-                                        <TextBlock Text="SCORE" FontFamily="{StaticResource Font.Data}" FontSize="8"
+                                        <TextBlock Text="SCORE" FontFamily="{StaticResource Font.Data}" FontSize="9"
                                                    Foreground="{StaticResource Brush.Faint}" HorizontalAlignment="Center"/>
                                     </StackPanel>
                                 </Border>
@@ -783,7 +786,7 @@
             </Grid.RowDefinitions>
 
             <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
-                <Button DockPanel.Dock="Left" Style="{StaticResource Btn.Subtle}" Height="30" Padding="10,0,12,0" Margin="0,0,14,0"
+                <Button DockPanel.Dock="Left" Style="{StaticResource Btn.Secondary}" Height="30" Padding="10,0,12,0" Margin="0,0,14,0"
                         Command="{Binding BackCommand}" AutomationProperties.Name="Back to detections">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE72B;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
@@ -842,7 +845,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Mind map, caption and transport -->
-                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,7,0">
+                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" Margin="0,0,9,0">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*"/>
@@ -939,7 +942,7 @@
                 </Border>
 
                 <!-- Narration -->
-                <Border Grid.Column="1" Style="{StaticResource Card}" Padding="0" Margin="7,0,0,0">
+                <Border Grid.Column="1" Style="{StaticResource Card}" Padding="0" Margin="9,0,0,0">
                     <DockPanel>
                         <Grid DockPanel.Dock="Top" Margin="15,12,15,10">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -948,7 +951,7 @@
                                     <TextBlock Text="{Binding SelectedPersona.Glyph}" Style="{StaticResource Icon}" FontSize="12"
                                                HorizontalAlignment="Center" Foreground="{StaticResource Brush.AccentHover}"/>
                                 </Border>
-                                <TextBlock Text="{Binding SelectedPersona.Label}" Style="{StaticResource Text.Title}" Margin="9,0,0,0"
+                                <TextBlock Text="{Binding SelectedPersona.Label}" Style="{StaticResource Text.Title}" FontSize="14" Margin="9,0,0,0"
                                            VerticalAlignment="Center" MaxWidth="120" TextTrimming="CharacterEllipsis"
                                            ToolTip="{Binding SelectedPersona.Label}"/>
                             </StackPanel>
@@ -1025,7 +1028,8 @@
                                         <TextBlock Text="No API key saved" Style="{StaticResource Text.Title}" Margin="0,12,0,0"
                                                    HorizontalAlignment="Center"/>
                                         <TextBlock Text="Settings, Assistant, or explain locally offline" Style="{StaticResource Text.Body}" Margin="0,4,0,0"
-                                                   Foreground="{StaticResource Brush.Faint}" HorizontalAlignment="Center"/>
+                                                   Foreground="{StaticResource Brush.Faint}" HorizontalAlignment="Center"
+                                                   TextWrapping="Wrap" TextAlignment="Center"/>
                                         <Button Style="{StaticResource Btn.Primary}" Height="28" Padding="12,0" Margin="0,12,0,0"
                                                 HorizontalAlignment="Center"
                                                 Command="{Binding UseBuiltInExplainerCommand}"
@@ -1036,7 +1040,7 @@
                                 </Border>
 
                                 <!-- Failed -->
-                                <Border Background="{StaticResource Brush.ThreatDim}" BorderBrush="#4DF2555A">
+                                <Border Background="{StaticResource Brush.ThreatDim}" BorderBrush="{StaticResource Brush.ThreatLine}">
                                     <Border.Style>
                                         <Style TargetType="Border" BasedOn="{StaticResource Notice}">
                                             <Style.Triggers>
@@ -1054,7 +1058,7 @@
                                         </StackPanel>
                                         <TextBlock Text="{Binding NarrationError}" Style="{StaticResource Narr.Text}" Margin="0,7,0,0"
                                                    Foreground="{StaticResource Brush.Paper}"/>
-                                        <Button Style="{StaticResource Btn.Subtle}" Height="26" Padding="10,0" Margin="0,10,0,0"
+                                        <Button Style="{StaticResource Btn.Secondary}" Height="26" Padding="10,0" Margin="0,10,0,0"
                                                 HorizontalAlignment="Left"
                                                 Command="{Binding UseBuiltInExplainerCommand}"
                                                 AutomationProperties.Name="Use built-in explainer">
@@ -1064,7 +1068,7 @@
                                 </Border>
 
                                 <!-- Declined by the model -->
-                                <Border Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D">
+                                <Border Background="{StaticResource Brush.WatchDim}" BorderBrush="{StaticResource Brush.WatchLine}">
                                     <Border.Style>
                                         <Style TargetType="Border" BasedOn="{StaticResource Notice}">
                                             <Style.Triggers>
@@ -1083,7 +1087,7 @@
                                         </StackPanel>
                                         <TextBlock Text="Refresh to ask again, pick another reader, or explain locally." Style="{StaticResource Narr.Text}"
                                                    Margin="0,7,0,0" Foreground="{StaticResource Brush.Paper}"/>
-                                        <Button Style="{StaticResource Btn.Subtle}" Height="26" Padding="10,0" Margin="0,10,0,0"
+                                        <Button Style="{StaticResource Btn.Secondary}" Height="26" Padding="10,0" Margin="0,10,0,0"
                                                 HorizontalAlignment="Left"
                                                 Command="{Binding UseBuiltInExplainerCommand}"
                                                 AutomationProperties.Name="Use built-in explainer">
