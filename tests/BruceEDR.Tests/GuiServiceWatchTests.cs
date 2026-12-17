@@ -371,9 +371,15 @@ public class GuiServiceWatchTests
     public void The_Dashboard_Does_Not_Show_This_Apps_Mode_While_It_Runs_No_Engine()
     {
         // "Service is monitoring" beside "MONITOR ONLY" read as the service's mode; the service may be enforcing.
-        string dash = Gui("Views", "DashboardView.xaml");
-        var modes = System.Text.RegularExpressions.Regex.Matches(dash, @"<TextBlock Text=""\{Binding ModeText\}""[^>]*>");
-        Assert.Equal(2, modes.Count);
-        Assert.All(modes, m => Assert.Contains("Visibility=\"{Binding IsLive, Converter={StaticResource BoolToVis}}\"", m.Value));
+        // Every place the Dashboard writes the mode sits inside an element that is shown only while this app's engine is live.
+        var dash = System.Xml.Linq.XDocument.Parse(Gui("Views", "DashboardView.xaml"));
+        var modes = dash.Descendants().Where(e => e.Name.LocalName == "TextBlock" && ((string?)e.Attribute("Text") ?? "").Contains("ModeText")).ToList();
+        Assert.NotEmpty(modes);
+        foreach (var mode in modes)
+            Assert.Contains(mode.AncestorsAndSelf(), e =>
+            {
+                string visibility = (string?)e.Attribute("Visibility") ?? "";
+                return visibility.Contains("IsLive") && visibility.Contains("BoolToVis") && !visibility.Contains("NotToVis");
+            });
     }
 }

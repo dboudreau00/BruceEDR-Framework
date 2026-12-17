@@ -9,11 +9,14 @@
         <TranslateTransform/>
     </UserControl.RenderTransform>
     <UserControl.Resources>
+        <!-- The chart picker is a strip of tabs: plain words, and the chosen one is a violet wash with a violet hairline. -->
         <Style x:Key="ChartChip" TargetType="Button" BasedOn="{StaticResource Chip}">
             <Setter Property="Command" Value="{Binding DataContext.SetChartCommand, ElementName=Root}"/>
             <Setter Property="CommandParameter" Value="{Binding Key}"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
-            <Setter Property="Padding" Value="13,6"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Style.Triggers>
                 <DataTrigger Value="True">
                     <DataTrigger.Binding>
@@ -22,9 +25,9 @@
                             <Binding Path="Key"/>
                         </MultiBinding>
                     </DataTrigger.Binding>
-                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -32,6 +35,7 @@
             <Setter Property="Command" Value="{Binding DataContext.SetMeasureCommand, ElementName=Root}"/>
             <Setter Property="CommandParameter" Value="{Binding Key}"/>
             <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Padding" Value="12,7"/>
             <Style.Triggers>
                 <DataTrigger Value="True">
                     <DataTrigger.Binding>
@@ -40,218 +44,264 @@
                             <Binding Path="Key"/>
                         </MultiBinding>
                     </DataTrigger.Binding>
-                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
         <Style x:Key="ChartPanel" TargetType="Grid">
             <Setter Property="Visibility" Value="Collapsed"/>
         </Style>
-        <Style x:Key="Legend.Text" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-            <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+        <Style x:Key="Legend.Text" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+            <Setter Property="TextWrapping" Value="NoWrap"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <!-- A legend swatch: its colour comes from the chart's own level colours, so the key can never drift from the bars. -->
+        <Style x:Key="Legend.Swatch" TargetType="Border">
+            <Setter Property="Width" Value="8"/>
+            <Setter Property="Height" Value="8"/>
+            <Setter Property="CornerRadius" Value="2"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,7,0"/>
+        </Style>
+        <!-- One cell of the numbers strip, a hairline at its right. -->
+        <Style x:Key="Numbers.Cell" TargetType="Border">
+            <Setter Property="Padding" Value="18,16"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
+            <Setter Property="BorderThickness" Value="0,0,1,0"/>
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="22,20,22,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <ScrollViewer x:Name="PageScroll" Style="{StaticResource Page.Scroll}">
+        <StackPanel Style="{StaticResource Page.Content}">
+            <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Insights"
+                                    Tag="The same activity as the maps, as charts. Open an earlier session to compare it with now."/>
 
-        <StackPanel Grid.Row="0" Margin="0,0,0,14">
-            <Label Content="Insights" Tag="&#xE9D2;" Style="{StaticResource Page.Heading}"/>
-            <TextBlock Text="The same activity as the maps, as charts. Open an earlier session to compare it with now." Style="{StaticResource Text.Body}"
-                       Foreground="{StaticResource Brush.Faint}" Margin="0,4,0,0"/>
-        </StackPanel>
+            <v:SourceBar DataContext="{Binding Hub}" Margin="{StaticResource Layout.SectionBelow}"/>
 
-        <v:SourceBar Grid.Row="1" DataContext="{Binding Hub}" Margin="0,0,0,12"/>
-
-        <!-- Numbers for the whole session -->
-        <ItemsControl Grid.Row="2" ItemsSource="{Binding Cards}" Margin="0,0,0,14">
-            <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                    <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="16,13">
-                        <StackPanel>
-                            <TextBlock Text="{Binding Label}" Style="{StaticResource Text.Label}"/>
-                            <TextBlock Text="{Binding Value}" FontFamily="{StaticResource Font.Data}" FontSize="24" FontWeight="SemiBold" Margin="0,5,0,0"
-                                       Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                            <TextBlock Text="{Binding Sub}" Style="{StaticResource Text.Body}" FontSize="11" Foreground="{StaticResource Brush.Faint}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                    </Border>
-                </DataTemplate>
-            </ItemsControl.ItemTemplate>
-        </ItemsControl>
-
-        <!-- Which chart -->
-        <StackPanel Grid.Row="3" Margin="0,0,0,12">
-            <ItemsControl ItemsSource="{x:Static vm:InsightsViewModel.Choices}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Button Content="{Binding Title}" Style="{StaticResource ChartChip}"/>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <TextBlock Text="{Binding Blurb}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Faint}" Margin="2,10,0,0"/>
-        </StackPanel>
-
-        <Border Grid.Row="4" Style="{StaticResource Card}" Padding="20,16">
-            <Grid>
-                <!-- Activity -->
-                <Grid>
-                    <Grid.Style>
-                        <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
-                            <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Timeline"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style>
-                    </Grid.Style>
-                    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <v:StackedTimeline Data="{Binding Timeline}" MinHeight="220"/>
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="44,12,0,0">
-                        <Ellipse Width="8" Height="8" Fill="#4C8DFF" Margin="0,0,7,0"/><TextBlock Text="Processes and modules" Style="{StaticResource Legend.Text}" Margin="0,0,20,0"/>
-                        <Ellipse Width="8" Height="8" Fill="#A78BFA" Margin="0,0,7,0"/><TextBlock Text="Files made, moved, deleted" Style="{StaticResource Legend.Text}" Margin="0,0,20,0"/>
-                        <Ellipse Width="8" Height="8" Fill="#3A4563" Margin="0,0,7,0"/><TextBlock Text="Files opened" Style="{StaticResource Legend.Text}" Margin="0,0,20,0"/>
-                        <Ellipse Width="8" Height="8" Fill="#F2B33D" Margin="0,0,7,0"/><TextBlock Text="Network and DNS" Style="{StaticResource Legend.Text}" Margin="0,0,20,0"/>
-                        <Ellipse Width="8" Height="8" Fill="#34D399" Margin="0,0,7,0"/><TextBlock Text="Registry and system" Style="{StaticResource Legend.Text}"/>
-                    </StackPanel>
-                </Grid>
-
-                <!-- Heatmap -->
-                <Grid>
-                    <Grid.Style>
-                        <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
-                            <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Heatmap"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style>
-                    </Grid.Style>
-                    <v:HeatmapChart Data="{Binding Heatmap}" VerticalAlignment="Top" Height="380"/>
-                </Grid>
-
-                <!-- Process lifetimes -->
-                <Grid>
-                    <Grid.Style>
-                        <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
-                            <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Lifetimes"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style>
-                    </Grid.Style>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <v:LifetimeChart Data="{Binding Lifetimes}"/>
-                    </ScrollViewer>
-                </Grid>
-
-                <!-- Top processes -->
-                <Grid>
-                    <Grid.Style>
-                        <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
-                            <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Processes"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style>
-                    </Grid.Style>
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                        <TextBlock Text="MEASURE" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                        <ItemsControl ItemsSource="{x:Static vm:InsightsViewModel.Measures}">
-                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate><Button Content="{Binding Title}" Style="{StaticResource MeasureChip}"/></DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <v:BarList Items="{Binding TopProcesses}" MaxWidth="900" HorizontalAlignment="Left"/>
-                            <TextBlock Text="Nothing to rank on this measure yet." Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Faint}"
-                                       Visibility="{Binding NoTopProcesses, Converter={StaticResource BoolToVis}}"/>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
-
-                <!-- Files -->
-                <Grid>
-                    <Grid.Style>
-                        <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
-                            <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Files"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style>
-                    </Grid.Style>
-                    <Grid.Resources>
-                        <Style x:Key="WhenFiles" TargetType="StackPanel">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding NoFiles}" Value="True">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Grid.Resources>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <StackPanel Style="{StaticResource WhenFiles}">
-                        <TextBlock Text="WHAT BECAME OF THEM" Style="{StaticResource Text.Label}" Margin="0,0,0,10"/>
-                        <v:DonutChart Slices="{Binding FileMix}" Height="260" Caption="files"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="2" Style="{StaticResource WhenFiles}">
-                        <TextBlock Text="KINDS OF FILE" Style="{StaticResource Text.Label}" Margin="0,0,0,10"/>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="360">
-                            <v:BarList Items="{Binding Extensions}"/>
-                        </ScrollViewer>
-                    </StackPanel>
-                    <TextBlock Grid.ColumnSpan="3" Text="No file was made, moved or removed." Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Faint}"
-                               VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding NoFiles, Converter={StaticResource BoolToVis}}"/>
-                </Grid>
-
-                <!-- Network -->
-                <Grid>
-                    <Grid.Style>
-                        <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
-                            <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Network"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style>
-                    </Grid.Style>
-                    <Grid.Resources>
-                        <Style x:Key="WhenNetwork" TargetType="StackPanel">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding NoNetwork}" Value="True">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Grid.Resources>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <StackPanel Style="{StaticResource WhenNetwork}">
-                        <TextBlock Text="WHERE CONNECTIONS WENT" Style="{StaticResource Text.Label}" Margin="0,0,0,10"/>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="400"><v:BarList Items="{Binding Destinations}"/></ScrollViewer>
-                    </StackPanel>
-                    <StackPanel Grid.Column="2" Style="{StaticResource WhenNetwork}">
-                        <TextBlock Text="NAMES LOOKED UP" Style="{StaticResource Text.Label}" Margin="0,0,0,10"/>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="400"><v:BarList Items="{Binding Domains}"/></ScrollViewer>
-                    </StackPanel>
-                    <TextBlock Grid.ColumnSpan="3" Text="No network activity was seen." Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Faint}"
-                               VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding NoNetwork, Converter={StaticResource BoolToVis}}"/>
-                </Grid>
-
-                <!-- Nothing yet -->
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440"
-                            Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}" Background="{StaticResource Brush.Panel}">
-                    <Border Width="64" Height="64" CornerRadius="32" Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1" HorizontalAlignment="Center">
-                        <TextBlock Text="&#xE9D2;" Style="{StaticResource Icon}" FontSize="26" Foreground="{StaticResource Brush.Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <TextBlock Text="Nothing to chart yet" Style="{StaticResource Text.Title}" HorizontalAlignment="Center" Margin="0,18,0,6"/>
-                    <TextBlock Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center">
-                        Charts build as the machine is monitored. Start monitoring, replay a recorded attack from the set-up screen, or open an earlier session.
-                    </TextBlock>
+            <!-- Nothing yet -->
+            <HeaderedContentControl Style="{StaticResource Empty.State}" Header="Nothing to chart yet" Tag="&#xE9D2;"
+                                    Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="Charts build as the machine is monitored. Start monitoring, replay a recorded attack from the set-up screen, or open an earlier session."
+                               MaxWidth="460"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
                         <Button Content="Open an earlier session..." Style="{StaticResource Btn.Primary}" Command="{Binding Hub.OpenFileCommand}" Margin="0,0,8,0"/>
-                        <Button Content="Go to set-up" Style="{StaticResource Btn.Subtle}" Command="{Binding DataContext.OpenSetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                    Visibility="{Binding DataContext.ShowStartPrompt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
+                        <Button Content="Go to set-up" Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.OpenSetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                Visibility="{Binding DataContext.ShowStartPrompt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
                 </StackPanel>
-            </Grid>
-        </Border>
-    </Grid>
+            </HeaderedContentControl>
+
+            <StackPanel Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
+
+                <!-- Numbers for the whole session -->
+                <Border Style="{StaticResource Section.Card}" Padding="0">
+                    <ItemsControl ItemsSource="{Binding Cards}" Focusable="False" AutomationProperties.Name="Numbers for the whole session">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Numbers.Cell}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Label}" Style="{StaticResource Kpi.Label}"/>
+                                        <TextBlock Text="{Binding Value}" Style="{StaticResource Kpi.Value}" FontSize="24" Margin="0,6,0,2"
+                                                   ToolTip="{Binding Value}"
+                                                   Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                        <TextBlock Text="{Binding Sub}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Faint}"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <!-- Which chart -->
+                <Border Style="{StaticResource Section.Card}" Padding="10,10,10,12">
+                    <StackPanel>
+                        <ItemsControl ItemsSource="{x:Static vm:InsightsViewModel.Choices}" Focusable="False" AutomationProperties.Name="Charts">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Content="{Binding Title}" Style="{StaticResource ChartChip}"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding Blurb}" Style="{StaticResource Text.Caption}" Margin="6,10,6,0"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Title}" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
+                            <!-- The key to the stacked activity bars, only while that chart shows -->
+                            <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="18,0,0,0">
+                                <WrapPanel.Style>
+                                    <Style TargetType="WrapPanel">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Chart}" Value="Timeline">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </WrapPanel.Style>
+                                <StackPanel Orientation="Horizontal" Margin="14,0,0,0">
+                                    <Border Style="{StaticResource Legend.Swatch}" Background="{Binding Source=info, Converter={StaticResource LevelBrush}}"/>
+                                    <TextBlock Text="Processes and modules" Style="{StaticResource Legend.Text}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="14,0,0,0">
+                                    <Border Style="{StaticResource Legend.Swatch}" Background="{Binding Source=accent, Converter={StaticResource LevelBrush}}"/>
+                                    <TextBlock Text="Files made, moved, deleted" Style="{StaticResource Legend.Text}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="14,0,0,0">
+                                    <Border Style="{StaticResource Legend.Swatch}" Background="{Binding Source=opens, Converter={StaticResource LevelBrush}}"/>
+                                    <TextBlock Text="Files opened" Style="{StaticResource Legend.Text}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="14,0,0,0">
+                                    <Border Style="{StaticResource Legend.Swatch}" Background="{Binding Source=watch, Converter={StaticResource LevelBrush}}"/>
+                                    <TextBlock Text="Network and DNS" Style="{StaticResource Legend.Text}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="14,0,0,0">
+                                    <Border Style="{StaticResource Legend.Swatch}" Background="{Binding Source=safe, Converter={StaticResource LevelBrush}}"/>
+                                    <TextBlock Text="Registry and system" Style="{StaticResource Legend.Text}"/>
+                                </StackPanel>
+                            </WrapPanel>
+                        </Grid>
+
+                        <Grid>
+                            <!-- Activity -->
+                            <Grid>
+                                <Grid.Style>
+                                    <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
+                                        <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Timeline"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <v:StackedTimeline Data="{Binding Timeline}" Height="280" AutomationProperties.Name="Activity over time, stacked by kind"/>
+                            </Grid>
+
+                            <!-- Heatmap -->
+                            <Grid>
+                                <Grid.Style>
+                                    <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
+                                        <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Heatmap"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <v:HeatmapChart Data="{Binding Heatmap}" VerticalAlignment="Top" Height="380" AutomationProperties.Name="Heatmap of activity over time"/>
+                            </Grid>
+
+                            <!-- Process lifetimes -->
+                            <Grid>
+                                <Grid.Style>
+                                    <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
+                                        <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Lifetimes"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="520" PreviewMouseWheel="Inner_PreviewMouseWheel">
+                                    <v:LifetimeChart Data="{Binding Lifetimes}" AutomationProperties.Name="Process lifetimes"/>
+                                </ScrollViewer>
+                            </Grid>
+
+                            <!-- Top processes -->
+                            <Grid>
+                                <Grid.Style>
+                                    <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
+                                        <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Processes"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                                    <TextBlock Text="MEASURE" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <ItemsControl ItemsSource="{x:Static vm:InsightsViewModel.Measures}" Focusable="False" AutomationProperties.Name="Measure">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate><Button Content="{Binding Title}" Style="{StaticResource MeasureChip}"/></DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" MaxHeight="520" PreviewMouseWheel="Inner_PreviewMouseWheel">
+                                    <StackPanel>
+                                        <v:BarList Items="{Binding TopProcesses}" MaxWidth="900" HorizontalAlignment="Left" AutomationProperties.Name="Top processes"/>
+                                        <TextBlock Text="Nothing to rank on this measure yet." Style="{StaticResource Text.Muted}"
+                                                   Visibility="{Binding NoTopProcesses, Converter={StaticResource BoolToVis}}"/>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
+
+                            <!-- Files -->
+                            <Grid>
+                                <Grid.Style>
+                                    <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
+                                        <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Files"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Grid.Resources>
+                                    <Style x:Key="WhenFiles" TargetType="StackPanel">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding NoFiles}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Resources>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="{StaticResource Layout.GapColumn}"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <StackPanel Style="{StaticResource WhenFiles}">
+                                    <TextBlock Text="WHAT BECAME OF THEM" Style="{StaticResource Text.Label}" Margin="0,0,0,12"/>
+                                    <v:DonutChart Slices="{Binding FileMix}" Height="260" Caption="files" AutomationProperties.Name="What became of the files"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Style="{StaticResource WhenFiles}">
+                                    <TextBlock Text="KINDS OF FILE" Style="{StaticResource Text.Label}" Margin="0,0,0,12"/>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="360" PreviewMouseWheel="Inner_PreviewMouseWheel">
+                                        <v:BarList Items="{Binding Extensions}" AutomationProperties.Name="Kinds of file"/>
+                                    </ScrollViewer>
+                                </StackPanel>
+                                <TextBlock Grid.ColumnSpan="3" Text="No file was made, moved or removed." Style="{StaticResource Text.Muted}"
+                                           VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,40"
+                                           Visibility="{Binding NoFiles, Converter={StaticResource BoolToVis}}"/>
+                            </Grid>
+
+                            <!-- Network -->
+                            <Grid>
+                                <Grid.Style>
+                                    <Style TargetType="Grid" BasedOn="{StaticResource ChartPanel}">
+                                        <Style.Triggers><DataTrigger Binding="{Binding Chart}" Value="Network"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Grid.Resources>
+                                    <Style x:Key="WhenNetwork" TargetType="StackPanel">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding NoNetwork}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Resources>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="{StaticResource Layout.GapColumn}"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <StackPanel Style="{StaticResource WhenNetwork}">
+                                    <TextBlock Text="WHERE CONNECTIONS WENT" Style="{StaticResource Text.Label}" Margin="0,0,0,12"/>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="400" PreviewMouseWheel="Inner_PreviewMouseWheel"><v:BarList Items="{Binding Destinations}" AutomationProperties.Name="Where connections went"/></ScrollViewer>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Style="{StaticResource WhenNetwork}">
+                                    <TextBlock Text="NAMES LOOKED UP" Style="{StaticResource Text.Label}" Margin="0,0,0,12"/>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="400" PreviewMouseWheel="Inner_PreviewMouseWheel"><v:BarList Items="{Binding Domains}" AutomationProperties.Name="Names looked up"/></ScrollViewer>
+                                </StackPanel>
+                                <TextBlock Grid.ColumnSpan="3" Text="No network activity was seen." Style="{StaticResource Text.Muted}"
+                                           VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,40"
+                                           Visibility="{Binding NoNetwork, Converter={StaticResource BoolToVis}}"/>
+                            </Grid>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

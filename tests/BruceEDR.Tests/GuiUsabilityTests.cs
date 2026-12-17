@@ -115,14 +115,27 @@ public class GuiUsabilityTests
     }
 
     [Fact]
-    public void On_A_Short_Window_The_Big_Cards_Give_Way_To_The_Detail_Panel()
+    public void On_A_Short_Window_The_Dashboard_Scrolls_As_A_Page_And_Its_List_And_Detail_Stay_Bounded()
     {
+        // Before the 3.10 theme the four stat cards went below 700 px of height and the posture card and the chart below 640, so the
+        // list and the detail kept their room. The page now scrolls as one (Page.Scroll) and drops nothing on a short window. What
+        // stays bounded is what has to: the verdict list (a DataGrid that is not given the page's endless height would draw every
+        // row, which is the virtualisation lost) and the detail (whose own scroller keeps the buttons pinned in view).
         string xaml = Gui("Views", "DashboardView.xaml");
-        // The four stat cards go below 700 px (the 1366x768 laptop's maximised window is 671), the posture card and
-        // the chart go below 640 and a one-line posture strip takes their place.
-        Assert.Contains("ConverterParameter=700", After(xaml, "<!-- Stat cards"));
-        Assert.Contains("<!-- Posture, as one slim line", xaml);
-        Assert.Contains("ConverterParameter=640", After(xaml, "<!-- Posture, as one slim line"));
+        Assert.DoesNotContain("ConverterParameter=700", xaml);
+        Assert.DoesNotContain("ConverterParameter=640", xaml);
+
+        var doc = XDocument.Parse(xaml);
+        var page = doc.Descendants(Wpf + "ScrollViewer").Single(s => (string?)s.Attribute("{http://schemas.microsoft.com/winfx/2006/xaml}Name") == "PageScroll");
+        Assert.Equal("{StaticResource Page.Scroll}", (string?)page.Attribute("Style"));
+
+        var grid = doc.Descendants(Wpf + "DataGrid").Single();
+        var card = grid.Ancestors(Wpf + "Border").First();
+        Assert.NotNull(card.Attribute("MaxHeight"));
+        Assert.NotNull(card.Attribute("MinHeight"));
+        var inspector = doc.Descendants(Wpf + "Border").Single(b => (string?)b.Attribute("Style") == "{StaticResource Inspector.Panel}");
+        Assert.NotNull(inspector.Attribute("MaxHeight"));
+        Assert.Equal("Auto", (string?)inspector.Descendants(Wpf + "ScrollViewer").First(s => s.Descendants(Wpf + "StackPanel").Any()).Attribute("VerticalScrollBarVisibility"));
     }
 
     [Fact]
@@ -356,19 +369,20 @@ public class GuiUsabilityTests
         Assert.Equal("Level1", Setter("AutomationProperties.HeadingLevel"));
         Assert.Equal("{Binding Content, RelativeSource={RelativeSource Self}}", Setter("AutomationProperties.Name"));
 
-        // Every page of the rail but the Dashboard carries it once: as the title label itself (Page.Heading), or as the page header of
+        // Every page of the rail carries it once: as the title label itself (Page.Heading), or as the page header of
         // the new page frame (Page.Header), whose template holds that same label.
-        foreach (var view in new[] { "TriageView", "ProcessMapView", "FileMapView", "EventsView", "InsightsView", "SurfaceView", "MapView",
+        foreach (var view in new[] { "TriageView", "ProcessMapView", "FileMapView", "DashboardView", "EventsView", "InsightsView", "SurfaceView", "MapView",
                                      "LabView", "ExercisesView", "WatchlistView", "ScoutView", "CoverageView", "IntegrationsView", "SettingsView", "LearnView" })
             Assert.Single(System.Text.RegularExpressions.Regex.Matches(Gui("Views", view + ".xaml"), @"Style=""\{StaticResource Page\.(?:Heading|Header)\}"""));
         var frameHeader = XDocument.Parse(Gui("Themes", "Frame.xaml")).Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Page.Header");
         Assert.Equal("{StaticResource Page.Heading}", (string?)frameHeader.Descendants(Wpf + "Label").Single().Attribute("Style"));
 
-        // The Dashboard has no title: its headline (both sizes of it) is the heading, and its two cards are below it.
+        // The Dashboard's title is "Dashboard" like every other page's. What the window says about the PC (its headline, "All clear",
+        // "Watching activity", "Not monitoring...") is the sentence under that title, and its two cards are level 2 headings.
         var dash = XDocument.Parse(Gui("Views", "DashboardView.xaml"));
-        var headlines = dash.Descendants(Wpf + "TextBlock").Where(t => (string?)t.Attribute("Text") == "{Binding StatusText}").ToList();
-        Assert.Equal(2, headlines.Count);
-        Assert.All(headlines, t => Assert.Equal("Level1", (string?)t.Attribute("AutomationProperties.HeadingLevel")));
+        var dashHeader = dash.Descendants(Wpf + "HeaderedContentControl").Single(h => (string?)h.Attribute("Style") == "{StaticResource Page.Header}");
+        Assert.Equal("Dashboard", (string?)dashHeader.Attribute("Header"));
+        Assert.Equal("{Binding StatusText}", (string?)dashHeader.Attribute("Tag"));
         foreach (var card in new[] { "Activity", "Process verdicts" })
             Assert.Equal("Level2", (string?)dash.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == card).Attribute("AutomationProperties.HeadingLevel"));
 

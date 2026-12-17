@@ -21,16 +21,18 @@ internal static class LevelColors
         "renamed" => Color.FromRgb(0x38, 0xBD, 0xF8),
         "created" => Color.FromRgb(0x58, 0xDF, 0xB0),
         "accent" => Color.FromRgb(0x90, 0x78, 0xFA),
+        "opens" => Color.FromRgb(0x4A, 0x50, 0x68),     // the quiet lane: files opened (Brush.ScrollThumbHover)
         _ => Color.FromRgb(0x75, 0xB5, 0xFF)
     };
 
+    /// <summary>The five lanes of the activity chart, each a colour of the palette: Info, Accent, the slate of a scroll thumb, Watch and Safe.</summary>
     public static Color OfLane(Lane lane) => lane switch
     {
-        Lane.Processes => Color.FromRgb(0x75, 0xB5, 0xFF),
-        Lane.FileChanges => Color.FromRgb(0xA7, 0x8B, 0xFA),
-        Lane.FileOpens => Color.FromRgb(0x3A, 0x45, 0x63),
-        Lane.Network => Color.FromRgb(0xF5, 0xBD, 0x6A),
-        _ => Color.FromRgb(0x58, 0xDF, 0xB0)
+        Lane.Processes => Of("info"),
+        Lane.FileChanges => Of("accent"),
+        Lane.FileOpens => Of("opens"),
+        Lane.Network => Of("watch"),
+        _ => Of("safe")
     };
 
     public static Brush Brush(Color c, byte alpha = 255)
@@ -44,12 +46,23 @@ internal static class LevelColors
 /// <summary>What every Insights chart shares: a drawn surface, theme brushes, a hover card.</summary>
 public abstract class ChartBase : FrameworkElement
 {
-    protected static readonly Brush PaperB = LevelColors.Brush(Color.FromRgb(0xE8, 0xEC, 0xF5));
-    protected static readonly Brush MistB = LevelColors.Brush(Color.FromRgb(0x99, 0xA2, 0xB8));
-    protected static readonly Brush FaintB = LevelColors.Brush(Color.FromRgb(0x5C, 0x64, 0x79));
-    protected static readonly Brush CardB = LevelColors.Brush(Color.FromRgb(0x0B, 0x0E, 0x18), 0xF2);
-    protected static readonly Pen GridPen = Frozen(new Pen(LevelColors.Brush(Color.FromRgb(0x23, 0x29, 0x38), 0xB0), 1));
-    protected static readonly Pen CardPen = Frozen(new Pen(LevelColors.Brush(Color.FromRgb(0x2A, 0x31, 0x44)), 1));
+    // The ink of the charts is read from the theme (Themes/Palette.xaml) the first time the chart draws, so a palette change reaches
+    // the charts without a second list of colours; the colours written here are only what is used if a brush is missing.
+    private Brush? _paper, _mist, _faint, _card, _accent, _well, _track;
+    private Pen? _gridPen, _cardPen;
+    protected Brush PaperB => _paper ??= ChartInk.Get(this, "Brush.Paper", Color.FromRgb(0xF1, 0xF2, 0xFB));
+    protected Brush MistB => _mist ??= ChartInk.Get(this, "Brush.Mist", Color.FromRgb(0xA4, 0xAC, 0xC2));
+    protected Brush FaintB => _faint ??= ChartInk.Get(this, "Brush.Faint", Color.FromRgb(0x91, 0x9B, 0xB4));
+    /// <summary>The hover card: the same ground as a tooltip.</summary>
+    protected Brush CardB => _card ??= ChartInk.WithAlpha(ChartInk.Get(this, "Brush.PanelHover", Color.FromRgb(0x1D, 0x21, 0x30)), 0xF2);
+    /// <summary>The accent, for what the pointer is over.</summary>
+    protected Brush AccentB => _accent ??= ChartInk.Get(this, "Brush.Accent", Color.FromRgb(0x90, 0x78, 0xFA));
+    /// <summary>The dark well a row of cells sits in.</summary>
+    protected Brush WellB => _well ??= ChartInk.Get(this, "Brush.InkRaised", Color.FromRgb(0x10, 0x12, 0x1C));
+    /// <summary>The empty track of a bar.</summary>
+    protected Brush TrackB => _track ??= ChartInk.Get(this, "Brush.Line", Color.FromRgb(0x29, 0x2D, 0x3B));
+    protected Pen GridPen => _gridPen ??= Frozen(new Pen(ChartInk.WithAlpha(ChartInk.Get(this, "Brush.Line", Color.FromRgb(0x29, 0x2D, 0x3B)), 0xB0), 1));
+    protected Pen CardPen => _cardPen ??= Frozen(new Pen(ChartInk.WithAlpha(ChartInk.Get(this, "Brush.ControlLine", Color.FromRgb(0x33, 0x37, 0x49)), 0xFF), 1));
 
     protected Point Mouse = new(-1, -1);
     protected bool Over;
@@ -128,7 +141,7 @@ public sealed class StackedTimeline : ChartBase
         for (int b = 0; b < data.Count; b++)
         {
             double x = left + b * slot + (slot - bar) / 2, y = top + plotH;
-            if (b == hot) dc.DrawRoundedRectangle(LevelColors.Brush(Color.FromRgb(0x7C, 0x6C, 0xFF), 0x20), null, new Rect(left + b * slot, top, slot, plotH), 3, 3);
+            if (b == hot) dc.DrawRoundedRectangle(ChartInk.WithAlpha(AccentB, 0x20), null, new Rect(left + b * slot, top, slot, plotH), 3, 3);
             foreach (var lane in lanes)
             {
                 int v = data.Bins[b][(int)lane];
@@ -176,13 +189,13 @@ public sealed class HeatmapChart : ChartBase
         double plotW = w - left - 12, rowH = Math.Min(34, (h - top - bottom) / heat.Rows.Count);
         if (plotW <= 4 || h - top <= 4 || rowH <= 4) return;
         double cell = plotW / heat.Columns;
-        var accent = Color.FromRgb(0x7C, 0x6C, 0xFF);
+        var accent = (AccentB as SolidColorBrush)?.Color ?? Color.FromRgb(0x90, 0x78, 0xFA);
 
         for (int r = 0; r < heat.Rows.Count; r++)
         {
             double y = top + r * rowH;
             dc.DrawText(labels[r], new Point(left - labels[r].Width - 10, y + (rowH - labels[r].Height) / 2));
-            dc.DrawRoundedRectangle(LevelColors.Brush(Color.FromRgb(0x14, 0x19, 0x27)), null, new Rect(left, y + 2, plotW, Math.Max(1, rowH - 4)), 4, 4);
+            dc.DrawRoundedRectangle(WellB, null, new Rect(left, y + 2, plotW, Math.Max(1, rowH - 4)), 4, 4);
         }
 
         HeatCell? hot = null;
@@ -263,7 +276,7 @@ public sealed class LifetimeChart : ChartBase
             dc.DrawRoundedRectangle(LevelColors.Brush(c, (byte)(flagged ? 0xD0 : 0x7A)), null, bar, 4, 4);
             if (r.Open)
                 dc.DrawGeometry(LevelColors.Brush(c), null, Arrow(bar));
-            if (Over && Mouse.Y >= y && Mouse.Y < y + RowH) { hot = r; dc.DrawRectangle(LevelColors.Brush(Color.FromRgb(0x7C, 0x6C, 0xFF), 0x14), null, new Rect(0, y, w, RowH)); }
+            if (Over && Mouse.Y >= y && Mouse.Y < y + RowH) { hot = r; dc.DrawRectangle(ChartInk.WithAlpha(AccentB, 0x14), null, new Rect(0, y, w, RowH)); }
         }
 
         if (hot is { } l)
@@ -330,7 +343,7 @@ public sealed class BarList : ChartBase
             dc.DrawText(label, new Point(2, y));
 
             double bw = trackW;
-            dc.DrawRoundedRectangle(LevelColors.Brush(Color.FromRgb(0x14, 0x19, 0x27)), null, new Rect(2, y + 19, bw, 7), 3.5, 3.5);
+            dc.DrawRoundedRectangle(TrackB, null, new Rect(2, y + 19, bw, 7), 3.5, 3.5);
             double fill = Math.Max(4, bw * it.Value / max);
             if (fill > 0) dc.DrawRoundedRectangle(LevelColors.Brush(c), null, new Rect(2, y + 19, Math.Min(fill, bw), 7), 3.5, 3.5);
             var val = Text(Nice(it.Value), 11, MistB, mono: true);
