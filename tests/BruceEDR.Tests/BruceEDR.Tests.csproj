@@ -31,6 +31,8 @@
     <!-- The Learn pages' source (lessons, incidents, rule challenges, the rule file a learner chooses) has no WPF types either, so the
          tests run it against folders they build. -->
     <Compile Include="..\..\gui\BruceEDR.Gui\Services\LearnSource.cs" LinkBase="GuiLearn" />
+    <!-- And the window's own plain decisions: which page the rail shows where, and which saved tab a window opens on. -->
+    <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Shell\*.cs" LinkBase="GuiShell" />
   </ItemGroup>
 
   <ItemGroup>

@@ -33,9 +33,11 @@ public class GuiUsabilityTests
     {
         var doc = XDocument.Parse(Gui("Themes", "Controls.xaml"));
         var rail = doc.Descendants(Wpf + "Style").First(s => (string?)s.Attribute("{http://schemas.microsoft.com/winfx/2006/xaml}Key") == "Nav.Rail");
-        var host = rail.Descendants(Wpf + "StackPanel").Single(p => (string?)p.Attribute("IsItemsHost") == "True");
+        // The items host is the RailPanel (it stacks the TabItems in the rail's order, not the order of the tabs).
+        var host = rail.Descendants().Single(p => (string?)p.Attribute("IsItemsHost") == "True");
+        Assert.Equal("RailPanel", host.Name.LocalName);
 
-        // Eleven tabs and four headings are 535 px tall: a laptop window cuts the last ones off, Settings first.
+        // Sixteen tabs and five headings are 700 px tall: a laptop window cuts the last ones off, Settings first.
         Assert.Equal("ScrollViewer", host.Parent!.Name.LocalName);
         Assert.Equal("Auto", (string?)host.Parent.Attribute("VerticalScrollBarVisibility"));
     }
@@ -354,10 +356,13 @@ public class GuiUsabilityTests
         Assert.Equal("Level1", Setter("AutomationProperties.HeadingLevel"));
         Assert.Equal("{Binding Content, RelativeSource={RelativeSource Self}}", Setter("AutomationProperties.Name"));
 
-        // Every page of the rail but the Dashboard carries it once.
+        // Every page of the rail but the Dashboard carries it once: as the title label itself (Page.Heading), or as the page header of
+        // the new page frame (Page.Header), whose template holds that same label.
         foreach (var view in new[] { "TriageView", "ProcessMapView", "FileMapView", "EventsView", "InsightsView", "SurfaceView", "MapView",
-                                     "LabView", "ExercisesView", "WatchlistView", "ScoutView", "CoverageView", "IntegrationsView", "SettingsView" })
-            Assert.Single(System.Text.RegularExpressions.Regex.Matches(Gui("Views", view + ".xaml"), @"Style=""\{StaticResource Page\.Heading\}"""));
+                                     "LabView", "ExercisesView", "WatchlistView", "ScoutView", "CoverageView", "IntegrationsView", "SettingsView", "LearnView" })
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(Gui("Views", view + ".xaml"), @"Style=""\{StaticResource Page\.(?:Heading|Header)\}"""));
+        var frameHeader = XDocument.Parse(Gui("Themes", "Frame.xaml")).Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Page.Header");
+        Assert.Equal("{StaticResource Page.Heading}", (string?)frameHeader.Descendants(Wpf + "Label").Single().Attribute("Style"));
 
         // The Dashboard has no title: its headline (both sizes of it) is the heading, and its two cards are below it.
         var dash = XDocument.Parse(Gui("Views", "DashboardView.xaml"));

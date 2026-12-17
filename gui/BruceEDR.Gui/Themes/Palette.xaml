@@ -3,47 +3,66 @@
                     xmlns:sys="clr-namespace:System;assembly=System.Runtime">
 
     <!-- ============================================================
-         DESIGN TOKENS — "Nova" theme.
-         Ported 1:1 from the Magic Patterns design (ps-* CSS variables):
-         deep near-black navy layers, hairline borders, three text tiers,
-         semantic state colours with 12% "dim" fills, and a single electric
-         violet accent that is deliberately NOT the safe green, so brand
-         never reads as state.
+         DESIGN TOKENS: the 3.10 desktop theme.
+         The palette values are the owner's reference (Handoff\PreviewTokens.xaml, same key names): a near-black
+         navy ground, hairline borders, three text tiers, semantic state colours with 12% "dim" fills, and one
+         violet accent that is deliberately NOT the safe green, so brand never reads as state. Every dim fill,
+         line and focus colour below is derived from the colour it sits beside; change a colour and recompute them.
          ============================================================ -->
 
-    <!-- Background layers (ps-bg-*) -->
-    <Color x:Key="Ink">#070910</Color>        <!-- app background -->
-    <Color x:Key="InkRaised">#0B0E18</Color>  <!-- sidebar / status bar / wells -->
-    <Color x:Key="Panel">#10141F</Color>      <!-- cards / surfaces -->
-    <Color x:Key="PanelHover">#161B29</Color>
+    <!-- Background layers -->
+    <Color x:Key="Ink">#0C0E15</Color>        <!-- app background -->
+    <Color x:Key="InkRaised">#10121C</Color>  <!-- rail / header / status bar / wells -->
+    <Color x:Key="Panel">#141721</Color>      <!-- cards / surfaces -->
+    <Color x:Key="PanelHover">#1D2130</Color>
 
-    <!-- Hairlines (ps-border-*) -->
-    <Color x:Key="Line">#232938</Color>
-    <Color x:Key="LineSoft">#171C29</Color>
+    <!-- Hairlines -->
+    <Color x:Key="Line">#292D3B</Color>
+    <Color x:Key="LineSoft">#222632</Color>
+    <Color x:Key="LineStrong">#3C4258</Color>     <!-- hover borders, scrollbar thumb on hover -->
 
-    <!-- Text tiers (ps-text-*) -->
-    <Color x:Key="Paper">#E8ECF5</Color>      <!-- primary -->
-    <Color x:Key="Mist">#AFB9D1</Color>       <!-- secondary -->
-    <Color x:Key="Faint">#98A4BF</Color>      <!-- muted / labels -->
+    <!-- Text tiers -->
+    <Color x:Key="Paper">#F1F2FB</Color>      <!-- primary -->
+    <Color x:Key="Mist">#A4ACC2</Color>       <!-- secondary -->
+    <Color x:Key="Faint">#919BB4</Color>      <!-- muted / labels -->
 
-    <!-- Semantic state colours (ps-state-*); Dim = 12% fills for badges -->
-    <Color x:Key="Safe">#34D399</Color>
-    <Color x:Key="SafeDim">#1F34D399</Color>
-    <Color x:Key="Watch">#F2B33D</Color>
-    <Color x:Key="WatchDim">#1FF2B33D</Color>
-    <Color x:Key="Threat">#F2555A</Color>
-    <Color x:Key="ThreatDim">#1FF2555A</Color>
+    <!-- Semantic state colours; Dim = 12% fills for tags, Line = 30% borders (threat 40%) -->
+    <Color x:Key="Safe">#58DFB0</Color>
+    <Color x:Key="SafeDim">#1F58DFB0</Color>
+    <Color x:Key="SafeLine">#4D58DFB0</Color>
+    <Color x:Key="Watch">#F5BD6A</Color>
+    <Color x:Key="WatchDim">#1FF5BD6A</Color>
+    <Color x:Key="WatchLine">#4DF5BD6A</Color>
+    <Color x:Key="Threat">#FF7B89</Color>
+    <Color x:Key="ThreatDim">#1FFF7B89</Color>
+    <Color x:Key="ThreatLine">#66FF7B89</Color>
     <Color x:Key="Ember">#FF8A3D</Color>             <!-- a program that removed itself -->
     <Color x:Key="EmberDim">#1FFF8A3D</Color>
-    <Color x:Key="Info">#4C8DFF</Color>
-    <Color x:Key="InfoDim">#1F4C8DFF</Color>
+    <Color x:Key="EmberLine">#66FF8A3D</Color>
+    <Color x:Key="Info">#75B5FF</Color>
+    <Color x:Key="InfoDim">#1F75B5FF</Color>
+    <Color x:Key="InfoLine">#4D75B5FF</Color>
+    <Color x:Key="ThreatBanner">#3B1420</Color>      <!-- the lockdown and held-back banners -->
 
-    <!-- Interactive accent (ps-accent): electric violet -->
-    <Color x:Key="Accent">#7C6CFF</Color>
-    <Color x:Key="AccentHover">#9184FF</Color>
-    <Color x:Key="AccentDim">#247C6CFF</Color>
-    <Color x:Key="AccentLine">#667C6CFF</Color>   <!-- accent at 40%, chip/brand borders -->
-    <Color x:Key="OnAccent">#0A0A16</Color>       <!-- text on a solid accent fill -->
+    <!-- Interactive accent: violet -->
+    <Color x:Key="Accent">#9078FA</Color>
+    <Color x:Key="AccentHover">#B3A2FF</Color>       <!-- hover fill, focus rings, selected icon -->
+    <Color x:Key="AccentDim">#249078FA</Color>
+    <Color x:Key="AccentLine">#669078FA</Color>      <!-- accent at 40%, chip/brand borders -->
+    <Color x:Key="OnAccent">#110E22</Color>          <!-- text on a solid accent fill -->
+
+    <!-- Controls (buttons, inputs): the outlined look of the reference -->
+    <Color x:Key="Control">#1B1F2C</Color>
+    <Color x:Key="ControlHover">#282D40</Color>
+    <Color x:Key="ControlLine">#333749</Color>
+    <Color x:Key="Field">#0E111A</Color>
+    <Color x:Key="FieldLine">#303546</Color>
+    <Color x:Key="TableHead">#11141E</Color>         <!-- the band behind a table's column labels -->
+    <Color x:Key="ScrollThumb">#353849</Color>
+    <Color x:Key="ScrollThumbHover">#4A5068</Color>
+    <Color x:Key="ScrollThumbDrag">#5C6480</Color>
+    <Color x:Key="SelectionLine">#433969</Color>     <!-- hairline round a selected row or rail item -->
+    <Color x:Key="SelectionBar">#B09CFF</Color>      <!-- the violet bar at the left of a selected row -->
 
     <!-- Brushes -->
     <SolidColorBrush x:Key="Brush.Ink"        Color="{StaticResource Ink}"/>
@@ -52,37 +71,76 @@
     <SolidColorBrush x:Key="Brush.PanelHover" Color="{StaticResource PanelHover}"/>
     <SolidColorBrush x:Key="Brush.Line"       Color="{StaticResource Line}"/>
     <SolidColorBrush x:Key="Brush.LineSoft"   Color="{StaticResource LineSoft}"/>
+    <SolidColorBrush x:Key="Brush.LineStrong" Color="{StaticResource LineStrong}"/>
     <SolidColorBrush x:Key="Brush.Paper"      Color="{StaticResource Paper}"/>
     <SolidColorBrush x:Key="Brush.Mist"       Color="{StaticResource Mist}"/>
     <SolidColorBrush x:Key="Brush.Faint"      Color="{StaticResource Faint}"/>
     <SolidColorBrush x:Key="Brush.Safe"       Color="{StaticResource Safe}"/>
     <SolidColorBrush x:Key="Brush.SafeDim"    Color="{StaticResource SafeDim}"/>
+    <SolidColorBrush x:Key="Brush.SafeLine"   Color="{StaticResource SafeLine}"/>
     <SolidColorBrush x:Key="Brush.Watch"      Color="{StaticResource Watch}"/>
     <SolidColorBrush x:Key="Brush.WatchDim"   Color="{StaticResource WatchDim}"/>
+    <SolidColorBrush x:Key="Brush.WatchLine"  Color="{StaticResource WatchLine}"/>
     <SolidColorBrush x:Key="Brush.Threat"     Color="{StaticResource Threat}"/>
     <SolidColorBrush x:Key="Brush.ThreatDim"  Color="{StaticResource ThreatDim}"/>
+    <SolidColorBrush x:Key="Brush.ThreatLine" Color="{StaticResource ThreatLine}"/>
+    <SolidColorBrush x:Key="Brush.ThreatBanner" Color="{StaticResource ThreatBanner}"/>
     <SolidColorBrush x:Key="Brush.Ember"      Color="{StaticResource Ember}"/>
     <SolidColorBrush x:Key="Brush.EmberDim"   Color="{StaticResource EmberDim}"/>
+    <SolidColorBrush x:Key="Brush.EmberLine"  Color="{StaticResource EmberLine}"/>
     <SolidColorBrush x:Key="Brush.Info"       Color="{StaticResource Info}"/>
     <SolidColorBrush x:Key="Brush.InfoDim"    Color="{StaticResource InfoDim}"/>
+    <SolidColorBrush x:Key="Brush.InfoLine"   Color="{StaticResource InfoLine}"/>
     <SolidColorBrush x:Key="Brush.Accent"     Color="{StaticResource Accent}"/>
     <SolidColorBrush x:Key="Brush.AccentHover" Color="{StaticResource AccentHover}"/>
     <SolidColorBrush x:Key="Brush.AccentDim"  Color="{StaticResource AccentDim}"/>
     <SolidColorBrush x:Key="Brush.AccentLine" Color="{StaticResource AccentLine}"/>
     <SolidColorBrush x:Key="Brush.OnAccent"   Color="{StaticResource OnAccent}"/>
+    <SolidColorBrush x:Key="Brush.Control"      Color="{StaticResource Control}"/>
+    <SolidColorBrush x:Key="Brush.ControlHover" Color="{StaticResource ControlHover}"/>
+    <SolidColorBrush x:Key="Brush.ControlLine"  Color="{StaticResource ControlLine}"/>
+    <SolidColorBrush x:Key="Brush.Field"        Color="{StaticResource Field}"/>
+    <SolidColorBrush x:Key="Brush.FieldLine"    Color="{StaticResource FieldLine}"/>
+    <SolidColorBrush x:Key="Brush.TableHead"    Color="{StaticResource TableHead}"/>
+    <SolidColorBrush x:Key="Brush.ScrollThumb"      Color="{StaticResource ScrollThumb}"/>
+    <SolidColorBrush x:Key="Brush.ScrollThumbHover" Color="{StaticResource ScrollThumbHover}"/>
+    <SolidColorBrush x:Key="Brush.ScrollThumbDrag"  Color="{StaticResource ScrollThumbDrag}"/>
+    <SolidColorBrush x:Key="Brush.SelectionLine"    Color="{StaticResource SelectionLine}"/>
+    <SolidColorBrush x:Key="Brush.SelectionBar"     Color="{StaticResource SelectionBar}"/>
 
-    <!-- Type: Inter for chrome when installed (Segoe fallback); JetBrains Mono for
-         telemetry data (PIDs, scores, timestamps, endpoints), Cascadia fallback. -->
-    <FontFamily x:Key="Font.Ui">Inter, Segoe UI Variable Text, Segoe UI</FontFamily>
-    <FontFamily x:Key="Font.Data">JetBrains Mono, Cascadia Mono, Consolas, Courier New</FontFamily>
+    <!-- Type: the reference names Geist and IBM Plex Mono, which are not bundled. Only the system fallbacks are used:
+         Segoe UI Variable Text (Windows 11) then Segoe UI for chrome, Cascadia Mono then Consolas for telemetry data
+         (PIDs, scores, timestamps, endpoints). -->
+    <FontFamily x:Key="Font.Ui">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <FontFamily x:Key="Font.Data">Cascadia Mono, Consolas, Courier New</FontFamily>
     <FontFamily x:Key="Font.Icon">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
-    <sys:Double x:Key="Size.Display">24</sys:Double>
-    <sys:Double x:Key="Size.Title">14</sys:Double>
-    <sys:Double x:Key="Size.Body">12.5</sys:Double>
+    <sys:Double x:Key="Size.Display">30</sys:Double>   <!-- page title -->
+    <sys:Double x:Key="Size.Title">16</sys:Double>     <!-- panel title -->
+    <sys:Double x:Key="Size.Body">14</sys:Double>
     <sys:Double x:Key="Size.Label">11</sys:Double>
     <sys:Double x:Key="Size.Data">12</sys:Double>
     <sys:Double x:Key="Size.DataSmall">11</sys:Double>
+    <sys:Double x:Key="Size.Control">13</sys:Double>   <!-- buttons, inputs, table cells, rail items -->
+    <sys:Double x:Key="Size.Small">12</sys:Double>     <!-- captions, filter chips -->
+    <sys:Double x:Key="Size.Tag">11.5</sys:Double>     <!-- tags and chips -->
+    <sys:Double x:Key="Size.Kpi">30</sys:Double>       <!-- the big number of a KPI card -->
+
+    <!-- Layout constants (the shell and the page frame read these; see notes/ui-shell-keys.md) -->
+    <sys:Double x:Key="Layout.Rail">219</sys:Double>
+    <sys:Double x:Key="Layout.RailCompact">68</sys:Double>
+    <sys:Double x:Key="Layout.CompactBelow">1080</sys:Double>
+    <sys:Double x:Key="Layout.Header">59</sys:Double>
+    <GridLength x:Key="Layout.HeaderRow">59</GridLength>
+    <sys:Double x:Key="Layout.Inspector">335</sys:Double>
+    <sys:Double x:Key="Layout.InspectorCompact">280</sys:Double>
+    <sys:Double x:Key="Layout.ContentMax">1640</sys:Double>
+    <sys:Double x:Key="Layout.SectionGap">18</sys:Double>
+    <Thickness x:Key="Layout.PageInset">30,27,30,28</Thickness>
+    <Thickness x:Key="Layout.BelowHeader">0,59,0,0</Thickness>   <!-- a layer that covers the page but not the header -->
+
+    <Thickness x:Key="Layout.SectionBelow">0,0,0,18</Thickness>
+    <Thickness x:Key="Layout.PanelPadding">20</Thickness>
 
     <!-- Text styles -->
     <Style x:Key="Text.Display" TargetType="TextBlock">
@@ -106,7 +164,7 @@
         <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
     </Style>
 
-    <!-- Eyebrow / label: small caps, muted -->
+    <!-- Eyebrow / label: small caps, muted. Write the words in capitals: WPF has no text-transform. -->
     <Style x:Key="Text.Label" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
         <Setter Property="FontSize" Value="{StaticResource Size.Label}"/>
@@ -120,53 +178,74 @@
         <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
     </Style>
 
-    <!-- Shared shapes (ps-radius-*) -->
-    <CornerRadius x:Key="Radius.Card">12</CornerRadius>
-    <CornerRadius x:Key="Radius.Control">7</CornerRadius>
-    <CornerRadius x:Key="Radius.Chip">6</CornerRadius>
+    <!-- Secondary text: a sentence under a title, a caption under a figure -->
+    <Style x:Key="Text.Muted" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
 
-    <SolidColorBrush x:Key="Brush.SelectionText" Color="#C4BBFF"/>
+    <Style x:Key="Text.Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="FontSize" Value="{StaticResource Size.Small}"/>
+        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+
+    <!-- Shared shapes: cards 14, controls 8, chips and tags 6 (a squared tag, never a capsule) -->
+    <CornerRadius x:Key="Radius.Card">14</CornerRadius>
+    <CornerRadius x:Key="Radius.Control">8</CornerRadius>
+    <CornerRadius x:Key="Radius.Chip">6</CornerRadius>
+    <CornerRadius x:Key="Radius.Ring">11</CornerRadius>   <!-- the focus halo round a field: control radius plus its 3 DIP offset -->
+
+    <SolidColorBrush x:Key="Brush.SelectionText" Color="#E3DDFF"/>
     <LinearGradientBrush x:Key="Brush.Selection" StartPoint="0,0" EndPoint="1,0">
-        <GradientStop Offset="0" Color="#302955"/>
-        <GradientStop Offset="1" Color="#1C1C36"/>
+        <GradientStop Offset="0" Color="#332B59"/>
+        <GradientStop Offset="1" Color="#26233E"/>
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="Brush.Surface" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Offset="0" Color="#151A29"/>
+        <GradientStop Offset="0" Color="#171A25"/>
         <GradientStop Offset="1" Color="{StaticResource Panel}"/>
     </LinearGradientBrush>
+    <!-- A selected table or list row: a violet wash with a 3 DIP violet bar at its left edge. Absolute mapping keeps the bar
+         3 DIP wide at any row width; the last stop pads the rest of the row. -->
+    <LinearGradientBrush x:Key="Brush.RowSelected" MappingMode="Absolute" StartPoint="0,0" EndPoint="3,0">
+        <GradientStop Offset="0" Color="{StaticResource Accent}"/>
+        <GradientStop Offset="0.99" Color="{StaticResource Accent}"/>
+        <GradientStop Offset="1" Color="#1D1E30"/>
+    </LinearGradientBrush>
+    <!-- The primary button: a light violet that stays well above 4.5:1 against OnAccent -->
+    <LinearGradientBrush x:Key="Brush.Primary" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Offset="0" Color="#AD98FF"/>
+        <GradientStop Offset="1" Color="#967FFC"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Brush.PrimaryHover" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Offset="0" Color="#BEAEFF"/>
+        <GradientStop Offset="1" Color="#A892FF"/>
+    </LinearGradientBrush>
 
-    <!-- Match the section glyph in the rail. Expose just the title to screen readers. -->
+    <!-- The page title: a level 1 heading named after the page, 30 DIP. Content is the title. -->
     <Style x:Key="Page.Heading" TargetType="Label">
         <Setter Property="AutomationProperties.Name" Value="{Binding Content, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="AutomationProperties.HeadingLevel" Value="Level1"/>
         <Setter Property="HorizontalAlignment" Value="Left"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Padding" Value="0"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Label">
-                    <StackPanel Orientation="Horizontal">
-                        <Border Width="32" Height="32" CornerRadius="9" Margin="0,0,10,0"
-                                Background="{StaticResource Brush.Selection}" BorderThickness="1"
-                                BorderBrush="{StaticResource Brush.AccentLine}">
-                            <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontFamily="{StaticResource Font.Icon}"
-                                       Foreground="{StaticResource Brush.SelectionText}" FontSize="16"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Style="{StaticResource Text.Display}"
-                                   VerticalAlignment="Center"/>
-                    </StackPanel>
+                    <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Style="{StaticResource Text.Display}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
     </Style>
 
-    <!-- Card container -->
+    <!-- Card container: 14 radius on the gradient surface with a hairline, 20 DIP inside -->
     <Style x:Key="Card" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource Brush.Surface}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="{StaticResource Radius.Card}"/>
-        <Setter Property="Padding" Value="18"/>
+        <Setter Property="Padding" Value="{StaticResource Layout.PanelPadding}"/>
     </Style>
 
 </ResourceDictionary>

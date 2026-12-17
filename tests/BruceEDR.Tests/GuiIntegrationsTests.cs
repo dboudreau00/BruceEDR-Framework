@@ -708,11 +708,12 @@ public class GuiIntegrationsTests
         Assert.Equal(headers.Count, Const("TabCount"));
         Assert.True(Const("TabLayoutVersion") >= 4, "a tab position saved before Integrations was added must be ignored: 11 was Settings");
 
-        // CONFIGURE is the last section header, on Watchlist, and Integrations comes after it.
-        var sections = tabs.Select((t, i) => (Section: t.Attributes().FirstOrDefault(a => a.Name.LocalName == "Nav.Section")?.Value, Index: i))
-                           .Where(s => s.Section is not null).ToList();
-        Assert.Equal("CONFIGURE", sections.Last().Section);
-        Assert.True(at > sections.Last().Index);
+        // CONFIGURE is the last group of the rail (RailLayout), opened by Watchlist; Integrations comes after it and right before Settings.
+        Assert.Equal("Configure", RailLayout.Groups[^1]);
+        var configure = RailLayout.Members("Configure");
+        Assert.Equal(headers.IndexOf("Watchlist"), configure[0].TabIndex);
+        Assert.Contains(configure, e => e.TabIndex == at);
+        Assert.Equal(RailLayout.Position(at) + 1, RailLayout.Position(headers.IndexOf("Settings")));
         var tab = tabs[at];
         Assert.Equal("{StaticResource Nav.Item}", (string?)tab.Attribute("Style"));
         var view = Assert.Single(tab.Elements());

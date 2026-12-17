@@ -1923,7 +1923,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public int ContainAt { get => _containAt; private set => Set(ref _containAt, value); }
 
     // ---- nav badges ----
-    // The sidebar, top to bottom. Saved tab positions from before this order are ignored (TabLayoutVersion).
+    // Tab identities: the position of each TabItem in MainWindow.xaml. These never change once a release has shipped them,
+    // because a saved tab position and every shortcut name one. What the rail shows, and in which group and order, is a
+    // separate list (RailLayout). A new page is appended at the end and gets the next number.
     public const int TriageTabIndex = 0;
     public const int ProcessMapTabIndex = 1;
     public const int FileMapTabIndex = 2;
@@ -1935,7 +1937,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public const int ScoutTabIndex = 11;
     public const int IntegrationsTabIndex = 13;
     public const int SettingsTabIndex = 14;
-    public const int TabLayoutVersion = 5;
+    public const int LearnTabIndex = 15;
+    // 6: the Learn hub was appended. A position saved under 5 (3.9.3) names the same page under 6 (see TabLayouts.Restore).
+    public const int TabLayoutVersion = 6;
 
     private static bool IsActivityTab(int i) => i is ProcessMapTabIndex or FileMapTabIndex or InsightsTabIndex;
 
@@ -2057,6 +2061,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private static readonly string s_appVersion = FormatVersion(typeof(MainViewModel).Assembly.GetName().Version);
     /// <summary>Product version for the sidebar, from the assembly (set once in Directory.Build.props).</summary>
     public string AppVersion => s_appVersion;
+
+    /// <summary>This PC's name, on the card at the bottom of the rail.</summary>
+    public string MachineName { get; } = Environment.MachineName;
 
     private static string FormatVersion(Version? v) => v is null ? "" : $"v{v.Major}.{v.Minor}.{Math.Max(v.Build, 0)}";
     public string ContainedLabel => _isMonitorOnly ? "WOULD CONTAIN" : "CONTAINED";
@@ -2294,7 +2301,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool HasHoveredMarker => _hoveredMarker is not null;
 
     /// <summary>Number of nav items, so shortcut clamping and saved state agree with the XAML.</summary>
-    public const int TabCount = 15;
+    public const int TabCount = 16;
 
     private int _selectedTabIndex;
     public int SelectedTabIndex

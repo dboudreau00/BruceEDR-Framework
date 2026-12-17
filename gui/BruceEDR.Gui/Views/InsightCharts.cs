@@ -11,25 +11,26 @@ internal static class LevelColors
 {
     public static Color Of(string level) => level switch
     {
-        "threat" => Color.FromRgb(0xF2, 0x55, 0x5A),
-        "watch" => Color.FromRgb(0xF2, 0xB3, 0x3D),
-        "safe" => Color.FromRgb(0x34, 0xD3, 0x99),
+        // threat, watch, safe, info and accent mirror the palette (Themes/Palette.xaml); the rest are chart-only tints.
+        "threat" => Color.FromRgb(0xFF, 0x7B, 0x89),
+        "watch" => Color.FromRgb(0xF5, 0xBD, 0x6A),
+        "safe" => Color.FromRgb(0x58, 0xDF, 0xB0),
         "ember" => Color.FromRgb(0xFF, 0x8A, 0x3D),
         "drop" => Color.FromRgb(0xA7, 0x8B, 0xFA),
         "deleted" or "plain" => Color.FromRgb(0x8A, 0x93, 0xA8),
         "renamed" => Color.FromRgb(0x38, 0xBD, 0xF8),
-        "created" => Color.FromRgb(0x34, 0xD3, 0x99),
-        "accent" => Color.FromRgb(0x7C, 0x6C, 0xFF),
-        _ => Color.FromRgb(0x4C, 0x8D, 0xFF)
+        "created" => Color.FromRgb(0x58, 0xDF, 0xB0),
+        "accent" => Color.FromRgb(0x90, 0x78, 0xFA),
+        _ => Color.FromRgb(0x75, 0xB5, 0xFF)
     };
 
     public static Color OfLane(Lane lane) => lane switch
     {
-        Lane.Processes => Color.FromRgb(0x4C, 0x8D, 0xFF),
+        Lane.Processes => Color.FromRgb(0x75, 0xB5, 0xFF),
         Lane.FileChanges => Color.FromRgb(0xA7, 0x8B, 0xFA),
         Lane.FileOpens => Color.FromRgb(0x3A, 0x45, 0x63),
-        Lane.Network => Color.FromRgb(0xF2, 0xB3, 0x3D),
-        _ => Color.FromRgb(0x34, 0xD3, 0x99)
+        Lane.Network => Color.FromRgb(0xF5, 0xBD, 0x6A),
+        _ => Color.FromRgb(0x58, 0xDF, 0xB0)
     };
 
     public static Brush Brush(Color c, byte alpha = 255)

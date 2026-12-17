@@ -13,7 +13,8 @@ public partial class PageFinder : Window
 
     public PageFinder(TabControl pages)
     {
-        _pages = pages.Items.OfType<TabItem>()
+        // In the order the rail shows them, not the order of the tabs, so the list reads like the rail.
+        _pages = Nav.InRailOrder(pages)
             .Where(p => p.IsEnabled && p.Visibility == Visibility.Visible)
             .Select(p => new Entry(p, p.Header.ToString() ?? "", Nav.GetIcon(p), p.ToolTip?.ToString() ?? ""))
             .ToArray();

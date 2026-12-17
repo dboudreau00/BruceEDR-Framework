@@ -1,0 +1,21 @@
+<UserControl x:Class="BruceEDR.Gui.Views.LearnView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Style="{StaticResource View.Root}">
+    <UserControl.RenderTransform>
+        <TranslateTransform/>
+    </UserControl.RenderTransform>
+
+    <!-- The Learn hub, in the page frame (notes/ui-shell-keys.md). This is the empty page; the learn page unit puts the four
+         module cards here. The DataContext is set where MainWindow.xaml places this view, when there is one to bind. -->
+    <ScrollViewer Style="{StaticResource Page.Scroll}">
+        <StackPanel Style="{StaticResource Page.Content}">
+            <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Learn"
+                                    Tag="Four modules from Beginner to Mastery: short lessons, then timed incidents, then a certificate."/>
+
+            <HeaderedContentControl Style="{StaticResource Empty.State}" Header="The modules are not here yet" Tag="&#xE7BC;">
+                <TextBlock Text="Lessons, incidents and module certificates will appear on this page. Until then the Detection lab and Exercises pages work as before."/>
+            </HeaderedContentControl>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

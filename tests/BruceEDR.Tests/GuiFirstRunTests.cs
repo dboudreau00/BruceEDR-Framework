@@ -112,7 +112,7 @@ public class GuiFirstRunTests
         var rail = doc.Descendants(Wpf + "Style").Single(e => (string?)e.Attribute(x + "Key") == "Nav.Rail");
         var host = rail.Descendants(Wpf + "ContentPresenter").Single(e => (string?)e.Attribute("ContentSource") == "SelectedContent");
         Assert.Equal("PART_SelectedContentHost", (string?)host.Attribute(x + "Name"));
-        var tabs = rail.Descendants(Wpf + "StackPanel").Single(e => (string?)e.Attribute("IsItemsHost") == "True");
+        var tabs = rail.Descendants().Single(e => (string?)e.Attribute("IsItemsHost") == "True");   // the RailPanel
         Assert.Equal("Once", (string?)tabs.Attribute("KeyboardNavigation.TabNavigation"));
     }
 
