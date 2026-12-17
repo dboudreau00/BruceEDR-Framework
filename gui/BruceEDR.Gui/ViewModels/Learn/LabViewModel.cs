@@ -439,6 +439,9 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
     private string _resultLevel = "plain";
     public string ResultLevel { get => _resultLevel; private set => Set(ref _resultLevel, value); }
 
+    private string _resultTitle = "Replay result";
+    public string ResultTitle { get => _resultTitle; private set => Set(ref _resultTitle, value); }
+
     public ObservableCollection<LabRuleRow> RulesFired { get; } = new();
     private string _rulesFiredLine = "";
     public string RulesFiredLine { get => _rulesFiredLine; private set => Set(ref _rulesFiredLine, value); }
@@ -487,6 +490,7 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
     {
         ResultHeadline = v.Headline;
         ResultLevel = v.Level;
+        ResultTitle = v.Title;
         Replace(RulesFired, v.Rules);
         RulesFiredLine = v.RulesLine;
         Replace(ScoredSteps, v.Steps);
@@ -613,6 +617,7 @@ public sealed record LabResultView
 {
     public string Headline { get; init; } = "";
     public string Level { get; init; } = "";
+    public string Title { get; init; } = "Replay result";
     public IReadOnlyList<LabRuleRow> Rules { get; init; } = Array.Empty<LabRuleRow>();
     public string RulesLine { get; init; } = "";
     public IReadOnlyList<LabStepRow> Steps { get; init; } = Array.Empty<LabStepRow>();
@@ -707,7 +712,10 @@ public sealed record LabResultView
         return new LabResultView
         {
             Headline = headline,
-            Level = contain > 0 ? "threat" : warn > 0 ? "watch" : unmet > 0 ? "watch" : "safe",
+            // The banner reports how the REPLAY went, not what the rules found in it: a replay that ran to the end and
+            // found threats is a success (safe). Findings are in the headline and the cards below.
+            Level = r.Stopped || unmet > 0 ? "watch" : "safe",
+            Title = r.Stopped ? "Replay stopped" : unmet > 0 ? "Replay complete, expectations missed" : "Replay complete",
             Rules = byRule.Take(max).ToList(),
             RulesLine = byRule.Count == 0 ? "No rule fired: nothing in this replay scored."
                 : $"{LabViewModel.Count(distinctRules, "rule")} fired on {LabViewModel.Count(processesScored, "process")}" +

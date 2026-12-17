@@ -195,6 +195,18 @@ public sealed class GuiLabTests
     }
 
     [Fact]
+    public async Task A_replay_that_ran_to_the_end_and_found_threats_is_reported_as_a_success_not_as_red()
+    {
+        var (vm, _) = await Loaded();
+        await vm.RunAsync();
+
+        // The run scored a warning (see the test above): findings must not turn the banner red.
+        Assert.Contains("1 warning", vm.ResultHeadline);
+        Assert.Equal("safe", vm.ResultLevel);
+        Assert.Equal("Replay complete", vm.ResultTitle);
+    }
+
+    [Fact]
     public async Task The_files_own_expectations_are_checked_and_a_missed_one_says_why()
     {
         var source = new FakeLab();

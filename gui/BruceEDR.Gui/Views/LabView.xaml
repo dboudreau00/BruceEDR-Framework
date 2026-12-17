@@ -243,7 +243,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Style="{StaticResource LevelIcon}" Tag="{Binding ResultLevel}"/>
                     <StackPanel Grid.Column="1">
-                        <TextBlock Text="Replay result" Style="{StaticResource Notice.Title}"/>
+                        <TextBlock Text="{Binding ResultTitle}" Style="{StaticResource Notice.Title}"/>
                         <TextBlock Text="{Binding ResultHeadline}" Style="{StaticResource Notice.Text}" AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
                 </Grid>
