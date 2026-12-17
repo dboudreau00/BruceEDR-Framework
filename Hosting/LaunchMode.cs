@@ -49,6 +49,8 @@ public enum LaunchMode
     Lessons,
     /// <summary>--progress [--reset]: print the learner's education progress in plain words, or forget it. One small file in the app's data folder.</summary>
     Progress,
+    /// <summary>--rule-challenge [&lt;id&gt;]: the rule-writing challenges of the Mastery module. A replay: starts no monitor, executes nothing the learner wrote, changes nothing.</summary>
+    RuleChallenge,
     /// <summary>--set-virustotal-key: store the VirusTotal API key where only SYSTEM and Administrators can read it.</summary>
     SetVirusTotalKey,
     /// <summary>--set-unpacme-key: store the UnpacMe API key where only SYSTEM and Administrators can read it.</summary>
@@ -99,6 +101,7 @@ public static class LaunchModes
         if (Has(args, "--sigma-report")) return LaunchMode.SigmaReport;
         if (Has(args, "--exercise")) return LaunchMode.Exercise;
         if (Has(args, "--verify-certificate")) return LaunchMode.VerifyCertificate;
+        if (Has(args, "--rule-challenge")) return LaunchMode.RuleChallenge;
         if (Has(args, "--set-virustotal-key")) return LaunchMode.SetVirusTotalKey;
         if (Has(args, "--set-unpacme-key")) return LaunchMode.SetUnpacMeKey;
         if (Has(args, "--lookup")) return LaunchMode.Lookup;
@@ -125,9 +128,9 @@ public static class LaunchModes
     /// <summary>Commands that take two values: an input and an output.</summary>
     private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
     /// <summary>Commands whose value may be left out: --exercise alone plays the whole set, --exercise 3 one incident.</summary>
-    private static readonly string[] CommandsWithOptionalValue = { "--exercise", "--lessons" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset" };
-    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service", "--module", "--answers" };
+    private static readonly string[] CommandsWithOptionalValue = { "--exercise", "--lessons", "--rule-challenge" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset", "--events", "--reveal" };
+    private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service", "--module", "--answers", "--hint", "--rule" };
 
     /// <summary>
     /// What is wrong with <paramref name="args"/>, in a sentence for the person who typed them, or null when every

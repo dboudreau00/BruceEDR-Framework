@@ -64,6 +64,8 @@ if (mode == LaunchMode.Lessons)
     return ExerciseCommandLine.Lessons(args, Console.Out);
 if (mode == LaunchMode.Progress)
     return ExerciseCommandLine.Progress(args, Console.Out);
+if (mode == LaunchMode.RuleChallenge)
+    return RuleChallengeCommandLine.Run(args, Console.Out);
 if (mode == LaunchMode.VerifyCertificate)
     return ExerciseCommandLine.Verify(LaunchModes.Value(args, "--verify-certificate") ?? "", Console.Out);
 
@@ -519,6 +521,11 @@ static void PrintUsage()
         "                                  exit code 0 passed, 1 not passed; add --progress to remember the result\n" +
         "  BruceEDR.exe --progress         print your education progress in plain words (lessons passed, incidents played, what to do next)\n" +
         "      --reset                          forget it: delete the progress file\n" +
+        "  BruceEDR.exe --rule-challenge [<id>]   the Mastery rule-writing challenges: list them, or show one (rc-01 to rc-05); a replay, nothing runs (no admin)\n" +
+        "      --events                         read the events of the replay a rule can match on\n" +
+        "      --hint <n>                       hint 1, 2 or 3 (each helps more)\n" +
+        "      --rule <file>                    check a rule file you wrote and print the grade out of 100\n" +
+        "      --reveal                         show the reference rule\n" +
         "  BruceEDR.exe --set-virustotal-key   store the VirusTotal API key where only SYSTEM and Administrators can read it (admin)\n" +
         "  BruceEDR.exe --set-unpacme-key      store the UnpacMe API key the same way (admin; UnpacMe is not reached in this version)\n" +
         "  BruceEDR.exe --lookup <file|sha256>  look one SHA-256 up at VirusTotal; sends the hash only, never the file\n" +

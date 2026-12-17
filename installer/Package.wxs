@@ -182,6 +182,7 @@
       <Directory Id="ShippedReplayDir" Name="Replay">
         <Directory Id="ShippedScenariosDir" Name="scenarios">
           <Directory Id="ShippedEducationDir" Name="education" />
+          <Directory Id="ShippedChallengeReplaysDir" Name="challenges" />
         </Directory>
       </Directory>
       <!-- The lessons the Learn page and the lessons command read: Education\lessons\<module>\NN-slug.json. -->
@@ -192,6 +193,7 @@
           <Directory Id="ShippedLessonsAdvancedDir" Name="advanced" />
           <Directory Id="ShippedLessonsMasteryDir" Name="mastery" />
         </Directory>
+        <Directory Id="ShippedChallengesDir" Name="challenges" />
       </Directory>
     </DirectoryRef>
 
@@ -269,6 +271,18 @@
         <RemoveFile Id="StaleLessonM02" Directory="ShippedLessonsMasteryDir" Name="02-evasion-and-masquerading.json" On="install" />
         <RemoveFile Id="StaleLessonM03" Directory="ShippedLessonsMasteryDir" Name="03-tuning-and-writing-a-rule-without-a-hiding-place.json" On="install" />
         <RemoveFile Id="StaleLessonM04" Directory="ShippedLessonsMasteryDir" Name="04-authorisation-scope-and-the-authorised-tester.json" On="install" />
+
+        <RemoveFile Id="StaleChallengeReplay01" Directory="ShippedChallengeReplaysDir" Name="rc-01-shadow-storage.jsonl" On="install" />
+        <RemoveFile Id="StaleChallengeReplay02" Directory="ShippedChallengeReplaysDir" Name="rc-02-firewall-off.jsonl" On="install" />
+        <RemoveFile Id="StaleChallengeReplay03" Directory="ShippedChallengeReplaysDir" Name="rc-03-svchost-lookalike.jsonl" On="install" />
+        <RemoveFile Id="StaleChallengeReplay04" Directory="ShippedChallengeReplaysDir" Name="rc-04-lsa-package.jsonl" On="install" />
+        <RemoveFile Id="StaleChallengeReplay05" Directory="ShippedChallengeReplaysDir" Name="rc-05-remote-management-shell.jsonl" On="install" />
+
+        <RemoveFile Id="StaleChallenge01" Directory="ShippedChallengesDir" Name="rc-01-shadow-storage.json" On="install" />
+        <RemoveFile Id="StaleChallenge02" Directory="ShippedChallengesDir" Name="rc-02-firewall-off.json" On="install" />
+        <RemoveFile Id="StaleChallenge03" Directory="ShippedChallengesDir" Name="rc-03-svchost-lookalike.json" On="install" />
+        <RemoveFile Id="StaleChallenge04" Directory="ShippedChallengesDir" Name="rc-04-lsa-package.json" On="install" />
+        <RemoveFile Id="StaleChallenge05" Directory="ShippedChallengesDir" Name="rc-05-remote-management-shell.json" On="install" />
 
         <RemoveFile Id="LegacyAgentDll" Directory="InstallDir" Name="BruceEDR.dll" On="install" />
         <RemoveFile Id="LegacyGuiDll" Directory="InstallDir" Name="BruceEDR.Gui.dll" On="install" />

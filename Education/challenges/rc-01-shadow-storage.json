@@ -1,0 +1,38 @@
+{
+  "id": "rc-01",
+  "order": 1,
+  "title": "Shrinking the shadow copies",
+  "techniques": ["T1490"],
+  "brief": "Windows keeps earlier versions of your files as shadow copies. Ransomware gets rid of them before it encrypts anything, so that nobody can go back. The shipped rules already catch the loud way, deleting them. In this replay someone at a command prompt looks at the shadow copies four times, which is ordinary. Later, in another prompt, the same program is used to do something quieter that leaves Windows with almost no room to keep any copies. No shipped rule scores that step. Write a rule that flags the process that does it and leaves the harmless look-ups alone.",
+  "scenario": "rc-01-shadow-storage.jsonl",
+  "attackPids": [4151],
+  "benignPids": [4101, 4102, 4103, 4104],
+  "hints": [
+    "Open the events (--events). The same program runs five times and the lines look alike. Four runs only ask Windows a question; one changes something. Read the command line of each and compare them.",
+    "The program name alone flags all five runs, so it cannot be your whole rule. What differs is the word after the program name: the harmless runs start with 'list'. Look for the word that changes the storage, in the commandLine field, and for the thing it changes.",
+    "Match processName vssadmin.exe together with a commandLine regular expression where 'resize' is followed by 'shadowstorage'. A pattern that starts with (?i) ignores capital letters, and \\s matches the space (double every backslash in JSON). Score it about 50."
+  ],
+  "solution": {
+    "id": "shadow-storage-resized",
+    "title": "Shadow copy storage resized from the command line",
+    "description": "vssadmin was told to resize the storage that holds the volume shadow copies. Shrinking it makes Windows delete the copies that no longer fit, which has the same result as deleting them, and ransomware does it before it encrypts anything. Check what started it, how small the new size is, and whether files are renamed or rewritten next.",
+    "severity": "high",
+    "score": 50,
+    "techniques": ["T1490"],
+    "references": ["https://attack.mitre.org/techniques/T1490/"],
+    "kinds": ["ProcessStart"],
+    "detection": [
+      {
+        "all": [
+          { "field": "processName", "op": "in", "values": ["vssadmin.exe"] },
+          { "field": "commandLine", "op": "regex", "value": "(?i)resize\\s+shadowstorage" }
+        ]
+      }
+    ],
+    "falsePositives": [
+      "An administrator giving the shadow copies more room, or less room on a disk that is filling up.",
+      "A backup or storage script that sets the shadow copy size when it sets a machine up."
+    ]
+  },
+  "solutionNote": "The rule needs two things together: the program, and the verb 'resize' followed by 'shadowstorage'. The program name alone flags every look-up, and the word 'shadowstorage' alone flags 'list shadowstorage', which only asks. What it still misses: a renamed copy of vssadmin.exe (the rule needs the name), the same change made through WMI, and a legitimate administrator who gives the copies more room with the very same command, which is why it scores 50 (a warning) and not 70 or more (contain). A stronger rule drops the program name and matches the verb pair in any command line."
+}

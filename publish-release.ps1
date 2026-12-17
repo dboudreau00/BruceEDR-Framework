@@ -110,6 +110,8 @@ Copy-Item (Join-Path $root "Replay/scenarios") (Join-Path $stage "Replay/scenari
 if (-not (Test-Path (Join-Path $root "Education/lessons"))) { throw "Education/lessons is missing: the release would ship no lessons" }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "Education") | Out-Null
 Copy-Item (Join-Path $root "Education/lessons") (Join-Path $stage "Education/lessons") -Recurse -Force
+# The rule-writing challenges (--rule-challenge): the definitions here, their replays are under Replay/scenarios/challenges above.
+Copy-Item (Join-Path $root "Education/challenges") (Join-Path $stage "Education/challenges") -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "intel") | Out-Null
 Copy-Item (Join-Path $root "intel/feeds") (Join-Path $stage "intel/feeds") -Recurse -Force
 # intel/geo is what the GUI's Network map resolves addresses against. Without it the tab

@@ -26,6 +26,11 @@ expectations and `rule:` lines, so `--selftest` replays and checks them with the
 `{"#":"exercise","exercise":{...}}` line with the teaching metadata; since any object with a `"#"` property is a
 comment here, the replay ignores it and the scenario format is unchanged.
 
+`challenges/` holds the replays of the five rule-writing challenges of the Mastery module
+(`BruceEDR.exe --rule-challenge`). Each shows an attack that no shipped rule scores, beside harmless look-alikes, and
+carries **no** expectations on purpose: the learner writes the rule that scores it. `--selftest` replays them and
+asserts nothing about them; a test asserts instead that the shipped rules still score none of the attack processes.
+
 ## What replay does and does not prove
 
 It proves that detection logic reaches the stated verdicts for a given signal sequence,
