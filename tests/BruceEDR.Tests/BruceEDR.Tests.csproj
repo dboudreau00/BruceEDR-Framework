@@ -28,6 +28,9 @@
     <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Status\*.cs" LinkBase="GuiStatus" />
     <!-- The Lab page, the Exercises page and the console window's buffer: plain C#, run against fakes and a manual clock. -->
     <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Learn\*.cs" LinkBase="GuiLearn" />
+    <!-- The Learn pages' source (lessons, incidents, rule challenges, the rule file a learner chooses) has no WPF types either, so the
+         tests run it against folders they build. -->
+    <Compile Include="..\..\gui\BruceEDR.Gui\Services\LearnSource.cs" LinkBase="GuiLearn" />
   </ItemGroup>
 
   <ItemGroup>
