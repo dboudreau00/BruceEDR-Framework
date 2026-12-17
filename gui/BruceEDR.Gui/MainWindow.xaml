@@ -123,7 +123,7 @@
 
         <!-- Banners that stay on every screen until the cause is gone: a lockdown, and a power-off Scout held back. -->
         <StackPanel Grid.Row="0">
-            <Border x:Name="LockdownBanner" Background="{StaticResource Brush.ThreatBanner}" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8"
+            <Border x:Name="LockdownBanner" Background="{StaticResource Brush.ThreatBanner}" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="30,10"
                     Visibility="{Binding Scout.ShowLockdown, Converter={StaticResource BoolToVis}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -186,9 +186,9 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <PasswordBox x:Name="UnlockBox" Style="{StaticResource Input.Password}" Padding="8,4" KeyDown="OnUnlockBoxKeyDown"
+                            <PasswordBox x:Name="UnlockBox" Style="{StaticResource Input.Password}" Height="37" Padding="10,9" KeyDown="OnUnlockBoxKeyDown"
                                          AutomationProperties.Name="Unlock password"/>
-                            <Button Grid.Column="1" Content="Unlock" Style="{StaticResource Btn.Danger}" Padding="14,5" Margin="8,0,0,0" Click="OnUnlockClick"
+                            <Button Grid.Column="1" Content="Unlock" Style="{StaticResource Btn.Danger}" Padding="14,9" Margin="8,0,0,0" Click="OnUnlockClick"
                                     AutomationProperties.Name="Unlock this PC"/>
                         </Grid>
                         <TextBlock Text="{Binding Scout.UnlockMessage}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="11.5"
@@ -214,7 +214,7 @@
             <ItemsControl ItemsSource="{Binding Scout.HeldBack}" Focusable="False">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Background="{StaticResource Brush.ThreatBanner}" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="16,8">
+                        <Border Background="{StaticResource Brush.ThreatBanner}" BorderBrush="{StaticResource Brush.Threat}" BorderThickness="0,0,0,2" Padding="30,10">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -229,7 +229,7 @@
                                     <TextBlock Grid.Column="1" Text="{Binding Text}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
                                                AutomationProperties.Name="Power-off held back"/>
                                 </Grid>
-                                <Button Grid.Column="1" Content="Re-arm" Style="{StaticResource Btn.Danger}" Padding="14,5" Margin="16,0,0,0" VerticalAlignment="Center"
+                                <Button Grid.Column="1" Content="Re-arm" Style="{StaticResource Btn.Danger}" Padding="14,9" Margin="16,0,0,0" VerticalAlignment="Center"
                                         Command="{Binding DataContext.Scout.RearmCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"
                                         ToolTip="Let this rule's PowerOff act again. Do it when the cause of the repeated power-offs is gone."
                                         AutomationProperties.Name="{Binding AutomationName}"/>
