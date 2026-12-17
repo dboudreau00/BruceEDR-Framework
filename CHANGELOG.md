@@ -17,6 +17,11 @@ All notable changes to BruceEDR. This project follows [Semantic Versioning](http
 - **The new BruceEDR logo** in the app icon (taskbar, title bar, tray, Explorer), the sidebar, the installer panel and banner, and the README, with two new page illustrations (Exercises and Set up).
 - **A Learn page in the app.** Four module cards with progress, a module page (lessons, incidents, the module exercise and certificate, and for Mastery the rule challenges), a lesson reader with graded check questions and explanations, and a rule challenge page (brief, hints, a rule box, graded parts, confirm-gated reveal). Exercises can play a whole module and earns its certificate; practising one incident never does. Ctrl+K finds modules, lessons, challenges and incidents.
 
+### Fixed
+
+- Microsoft Defender removed education incident 19 as a trojan the first time BruceEDR read it, because one line of its recorded script was a download decoded from base64 and loaded in memory. The line now shows the download-and-run shape the rules need without that text, and a test keeps it out of every shipped replay. A lesson that names an incident that is not installed now only loses its "Try incident" link instead of the whole set of lessons failing to load.
+- The desktop app did not start: the rail's icon style was defined after the template that uses it. A test now checks every resource used inside a theme template is defined above it.
+
 ### Changed
 
 - The installer and the release ship `Education\lessons` and `Education\challenges` and replace each file by name on an upgrade, as they do for the incidents.

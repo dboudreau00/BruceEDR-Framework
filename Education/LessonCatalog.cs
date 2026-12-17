@@ -228,7 +228,8 @@ public static class LessonCatalog
                 if (item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out int n) && n >= 1 && n <= 99)
                 {
                     if (tryIncidents.Contains(n)) p.Add($"{at} repeats incident {n}");
-                    else if (incidents is not null && !incidents.Any(i => i.Number == n)) p.Add($"{at}: there is no incident {n}");
+                    // An incident that is not installed (an antivirus may have removed its file) only drops its "Try it" link: the lesson still loads.
+                    else if (incidents is not null && !incidents.Any(i => i.Number == n)) { }
                     else tryIncidents.Add(n);
                 }
                 else p.Add($"{at} must be an incident number from 1 to 99");

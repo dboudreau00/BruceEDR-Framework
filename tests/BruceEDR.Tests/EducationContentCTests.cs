@@ -629,4 +629,17 @@ public sealed class EducationContentCTests
             Assert.DoesNotContain("is not an attack", text);
         }
     }
+
+    [Fact]
+    public void No_shipped_education_file_holds_the_in_memory_loader_text_that_Microsoft_Defender_removes()
+    {
+        // In the 3.10 lab run Defender quarantined incident 19 (Trojan:PowerShell/Powdow) on the text of a download that is decoded
+        // from base64 and loaded as an assembly. The incidents need a download cradle for their rules, not that exact text.
+        foreach (var f in Directory.GetFiles(TeachingFixtures.RepoFile("Replay", "scenarios"), "*.jsonl", SearchOption.AllDirectories))
+        {
+            string text = File.ReadAllText(f);
+            Assert.False(text.Contains("FromBase64String", StringComparison.OrdinalIgnoreCase) && text.Contains("Assembly]::Load", StringComparison.OrdinalIgnoreCase),
+                Path.GetFileName(f) + " holds a base64 decode and an in-memory assembly load, which Defender removes");
+        }
+    }
 }

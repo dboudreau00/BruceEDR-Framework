@@ -324,7 +324,7 @@ public sealed class EducationLearnCommandTests : IDisposable
         Assert.Equal(2, exit);
         Assert.Contains("The lessons did not load, so none is shown:", text);
         Assert.Contains("beginner/02-bad.json: minutes must be a whole number from 1 to 60", text);
-        Assert.Contains("beginner/03-bad.json: tryIncidents[1]: there is no incident 90", text);
+        Assert.DoesNotContain("03-bad.json", text);   // a link to an incident that is not installed is dropped, never a reason to refuse the lesson
         Assert.DoesNotContain("t-reading-an-alert", text);
 
         var (exit2, text2) = Lesson(new[] { "--lessons" }, Env(lessons: Path.Combine(_root, "nowhere")));

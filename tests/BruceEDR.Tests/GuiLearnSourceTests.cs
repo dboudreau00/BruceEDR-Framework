@@ -100,9 +100,11 @@ public sealed class GuiLearnSourceTests : IDisposable
             ("intermediate", "01-lost.json", LessonFixtures.Intermediate().Replace("\"tryIncidents\": [3]", "\"tryIncidents\": [77]")));
         var lib = Source(new LearnFolders { Lessons = Path.Combine(root, "lessons"), Incidents = Shipped().Incidents, Challenges = Shipped().Challenges, Scenarios = Shipped().Scenarios }).Load();
 
-        Assert.Equal(new[] { LessonFixtures.BeginnerId }, lib.Lessons.Select(l => l.Id));
+        Assert.Equal(new[] { LessonFixtures.BeginnerId }, lib.Lessons.Where(l => l.Module.Level == BruceEDR.Education.Difficulty.Beginner).Select(l => l.Id));
         Assert.Contains(lib.LessonProblems, p => p.StartsWith("beginner/02-broken.json: not valid JSON", StringComparison.Ordinal));
-        Assert.Contains(lib.LessonProblems, p => p.StartsWith("intermediate/01-lost.json:", StringComparison.Ordinal) && p.Contains("there is no incident 77", StringComparison.Ordinal));
+        // A link to an incident that is not installed only loses the link: the lesson itself loads.
+        Assert.DoesNotContain(lib.LessonProblems, p => p.StartsWith("intermediate/01-lost.json:", StringComparison.Ordinal));
+        Assert.Empty(lib.Lessons.Single(l => l.Module.Level == BruceEDR.Education.Difficulty.Intermediate).TryIncidents);
     }
 
     [Fact]
@@ -122,8 +124,10 @@ public sealed class GuiLearnSourceTests : IDisposable
         Assert.Contains(lib.IncidentProblems, p => p.Contains("01-bad.jsonl", StringComparison.Ordinal));
         Assert.Empty(lib.Challenges);
         Assert.Contains(lib.ChallengeProblems, p => p.StartsWith("rc-09-bad.json", StringComparison.Ordinal));
-        // The lessons are checked against the incidents that did load: with none, no lesson can name an incident.
-        Assert.NotEmpty(lib.LessonProblems);
+        // With no incident installed the lessons still load; they only lose their "Try incident" links.
+        Assert.Empty(lib.LessonProblems);
+        Assert.NotEmpty(lib.Lessons);
+        Assert.All(lib.Lessons, l => Assert.Empty(l.TryIncidents));
     }
 
     // -------------------------------------------------------------- a rule file the learner chose

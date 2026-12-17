@@ -127,10 +127,10 @@ public sealed class LessonCatalogTests : IDisposable
     }
 
     [Fact]
-    public void Try_incidents_must_exist_when_a_catalog_is_given_and_are_not_checked_when_it_is_not()
+    public void A_try_incident_that_is_not_installed_only_loses_its_link_and_the_lesson_still_loads()
     {
         string json = LessonFixtures.Beginner(tryIncidents: "[1, 98]");
-        Assert.Contains(Problems(json, LessonFixtures.Incidents()), p => p.Contains("tryIncidents[1]: there is no incident 98"));
+        Assert.Equal(new[] { 1 }, Parse(json, LessonFixtures.Incidents()).TryIncidents);   // Parse asserts there is no problem
         Assert.Equal(new[] { 1, 98 }, Parse(json, null).TryIncidents);
         Assert.Contains(Problems(LessonFixtures.Beginner(tryIncidents: "[1, 1]")), p => p.Contains("repeats incident 1"));
         Assert.Contains(Problems(LessonFixtures.Beginner(tryIncidents: "[0]")), p => p.Contains("must be an incident number from 1 to 99"));
@@ -226,6 +226,10 @@ public sealed class LessonCatalogTests : IDisposable
         if (dir is null) return;   // the lessons arrive with their own change; this guards them once they do
         var lessons = LessonCatalog.LoadDirectory(dir, LessonFixtures.Incidents(), out var problems);
         Assert.True(problems.Count == 0, string.Join("\n", problems));
+        // A missing incident only drops a lesson's link at run time, so the shipped content is checked here: every incident a shipped lesson names must ship.
+        var shipped = ExerciseCatalog.LoadDirectory(TeachingFixtures.RepoFile("Replay", "scenarios", "education"), out _).Select(i => i.Number).ToHashSet();
+        foreach (var l in LessonCatalog.LoadDirectory(dir, null, out _))
+            Assert.All(l.TryIncidents, n => Assert.True(shipped.Contains(n), $"{l.Id} names incident {n}, which does not ship"));
         Assert.NotEmpty(lessons);
         foreach (var l in lessons)
         {
