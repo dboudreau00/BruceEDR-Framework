@@ -26,6 +26,7 @@ public class GuiConfigPagesTests
     {
         new object[] { "CoverageView", "ViewModels/MainViewModel.cs" },
         new object[] { "IntegrationsView", "ViewModels/Status/IntegrationsViewModel.cs" },
+        new object[] { "WatchlistView", "ViewModels/WatchlistViewModel.cs" },
     };
 
     // ---------------------------------------------------------------- the wrapping row
@@ -181,5 +182,49 @@ public class GuiConfigPagesTests
         string xaml = Gui("Views", view + ".xaml");
         Assert.DoesNotContain("IsVirtualizing=\"False\"", xaml);
         Assert.DoesNotContain("CanContentScroll=\"False\"", xaml);
+    }
+
+    // ---------------------------------------------------------------- Watchlist
+    [Fact]
+    public void Watchlist_Keeps_Every_Match_Kind_Action_Points_Field_And_Both_Switches_On_The_Row_And_The_List()
+    {
+        string xaml = Gui("Views", "WatchlistView.xaml");
+
+        // The kinds and actions are the view model's lists; the row binds them, never a copy that could drift.
+        Assert.Contains("ItemsSource=\"{Binding DataContext.MatchKinds, RelativeSource={RelativeSource AncestorType=UserControl}}\"", xaml);
+        Assert.Contains("ItemsSource=\"{Binding DataContext.Actions, RelativeSource={RelativeSource AncestorType=UserControl}}\"", xaml);
+        Assert.Contains("SelectedItem=\"{Binding Match, Mode=TwoWay}\"", xaml);
+        Assert.Contains("SelectedItem=\"{Binding Action, Mode=TwoWay}\"", xaml);
+        Assert.Contains("Text=\"{Binding Value, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}\"", xaml);
+        Assert.Contains("Text=\"{Binding Score, Mode=TwoWay}\"", xaml);
+        Assert.Contains("Text=\"{Binding Note, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}\"", xaml);
+        Assert.Contains("IsChecked=\"{Binding Enabled}\"", xaml);
+        Assert.Contains("IsChecked=\"{Binding AlertOnEveryHit}\"", xaml);
+
+        // Points only matter for the score action: the cell is kept (Hidden) in the table and gone (Collapsed) in the form.
+        Assert.Contains("Binding=\"{Binding IsScoreAction}\" Value=\"False\"", xaml);
+
+        // The validation of each row, from the engine's own compiler, and the confirmation of Save, are the view model's and still shown.
+        Assert.Contains("Text=\"{Binding Problem}\"", xaml);
+        Assert.Contains("Text=\"{Binding Warning}\"", xaml);
+        Assert.Contains("Visibility=\"{Binding HasProblem, Converter={StaticResource BoolToVis}}\"", xaml);
+        Assert.Contains("Visibility=\"{Binding HasWarning, Converter={StaticResource BoolToVis}}\"", xaml);
+        Assert.Contains("Command=\"{Binding SaveCommand}\"", xaml);
+        string vm = Gui("ViewModels", "WatchlistViewModel.cs");
+        Assert.Contains("MessageBoxButton.YesNo", vm);
+        Assert.Contains("onDisk.Watchlist.Entries = Rows.Select(r => r.ToConfig()).ToArray();", vm);
+    }
+
+    [Fact]
+    public void Watchlist_Says_What_Save_Or_Reload_Did_In_A_Live_Region_And_Names_Its_Switches()
+    {
+        string xaml = Gui("Views", "WatchlistView.xaml");
+        Assert.Contains("AutomationProperties.LiveSetting=\"Polite\"", xaml);
+        Assert.Contains("DataTrigger Binding=\"{Binding MessageIsError}\" Value=\"True\"", xaml);
+        Assert.Contains("AutomationProperties.Name=\"Watchlist armed\"", xaml);
+        Assert.Contains("AutomationProperties.Name=\"Alert on every hit\"", xaml);
+        // Form fields are 37 DIP high.
+        Assert.Matches(@"x:Key=""CellInput""[\s\S]*?Property=""Height"" Value=""37""", xaml);
+        Assert.Matches(@"x:Key=""CellPicker""[\s\S]*?Property=""Height"" Value=""37""", xaml);
     }
 }
