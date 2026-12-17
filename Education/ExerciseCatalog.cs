@@ -5,7 +5,7 @@ using BruceEDR.Replay;
 namespace BruceEDR.Education;
 
 /// <summary>How hard an incident is to read, for the learner choosing where to start.</summary>
-public enum Difficulty { Beginner, Intermediate, Advanced }
+public enum Difficulty { Beginner, Intermediate, Advanced, Mastery }
 
 /// <summary>
 /// What a learner can do to stop an incident. In the lab nothing is done to this PC: the choice is recorded,
@@ -78,6 +78,9 @@ public sealed record IncidentInfo
 public sealed record ExerciseIncident(string Id, string File, TraceScenario Scenario, IncidentInfo Info)
 {
     public int Number => Info.Order;
+
+    /// <summary>The module this incident belongs to: its difficulty.</summary>
+    public EducationModule Module => Modules.Of(Info.Difficulty);
 }
 
 /// <summary>
@@ -94,6 +97,13 @@ public static class ExerciseCatalog
 {
     /// <summary>The name the starter set goes by in reports and on certificates.</summary>
     public const string StarterSetName = "BruceEDR starter set";
+
+    /// <summary>The starter set is the incidents numbered 1 to this number: the ten that shipped before the modules.</summary>
+    public const int StarterSetLastNumber = 10;
+
+    /// <summary>The incidents of the starter set (numbers 1 to <see cref="StarterSetLastNumber"/>), in order, from a loaded catalog.</summary>
+    public static IReadOnlyList<ExerciseIncident> StarterSet(IReadOnlyList<ExerciseIncident> catalog)
+        => catalog.Where(i => i.Number >= 1 && i.Number <= StarterSetLastNumber).OrderBy(i => i.Number).ToList();
 
     /// <summary>Where the incidents ship, relative to the program folder.</summary>
     public const string RelativeDirectory = "Replay/scenarios/education";
@@ -213,8 +223,8 @@ public static class ExerciseCatalog
         {
             Order = Int(e, "order", where, p),
             Title = Str(e, "title", where, p),
-            Difficulty = Enum.TryParse<Difficulty>(Str(e, "difficulty", where, p), true, out var d) && Enum.IsDefined(d)
-                ? d : Bad<Difficulty>(p, $"{where}.difficulty must be beginner, intermediate or advanced"),
+            Difficulty = ParseDifficulty(Str(e, "difficulty", where, p), out var d)
+                ? d : Bad<Difficulty>(p, $"{where}.difficulty must be beginner, intermediate, advanced or mastery"),
             Techniques = Strings(e, "techniques", where, p),
             AttackStart = TimeSpan.FromMilliseconds(Int(e, "attackStartMs", where, p)),
             FalsePositive = Bool(e, "falsePositive", where, p),
@@ -269,6 +279,14 @@ public static class ExerciseCatalog
         if (!info.FalsePositive && info.Accept.Count == 0)
             p.Add("an attack incident needs at least one accepted containment");
         if (!info.FalsePositive && info.Recovery.Rto <= TimeSpan.Zero) p.Add("exercise.recovery.rtoMinutes must be above 0 for an attack");
+    }
+
+    /// <summary>A difficulty by name, case-insensitively; numbers are refused (they would parse as the enum's values).</summary>
+    public static bool ParseDifficulty(string text, out Difficulty difficulty)
+    {
+        string t = (text ?? "").Trim();
+        difficulty = default;
+        return t.Length > 0 && !t.All(char.IsDigit) && Enum.TryParse(t, true, out difficulty) && Enum.IsDefined(difficulty);
     }
 
     /// <summary>True for the actions that act on one process and so need its pid.</summary>
