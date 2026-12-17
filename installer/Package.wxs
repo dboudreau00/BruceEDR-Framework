@@ -235,6 +235,9 @@
         <RemoveFile Id="StaleEducation12" Directory="ShippedEducationDir" Name="12-admin-inventory-script.jsonl" On="install" />
         <RemoveFile Id="StaleEducation13" Directory="ShippedEducationDir" Name="13-wmi-event-subscription-persistence.jsonl" On="install" />
         <RemoveFile Id="StaleEducation14" Directory="ShippedEducationDir" Name="14-dll-side-loading-signed-program.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation15" Directory="ShippedEducationDir" Name="15-uac-bypass-service-install.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation16" Directory="ShippedEducationDir" Name="16-injection-trusted-program.jsonl" On="install" />
+        <RemoveFile Id="StaleEducation17" Directory="ShippedEducationDir" Name="17-trusted-updater-second-stage.jsonl" On="install" />
 
         <RemoveFile Id="LegacyAgentDll" Directory="InstallDir" Name="BruceEDR.dll" On="install" />
         <RemoveFile Id="LegacyGuiDll" Directory="InstallDir" Name="BruceEDR.Gui.dll" On="install" />

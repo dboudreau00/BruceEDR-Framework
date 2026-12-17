@@ -90,6 +90,9 @@ public static class AttackCatalog
         T("T1574.002", "Hijack Execution Flow: DLL Side-Loading", "Persistence");
         T("T1197", "BITS Jobs", "Persistence");
 
+        // Privilege Escalation
+        T("T1548.002", "Abuse Elevation Control Mechanism: Bypass User Account Control", "Privilege Escalation");
+
         // Defense Evasion
         T("T1218", "System Binary Proxy Execution", "Defense Evasion");
         T("T1218.005", "System Binary Proxy Execution: Mshta", "Defense Evasion");
