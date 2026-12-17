@@ -135,6 +135,8 @@ def check_lesson(path, data, module_dir, file_name):
             bad(where, f"id '{data['id']}' should be '{expected}' (module letter, order, slug)")
     if not ID_RE.match(data["id"]):
         bad(where, f"id '{data['id']}' is not <letter><digit>-slug in lower case")
+    if not 3 <= len(data["id"]) <= 60:
+        bad(where, f"id is {len(data['id'])} characters, the loader needs 3 to 60")
 
     for k in ("title", "summary"):
         if not is_text(data[k]):

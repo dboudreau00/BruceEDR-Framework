@@ -251,6 +251,24 @@
         <!-- One row per shipped lesson file, by exact name, under the module's directory id (ShippedLessons<Module>Dir),
              for example: <RemoveFile Id="StaleLessonB01" Directory="ShippedLessonsBeginnerDir" Name="01-reading-an-alert.json" On="install" />.
              A test keeps this list equal to Education\lessons\<module>\*.json. -->
+        <RemoveFile Id="StaleLessonB01" Directory="ShippedLessonsBeginnerDir" Name="01-what-an-edr-and-a-soc-do.json" On="install" />
+        <RemoveFile Id="StaleLessonB02" Directory="ShippedLessonsBeginnerDir" Name="02-reading-an-alert-and-a-score.json" On="install" />
+        <RemoveFile Id="StaleLessonB03" Directory="ShippedLessonsBeginnerDir" Name="03-parents-children-and-the-process-tree.json" On="install" />
+        <RemoveFile Id="StaleLessonB04" Directory="ShippedLessonsBeginnerDir" Name="04-false-positives-and-why-not-to-contain-everything.json" On="install" />
+        <RemoveFile Id="StaleLessonB05" Directory="ShippedLessonsBeginnerDir" Name="05-containment-choices-and-what-each-costs.json" On="install" />
+        <RemoveFile Id="StaleLessonI01" Directory="ShippedLessonsIntermediateDir" Name="01-living-off-the-land-the-command-line-is-the-evidence.json" On="install" />
+        <RemoveFile Id="StaleLessonI02" Directory="ShippedLessonsIntermediateDir" Name="02-credential-access-and-what-to-do-after-a-dump.json" On="install" />
+        <RemoveFile Id="StaleLessonI03" Directory="ShippedLessonsIntermediateDir" Name="03-persistence-and-finished-scripts.json" On="install" />
+        <RemoveFile Id="StaleLessonI04" Directory="ShippedLessonsIntermediateDir" Name="04-beaconing-and-exfiltration.json" On="install" />
+        <RemoveFile Id="StaleLessonI05" Directory="ShippedLessonsIntermediateDir" Name="05-trust-and-the-signer-discount.json" On="install" />
+        <RemoveFile Id="StaleLessonA01" Directory="ShippedLessonsAdvancedDir" Name="01-lateral-movement-and-administrators-tools.json" On="install" />
+        <RemoveFile Id="StaleLessonA02" Directory="ShippedLessonsAdvancedDir" Name="02-reading-a-chain-when-the-obvious-answer-is-wrong.json" On="install" />
+        <RemoveFile Id="StaleLessonA03" Directory="ShippedLessonsAdvancedDir" Name="03-ransomware-timing-recovery-inhibit-rto-and-rpo.json" On="install" />
+        <RemoveFile Id="StaleLessonA04" Directory="ShippedLessonsAdvancedDir" Name="04-writing-the-report-an-incident-manager-can-act-on.json" On="install" />
+        <RemoveFile Id="StaleLessonM01" Directory="ShippedLessonsMasteryDir" Name="01-triage-under-pressure.json" On="install" />
+        <RemoveFile Id="StaleLessonM02" Directory="ShippedLessonsMasteryDir" Name="02-evasion-and-masquerading.json" On="install" />
+        <RemoveFile Id="StaleLessonM03" Directory="ShippedLessonsMasteryDir" Name="03-tuning-and-writing-a-rule-without-a-hiding-place.json" On="install" />
+        <RemoveFile Id="StaleLessonM04" Directory="ShippedLessonsMasteryDir" Name="04-authorisation-scope-and-the-authorised-tester.json" On="install" />
 
         <RemoveFile Id="LegacyAgentDll" Directory="InstallDir" Name="BruceEDR.dll" On="install" />
         <RemoveFile Id="LegacyGuiDll" Directory="InstallDir" Name="BruceEDR.Gui.dll" On="install" />

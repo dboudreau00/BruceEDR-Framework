@@ -39,18 +39,32 @@ public sealed class EducationLearnCommandTests : IDisposable
         ("beginner", "01-reading-an-alert.json", LessonFixtures.Beginner()),
         ("intermediate", "01-spotting-a-proxy.json", LessonFixtures.Intermediate()));
 
-    /// <summary>The shipped incidents plus an eleventh: a copy of the first, renumbered and made a Mastery incident.</summary>
+    /// <summary>The shipped incidents that are not Mastery ones, in a temp folder (what the first modules shipped with).</summary>
+    private string DirWithoutMastery(string name)
+    {
+        string dir = Path.Combine(_root, name);
+        Directory.CreateDirectory(dir);
+        foreach (var f in Directory.GetFiles(IncidentsDir(), "*.jsonl"))
+            if (!Regex.IsMatch(File.ReadAllText(f), "\"difficulty\":\\s*\"mastery\"")) File.Copy(f, Path.Combine(dir, Path.GetFileName(f)));
+        return dir;
+    }
+
+    /// <summary>The non-Mastery shipped incidents plus one more: a copy of the first, numbered 99 and made a Mastery incident.</summary>
     private string DirWithAMasteryIncident()
     {
-        string dir = Path.Combine(_root, "incidents");
-        Directory.CreateDirectory(dir);
-        foreach (var f in Directory.GetFiles(IncidentsDir(), "*.jsonl")) File.Copy(f, Path.Combine(dir, Path.GetFileName(f)));
+        string dir = DirWithoutMastery("incidents");
         string text = File.ReadAllText(Path.Combine(IncidentsDir(), "01-phishing-macro-cradle.jsonl"));
-        text = Regex.Replace(text, "\"order\":\\s*1\\b", "\"order\":11");
-        text = text.Replace("\"name\":\"edu-01-phishing-macro-cradle\"", "\"name\":\"edu-11-extra\"");
+        text = Regex.Replace(text, "\"order\":\\s*1\\b", "\"order\":99");
+        text = text.Replace("\"name\":\"edu-01-phishing-macro-cradle\"", "\"name\":\"edu-99-extra\"");
         text = Regex.Replace(text, "\"difficulty\":\\s*\"[a-z]+\"", "\"difficulty\":\"mastery\"");
-        File.WriteAllText(Path.Combine(dir, "11-extra.jsonl"), text);
+        File.WriteAllText(Path.Combine(dir, "99-extra.jsonl"), text);
         return dir;
+    }
+
+    private static List<int> ModuleNumbers(Difficulty level)
+    {
+        var catalog = ExerciseCatalog.LoadDirectory(IncidentsDir(), out _);
+        return Modules.NumbersOf(Modules.All.Single(m => m.Level == level), catalog).ToList();
     }
 
     private (int Exit, string Text) Run(string[] args, ExerciseEnvironment? env = null)
@@ -81,16 +95,17 @@ public sealed class EducationLearnCommandTests : IDisposable
     {
         var (exit, text) = Run(new[] { "--exercise", "--module", "Beginner", "--learner", "model-answer", "--out", Out });
         Assert.True(exit == 0, text);
-        Assert.Contains("4 incident(s)", text);
+        Assert.Contains($"{ModuleNumbers(Difficulty.Beginner).Count} incident(s)", text);
         Assert.Contains("Grade: A (100%)", text);
         Assert.Contains("Progress saved", text);
 
         string md = File.ReadAllText(Directory.GetFiles(Out, "*.md").Single());
         Assert.Contains("- Exercise set: BruceEDR Beginner module", md);
         Assert.Contains("- Module: Beginner", md);
-        foreach (int n in new[] { 1, 2, 4, 5 }) Assert.Contains($"### {n}. ", md);
-        foreach (int n in new[] { 3, 6, 7, 8, 9, 10 }) Assert.DoesNotContain($"### {n}. ", md);
-        Assert.Equal(4, Regex.Matches(md, @"^### \d+\. ", RegexOptions.Multiline).Count);
+        var beginner = ModuleNumbers(Difficulty.Beginner);
+        foreach (int n in beginner) Assert.Contains($"### {n}. ", md);
+        foreach (int n in ModuleNumbers(Difficulty.Intermediate).Concat(ModuleNumbers(Difficulty.Advanced))) Assert.DoesNotContain($"### {n}. ", md);
+        Assert.Equal(beginner.Count, Regex.Matches(md, @"^### \d+\. ", RegexOptions.Multiline).Count);
 
         string pdf = Directory.GetFiles(Out, "*.pdf").Single();
         var verify = new StringWriter();
@@ -101,7 +116,7 @@ public sealed class EducationLearnCommandTests : IDisposable
 
         // The result is remembered: each incident's own grade and the module's.
         var p = new ProgressStore(ProgressFolder).Load();
-        Assert.Equal(new[] { 1, 2, 4, 5 }, p.Incidents.Keys.OrderBy(n => n));
+        Assert.Equal(ModuleNumbers(Difficulty.Beginner).OrderBy(n => n), p.Incidents.Keys.OrderBy(n => n));
         Assert.Equal(("A", 100), (p.Modules["beginner"].Grade, p.Modules["beginner"].Percent));
         Assert.Equal(new DateTime(2026, 12, 17, 9, 30, 0, DateTimeKind.Utc), p.Modules["beginner"].At);
     }
@@ -119,7 +134,7 @@ public sealed class EducationLearnCommandTests : IDisposable
         Assert.Contains("BruceEDR starter set (10 incidents)", a.ToString());
         var b = new StringWriter();
         Assert.Equal(0, ExerciseCommandLine.Verify(module, b));
-        Assert.Contains("BruceEDR Intermediate module (4 incidents)", b.ToString());
+        Assert.Contains($"BruceEDR Intermediate module ({ModuleNumbers(Difficulty.Intermediate).Count} incidents)", b.ToString());
 
         // Someone calls the Beginner certificate an Advanced one: the code no longer matches.
         string forged = Path.Combine(Out, "forged.pdf");
@@ -149,12 +164,12 @@ public sealed class EducationLearnCommandTests : IDisposable
         Assert.True(exit == 0, text);
         Assert.Contains("1 incident(s)", text);
         Assert.Contains("- Exercise set: BruceEDR Mastery module", File.ReadAllText(Directory.GetFiles(Out, "*.md").Single()));
-        Assert.Equal(11, new ProgressStore(ProgressFolder).Load().Incidents.Keys.Single());
+        Assert.Equal(99, new ProgressStore(ProgressFolder).Load().Incidents.Keys.Single());
         Assert.Equal("mastery", new ProgressStore(ProgressFolder).Load().Modules.Keys.Single());
 
-        // With the shipped incidents alone Mastery is empty today: nothing starts, nothing is written.
+        // With no Mastery incident installed nothing starts and nothing is written.
         string other = Path.Combine(_root, "o2");
-        var (exit2, text2) = Run(new[] { "--exercise", "--module", "mastery", "--learner", "model-answer", "--out", other }, Env());
+        var (exit2, text2) = Run(new[] { "--exercise", "--module", "mastery", "--learner", "model-answer", "--out", other }, Env(incidents: DirWithoutMastery("none")));
         Assert.Equal(2, exit2);
         Assert.Contains("The Mastery module has no incident installed yet", text2);
         Assert.False(Directory.Exists(other) && Directory.GetFiles(other).Length > 0);

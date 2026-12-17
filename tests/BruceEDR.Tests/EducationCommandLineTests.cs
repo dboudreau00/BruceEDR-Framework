@@ -62,17 +62,17 @@ public sealed class EducationCommandLineTests : IDisposable
         Assert.Contains($"BruceEDR starter set ({starter.Count} incidents)", verify.ToString());
     }
 
-    /// <summary>The shipped incidents plus an eleventh (a copy of the first, renumbered and made a Mastery incident), in a temp folder.</summary>
+    /// <summary>The shipped incidents plus one more (a copy of the first, numbered 99 and made a Mastery incident), in a temp folder.</summary>
     private string DirWithAnEleventh()
     {
         string dir = Path.Combine(_dir, "incidents");
         Directory.CreateDirectory(dir);
         foreach (var f in Directory.GetFiles(Dir(), "*.jsonl")) File.Copy(f, Path.Combine(dir, Path.GetFileName(f)));
         string text = File.ReadAllText(Path.Combine(Dir(), "01-phishing-macro-cradle.jsonl"));
-        text = System.Text.RegularExpressions.Regex.Replace(text, "\"order\":\\s*1\\b", "\"order\":11");
-        text = text.Replace("\"name\":\"edu-01-phishing-macro-cradle\"", "\"name\":\"edu-11-extra\"");
+        text = System.Text.RegularExpressions.Regex.Replace(text, "\"order\":\\s*1\\b", "\"order\":99");
+        text = text.Replace("\"name\":\"edu-01-phishing-macro-cradle\"", "\"name\":\"edu-99-extra\"");
         text = System.Text.RegularExpressions.Regex.Replace(text, "\"difficulty\":\\s*\"[a-z]+\"", "\"difficulty\":\"mastery\"");
-        File.WriteAllText(Path.Combine(dir, "11-extra.jsonl"), text);
+        File.WriteAllText(Path.Combine(dir, "99-extra.jsonl"), text);
         return dir;
     }
 
@@ -86,7 +86,7 @@ public sealed class EducationCommandLineTests : IDisposable
         Assert.Contains("10 incident(s)", text);
         Assert.Contains("Grade: A (100%)", text);
         var report = Directory.GetFiles(_out, "*.md").Single();
-        Assert.DoesNotContain("### 11.", File.ReadAllText(report));
+        Assert.DoesNotContain("### 99.", File.ReadAllText(report));
         var verify = new StringWriter();
         Assert.Equal(0, ExerciseCommandLine.Verify(Directory.GetFiles(_out, "*.pdf").Single(), verify));
         Assert.Contains("BruceEDR starter set (10 incidents)", verify.ToString());
