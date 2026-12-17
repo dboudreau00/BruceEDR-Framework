@@ -8,6 +8,7 @@
     </UserControl.RenderTransform>
     <UserControl.Resources>
         <v:SentenceCaseConverter x:Key="SentenceCase"/>
+        <v:SourceLinesConverter x:Key="SourceLines"/>
 
         <!-- A navigation link at the end of a card title or footer: violet words and a chevron, a wash on hover. -->
         <Style x:Key="Link.Local" TargetType="Button">
@@ -738,17 +739,15 @@
                                 </DataGrid.Columns>
                             </DataGrid>
 
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+                            <!-- The empty state is a normal centred block UNDER the column header line: the top margin is the header's own height (36) plus
+                                 its hairline, so the header (PROCESS / SCORE / STATE) is never covered, and the card grows to hold it. -->
+                            <StackPanel x:Name="EmptyBlock" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,57,24,28">
                                 <StackPanel.Style>
                                     <Style TargetType="StackPanel">
                                         <Setter Property="Visibility" Value="Collapsed"/>
-                                        <Setter Property="IsHitTestVisible" Value="False"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding Threats.Count}" Value="0">
                                                 <Setter Property="Visibility" Value="Visible"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ShowStartPrompt}" Value="True">
-                                                <Setter Property="IsHitTestVisible" Value="True"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -823,7 +822,7 @@
                                         Visibility="{Binding ShowStartPrompt, Converter={StaticResource BoolToVis}}"/>
                             </StackPanel>
 
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,37,0,0"
                                         Visibility="{Binding HasNoMatchingThreats, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="No matching processes" Style="{StaticResource Text.Body}" FontWeight="SemiBold"
                                            HorizontalAlignment="Center"/>
@@ -867,7 +866,8 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Response" Style="{StaticResource Text.Caption}"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding ModeText}" Style="{StaticResource Text.Data}" FontSize="{StaticResource Size.Small}"
+                                    <TextBlock Grid.Column="1" Text="{Binding ModeText, Converter={StaticResource SentenceCase}}" Style="{StaticResource Text.Data}"
+                                               FontFamily="{StaticResource Font.Ui}" FontSize="{StaticResource Size.Small}" FontWeight="Medium"
                                                HorizontalAlignment="Right" ToolTip="{Binding MonitorOnlyTooltip}"/>
                                 </Grid>
                             </Border>
@@ -891,7 +891,7 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Telemetry sources" Style="{StaticResource Text.Caption}" VerticalAlignment="Top"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Monitors}" Style="{StaticResource Text.Data}" FontSize="{StaticResource Size.DataSmall}"
+                                    <TextBlock Grid.Column="1" Text="{Binding Monitors, Converter={StaticResource SourceLines}}" Style="{StaticResource Text.Data}" FontSize="{StaticResource Size.DataSmall}"
                                                TextWrapping="Wrap" TextAlignment="Right" Margin="14,0,0,0" ToolTip="{Binding Monitors}"/>
                                 </Grid>
                             </Border>
@@ -902,7 +902,7 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Scout" Style="{StaticResource Text.Caption}" VerticalAlignment="Top"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Scout.StatusBarText}" Style="{StaticResource Text.Data}"
+                                    <TextBlock Grid.Column="1" Text="{Binding Scout.StatusBarText, Converter={StaticResource SentenceCase}}" Style="{StaticResource Text.Data}"
                                                FontFamily="{StaticResource Font.Ui}" FontSize="{StaticResource Size.Small}" FontWeight="Medium"
                                                TextWrapping="Wrap" TextAlignment="Right" Margin="14,0,0,0" ToolTip="{Binding Scout.StatusTooltip}"
                                                Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"/>

@@ -58,3 +58,13 @@ public sealed class SentenceCaseConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
         => throw new NotSupportedException();
 }
+
+/// <summary>The telemetry sources one per line (<see cref="BruceEDR.Gui.ViewModels.SourceList"/>).</summary>
+public sealed class SourceLinesConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => BruceEDR.Gui.ViewModels.SourceList.Lines(value as string);
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}

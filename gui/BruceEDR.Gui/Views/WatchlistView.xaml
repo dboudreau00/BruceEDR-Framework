@@ -154,7 +154,19 @@
                     <Grid>
                         <StackPanel>
                             <TextBlock Text="Contain on sight" Style="{StaticResource KpiLabel}"/>
-                            <TextBlock Text="{Binding ContainCount}" Style="{StaticResource Kpi.Value}" Foreground="{StaticResource Brush.Threat}"/>
+                            <TextBlock Text="{Binding ContainCount}">
+                                <!-- Red only when there is something to be red about: a zero is plain, like the other cards. -->
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Kpi.Value}">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ContainCount}" Value="0">
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                             <TextBlock Text="Switched-on entries that contain a match" Style="{StaticResource KpiCaption}"/>
                         </StackPanel>
                         <TextBlock Text="&#xE72E;" Style="{StaticResource KpiGlyph}" Foreground="{StaticResource Brush.Threat}"/>
@@ -195,10 +207,10 @@
                         <v:FlowPanel Gap="10">
                             <TextBlock Text="ENABLED" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="60"/>
                             <TextBlock Text="MATCH" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="118"/>
-                            <TextBlock Text="VALUE" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="150" v:FlowPanel.Grow="2"/>
+                            <TextBlock Text="VALUE" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="130" v:FlowPanel.Grow="2"/>
                             <TextBlock Text="ACTION" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="118"/>
                             <TextBlock Text="POINTS" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="72"/>
-                            <TextBlock Text="NOTE" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="110" v:FlowPanel.Grow="1"/>
+                            <TextBlock Text="NOTE" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="130" v:FlowPanel.Grow="3"/>
                             <Border v:FlowPanel.Basis="36"/>
                         </v:FlowPanel>
                     </Border>
@@ -254,7 +266,7 @@
                                                               ItemsSource="{Binding DataContext.MatchKinds, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                               SelectedItem="{Binding Match, Mode=TwoWay}"/>
                                                 </StackPanel>
-                                                <StackPanel v:FlowPanel.Basis="150" v:FlowPanel.Grow="2">
+                                                <StackPanel v:FlowPanel.Basis="130" v:FlowPanel.Grow="2">
                                                     <TextBlock Text="VALUE" Style="{StaticResource CellCaption}"/>
                                                     <TextBox Style="{StaticResource CellInput}" FontFamily="{StaticResource Font.Data}"
                                                              FontSize="{StaticResource Size.Data}" AutomationProperties.Name="Value"
@@ -271,7 +283,7 @@
                                                     <TextBox Style="{StaticResource CellInput}" FontFamily="{StaticResource Font.Data}"
                                                              AutomationProperties.Name="Points" Text="{Binding Score, Mode=TwoWay}"/>
                                                 </StackPanel>
-                                                <StackPanel v:FlowPanel.Basis="110" v:FlowPanel.Grow="1">
+                                                <StackPanel v:FlowPanel.Basis="130" v:FlowPanel.Grow="3">
                                                     <TextBlock Text="NOTE" Style="{StaticResource CellCaption}"/>
                                                     <TextBox Style="{StaticResource CellInput}" AutomationProperties.Name="Note"
                                                              Text="{Binding Note, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"/>

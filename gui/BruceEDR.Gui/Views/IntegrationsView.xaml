@@ -305,7 +305,7 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <TextBlock Text="{Binding ScanSummary}" Style="{StaticResource Para}"/>
+                                <TextBlock Text="{Binding ScanSummary}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}"/>
                             </StackPanel>
                         </StackPanel>
                     </HeaderedContentControl>
@@ -642,7 +642,7 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <TextBlock Text="{Binding TestSummary}" Style="{StaticResource Para}"/>
+                                <TextBlock Text="{Binding TestSummary}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}"/>
                                 <TextBlock Text="{Binding TestMarker}" Style="{StaticResource Caption}" Margin="0,6,0,0"
                                            Visibility="{Binding TestMarker, Converter={StaticResource NonEmptyToVis}}"/>
                             </StackPanel>
