@@ -626,12 +626,12 @@ public class GuiShellTests
     }
 
     [Fact]
-    public void No_Style_Setter_Uses_A_Resource_That_The_Theme_Files_Define_Further_Down()
+    public void No_Style_Or_Template_Uses_A_Resource_That_The_Theme_Files_Define_Further_Down()
     {
-        // Outside a template, a StaticResource must already be defined when the style is read: Palette, then Controls, then Frame.
+        // A StaticResource must already be defined above its use, inside a template too (the 3.10 rail used the Icon style from a template, a few hundred lines above where it was defined, and the app did not start): Palette, then Controls, then Frame.
         var seen = new HashSet<string>();
         var forward = new List<string>();
-        foreach (var file in new[] { "Palette.xaml", "Controls.xaml", "Frame.xaml" })
+        foreach (var file in new[] { "Palette.xaml", "Art.xaml", "Controls.xaml", "Frame.xaml" })   // the order App.xaml merges them in
         {
             var doc = Doc("Themes", file);
             foreach (var entry in doc.Root!.Elements())
@@ -643,7 +643,7 @@ public class GuiShellTests
                     bool template = insideTemplate || element.Name == Wpf + "ControlTemplate" || element.Name == Wpf + "DataTemplate" || element.Name == Wpf + "ItemsPanelTemplate";
                     foreach (var attribute in element.Attributes())
                         foreach (Match m in Regex.Matches(attribute.Value, @"\{StaticResource\s+([A-Za-z0-9_.]+)\s*\}"))
-                            if (!template && m.Groups[1].Value != key && !seen.Contains(m.Groups[1].Value)) forward.Add($"{file}: {key} -> {m.Groups[1].Value}");
+                            if (m.Groups[1].Value != key && !seen.Contains(m.Groups[1].Value)) forward.Add($"{file}: {key} -> {m.Groups[1].Value}");
                     foreach (var child in element.Elements()) Walk(child, template);
                 }
                 if (key is not null) seen.Add(key);

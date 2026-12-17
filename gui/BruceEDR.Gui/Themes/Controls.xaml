@@ -3,6 +3,13 @@
                     xmlns:v="clr-namespace:BruceEDR.Gui.Views"
                     xmlns:local="clr-namespace:BruceEDR.Gui">
 
+    <!-- ============================ Icons (defined first: the rail template below it uses it; a StaticResource inside a template needs its key above) ============================ -->
+    <Style x:Key="Icon" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Icon}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
     <!-- Keyboard focus ring (accessibility quality floor): a 2 DIP violet outline 3 DIP outside the control, which is 4 px
          thick at 200% scaling and shows against both the ground and a card. -->
     <Style x:Key="Focus.Ring">
@@ -910,13 +917,6 @@
         <Setter Property="Height" Value="14"/>
         <Setter Property="Background" Value="{StaticResource Brush.Line}"/>
         <Setter Property="Margin" Value="14,0"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
-
-    <!-- ============================ Icons ============================ -->
-    <Style x:Key="Icon" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource Font.Icon}"/>
-        <Setter Property="FontSize" Value="13"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
