@@ -692,11 +692,7 @@
                                                 </RadialGradientBrush>
                                             </Ellipse.Fill>
                                         </Ellipse>
-                                        <Border CornerRadius="9" Background="{StaticResource Brush.AccentDim}"
-                                                BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1">
-                                            <Image Width="21" Height="21" RenderOptions.BitmapScalingMode="HighQuality"
-                                                   Source="pack://application:,,,/BruceEDR.Gui;component/Assets/bruce_256.png"/>
-                                        </Border>
+                                        <Image Width="30" Height="33" Source="{StaticResource Art.Brand}"/>   <!-- the new shield, a vector: sharp at any scaling -->
                                     </Grid>
                                     <TextBlock x:Name="brandName" Grid.Column="1" VerticalAlignment="Center" FontFamily="{StaticResource Font.Ui}"
                                                FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource Brush.Paper}"

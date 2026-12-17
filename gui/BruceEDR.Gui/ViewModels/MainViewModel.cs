@@ -107,6 +107,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Learn = new LearnViewModel(new LearnSource(AppPaths.DataRoot, AppLog.Info));
         Learn.PlayIncidentRequested += n => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; Exercises.ChooseIncident(n); };
         Learn.PlayModuleRequested += id => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; Exercises.ChooseModule(id); };
+        Learn.ShowRequested += () => { IsSetupOpen = false; SelectedTabIndex = LearnTabIndex; };
         Exercises.ProgressRecorded += (_, _) => _ = Learn.RefreshProgressAsync();
         OpenLabCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = LabTabIndex; });
         OpenExercisesCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; });
@@ -2315,6 +2316,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (value == IntegrationsTabIndex) { _integrationsSawEngine = _composition is not null; _ = Integrations.RefreshAsync(); }
             if (value == LabTabIndex) _ = Lab.EnsureRulesAsync();
             if (value == ExercisesTabIndex) _ = Exercises.EnsureLoadedAsync();
+            if (value == LearnTabIndex) _ = Learn.EnsureLoadedAsync();
         }
     }
 
