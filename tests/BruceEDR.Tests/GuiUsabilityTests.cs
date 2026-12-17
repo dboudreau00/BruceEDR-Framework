@@ -280,12 +280,17 @@ public class GuiUsabilityTests
         Assert.Contains("Severity = VerdictDisplay.Severity(s, containAt, trustDiscount);", Gui("ViewModels", "Rows.cs"));
         Assert.Contains("=> s.Terminated || s.Exited ? \"ended\"", Gui("ViewModels", "Status", "VerdictDisplay.cs"));
         string xaml = Gui("Views", "DashboardView.xaml");
-        foreach (var style in new[] { "RowBadge", "SeverityFg", "SeverityFill", "ScoreMeter" })
+        foreach (var style in new[] { "SeverityFg", "SeverityFill", "ScoreMeter" })
         {
             string body = After(xaml, $"<Style x:Key=\"{style}\"");
             body = body[..body.IndexOf("</Style>", StringComparison.Ordinal)];
             Assert.Contains("Value=\"ended\"", body);
         }
+        // The state tag of a row is the shared Tag styles in a template (a local tag look would not follow them): grey when it ended.
+        string chip = After(xaml, "<DataTemplate x:Key=\"VerdictChip\"");
+        chip = chip[..chip.IndexOf("</DataTemplate>", StringComparison.Ordinal)];
+        Assert.Contains("Value=\"ended\"", chip);
+        Assert.Contains("Tag.Neutral", chip);
         Assert.Contains("\"ended\" =>", Gui("Views", "Charts.cs"));
     }
 

@@ -1814,6 +1814,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var buckets = _timeline.Snapshot(now);
         TimelineBuckets = buckets;
         EventHistory = buckets.Skip(buckets.Length - 40).Select(b => (double)b.Total).ToArray();
+        // The same slices, kept as lines for the "Would contain" and "Flagged" cards: how many contain verdicts, and verdicts plus warnings.
+        VerdictHistory = buckets.Skip(buckets.Length - 40).Select(b => (double)b.Threat).ToArray();
+        FlaggedHistory = buckets.Skip(buckets.Length - 40).Select(b => (double)(b.Threat + b.Warn)).ToArray();
     }
 
     private void UpdateReplayProgress()
@@ -1908,6 +1911,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private double[] _eventHistory = Array.Empty<double>();
     public double[] EventHistory { get => _eventHistory; private set => Set(ref _eventHistory, value); }
+
+    private double[] _verdictHistory = Array.Empty<double>();
+    public double[] VerdictHistory { get => _verdictHistory; private set => Set(ref _verdictHistory, value); }
+
+    private double[] _flaggedHistory = Array.Empty<double>();
+    public double[] FlaggedHistory { get => _flaggedHistory; private set => Set(ref _flaggedHistory, value); }
 
     private double[] _rateHistory = Array.Empty<double>();
     public double[] RateHistory { get => _rateHistory; private set => Set(ref _rateHistory, value); }
