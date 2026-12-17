@@ -37,6 +37,8 @@ public sealed class ConsoleLine
     public string Tone { get; init; } = "plain";
     /// <summary>The whole line as the console prints it; what Copy puts on the clipboard.</summary>
     public string Text { get; init; } = "";
+    /// <summary>What a screen reader announces for the row: the printed line.</summary>
+    public string AutomationName => Text;
 
     public static ConsoleLine From(ExerciseStreamLine l)
     {

@@ -47,10 +47,23 @@ public interface ILabSource
     string? WriteScenario(string path, IReadOnlyList<string> lines);
 }
 
-public sealed record SigmaRuleRow(string File, string Title, bool Loaded, string State, string Reason);
-public sealed record LabRuleRow(string RuleId, string Source, string Process, string Times, string Points, string FirstAt);
-public sealed record LabStepRow(string Time, string Process, string Event, string Rules, string Score, string Verdict);
-public sealed record LabVerdictRow(string Time, string Process, string Verdict, string Score, string Techniques, string Level);
+// Each row says in words what a screen reader announces for it (the list item's automation name), never the record's type name.
+public sealed record SigmaRuleRow(string File, string Title, bool Loaded, string State, string Reason)
+{
+    public string AutomationName => (Title.Length > 0 ? Title : File) + ", " + State + (Reason.Length > 0 ? ": " + Reason : "");
+}
+public sealed record LabRuleRow(string RuleId, string Source, string Process, string Times, string Points, string FirstAt)
+{
+    public string AutomationName => $"{RuleId}, {Source}, fired on {Process} {Times}, {Points} points, first at {FirstAt}";
+}
+public sealed record LabStepRow(string Time, string Process, string Event, string Rules, string Score, string Verdict)
+{
+    public string AutomationName => $"{Time}, {Process}: {Event}" + (Rules.Length > 0 ? $", rules {Rules}" : "") + (Score.Length > 0 ? $", score {Score}" : "") + (Verdict.Length > 0 ? $", {Verdict}" : "");
+}
+public sealed record LabVerdictRow(string Time, string Process, string Verdict, string Score, string Techniques, string Level)
+{
+    public string AutomationName => $"{Time}, {Process}: {Verdict}, score {Score}" + (Techniques.Length > 0 ? $", {Techniques}" : "");
+}
 public sealed record LabExpectationRow(string Expectation, bool Met, string Result);
 
 /// <summary>

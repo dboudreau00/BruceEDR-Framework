@@ -291,6 +291,11 @@
             <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
         </Style>
 
+        <RadialGradientBrush x:Key="Exercises.Glow" Center="0.93,0.1" GradientOrigin="0.93,0.1" RadiusX="0.8" RadiusY="1.4">
+            <GradientStop Offset="0" Color="{StaticResource AccentLine}"/>
+            <GradientStop Offset="0.45" Color="{StaticResource AccentDim}"/>
+            <GradientStop Offset="1" Color="Transparent"/>
+        </RadialGradientBrush>
         <!-- The art behind the words of a card fades on a narrower page, so the words stay readable -->
         <Style x:Key="ArtFade" TargetType="Image">
             <Setter Property="Stretch" Value="Uniform"/>
@@ -467,15 +472,34 @@
                 <!-- The hero: what this page is for -->
                 <Border Style="{StaticResource Section.Card}" Padding="0" ClipToBounds="True">
                     <Grid>
-                        <Grid IsHitTestVisible="False">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="54*"/>
-                                <ColumnDefinition Width="46*"/>
-                            </Grid.ColumnDefinitions>
-                            <Image Grid.Column="1" Source="{StaticResource Art.Exercises}" Style="{StaticResource ArtFade}" AutomationProperties.Name=""/>
-                        </Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="54*"/>
+                            <ColumnDefinition Width="46*"/>
+                        </Grid.ColumnDefinitions>
+                        <Rectangle Grid.ColumnSpan="2" Fill="{StaticResource Exercises.Glow}" RadiusX="13" RadiusY="13" IsHitTestVisible="False"/>
+                        <!-- The art has its own column, so the words never run under it; on a narrow page the art goes and the words take the card -->
+                        <Image Grid.Column="1" Source="{StaticResource Art.Exercises}" IsHitTestVisible="False" AutomationProperties.Name="">
+                            <Image.Style>
+                                <Style TargetType="Image" BasedOn="{StaticResource ArtFade}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ActualWidth, ElementName=Page, Converter={StaticResource LessThan}, ConverterParameter=680}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Image.Style>
+                        </Image>
                         <StackPanel Margin="30,27" HorizontalAlignment="Left" MaxWidth="600">
-                            <TextBlock Text="INCIDENT RESPONSE / TRAINING RANGE" Style="{StaticResource Text.Label}" TextWrapping="Wrap"/>
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ActualWidth, ElementName=Page, Converter={StaticResource LessThan}, ConverterParameter=680}" Value="True">
+                                            <Setter Property="Grid.ColumnSpan" Value="2"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="INCIDENT RESPONSE / TRAINING RANGE" Style="{StaticResource Text.Label}" Foreground="{StaticResource Brush.AccentHover}" TextWrapping="Wrap"/>
                             <TextBlock Text="Practice a full response" Style="{StaticResource Text.Display}" FontSize="28" TextWrapping="Wrap" Margin="0,10,0,0"
                                        AutomationProperties.HeadingLevel="Level2"/>
                             <TextBlock Text="Follow the evidence from first alert to recovery. Replays leave your files and running programs untouched."
