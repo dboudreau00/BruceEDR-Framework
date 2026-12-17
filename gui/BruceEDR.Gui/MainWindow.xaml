@@ -256,7 +256,7 @@
                         SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
                 <!-- 0 to 2: what happened, step by step -->
                 <TabItem Header="Incident triage" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+1"
-                         v:Nav.Icon="&#xE945;">
+                         v:Nav.Icon="&#xE945;" v:Nav.Badge="{Binding Triage.Incidents.Count}" v:Nav.BadgeLevel="watch">
                     <v:TriageView DataContext="{Binding Triage}"/>
                 </TabItem>
                 <TabItem Header="Process map" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+2"

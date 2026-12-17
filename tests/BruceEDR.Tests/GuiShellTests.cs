@@ -396,6 +396,9 @@ public class GuiShellTests
         Assert.Equal(shortcuts.Count, shortcuts.Distinct().Count());
         Assert.Equal("Ctrl+Shift+H", (string?)tabs[15].Attribute("ToolTip"));
 
+        // Incident triage carries the count of the incidents in its library, like the reference; the other badges are the ones it always had.
+        Assert.Equal("{Binding Triage.Incidents.Count}", tabs[0].Attributes().Single(a => a.Name == V + "Nav.Badge").Value);
+
         // In compact mode the words are hidden, not the name: the title column goes, the item and its name stay, and the tooltip says both.
         var template = item.Descendants(Wpf + "ControlTemplate").Single();
         var compact = template.Descendants(Wpf + "Trigger").Single(t => (string?)t.Attribute("Property") == "v:Nav.Compact");
