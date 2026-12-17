@@ -131,8 +131,12 @@ public class GuiResourceTests
         Assert.Contains("<v:CoverageView", xaml, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The first TabItem is Incident triage, tab 0, as it has been since the first release: a saved tab and Ctrl+1 name it by that
+    /// number. The rail no longer lists it first (Monitor leads, RailLayout), so this guards the tab identity, not the rail order.
+    /// </summary>
     [Fact]
-    public void Incident_Triage_Leads_The_Sidebar()
+    public void Incident_Triage_Is_Still_Tab_Zero()
     {
         var gui = GuiDirectory();
         if (gui is null) return;
