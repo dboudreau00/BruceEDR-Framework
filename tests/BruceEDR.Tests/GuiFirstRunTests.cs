@@ -153,7 +153,8 @@ public class GuiFirstRunTests
     public void Coverage_Does_Not_Call_A_Replay_This_Host()
     {
         string coverage = Gui("Views", "CoverageView.xaml");
-        Assert.Contains("SEEN IN THIS REPLAY", coverage);
+        // The figure's label is in sentence case in the 3.10 theme (the reference's KPI card); the words are the same.
+        Assert.Contains("Seen in this replay", coverage, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("seen in this replay", coverage);
         Assert.Contains("Binding IsReplay", coverage);
     }
