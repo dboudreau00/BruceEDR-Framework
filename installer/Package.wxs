@@ -274,13 +274,13 @@
 
         <RemoveFile Id="StaleChallengeReplay01" Directory="ShippedChallengeReplaysDir" Name="rc-01-shadow-storage.jsonl" On="install" />
         <RemoveFile Id="StaleChallengeReplay02" Directory="ShippedChallengeReplaysDir" Name="rc-02-firewall-off.jsonl" On="install" />
-        <RemoveFile Id="StaleChallengeReplay03" Directory="ShippedChallengeReplaysDir" Name="rc-03-svchost-lookalike.jsonl" On="install" />
+        <RemoveFile Id="StaleChallengeReplay03" Directory="ShippedChallengeReplaysDir" Name="rc-03-copied-shell.jsonl" On="install" />
         <RemoveFile Id="StaleChallengeReplay04" Directory="ShippedChallengeReplaysDir" Name="rc-04-lsa-package.jsonl" On="install" />
         <RemoveFile Id="StaleChallengeReplay05" Directory="ShippedChallengeReplaysDir" Name="rc-05-remote-management-shell.jsonl" On="install" />
 
         <RemoveFile Id="StaleChallenge01" Directory="ShippedChallengesDir" Name="rc-01-shadow-storage.json" On="install" />
         <RemoveFile Id="StaleChallenge02" Directory="ShippedChallengesDir" Name="rc-02-firewall-off.json" On="install" />
-        <RemoveFile Id="StaleChallenge03" Directory="ShippedChallengesDir" Name="rc-03-svchost-lookalike.json" On="install" />
+        <RemoveFile Id="StaleChallenge03" Directory="ShippedChallengesDir" Name="rc-03-copied-shell.json" On="install" />
         <RemoveFile Id="StaleChallenge04" Directory="ShippedChallengesDir" Name="rc-04-lsa-package.json" On="install" />
         <RemoveFile Id="StaleChallenge05" Directory="ShippedChallengesDir" Name="rc-05-remote-management-shell.json" On="install" />
         <RemoveFile Id="StaleEducation18" Directory="ShippedEducationDir" Name="18-whole-kill-chain.jsonl" On="install" />

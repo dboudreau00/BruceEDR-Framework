@@ -1,0 +1,41 @@
+{
+  "id": "rc-03",
+  "order": 3,
+  "title": "A shell copied out of the Windows folders",
+  "techniques": ["T1036.003"],
+  "brief": "Allow lists and many rules trust PowerShell and the command prompt by name, because the real ones are part of Windows. In this replay three ordinary shells start the usual way, one of them the 32 bit PowerShell that Windows keeps for 32 bit programs. Later a downloaded program starts another PowerShell with the same name, from a copy of the program that it made in a folder in the user's profile, so that anything keyed on the name finds an ordinary PowerShell. Write a rule that flags the copy and leaves every real shell alone, including one you may not expect to be real. A rule on the name alone cannot tell them apart; look at what else the events say about each one.",
+  "scenario": "rc-03-copied-shell.jsonl",
+  "attackPids": [3320],
+  "benignPids": [2150, 2160, 2310],
+  "hints": [
+    "Look at where the file of each shell lives on disk (the image path in the events, --events). The real ones come from a Windows folder that only administrators can write to. Look at where the odd one is, and which program started it.",
+    "A rule on the name flags all four shells. You need the name and a condition that is not the name: where the file is. The real PowerShell exists in more than one Windows folder, so be careful what you leave out. Exclusions go in the 'none' list of a clause.",
+    "Match processName in [powershell.exe, cmd.exe], and put in 'none' an imagePath that starts with C:\\Windows\\System32\\ and one that starts with C:\\Windows\\SysWOW64\\ (double the backslashes in JSON). Score it about 45."
+  ],
+  "solution": {
+    "id": "shell-outside-windows-folders",
+    "title": "powershell.exe or cmd.exe running from outside the Windows system folders",
+    "description": "PowerShell or the command prompt started from a file that is not in one of the two Windows system folders. The real ones only ever run from there, which only administrators can write to, so a copy anywhere else was made to borrow the name and get past anything that trusts it. Check where the file is, who made it and who started it, and what the shell ran.",
+    "severity": "high",
+    "score": 45,
+    "techniques": ["T1036.003"],
+    "references": ["https://attack.mitre.org/techniques/T1036/003/"],
+    "kinds": ["ProcessStart"],
+    "detection": [
+      {
+        "all": [
+          { "field": "processName", "op": "in", "values": ["powershell.exe", "cmd.exe"] }
+        ],
+        "none": [
+          { "field": "imagePath", "op": "startsWith", "value": "C:\\Windows\\System32\\" },
+          { "field": "imagePath", "op": "startsWith", "value": "C:\\Windows\\SysWOW64\\" }
+        ]
+      }
+    ],
+    "falsePositives": [
+      "Windows installed on another drive letter: the folders then start with that letter.",
+      "A Windows servicing or setup image that runs a shell from a work folder."
+    ]
+  },
+  "solutionNote": "The name is the bait, so the rule keeps the name and removes everything that proves a real shell: the two folders Windows keeps it in. Leaving out only System32 would flag the 32 bit PowerShell in SysWOW64, which is real. What it misses: a copy with another name (the list of names is the weakness), a copy dropped into a folder the rule trusts, PowerShell 7 and other shells that live elsewhere on purpose (pwsh.exe is not in the list), and Windows on another drive. Writing to the Windows folders needs administrator rights, which is why those folders can be trusted and a folder in a user profile cannot. A stronger rule also compares the file's signature or hash, which a rule on one event cannot see."
+}
