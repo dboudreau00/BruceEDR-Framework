@@ -201,6 +201,35 @@ public class GuiMonitorViewsTests
             Assert.Contains(bound, xaml);
         Assert.Contains("MoreButton_Click", xaml);
         Assert.Contains("Threats_SelectionChanged", xaml);
+
+        // The reference's process response page puts the two file reputation actions in plain view: here they sit in the detail, beside the menu items.
+        Assert.Contains("FILE REPUTATION", xaml);
+        Assert.Contains("Content=\"Look up hash\"", xaml);
+        Assert.Contains("Content=\"Submit sample...\"", xaml);
+        Assert.Contains("DataContext.LookUpHashCommand", xaml);
+        Assert.Contains("DataContext.SubmitSampleCommand", xaml);
+    }
+
+    [Fact]
+    public void The_Verdict_List_Fits_Beside_The_Detail_At_The_Smallest_Window_Without_A_Sideways_Scroll()
+    {
+        // 980 DIP is the window's MinWidth. There the rail is the 68 DIP icon column, the page has its 30 DIP insets, the detail is the
+        // 280 DIP compact inspector and 18 DIP separate it from the list. The columns that have a fixed width, and the least the
+        // program column may take, must fit in what is left.
+        var palette = XDocument.Parse(Gui("Themes", "Palette.xaml"));
+        double Number(string key) => double.Parse(palette.Root!.Elements().Single(e => (string?)e.Attribute(X + "Key") == key).Value, System.Globalization.CultureInfo.InvariantCulture);
+        double minWidth = double.Parse((string)XDocument.Parse(Gui("MainWindow.xaml")).Root!.Attribute("MinWidth")!, System.Globalization.CultureInfo.InvariantCulture);
+        double list = minWidth - Number("Layout.RailCompact") - 2 * 30 - Number("Layout.SectionGap") - Number("Layout.InspectorCompact");
+
+        var columns = View("DashboardView.xaml").Descendants(Wpf + "DataGridTemplateColumn").ToList();
+        double used = 0;
+        foreach (var c in columns)
+        {
+            string width = (string?)c.Attribute("Width") ?? "";
+            used += width == "*" ? double.Parse((string)c.Attribute("MinWidth")!, System.Globalization.CultureInfo.InvariantCulture)
+                                 : double.Parse(width, System.Globalization.CultureInfo.InvariantCulture);
+        }
+        Assert.True(used <= list, $"the list columns need {used} DIP and the list is {list} DIP wide at {minWidth} DIP");
     }
 
     [Fact]

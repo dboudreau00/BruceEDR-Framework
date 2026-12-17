@@ -615,7 +615,7 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTemplateColumn Header="SCORE" Width="106" SortMemberPath="Score">
+                                    <DataGridTemplateColumn Header="SCORE" Width="100" SortMemberPath="Score">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -629,7 +629,7 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTemplateColumn Header="STATE" Width="148" SortMemberPath="State">
+                                    <DataGridTemplateColumn Header="STATE" Width="160" SortMemberPath="State">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <Border Style="{StaticResource RowBadge}">
@@ -642,7 +642,7 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTemplateColumn Header="FIRST SEEN" Width="92" SortMemberPath="FirstSeen">
+                                    <DataGridTemplateColumn Header="FIRST SEEN" Width="84" SortMemberPath="FirstSeen">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding FirstSeen}" FontFamily="{StaticResource Font.Data}"
@@ -651,7 +651,7 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTemplateColumn Width="48" SortMemberPath="Trusted">
+                                    <DataGridTemplateColumn Width="40" SortMemberPath="Trusted">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <TextBlock FontSize="14" HorizontalAlignment="Center" ToolTip="{Binding Trust}"
@@ -1180,6 +1180,24 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+                                    </StackPanel>
+
+                                    <!-- The same two actions as the "more" menu and the row menu, in plain view. What they do, and why they may be off, is the
+                                         sample service's own hint; the answer and the progress are shown beside the buttons at the foot. -->
+                                    <StackPanel Margin="0,18,0,0">
+                                        <TextBlock Text="FILE REPUTATION" Style="{StaticResource DetailLabel}"/>
+                                        <TextBlock Text="{Binding DataContext.Samples.Hint, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                   Style="{StaticResource Text.Caption}" Margin="0,0,0,10"/>
+                                        <WrapPanel>
+                                            <Button Content="Look up hash" Style="{StaticResource Btn.Secondary}" Margin="0,0,8,6"
+                                                    ToolTip="{Binding DataContext.Samples.Hint, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    ToolTipService.ShowOnDisabled="True"
+                                                    Command="{Binding DataContext.LookUpHashCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                            <Button Content="Submit sample..." Style="{StaticResource Btn.Secondary}" Margin="0,0,0,6"
+                                                    ToolTip="{Binding DataContext.Samples.Hint, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    ToolTipService.ShowOnDisabled="True"
+                                                    Command="{Binding DataContext.SubmitSampleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                        </WrapPanel>
                                     </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
