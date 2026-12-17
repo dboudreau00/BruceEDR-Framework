@@ -314,7 +314,18 @@
                                 <TextBlock Text="BEFORE YOU START" Style="{StaticResource Text.Label}" Foreground="{StaticResource Brush.AccentHover}"/>
                                 <TextBlock Text="Start with observation" Style="{StaticResource Hero.Title}" Margin="0,12,0,0"
                                            AutomationProperties.HeadingLevel="Level2"/>
-                                <TextBlock Text="{Binding Setup.SetupHeadline}" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                <!-- The notice above already says it: the same sentence is not written twice. -->
+                                <TextBlock Text="{Binding Setup.SetupHeadline}" TextWrapping="Wrap" Margin="0,10,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Setup.HasServiceNotice}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <TextBlock Text="See which programs trigger alerts on this PC before you turn on automatic response."
                                            Style="{StaticResource Text.Muted}" Margin="0,4,0,0" MaxWidth="510" HorizontalAlignment="Left"/>
 
@@ -333,6 +344,12 @@
                                                     </Setter.Value>
                                                 </Setter>
                                                 <Style.Triggers>
+                                                    <!-- Start is refused while the service runs (the notice above says so): it is not drawn as the one lit action. -->
+                                                    <DataTrigger Binding="{Binding Setup.HasServiceNotice}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource Brush.Control}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource Brush.ControlLine}"/>
+                                                        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                                                    </DataTrigger>
                                                     <DataTrigger Binding="{Binding Setup.Enforce}" Value="True">
                                                         <Setter Property="Content">
                                                             <Setter.Value>
