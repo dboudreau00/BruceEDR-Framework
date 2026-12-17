@@ -133,7 +133,10 @@ public sealed class GuiLearnPagesTests
     {
         var doc = Doc(file);
         var names = doc.Descendants().Select(e => (string?)e.Attribute("AutomationProperties.Name"))
-            .Where(n => n is not null && !n.StartsWith('{')).Select(n => n!).ToList();
+            .Where(n => !string.IsNullOrEmpty(n) && !n!.StartsWith('{')).Select(n => n!).ToList();
+        // A picture that only decorates says nothing: an empty name, never a made-up one.
+        foreach (var image in doc.Descendants(Wpf + "Image"))
+            Assert.Equal("", (string?)image.Attribute("AutomationProperties.Name"));
         var dup = names.GroupBy(n => n).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
         Assert.True(dup.Count == 0, file + " names two controls alike: " + string.Join("; ", dup));
 

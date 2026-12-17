@@ -472,7 +472,7 @@
                                 <ColumnDefinition Width="54*"/>
                                 <ColumnDefinition Width="46*"/>
                             </Grid.ColumnDefinitions>
-                            <Image Grid.Column="1" Source="{StaticResource Art.Exercises}" Style="{StaticResource ArtFade}"/>
+                            <Image Grid.Column="1" Source="{StaticResource Art.Exercises}" Style="{StaticResource ArtFade}" AutomationProperties.Name=""/>
                         </Grid>
                         <StackPanel Margin="30,27" HorizontalAlignment="Left" MaxWidth="600">
                             <TextBlock Text="INCIDENT RESPONSE / TRAINING RANGE" Style="{StaticResource Text.Label}" TextWrapping="Wrap"/>
@@ -803,8 +803,8 @@
                                 <ColumnDefinition Width="54*"/>
                                 <ColumnDefinition Width="46*"/>
                             </Grid.ColumnDefinitions>
-                            <Image Grid.Column="1" Source="{StaticResource Art.Setup}" Style="{StaticResource ArtCheck}"/>
-                            <Image Grid.Column="1" Source="{StaticResource Art.Exercises}" Style="{StaticResource ArtPlain}"/>
+                            <Image Grid.Column="1" Source="{StaticResource Art.Setup}" Style="{StaticResource ArtCheck}" AutomationProperties.Name=""/>
+                            <Image Grid.Column="1" Source="{StaticResource Art.Exercises}" Style="{StaticResource ArtPlain}" AutomationProperties.Name=""/>
                         </Grid>
                         <Grid Margin="30,27" HorizontalAlignment="Left" MaxWidth="640">
                             <Grid.ColumnDefinitions>
@@ -859,7 +859,8 @@
                                 CornerRadius="{StaticResource Radius.Control}" Padding="6">
                             <Border BorderBrush="{StaticResource Brush.Line}" BorderThickness="1" CornerRadius="{StaticResource Radius.Chip}" Padding="20,24">
                                 <StackPanel HorizontalAlignment="Center" MaxWidth="560">
-                                    <Image Source="{StaticResource Art.Brand}" Width="36" Height="40" Stretch="Uniform" HorizontalAlignment="Center"/>
+                                    <Image Source="{StaticResource Art.Brand}" Width="36" Height="40" Stretch="Uniform" HorizontalAlignment="Center"
+                                           AutomationProperties.Name=""/>
                                     <TextBlock Text="BRUCEEDR / INCIDENT RESPONSE EXERCISES" Style="{StaticResource Text.Label}" TextAlignment="Center" Margin="0,12,0,0"/>
                                     <TextBlock Text="Certificate of completion" Style="{StaticResource Text.Display}" FontSize="26" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                     <TextBlock Text="{Binding ReportHeadline}" Style="{StaticResource Sentence}" TextAlignment="Center" Margin="0,8,0,0"/>
