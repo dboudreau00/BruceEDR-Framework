@@ -260,7 +260,7 @@ detection walkthrough below works with either front-end.
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 4,947 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 5,594 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -665,8 +665,8 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-The verification script checks that the solution builds and runs 4,947 tests.
-The release check loaded 75 pack rules and three Sigma rules. All 14 replay scenarios met their
+The verification script checks that the solution builds and runs 5,594 tests.
+The release check loaded 80 pack rules and three Sigma rules. All 32 replay scenarios met their
 expectations — including the benign one that must produce no verdicts at all.
 
 What is **not** verified: the four extended ETW monitors (registry, DNS, AMSI,
