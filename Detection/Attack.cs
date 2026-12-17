@@ -86,6 +86,8 @@ public static class AttackCatalog
         T("T1546", "Event Triggered Execution", "Persistence");
         T("T1546.012", "Image File Execution Options Injection", "Persistence");
         T("T1546.015", "Component Object Model Hijacking", "Persistence");
+        T("T1574", "Hijack Execution Flow", "Persistence");
+        T("T1574.002", "Hijack Execution Flow: DLL Side-Loading", "Persistence");
         T("T1197", "BITS Jobs", "Persistence");
 
         // Defense Evasion

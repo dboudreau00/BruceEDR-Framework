@@ -94,6 +94,10 @@ instantly and gives the same report every time.
 | 8 | Lateral movement through a remote service | advanced | Administrators' tools in an attacker's hands; this PC is a stepping stone to a server. |
 | 9 | Data staging and exfiltration | intermediate | Gather, pack with a password, upload, delete: cut the network before the upload finishes. |
 | 10 | Ransomware renaming the user's documents | advanced | The warning is the preparation. The encryption is caught too, as a mass rename, but only after ten documents are lost. You have about a minute. |
+| 11 | A fake installer from a search ad | beginner | Where a file came from and where it runs from matter as much as its name; the installer is the parent to end. |
+| 12 | A scheduled inventory job on a management server | beginner | The second false-positive control: read the parent, the account and the scope, then tune with a narrow exception, never by tool or switch. |
+| 13 | Persistence hidden inside WMI | intermediate | The way back is in the WMI repository, not in a Run key; killing the PowerShell that WMI starts changes nothing. |
+| 14 | DLL side-loading by a signed program | intermediate | A signature covers the program, not the libraries beside it; the genuine program is the one to stop. |
 
 Each incident file (`Replay/scenarios/education/*.jsonl`) also states what to notice, the right containment, what a
 security team would have done, and its recovery targets with the reasoning behind them. The report prints all of it.
@@ -228,3 +232,7 @@ only, and no real names or secrets.
 | 8 | IsolateHost, or DisableAccount | 4 h | no data at risk |
 | 9 | IsolateHost, BlockNetwork, or KillProcess on pid 9540 | 2 h | no data at risk |
 | 10 | IsolateHost, or KillProcess on pid 10320 (not the PowerShell child) | 8 h | 4 h; contain before the first rename |
+| 11 | KillProcess on pid 11210 (the installer), or IsolateHost | 2 h | no data at risk |
+| 12 | None: mark it as a false positive, then tune narrowly | none | none |
+| 13 | RemovePersistence on pid 13210, or IsolateHost | 2 h | no data at risk |
+| 14 | KillProcess on pid 14210, or IsolateHost | 2 h | no data at risk |
