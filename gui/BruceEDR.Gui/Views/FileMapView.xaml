@@ -8,10 +8,23 @@
         <TranslateTransform/>
     </UserControl.RenderTransform>
     <UserControl.Resources>
+        <!-- The reference's segmented choice: a dark well round a few squared chips, the chosen one a violet wash. Tag is the key. -->
+        <Style x:Key="SegWell" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Brush.Field}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
+            <Setter Property="Padding" Value="3"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
         <Style x:Key="GroupChip" TargetType="Button" BasedOn="{StaticResource Chip}">
             <Setter Property="Command" Value="{Binding SetGroupCommand}"/>
             <Setter Property="CommandParameter" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+            <Setter Property="Padding" Value="13,6"/>
+            <Setter Property="Margin" Value="1,0"/>
             <Style.Triggers>
                 <DataTrigger Value="True">
                     <DataTrigger.Binding>
@@ -20,16 +33,21 @@
                             <Binding Path="Tag" RelativeSource="{RelativeSource Self}"/>
                         </MultiBinding>
                     </DataTrigger.Binding>
-                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
         <Style x:Key="LayoutChip" TargetType="Button" BasedOn="{StaticResource Chip}">
             <Setter Property="Command" Value="{Binding SetLayoutCommand}"/>
             <Setter Property="CommandParameter" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+            <Setter Property="Padding" Value="13,6"/>
+            <Setter Property="Margin" Value="1,0"/>
             <Style.Triggers>
                 <DataTrigger Value="True">
                     <DataTrigger.Binding>
@@ -38,14 +56,18 @@
                             <Binding Path="Tag" RelativeSource="{RelativeSource Self}"/>
                         </MultiBinding>
                     </DataTrigger.Binding>
-                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="Para" TargetType="TextBlock" BasedOn="{StaticResource Text.Muted}">
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+        </Style>
         <Style x:Key="Section" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
-            <Setter Property="Margin" Value="0,16,0,6"/>
+            <Setter Property="Margin" Value="0,18,0,7"/>
         </Style>
         <Style x:Key="Readout" TargetType="TextBox">
             <Setter Property="IsReadOnly" Value="True"/>
@@ -54,225 +76,270 @@
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Data}"/>
             <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
-            <Setter Property="SelectionBrush" Value="{StaticResource Brush.AccentDim}"/>
+            <Setter Property="SelectionBrush" Value="{StaticResource Brush.AccentLine}"/>
+        </Style>
+        <!-- A fate tag whose colour follows the file's level (the squared Tag family of the page frame) -->
+        <Style x:Key="LevelTag" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Level}" Value="ember">
+                    <Setter Property="Background" Value="{StaticResource Brush.EmberDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.EmberLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Ember}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="watch">
+                    <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="drop">
+                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.AccentHover}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="created">
+                    <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="renamed">
+                    <Setter Property="Background" Value="{StaticResource Brush.InfoDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.InfoLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Info}"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="22,20,22,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <StackPanel Grid.Row="0" Margin="0,0,0,14">
-            <WrapPanel>
-                <Label Content="File map" Tag="&#xE8A5;" Style="{StaticResource Page.Heading}"/>
-                <Border Style="{StaticResource Pill}" Margin="12,4,0,0" Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{Binding Summary}" Style="{StaticResource Pill.Text}"/>
-                </Border>
-            </WrapPanel>
-            <TextBlock Text="See which programs created, moved or deleted files. Orange marks files that ran and then deleted themselves." TextWrapping="Wrap" Style="{StaticResource Text.Body}"
-                       Foreground="{StaticResource Brush.Faint}" Margin="0,4,0,0"/>
-        </StackPanel>
-
-        <v:SourceBar Grid.Row="1" DataContext="{Binding Hub}" Margin="0,0,0,12"/>
-
-        <!-- What is worth looking at first -->
-        <Border Grid.Row="2" Margin="0,0,0,12" Padding="14,10" CornerRadius="8" Background="{StaticResource Brush.EmberDim}" BorderBrush="#66FF8A3D" BorderThickness="1"
-                Visibility="{Binding HasMelted, Converter={StaticResource BoolToVis}}">
-            <TextBlock TextWrapping="Wrap" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}">
-                <Run Text="{Binding MeltedBanner, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource Brush.Ember}"/>
-                <Run Text="Select an orange entry to see which programs created, ran and deleted it."/>
-            </TextBlock>
-        </Border>
-
-        <!-- Toolbar -->
-        <Grid Grid.Row="3" Margin="0,0,0,12">
+    <!-- The page scrolls when the window is shorter than the map needs: the body is as tall as the window (Height follows the viewport)
+         and never shorter than MinHeight. The inspector scrolls inside itself, so a long path never stretches the map. -->
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
+        <Grid Style="{StaticResource Page.Content}" MinHeight="690" Height="{Binding ViewportHeight, ElementName=Scroller}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
-            <WrapPanel Grid.Row="0">
-                <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
-                    <TextBlock Text="GROUP BY" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <Button Content="What happened" Tag="Operation" Style="{StaticResource GroupChip}" ToolTip="Melted, deleted, renamed, created"/>
-                    <Button Content="Program" Tag="Process" Style="{StaticResource GroupChip}" ToolTip="Under the program that ran or changed it"/>
-                    <Button Content="Folder" Tag="Folder" Style="{StaticResource GroupChip}" ToolTip="Under the folder it is in"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
-                    <TextBlock Text="LAYOUT" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
-                    <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per file, indented under its group. The most compact."/>
-                    <Button Content="Radial" Tag="radial" Style="{StaticResource LayoutChip}" ToolTip="A mind map, with the files of the run in the middle. Drawn as an outline above 300 nodes."/>
-                </StackPanel>
-                <TextBox Style="{StaticResource Input.Search}" Width="228" Height="30" Margin="0,0,0,6" AutomationProperties.Name="Search files by path or name"
-                         Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" ToolTip="Part of a path or a file name"/>
-            </WrapPanel>
 
-            <DockPanel Grid.Row="1" Margin="0,4,0,0">
-                <TextBlock Text="SHOW" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                <ToggleButton DockPanel.Dock="Right" VerticalAlignment="Center" Content="{Binding NoiseLabel}" Style="{StaticResource Chip.Toggle}" IsChecked="{Binding ShowNoise, Mode=TwoWay}"
-                              ToolTip="Browser caches and other folders that change constantly. Hidden so they do not bury the rest."/>
-                <Border DockPanel.Dock="Bottom" HorizontalAlignment="Left" Margin="0,4,0,0" CornerRadius="4" Padding="10,0,4,0" Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1"
-                        Visibility="{Binding HasFocus, Converter={StaticResource BoolToVis}}">
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right" AutomationProperties.Name="Show all files" Content="&#xE711;" Style="{StaticResource Btn.Icon}" Width="24" Height="24" Margin="4,0,0,0" Command="{Binding ClearFocusCommand}" ToolTip="Show all files again" Background="Transparent" BorderThickness="0"/>
-                        <TextBlock TextTrimming="CharacterEllipsis" Style="{StaticResource Text.Body}" VerticalAlignment="Center" FontSize="11.5">
-                            <Run Text="Only files touched by "/><Run Text="{Binding FocusName, Mode=OneWay}" FontWeight="SemiBold"/>
-                        </TextBlock>
-                    </DockPanel>
+            <HeaderedContentControl Grid.Row="0" Style="{StaticResource Page.Header}" Header="File map"
+                                    Tag="See which programs created, moved or deleted files. Orange marks files that ran and then deleted themselves.">
+                <Border Style="{StaticResource Tag.Neutral}" Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Summary}" Style="{StaticResource Tag.Text}"/>
                 </Border>
-                <ItemsControl ItemsSource="{Binding Chips}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <ToggleButton Style="{StaticResource Chip.Toggle}" Margin="0,2,6,2" IsChecked="{Binding IsOn, Mode=OneWay}"
-                                          Command="{Binding DataContext.ToggleChipCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Margin="0,0,8,0" Fill="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                                    <TextBlock Text="{Binding Title}"/>
-                                    <TextBlock Text="{Binding Count}" FontFamily="{StaticResource Font.Data}" FontSize="10" Foreground="{StaticResource Brush.Faint}" Margin="7,1,0,0"/>
-                                </StackPanel>
-                            </ToggleButton>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </DockPanel>
-        </Grid>
+            </HeaderedContentControl>
 
-        <Grid Grid.Row="4">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="344"/>
-            </Grid.ColumnDefinitions>
+            <v:SourceBar Grid.Row="1" DataContext="{Binding Hub}" Margin="0,0,0,14"/>
 
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
+            <!-- What is worth looking at first -->
+            <Border Grid.Row="2" Margin="0,0,0,14" Padding="15,12" CornerRadius="{StaticResource Radius.Control}" Background="{StaticResource Brush.EmberDim}" BorderBrush="{StaticResource Brush.EmberLine}" BorderThickness="1"
+                    Visibility="{Binding HasMelted, Converter={StaticResource BoolToVis}}">
+                <TextBlock TextWrapping="Wrap" Style="{StaticResource Text.Body}" FontSize="{StaticResource Size.Control}" Foreground="{StaticResource Brush.Mist}">
+                    <Run Text="{Binding MeltedBanner, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource Brush.Ember}"/>
+                    <Run Text="Select an orange entry to see which programs created, ran and deleted it."/>
+                </TextBlock>
+            </Border>
+
+            <!-- Toolbar -->
+            <Grid Grid.Row="3" Margin="0,0,0,10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <WrapPanel Grid.Row="0">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,8">
+                        <TextBlock Text="GROUP BY" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <Border Style="{StaticResource SegWell}">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="What happened" Tag="Operation" Style="{StaticResource GroupChip}" ToolTip="Melted, deleted, renamed, created"/>
+                                <Button Content="Program" Tag="Process" Style="{StaticResource GroupChip}" ToolTip="Under the program that ran or changed it"/>
+                                <Button Content="Folder" Tag="Folder" Style="{StaticResource GroupChip}" ToolTip="Under the folder it is in"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,8">
+                        <TextBlock Text="LAYOUT" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <Border Style="{StaticResource SegWell}">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Flow" Tag="flow" Style="{StaticResource LayoutChip}" ToolTip="Left to right, like an org chart"/>
+                                <Button Content="Outline" Tag="outline" Style="{StaticResource LayoutChip}" ToolTip="One row per file, indented under its group. The most compact."/>
+                                <Button Content="Radial" Tag="radial" Style="{StaticResource LayoutChip}" ToolTip="A mind map, with the files of the run in the middle. Drawn as an outline above 300 nodes."/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <TextBox Style="{StaticResource Input.Search}" Width="240" Height="37" Margin="0,0,0,8" AutomationProperties.Name="Search files by path or name"
+                             Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" ToolTip="Part of a path or a file name"/>
+                </WrapPanel>
+
+                <DockPanel Grid.Row="1" Margin="0,2,0,0">
+                    <TextBlock Text="SHOW" Style="{StaticResource Text.Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <ToggleButton DockPanel.Dock="Right" VerticalAlignment="Center" Content="{Binding NoiseLabel}" Style="{StaticResource Chip.Toggle}" IsChecked="{Binding ShowNoise, Mode=TwoWay}"
+                                  ToolTip="Browser caches and other folders that change constantly. Hidden so they do not bury the rest."/>
+                    <Border DockPanel.Dock="Bottom" HorizontalAlignment="Left" Margin="0,6,0,0" CornerRadius="{StaticResource Radius.Chip}" Padding="12,0,4,0" Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}" BorderThickness="1"
+                            Visibility="{Binding HasFocus, Converter={StaticResource BoolToVis}}">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" AutomationProperties.Name="Show all files" Content="&#xE711;" Style="{StaticResource Btn.Icon}" Width="26" Height="26" Margin="6,0,0,0" Command="{Binding ClearFocusCommand}" ToolTip="Show all files again" Background="Transparent" BorderThickness="0"/>
+                            <TextBlock TextTrimming="CharacterEllipsis" Style="{StaticResource Text.Body}" VerticalAlignment="Center" FontSize="12">
+                                <Run Text="Only files touched by "/><Run Text="{Binding FocusName, Mode=OneWay}" FontWeight="SemiBold"/>
+                            </TextBlock>
+                        </DockPanel>
+                    </Border>
+                    <ItemsControl ItemsSource="{Binding Chips}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <ToggleButton Style="{StaticResource Chip.Toggle}" Margin="0,2,6,2" IsChecked="{Binding IsOn, Mode=OneWay}"
+                                              Command="{Binding DataContext.ToggleChipCommand, ElementName=Root}" CommandParameter="{Binding}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="7" Height="7" Margin="0,0,8,0" Fill="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                        <TextBlock Text="{Binding Title}"/>
+                                        <TextBlock Text="{Binding Count}" FontFamily="{StaticResource Font.Data}" FontSize="10.5" Foreground="{StaticResource Brush.Faint}" Margin="7,1,0,0"/>
+                                    </StackPanel>
+                                </ToggleButton>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DockPanel>
+            </Grid>
+
+            <Grid Grid.Row="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
                     <!-- The note has a row of its own above the map, as on the Process map: drawn over the map, it covered the
                          centre node in a short window (issue 105). The map fits itself to the space below it. -->
-                    <Grid Grid.Row="0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-                    <v:MapCanvas Grid.Row="1" x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
-                                 AutomationProperties.Name="File tree" AutomationProperties.LiveSetting="Polite"
-                                 AutomationProperties.HelpText="Use arrow keys to select, Enter to activate, F to fit, plus or minus to zoom."
-                                 SelectedKey="{Binding SelectedKey, Mode=TwoWay}"
-                                 Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"/>
-
-                    <StackPanel Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="12">
-                        <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Command="{Binding FitCommand}"
-                                ToolTip="Show the whole map (F). Scroll to zoom, drag to move, double-click a group to fold it."/>
-                    </StackPanel>
-
-                    <!-- The right margin keeps a long note (the cap, Radial turned off) clear of the Fit and Fold buttons; it wraps instead. -->
-                    <Border Grid.Row="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12,90,0" Padding="12,7" CornerRadius="8"
-                            Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D" BorderThickness="1"
-                            Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}">
-                        <StackPanel>
-                            <TextBlock Text="{Binding Note}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Watch}" FontSize="11.5"
-                                       TextWrapping="Wrap"/>
-                            <Button Content="Show the created files" Style="{StaticResource Btn.Subtle}" Padding="10,4" FontSize="11.5"
-                                    Margin="0,8,0,0" HorizontalAlignment="Left" Command="{Binding ShowCreatedCommand}"
-                                    ToolTip="Turn on the Created chip. Files that were only made, not run, moved or removed, are hidden by default."
-                                    Visibility="{Binding CanShowCreated, Converter={StaticResource BoolToVis}}"/>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="File activity" Style="{StaticResource Section.Title}" Margin="20,0" MinHeight="52"
+                                   HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Margin="20,0">
+                            <Button Content="Fit" Style="{StaticResource Btn.Subtle}" Padding="12,6" Command="{Binding FitCommand}"
+                                    ToolTip="Show the whole map (F). Scroll to zoom, drag to move, double-click a group to fold it."/>
                         </StackPanel>
-                    </Border>
 
-                    <StackPanel Grid.RowSpan="2" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440"
-                                Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
-                        <Border Width="64" Height="64" CornerRadius="32" Background="{StaticResource Brush.EmberDim}" BorderBrush="#66FF8A3D" BorderThickness="1" HorizontalAlignment="Center">
-                            <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="26" Foreground="{StaticResource Brush.Ember}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <TextBlock Text="No file activity yet" Style="{StaticResource Text.Title}" HorizontalAlignment="Center" Margin="0,18,0,6"/>
-                        <TextBlock Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center">
-                            This fills in as programs make, rename and delete files. A program that runs and then deletes itself shows up here, dripping. You can also open the files of an earlier run.
-                        </TextBlock>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
-                            <Button Content="Open an earlier session..." Style="{StaticResource Btn.Primary}" Command="{Binding Hub.OpenFileCommand}" Margin="0,0,8,0"/>
-                            <Button Content="Go to set-up" Style="{StaticResource Btn.Subtle}" Command="{Binding DataContext.OpenSetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                    Visibility="{Binding DataContext.ShowStartPrompt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
-                        </StackPanel>
-                    </StackPanel>
-                    </Grid>
-
-                    <v:MapKey Grid.Row="1" Items="{Binding Legend}"/>
-                </Grid>
-            </Border>
-
-            <Border Grid.Column="1" Style="{StaticResource Card}" Margin="14,0,0,0" Padding="0">
-                <Grid>
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="26,0"
-                                Visibility="{Binding HasSelection, Converter={StaticResource NotToVis}}">
-                        <TextBlock Text="Pick a file" Style="{StaticResource Text.Title}" HorizontalAlignment="Center"/>
-                        <TextBlock Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Faint}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0">
-                            Click a file to see its history: who made it, ran it, renamed it and deleted it, and when.
-                        </TextBlock>
-                    </StackPanel>
-
-                    <Grid Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" DataContext="{Binding Selected}">
-                            <StackPanel Margin="20,18,20,20">
-                                <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Title}" TextWrapping="Wrap"/>
-                                <Border Margin="0,10,0,0" HorizontalAlignment="Left" CornerRadius="3" Padding="9,2" BorderThickness="1"
-                                        Background="{Binding Level, Converter={StaticResource LevelDim}}"
-                                        BorderBrush="{Binding Level, Converter={StaticResource LevelBrush}}">
-                                    <TextBlock Text="{Binding Fate}" Style="{StaticResource Pill.Text}" Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                                </Border>
-
-                                <Border Margin="0,14,0,0" Padding="12,10" CornerRadius="8" Background="{StaticResource Brush.EmberDim}" BorderBrush="#66FF8A3D" BorderThickness="1"
-                                        Visibility="{Binding HasMelt, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="{Binding MeltNote}" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Foreground="{StaticResource Brush.Paper}"/>
-                                </Border>
-
-                                <TextBlock Text="PATH" Style="{StaticResource Section}"/>
-                                <TextBox Text="{Binding Path, Mode=OneWay}" Style="{StaticResource Readout}" AutomationProperties.Name="Path"/>
-
-                                <TextBlock Text="WHAT HAPPENED TO IT" Style="{StaticResource Section}"/>
-                                <ItemsControl ItemsSource="{Binding Story}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="0,0,0,9">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="62"/>
-                                                    <ColumnDefinition Width="16"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{Binding Time}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Faint}" FontSize="11" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                                                <Ellipse Grid.Column="1" Width="7" Height="7" VerticalAlignment="Top" Margin="0,6,0,0" HorizontalAlignment="Left"
-                                                         Fill="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding Text}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
-                                    <Button Style="{StaticResource Btn.Subtle}" Margin="0,0,8,8" Visibility="{Binding HasProcess, Converter={StaticResource BoolToVis}}"
-                                            Command="{Binding DataContext.ShowProcessCommand, ElementName=Root}">
-                                        <TextBlock>
-                                            <Run Text="Show "/><Run Text="{Binding ProcessName, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" on the process map"/>
-                                        </TextBlock>
-                                    </Button>
-                                    <Button Content="Copy path" Style="{StaticResource Btn.Subtle}" Margin="0,0,0,8" Command="{Binding DataContext.CopyPathCommand, ElementName=Root}"/>
-                                </WrapPanel>
+                        <Border Grid.Row="1" Style="{StaticResource Notice.Watch}" Padding="14,9" Margin="20,0,20,12"
+                                Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding Note}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Watch}"/>
+                                <Button Content="Show the created files" Style="{StaticResource Btn.Secondary}" Padding="11,5" FontSize="12"
+                                        Margin="0,8,0,0" HorizontalAlignment="Left" Command="{Binding ShowCreatedCommand}"
+                                        ToolTip="Turn on the Created chip. Files that were only made, not run, moved or removed, are hidden by default."
+                                        Visibility="{Binding CanShowCreated, Converter={StaticResource BoolToVis}}"/>
                             </StackPanel>
-                        </ScrollViewer>
+                        </Border>
+
+                        <v:MapCanvas Grid.Row="2" x:Name="Map" Root="{Binding Root}" Shape="{Binding Shape}"
+                                     AutomationProperties.Name="File tree" AutomationProperties.LiveSetting="Polite"
+                                     AutomationProperties.HelpText="Use arrow keys to select, Enter to activate, F to fit, plus or minus to zoom."
+                                     SelectedKey="{Binding SelectedKey, Mode=TwoWay}"
+                                     Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"/>
+
+                        <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Margin="20,0"
+                                    Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
+                            <Border Width="64" Height="64" CornerRadius="32" Background="{StaticResource Brush.EmberDim}" BorderBrush="{StaticResource Brush.EmberLine}" BorderThickness="1" HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="26" Foreground="{StaticResource Brush.Ember}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="No file activity yet" Style="{StaticResource Text.Title}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,18,0,6"/>
+                            <TextBlock Style="{StaticResource Text.Muted}" TextAlignment="Center" HorizontalAlignment="Center">
+                                This fills in as programs make, rename and delete files. A program that runs and then deletes itself shows up here, dripping. You can also open the files of an earlier run.
+                            </TextBlock>
+                            <WrapPanel HorizontalAlignment="Center" Margin="0,18,0,0">
+                                <Button Content="Open an earlier session..." Style="{StaticResource Btn.Primary}" Command="{Binding Hub.OpenFileCommand}" Margin="0,0,8,0"/>
+                                <Button Content="Go to set-up" Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.OpenSetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        Visibility="{Binding DataContext.ShowStartPrompt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <v:MapKey Grid.Row="3" Items="{Binding Legend}"/>
                     </Grid>
-                </Grid>
-            </Border>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource Inspector.Panel}" Padding="0">
+                    <Grid>
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="26,0"
+                                    Visibility="{Binding HasSelection, Converter={StaticResource NotToVis}}">
+                            <TextBlock Text="Pick a file" Style="{StaticResource Text.Title}" HorizontalAlignment="Center"/>
+                            <TextBlock Style="{StaticResource Para}" Foreground="{StaticResource Brush.Faint}" TextAlignment="Center" Margin="0,8,0,0">
+                                Click a file to see its history: who made it, ran it, renamed it and deleted it, and when.
+                            </TextBlock>
+                        </StackPanel>
+
+                        <Grid Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" DataContext="{Binding Selected}">
+                                <StackPanel Margin="20,20,20,22">
+                                    <TextBlock Text="File details" Style="{StaticResource Section.Title}" Margin="0,0,0,14"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource IconWell}" Width="36" Height="36" Margin="0,0,12,0">
+                                            <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="15" Foreground="{StaticResource Brush.AccentHover}"
+                                                       HorizontalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Title}" TextWrapping="Wrap"/>
+                                            <Border Style="{StaticResource LevelTag}" Margin="0,10,0,0">
+                                                <TextBlock Text="{Binding Fate}" Style="{StaticResource Tag.Text}"/>
+                                            </Border>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Margin="0,14,0,0" Padding="14,11" CornerRadius="{StaticResource Radius.Control}" Background="{StaticResource Brush.EmberDim}" BorderBrush="{StaticResource Brush.EmberLine}" BorderThickness="1"
+                                            Visibility="{Binding HasMelt, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding MeltNote}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Paper}"/>
+                                    </Border>
+
+                                    <TextBlock Text="PATH" Style="{StaticResource Section}"/>
+                                    <TextBox Text="{Binding Path, Mode=OneWay}" Style="{StaticResource Readout}" AutomationProperties.Name="Path"/>
+
+                                    <TextBlock Text="WHAT HAPPENED TO IT" Style="{StaticResource Section}"/>
+                                    <ItemsControl ItemsSource="{Binding Story}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="64"/>
+                                                        <ColumnDefinition Width="16"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Time}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Faint}" FontSize="{StaticResource Size.DataSmall}" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                                                    <Ellipse Grid.Column="1" Width="7" Height="7" VerticalAlignment="Top" Margin="0,7,0,0" HorizontalAlignment="Left"
+                                                             Fill="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Text}" Style="{StaticResource Para}"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                        <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,8,8" Visibility="{Binding HasProcess, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding DataContext.ShowProcessCommand, ElementName=Root}">
+                                            <TextBlock>
+                                                <Run Text="Show "/><Run Text="{Binding ProcessName, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" on the process map"/>
+                                            </TextBlock>
+                                        </Button>
+                                        <Button Content="Copy path" Style="{StaticResource Btn.Secondary}" Margin="0,0,0,8" Command="{Binding DataContext.CopyPathCommand, ElementName=Root}"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
-    </Grid>
+    </ScrollViewer>
 </UserControl>
