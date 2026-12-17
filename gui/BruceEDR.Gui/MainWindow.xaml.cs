@@ -12,14 +12,14 @@ public partial class MainWindow : Window
     private TrayIcon? _tray;
 
     private void CanFindPage(object sender, System.Windows.Input.CanExecuteRoutedEventArgs e)
-        => e.CanExecute = Pages is { IsVisible: true, IsEnabled: true };
+        => e.CanExecute = Pages is { IsVisible: true, IsEnabled: true } && !Dialogs.IsOpen;
 
-    private void FindPage(object sender, System.Windows.Input.ExecutedRoutedEventArgs e)
+    private async void FindPage(object sender, System.Windows.Input.ExecutedRoutedEventArgs e)
     {
         // The Learn modules, lessons, rule challenges and incidents are listed after the tabs once the Learn pages have been read.
         if (!_vm.Learn.IsLoaded) _ = _vm.Learn.EnsureLoadedAsync();
-        var finder = new Views.PageFinder(Pages, _vm.Learn.FinderEntries) { Owner = this };
-        bool chosen = finder.ShowDialog() == true && Pages.IsEnabled;
+        var finder = new Views.PageFinder(Pages, _vm.Learn.FinderEntries);
+        bool chosen = await Dialogs.ShowAsync(finder, finder.InitialFocus) && Pages.IsEnabled;
         if (chosen && finder.Target.Length > 0)
             _ = OpenLearnTargetAsync(finder.Target);
         else if (chosen && finder.Destination is { IsEnabled: true } page)
@@ -117,13 +117,9 @@ public partial class MainWindow : Window
 
     private void UpdateTrayStatus()
     {
-        // With no engine in this app the tray says what the service is doing, not "not monitoring" while it monitors the PC.
-        string line = !_vm.IsLive ? _vm.ServiceWatch.TrayLine
-                    : _vm.IsMonitorOnly ? "BruceEDR: monitoring (monitor only)"
-                    : "BruceEDR: monitoring (enforcing)";
-        // Scout has its own switch: the tooltip says whether it is watching, so "monitor only" is never the whole story.
-        if (_vm.Scout.TrayLine.Length > 0) line += "\n" + _vm.Scout.TrayLine;
-        _tray?.SetStatus(line);
+        // One sentence from the real state (TrayTooltip): with no engine in this app it says what the service is doing, not "not
+        // monitoring" while it monitors the PC, and Scout's own switch follows after a semicolon.
+        _tray?.SetStatus(TrayTooltip.Compose(_vm.IsLive, _vm.IsMonitorOnly, _vm.ServiceWatch.TrayLine, _vm.Scout.TrayLine));
     }
 
     /// <summary>The unlock box in the lockdown banner: the password goes to the service and is never kept, logged or shown.</summary>

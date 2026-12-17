@@ -2350,7 +2350,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             var prompt = await Samples.PrepareSubmitAsync(target);
             if (prompt is null) return;
-            if (!Views.SubmitSampleDialog.Confirm(Application.Current?.MainWindow, prompt.Title, prompt.Text))
+            if (!await Views.SubmitSampleDialog.ConfirmAsync(Application.Current?.MainWindow, prompt.Title, prompt.Text))
             {
                 Samples.Cancelled(prompt);
                 return;

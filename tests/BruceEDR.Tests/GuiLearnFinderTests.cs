@@ -20,7 +20,7 @@ public sealed class GuiLearnFinderTests
         Assert.Contains(".Concat((learn ?? Array.Empty<LearnFinderEntry>()).Where(l => l.Kind != \"Page\")", finder);   // the Learn tab itself is already in the list
         Assert.Contains("new Entry(null, l.Title, LearnIcon(l.Kind), l.Kind, l.Target)", finder);   // not a tab: a Target, and the kind in the shortcut column
         Assert.Contains("public string Target =>", finder);
-        Assert.Contains("if (Results.SelectedItem is Entry) DialogResult = true;", finder);     // Enter opens a Learn line as well as a tab
+        Assert.Contains("if (Results.SelectedItem is Entry) Done(true);", finder);     // Enter opens a Learn line as well as a tab
 
         string main = Gui("MainWindow.xaml.cs");
         Assert.Contains("new Views.PageFinder(Pages, _vm.Learn.FinderEntries)", main);
@@ -29,6 +29,6 @@ public sealed class GuiLearnFinderTests
         Assert.Contains("if (!await _vm.Learn.OpenTargetAsync(target)) _vm.SelectedTabIndex = MainViewModel.LearnTabIndex;", main);   // a line that cannot open still shows Learn, where the notice is
         Assert.Contains("if (!_vm.Learn.IsLoaded) _ = _vm.Learn.EnsureLoadedAsync();", main);
         // The finder still opens only while the pages can be used (not during set-up).
-        Assert.Contains("bool chosen = finder.ShowDialog() == true && Pages.IsEnabled;", main);
+        Assert.Contains("bool chosen = await Dialogs.ShowAsync(finder, finder.InitialFocus) && Pages.IsEnabled;", main);
     }
 }

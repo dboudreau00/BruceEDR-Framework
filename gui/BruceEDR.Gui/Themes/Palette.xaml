@@ -12,6 +12,7 @@
 
     <!-- Background layers -->
     <Color x:Key="Ink">#0C0E15</Color>        <!-- app background -->
+    <Color x:Key="Scrim">#CC0C0E15</Color>    <!-- the dim sheet behind a dialog: the ground at 80%, so the page shows through and is plainly out of reach -->
     <Color x:Key="InkRaised">#10121C</Color>  <!-- rail / header / status bar / wells -->
     <Color x:Key="Panel">#141721</Color>      <!-- cards / surfaces -->
     <Color x:Key="PanelHover">#1D2130</Color>
@@ -68,6 +69,7 @@
     <SolidColorBrush x:Key="Brush.Ink"        Color="{StaticResource Ink}"/>
     <SolidColorBrush x:Key="Brush.InkRaised"  Color="{StaticResource InkRaised}"/>
     <SolidColorBrush x:Key="Brush.Panel"      Color="{StaticResource Panel}"/>
+    <SolidColorBrush x:Key="Brush.Scrim"      Color="{StaticResource Scrim}"/>
     <SolidColorBrush x:Key="Brush.PanelHover" Color="{StaticResource PanelHover}"/>
     <SolidColorBrush x:Key="Brush.Line"       Color="{StaticResource Line}"/>
     <SolidColorBrush x:Key="Brush.LineSoft"   Color="{StaticResource LineSoft}"/>
@@ -160,6 +162,7 @@
 
     <Style x:Key="Text.Body" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
+        <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="FontSize" Value="{StaticResource Size.Body}"/>
         <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
     </Style>
@@ -180,11 +183,13 @@
 
     <!-- Secondary text: a sentence under a title, a caption under a figure -->
     <Style x:Key="Text.Muted" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
         <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
 
     <Style x:Key="Text.Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="FontSize" Value="{StaticResource Size.Small}"/>
         <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
         <Setter Property="TextWrapping" Value="Wrap"/>

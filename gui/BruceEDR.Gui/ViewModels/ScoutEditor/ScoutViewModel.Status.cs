@@ -347,10 +347,23 @@ public sealed partial class ScoutViewModel
     // -------------------------------------------------------------- the lockdown banner
     public bool ShowLockdown => _status.Lockdown is not null;
 
+    /// <summary>
+    /// The banner's sentence says only what is known. A lockdown whose state file could not be read has no rule name and no time
+    /// (the date is the default 0001-01-01), and then the sentence leaves both out instead of printing an empty name and a year 1.
+    /// </summary>
     public string LockdownTitle
-        => _status.Lockdown is { } l
-            ? $"LOCKDOWN: Scout rule {l.RuleId} locked this PC down at {l.SinceUtc.ToLocalTime():yyyy-MM-dd HH:mm}. {Plural(l.Changes.Count, "change is", "changes are")} in force until the unlock password is entered."
-            : "";
+    {
+        get
+        {
+            if (_status.Lockdown is not { } l) return "";
+            string who = string.IsNullOrWhiteSpace(l.RuleId) ? "Scout" : $"Scout rule {l.RuleId}";
+            string when = l.SinceUtc.Year < 2000 ? "" : $" at {l.SinceUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
+            string tail = l.Changes.Count > 0
+                ? $"{Plural(l.Changes.Count, "change is", "changes are")} in force until the unlock password is entered."
+                : "No changes are listed; the unlock password still clears the lockdown.";
+            return $"LOCKDOWN: {who} locked this PC down{when}. {tail}";
+        }
+    }
 
     public IReadOnlyList<string> LockdownChanges => _status.Lockdown?.Changes ?? Array.Empty<string>();
 

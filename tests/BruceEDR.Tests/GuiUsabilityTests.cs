@@ -58,11 +58,16 @@ public class GuiUsabilityTests
         Assert.Equal("0,1,0,0", (string?)bottom.Attribute("BorderThickness"));          // a line between the list and the box
         Assert.Equal("ScrollViewer", dock.Elements().Last().Name.LocalName);             // the list takes what is left, and scrolls
         var texts = bottom.Descendants(Wpf + "TextBlock").ToList();
-        foreach (var bound in new[] { "{Binding RailDetail}", "{Binding AppVersion}" })
-            Assert.Equal("{StaticResource Nav.ShortHidden}", (string?)texts.Single(t => (string?)t.Attribute("Text") == bound).Attribute("Style"));
+        // The card is the machine, its state and (on a tall rail) the detail line; the version is the card's tooltip, not a line.
+        Assert.Equal("{StaticResource Nav.ShortHidden}", (string?)texts.Single(t => (string?)t.Attribute("Text") == "{Binding RailDetail}").Attribute("Style"));
+        Assert.DoesNotContain(texts, t => (string?)t.Attribute("Text") == "{Binding AppVersion}");
         Assert.Null(texts.Single(t => (string?)t.Attribute("Text") == "{Binding RailStatus}").Attribute("Style"));   // the status itself stays
         Assert.Contains(bottom.Descendants(Wpf + "Setter"),                                                             // and the version is a hover away
             s => (string?)s.Attribute("Property") == "ToolTip" && (string?)s.Attribute("Value") == "{Binding AppVersion}");
+        // Only the items scroll: the brand, the search box and the card are docked outside the scroll viewer and stay where they are,
+        // and the viewer keeps the selected item in view when it is resized (a banner appears, the window gets shorter).
+        Assert.Equal("{StaticResource Nav.Find}", (string?)dock.Elements(Wpf + "Button").Single().Attribute("Style"));
+        Assert.Equal("True", (string?)dock.Elements(Wpf + "ScrollViewer").Single().Attributes().Single(a => a.Name.LocalName == "Nav.KeepSelectedInView").Value);
 
         var hidden = styles.Single(s => (string?)s.Attribute(x + "Key") == "Nav.ShortHidden");
         var trigger = hidden.Descendants(Wpf + "DataTrigger").Single();
@@ -81,6 +86,9 @@ public class GuiUsabilityTests
         string nav = Gui("Views", "Nav.cs");
         Assert.Contains("Selector.SelectedEvent", nav);
         Assert.Contains("BringIntoView()", nav);
+        // And again after the layout that follows, and whenever the list is resized (the rail gets shorter under a lockdown banner).
+        Assert.Contains("DispatcherPriority.Loaded", nav);
+        Assert.Contains("viewer.SizeChanged += OnRailMeasured;", nav);
     }
 
     // ------------------------------------------------------------ W2: the reasons stay in view
@@ -320,14 +328,15 @@ public class GuiUsabilityTests
         // Once, with very fast typing, letters and the Enter were lost. Keys typed right after Ctrl+K reach the finder as soon as it
         // is active, which can be before Loaded, where the box used to get the focus.
         var window = XDocument.Parse(Gui("Views", "PageFinder.xaml")).Root!;
-        Assert.Equal("{Binding ElementName=Query}", (string?)window.Attribute("FocusManager.FocusedElement"));
         Assert.Equal("OnText", (string?)window.Attribute("PreviewTextInput"));
         Assert.Equal("OnKey", (string?)window.Attribute("PreviewKeyDown"));
         Assert.Equal("Query", (string?)window.Descendants(Wpf + "TextBox").Single().Attribute(X + "Name"));
 
         string code = Gui("Views", "PageFinder.xaml.cs");
-        Assert.Contains("Activated += (_, _) => FocusQuery();", code);
-        Assert.Contains("Loaded += (_, _) => FocusQuery();", code);
+        // The finder is a card in the window's dialog layer now: it is shown with the box focused at once (DialogHost.ShowAsync), so keys typed
+        // straight after Ctrl+K cannot go to a window that is not there yet.
+        Assert.Contains("InitialFocus => Query", code);
+        Assert.Contains("target.Focus();", Gui("Views", "DialogHost.cs"));
 
         // Text that lands anywhere else in the window goes into the box, after what is already there.
         string text = After(code, "private void OnText(");
@@ -336,12 +345,15 @@ public class GuiUsabilityTests
         Assert.Contains("Query.AppendText(e.Text);", text);
         Assert.Contains("e.Handled = true;", text);
 
-        // Enter filters again when the chosen row does not match the box, then opens the first match, never a stale one.
-        string enter = After(code, "case Key.Enter:");
-        enter = enter[..enter.IndexOf("break;", StringComparison.Ordinal)];
-        Assert.Contains("if (Results.SelectedItem is not Entry chosen || !Matches(chosen, Query.Text)) RefreshResults();", enter);
-        Assert.True(enter.IndexOf("RefreshResults()", StringComparison.Ordinal) < enter.IndexOf("DialogResult = true", StringComparison.Ordinal));
-        Assert.Contains("_pages.Where(p => Matches(p, query))", code);   // one rule for the list and for Enter
+        // Enter opens the line the box text selects at the moment it is acted on (FinderChoice.Pick, tested below), after the input
+        // already queued, then puts the list on that line, filtering again first when the list has not caught up.
+        string enter = After(code, "private void OpenWhatTheBoxSays()");
+        enter = enter[..enter.IndexOf("\n    }", StringComparison.Ordinal)];
+        Assert.Contains("DispatcherPriority.Background", enter);
+        Assert.Contains("FinderChoice.Pick(titles, Query.Text, highlighted, _chosenByHand)", enter);
+        Assert.Contains("RefreshResults();", enter);
+        Assert.True(enter.IndexOf("RefreshResults()", StringComparison.Ordinal) < enter.IndexOf("Done(true)", StringComparison.Ordinal));
+        Assert.Contains("FinderChoice.Filter(titles, query)", code);   // one rule for the list and for Enter
     }
 
     // ------------------------------------------------------------ issue 105: what a screen reader can find

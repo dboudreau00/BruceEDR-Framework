@@ -11,12 +11,50 @@ public static class Nav
     public static readonly System.Windows.Input.RoutedCommand FindPage = new();
 
     // The sidebar scrolls when the window is short, so a tab chosen by Ctrl+number or from another screen
-    // must bring itself into view, or the selection would sit out of sight.
+    // must bring itself into view, or the selection would sit out of sight. It is done after the layout that follows the choice
+    // (a choice made while the window is still being built, or while the banner above changes the rail's height, is measured
+    // late), and KeepSelectedInView repeats it whenever the list is resized.
     static Nav()
     {
         EventManager.RegisterClassHandler(typeof(TabItem), System.Windows.Controls.Primitives.Selector.SelectedEvent,
-            new RoutedEventHandler((sender, _) => (sender as TabItem)?.BringIntoView()));
+            new RoutedEventHandler((sender, _) =>
+            {
+                if (sender is not TabItem tab) return;
+                tab.BringIntoView();
+                tab.Dispatcher.BeginInvoke(() => { if (tab.IsSelected) tab.BringIntoView(); }, System.Windows.Threading.DispatcherPriority.Loaded);
+            }));
     }
+
+    /// <summary>
+    /// On the rail's ScrollViewer: whenever it is shown or resized, the selected item is brought back into view, so a window that
+    /// gets shorter (a banner appears, the window is resized, the scaling changes) never leaves the chosen page under the search
+    /// box or the machine card.
+    /// </summary>
+    public static readonly DependencyProperty KeepSelectedInViewProperty = DependencyProperty.RegisterAttached(
+        "KeepSelectedInView", typeof(bool), typeof(Nav), new PropertyMetadata(false, OnKeepSelectedInViewChanged));
+    public static bool GetKeepSelectedInView(DependencyObject o) => (bool)o.GetValue(KeepSelectedInViewProperty);
+    public static void SetKeepSelectedInView(DependencyObject o, bool v) => o.SetValue(KeepSelectedInViewProperty, v);
+
+    private static void OnKeepSelectedInViewChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not ScrollViewer viewer) return;
+        viewer.Loaded -= OnRailMeasured;
+        viewer.SizeChanged -= OnRailMeasured;
+        if (e.NewValue is true)
+        {
+            viewer.Loaded += OnRailMeasured;
+            viewer.SizeChanged += OnRailMeasured;
+        }
+    }
+
+    private static void OnRailMeasured(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ScrollViewer viewer) return;
+        viewer.Dispatcher.BeginInvoke(() => SelectedItemOf(viewer)?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private static TabItem? SelectedItemOf(ScrollViewer viewer)
+        => viewer.Content is Panel panel ? panel.Children.OfType<TabItem>().FirstOrDefault(t => t.IsSelected) : null;
 
     public static readonly DependencyProperty IconProperty = DependencyProperty.RegisterAttached(
         "Icon", typeof(string), typeof(Nav), new PropertyMetadata(""));
@@ -60,6 +98,7 @@ public static class Nav
             var group = RailLayout.Members(entry.Group);
             SetOrder(tab, RailLayout.Position(i));
             SetGroup(tab, entry.Group);
+            SetCrumb(tab, RailLayout.Crumb(entry.Group, entry.Title));
             SetSection(tab, RailLayout.StartsGroup(i) ? RailLayout.Heading(entry.Group) : "");
             AutomationProperties.SetPositionInSet(tab, group.ToList().FindIndex(m => m.TabIndex == i) + 1);
             AutomationProperties.SetSizeOfSet(tab, group.Count);
@@ -70,6 +109,12 @@ public static class Nav
     /// <summary>The window's TabItems in the order the rail shows them (what Find a page lists).</summary>
     public static IEnumerable<TabItem> InRailOrder(TabControl pages)
         => pages.Items.OfType<TabItem>().Select((tab, index) => (tab, index)).OrderBy(p => GetOrder(p.tab)).ThenBy(p => p.index).Select(p => p.tab);
+
+    /// <summary>The page's part of the header breadcrumb: its title, or "" when the group's name already says it (RailLayout.Crumb).</summary>
+    public static readonly DependencyProperty CrumbProperty = DependencyProperty.RegisterAttached(
+        "Crumb", typeof(string), typeof(Nav), new PropertyMetadata(""));
+    public static string GetCrumb(DependencyObject o) => (string)o.GetValue(CrumbProperty);
+    public static void SetCrumb(DependencyObject o, string v) => o.SetValue(CrumbProperty, v);
 
     /// <summary>Small heading shown above this item: the first item of each sidebar group sets it.</summary>
     public static readonly DependencyProperty SectionProperty = DependencyProperty.RegisterAttached(
@@ -92,4 +137,28 @@ public static class Nav
         "BadgeLevel", typeof(string), typeof(Nav), new PropertyMetadata("neutral"));
     public static string GetBadgeLevel(DependencyObject o) => (string)o.GetValue(BadgeLevelProperty);
     public static void SetBadgeLevel(DependencyObject o, string v) => o.SetValue(BadgeLevelProperty, v);
+}
+
+/// <summary>
+/// Puts a thin space between the letters of a word, for the rail's group labels: the reference letter-spaces its small capitals
+/// and WPF has no letter spacing. A single space between words is kept as it is.
+/// </summary>
+public sealed class LetterSpacedConverter : System.Windows.Data.IValueConverter
+{
+    private const char Thin = '\u2009';
+
+    public object Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+    {
+        string text = value as string ?? "";
+        var spaced = new System.Text.StringBuilder(text.Length * 2);
+        for (int i = 0; i < text.Length; i++)
+        {
+            spaced.Append(text[i]);
+            if (i < text.Length - 1 && text[i] != ' ' && text[i + 1] != ' ') spaced.Append(Thin);
+        }
+        return spaced.ToString();
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+        => throw new NotSupportedException();
 }
