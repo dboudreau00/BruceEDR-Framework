@@ -821,7 +821,8 @@
                                                TextWrapping="Wrap" TextAlignment="Right" Margin="14,0,0,0"/>
                                 </Grid>
                             </Border>
-                            <Border Style="{StaticResource Health.Row}">
+                            <!-- What this window's own engine started. With no engine here "not started" would read as the service's state. -->
+                            <Border Style="{StaticResource Health.Row}" Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
