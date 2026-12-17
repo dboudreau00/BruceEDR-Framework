@@ -7,16 +7,30 @@ namespace BruceEDR.Gui.Views;
 
 public partial class PageFinder : Window
 {
-    private sealed record Entry(TabItem Page, string Title, string Icon, string Shortcut);
+    /// <summary>
+    /// One line of the list. A tab has its <see cref="Page"/> and its shortcut. Something that is not a tab (a Learn lesson or
+    /// incident) has no Page: its <see cref="Target"/> says where it goes and its Shortcut line holds what kind of thing it is.
+    /// </summary>
+    private sealed record Entry(TabItem? Page, string Title, string Icon, string Shortcut, string Target = "");
     private readonly Entry[] _pages;
+    private readonly IInputElement? _returnFocusTo;
+
+    /// <summary>The tab the person chose; null for Esc, and for a chosen line that is not a tab (then <see cref="Target"/> is set).</summary>
     public TabItem? Destination => (Results.SelectedItem as Entry)?.Page;
+
+    /// <summary>Where a chosen line that is not a tab goes ("" for a tab or for nothing chosen).</summary>
+    public string Target => (Results.SelectedItem as Entry)?.Target ?? "";
 
     public PageFinder(TabControl pages)
     {
-        // In the order the rail shows them, not the order of the tabs, so the list reads like the rail.
+        // Esc gives the focus back to what had it, so a keyboard user is not dropped at the top of the window.
+        _returnFocusTo = Keyboard.FocusedElement;
+        // In the order the rail shows them, not the order of the tabs, so the list reads like the rail. Only the tabs that can be
+        // opened now: a disabled or hidden tab is not offered.
         _pages = Nav.InRailOrder(pages)
             .Where(p => p.IsEnabled && p.Visibility == Visibility.Visible)
             .Select(p => new Entry(p, p.Header.ToString() ?? "", Nav.GetIcon(p), p.ToolTip?.ToString() ?? ""))
+            // Lines that are not tabs (the Learn lessons, modules and incidents) go here, after the tabs: .Concat(...) of Entry values.
             .ToArray();
         InitializeComponent();
         TitleBar.UseAppColours(this);
@@ -26,6 +40,14 @@ public partial class PageFinder : Window
         // the start (the XAML), and takes the focus again whenever the window becomes active.
         Activated += (_, _) => FocusQuery();
         Loaded += (_, _) => FocusQuery();
+        Closed += (_, _) => RestoreFocus();
+    }
+
+    /// <summary>After Esc (or the close box) the focus goes back to where it was. A chosen page is focused by the window itself.</summary>
+    private void RestoreFocus()
+    {
+        if (DialogResult == true || _returnFocusTo is not UIElement { IsVisible: true } element) return;
+        element.Dispatcher.BeginInvoke(() => element.Focus(), System.Windows.Threading.DispatcherPriority.Input);
     }
 
     private void FocusQuery()
@@ -69,7 +91,7 @@ public partial class PageFinder : Window
             case Key.Enter:
                 // Enter opens what the box says now: a list that has not caught up with the box is filtered again first.
                 if (Results.SelectedItem is not Entry chosen || !Matches(chosen, Query.Text)) RefreshResults();
-                if (Destination != null) DialogResult = true;
+                if (Results.SelectedItem is Entry) DialogResult = true;
                 break;
             case Key.Down when Query.IsKeyboardFocused: Select(Results.SelectedIndex + 1); break;
             case Key.Up when Query.IsKeyboardFocused: Select(Results.SelectedIndex - 1); break;
