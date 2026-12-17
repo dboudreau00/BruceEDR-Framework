@@ -20,16 +20,17 @@ namespace BruceEDR.Gui.Views;
 /// </summary>
 public sealed class WorldMapCanvas : FrameworkElement
 {
-    private static readonly Pen LandPen = Frozen(new Pen(Solid(0x33, 0x3E, 0x57), 1));
-    private static readonly Brush LandFill = Solid(0x17, 0x1D, 0x2B);
-    private static readonly Pen GridPen = Frozen(new Pen(Solid(0x13, 0x17, 0x23), 1));
-    private static readonly Pen HighlightPen = Frozen(new Pen(Solid(0x7C, 0x6C, 0xFF), 1.5));
+    // The values of Themes/Palette.xaml. A canvas draws in code, so it cannot name a brush: when the palette moves, move these with it.
+    private static readonly Pen LandPen = Frozen(new Pen(Solid(0x3C, 0x42, 0x58), 1));      // LineStrong
+    private static readonly Brush LandFill = Solid(0x1B, 0x1F, 0x2C);                       // Control
+    private static readonly Pen GridPen = Frozen(new Pen(Solid(0x17, 0x1A, 0x25), 1));
+    private static readonly Pen HighlightPen = Frozen(new Pen(Solid(0x90, 0x78, 0xFA), 1.5));
     private static readonly Brush Ocean = OceanBrush();
 
-    private static readonly Color SafeC = Color.FromRgb(0x34, 0xD3, 0x99);
-    private static readonly Color WatchC = Color.FromRgb(0xF2, 0xB3, 0x3D);
-    private static readonly Color ThreatC = Color.FromRgb(0xF2, 0x55, 0x5A);
-    private static readonly Color AccentC = Color.FromRgb(0x7C, 0x6C, 0xFF);
+    private static readonly Color SafeC = Color.FromRgb(0x58, 0xDF, 0xB0);
+    private static readonly Color WatchC = Color.FromRgb(0xF5, 0xBD, 0x6A);
+    private static readonly Color ThreatC = Color.FromRgb(0xFF, 0x7B, 0x89);
+    private static readonly Color AccentC = Color.FromRgb(0x90, 0x78, 0xFA);
 
     private static readonly Dictionary<Color, MarkerInk> Inks = new()
     {
@@ -75,7 +76,7 @@ public sealed class WorldMapCanvas : FrameworkElement
 
     private static Brush OceanBrush()
     {
-        var b = new RadialGradientBrush(Color.FromArgb(0xFF, 0x0E, 0x13, 0x22), Color.FromArgb(0x00, 0x0E, 0x13, 0x22))
+        var b = new RadialGradientBrush(Color.FromArgb(0xFF, 0x14, 0x17, 0x21), Color.FromArgb(0x00, 0x14, 0x17, 0x21))
         {
             Center = new Point(0.5, 0.45),
             GradientOrigin = new Point(0.5, 0.45),
@@ -366,18 +367,18 @@ public sealed class WorldMapCanvas : FrameworkElement
         var ring = Frozen(new Pen(Solid(Color.FromArgb(0xA0, AccentC.R, AccentC.G, AccentC.B)), 1.2));
         dc.DrawEllipse(Solid(Color.FromArgb(0x30, AccentC.R, AccentC.G, AccentC.B)), ring, p, 7, 7);
         dc.DrawEllipse(accent, null, p, 3, 3);
-        var label = Text($"{home.CountryCode} (region setting)", Solid(Color.FromRgb(0x99, 0xA2, 0xB8)));
+        var label = Text($"{home.CountryCode} (region setting)", Solid(Color.FromRgb(0xA4, 0xAC, 0xC2)));
         dc.DrawText(label, new Point(p.X + 10, p.Y + 4));
     }
 
     private void DrawLabel(DrawingContext dc, MapMarker m, double w)
     {
-        var fg = m.IsHighlighted ? Solid(Color.FromRgb(0xE8, 0xEC, 0xF5)) : Solid(Color.FromRgb(0x99, 0xA2, 0xB8));
+        var fg = m.IsHighlighted ? Solid(Color.FromRgb(0xF1, 0xF2, 0xFB)) : Solid(Color.FromRgb(0xA4, 0xAC, 0xC2));
         var t = Text(m.CountryCode, fg);
         double x = m.X + m.Radius + 5;
         if (x + t.Width > w - 2) x = m.X - m.Radius - 5 - t.Width;
         var bg = new Rect(x - 3, m.Y - t.Height / 2 - 1, t.Width + 6, t.Height + 2);
-        dc.DrawRoundedRectangle(Solid(Color.FromArgb(0xC0, 0x0B, 0x0E, 0x18)), null, bg, 3, 3);
+        dc.DrawRoundedRectangle(Solid(Color.FromArgb(0xC0, 0x10, 0x12, 0x1C)), null, bg, 3, 3);
         dc.DrawText(t, new Point(x, m.Y - t.Height / 2));
     }
 

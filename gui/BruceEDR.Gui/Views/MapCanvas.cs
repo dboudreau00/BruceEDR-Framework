@@ -46,23 +46,25 @@ public sealed class MapCanvas : FrameworkElement
     public event EventHandler<MapNode>? NodeActivated;
 
     // ---------------------------------------------------------------- palette
+    // The values of Themes/Palette.xaml (Paper, Mist, Faint, Accent, Safe, Watch, Threat, Info, Ember). A canvas draws in code, so
+    // it cannot name a brush: when the palette moves, move these with it.
 
-    private static readonly Color PaperC = Color.FromRgb(0xE8, 0xEC, 0xF5);
-    private static readonly Color MistC = Color.FromRgb(0x99, 0xA2, 0xB8);
-    private static readonly Color FaintC = Color.FromRgb(0x5C, 0x64, 0x79);
-    private static readonly Color AccentC = Color.FromRgb(0x7C, 0x6C, 0xFF);
+    private static readonly Color PaperC = Color.FromRgb(0xF1, 0xF2, 0xFB);
+    private static readonly Color MistC = Color.FromRgb(0xA4, 0xAC, 0xC2);
+    private static readonly Color FaintC = Color.FromRgb(0x91, 0x9B, 0xB4);
+    private static readonly Color AccentC = Color.FromRgb(0x90, 0x78, 0xFA);
 
     private static readonly Brush Paper = Solid(PaperC);
     private static readonly Brush Mist = Solid(MistC);
     private static readonly Brush Faint = Solid(FaintC);
     /// <summary>Secondary text on a node: readable on the dark card, still quieter than the label.</summary>
-    private static readonly Brush SubInk = Solid(Color.FromRgb(0x80, 0x89, 0xA0));
-    private static readonly Brush Backdrop = Solid(Color.FromRgb(0x07, 0x09, 0x10));
-    private static readonly Brush Vignette = RadialBrush(Color.FromArgb(0x00, 0, 0, 0), Color.FromArgb(0x66, 0, 0, 0), 0.55);
-    private static readonly Brush Dot = Solid(Color.FromArgb(0x30, 0x6C, 0x78, 0x9A));
-    private static readonly Brush CardFill = Solid(Color.FromArgb(0xF0, 0x0B, 0x0E, 0x18));
-    private static readonly Pen CardPen = Frozen(new Pen(Solid(Color.FromRgb(0x2A, 0x31, 0x44)), 1));
-    private static readonly Pen LinkPen = Frozen(new Pen(Solid(Color.FromRgb(0x37, 0x41, 0x5A)), 1.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
+    private static readonly Brush SubInk = Solid(FaintC);
+    private static readonly Brush Backdrop = Solid(Color.FromRgb(0x0F, 0x11, 0x1B));   // the reference's graph ground
+    private static readonly Brush Vignette = RadialBrush(Color.FromArgb(0x00, 0, 0, 0), Color.FromArgb(0x55, 0, 0, 0), 0.55);
+    private static readonly Brush Dot = Solid(Color.FromArgb(0xC0, 0x34, 0x38, 0x4B));
+    private static readonly Brush CardFill = Solid(Color.FromArgb(0xF2, 0x10, 0x12, 0x1C));   // InkRaised
+    private static readonly Pen CardPen = Frozen(new Pen(Solid(Color.FromRgb(0x3C, 0x42, 0x58)), 1));   // LineStrong
+    private static readonly Pen LinkPen = Frozen(new Pen(Solid(Color.FromRgb(0x51, 0x59, 0x77)), 1.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
     private static readonly Pen SelectPen = Frozen(new Pen(Solid(AccentC), 2));
     private static readonly Pen HoverPen = Frozen(new Pen(Solid(Color.FromArgb(0xB0, PaperC.R, PaperC.G, PaperC.B)), 1.2));
     private static readonly Pen GlowPen = Frozen(new Pen(Solid(Color.FromArgb(0x55, AccentC.R, AccentC.G, AccentC.B)), 6));
@@ -92,15 +94,15 @@ public sealed class MapCanvas : FrameworkElement
 
     private static readonly Dictionary<string, Ink> Inks = new()
     {
-        ["threat"] = new(Color.FromRgb(0xF2, 0x55, 0x5A)),
-        ["watch"] = new(Color.FromRgb(0xF2, 0xB3, 0x3D)),
-        ["safe"] = new(Color.FromRgb(0x34, 0xD3, 0x99)),
-        ["info"] = new(Color.FromRgb(0x4C, 0x8D, 0xFF)),
+        ["threat"] = new(Color.FromRgb(0xFF, 0x7B, 0x89)),
+        ["watch"] = new(Color.FromRgb(0xF5, 0xBD, 0x6A)),
+        ["safe"] = new(Color.FromRgb(0x58, 0xDF, 0xB0)),
+        ["info"] = new(Color.FromRgb(0x75, 0xB5, 0xFF)),
         ["ember"] = new(Color.FromRgb(0xFF, 0x8A, 0x3D)),
         ["drop"] = new(Color.FromRgb(0xA7, 0x8B, 0xFA)),
         ["deleted"] = new(Color.FromRgb(0x8A, 0x93, 0xA8)),
         ["renamed"] = new(Color.FromRgb(0x38, 0xBD, 0xF8)),
-        ["created"] = new(Color.FromRgb(0x34, 0xD3, 0x99)),
+        ["created"] = new(Color.FromRgb(0x58, 0xDF, 0xB0)),
         ["accent"] = new(AccentC)
     };
 
@@ -763,10 +765,10 @@ public sealed class MapCanvas : FrameworkElement
         double radius = n.Kind == MapKind.Root ? 8 : n.Kind == MapKind.Group ? 6 : 5;
         var fill = new LinearGradientBrush(
             n.Kind is MapKind.Root or MapKind.Group
-                ? Color.FromArgb(0xFF, (byte)(0x12 + ink.Color.R / 24), (byte)(0x14 + ink.Color.G / 24), (byte)(0x22 + ink.Color.B / 20))
-                : Color.FromRgb(0x16, 0x1B, 0x2A),
-            Color.FromRgb(0x0E, 0x12, 0x1E), 90);
-        if (n.Melt) fill = new LinearGradientBrush(Color.FromRgb(0x2E, 0x1A, 0x12), Color.FromRgb(0x14, 0x10, 0x16), 90);
+                ? Color.FromArgb(0xFF, (byte)(0x18 + ink.Color.R / 24), (byte)(0x1B + ink.Color.G / 24), (byte)(0x2A + ink.Color.B / 20))
+                : Color.FromRgb(0x1B, 0x1F, 0x2C),   // Control
+            Color.FromRgb(0x14, 0x17, 0x21), 90);   // Panel
+        if (n.Melt) fill = new LinearGradientBrush(Color.FromRgb(0x30, 0x1E, 0x16), Color.FromRgb(0x17, 0x13, 0x1A), 90);
         fill.Freeze();
 
         // Calm nodes keep a neutral edge so the ones that matter are the ones with colour.
