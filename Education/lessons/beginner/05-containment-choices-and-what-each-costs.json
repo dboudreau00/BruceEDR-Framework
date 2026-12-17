@@ -1,0 +1,90 @@
+{
+  "id": "b5-containment-choices-and-what-each-costs",
+  "module": "beginner",
+  "order": 5,
+  "title": "Containment choices and what each one costs",
+  "minutes": 7,
+  "summary": "Pick the containment action that stops the attack you are looking at, and say what it costs.",
+  "sections": [
+    {
+      "heading": "Six choices in the lab",
+      "text": "In the exercises you can choose one of six containment actions. Kill process ends a process and the programs it started. Suspend process freezes a process so that it can be examined. Remove persistence removes the autostarts a process created: Run values, scheduled tasks, services and Startup files. Block network blocks the machine's traffic to the outside. Isolate host cuts the machine off from every network except the security team's. Disable account disables the user account the attacker is using.\n\nThe lab never does any of this to your PC. It records your choice, compares it with the answers the incident accepts, and shows you what a right choice would have prevented."
+    },
+    {
+      "heading": "Match the action to what the attack has done",
+      "text": "The right action depends on where the attack is. If a program is running and about to do harm, ending or freezing it works. If it has already finished, ending it does nothing. In incident 4 a script created three ways to start again and then exited. Killing wscript.exe is pointless, because the script has already finished. Remove persistence is the action that undoes what it left behind.\n\nIf data is being sent out, as in incident 9, cut the network before the upload finishes. If credentials were stolen, as in incident 7, ending the tool is too late, because the dump already exists. You isolate the machine and disable the account, and then reset the passwords."
+    },
+    {
+      "heading": "What each one costs",
+      "text": "Every action costs something. Ending a process destroys what exists only in its memory, which is why the product's own response rules collect a forensic package before they end anything. Suspending is gentler, and a suspended false positive can be released, while an ended one cannot. Blocking the network or isolating the host stops the user working online. Disabling an account locks out a real person.\n\nCost is the reason to choose the smallest action that actually stops the attack, and the reason to choose a larger one when you are not sure what has already happened."
+    },
+    {
+      "heading": "When you are not sure, widen",
+      "text": "In incident 6 a remote access trojan was calling home. Ending the process is right, and isolating the host is right too, because a person may have been at the keyboard and you do not yet know what they did. Isolating is the cautious answer when the cost of being wrong is large and the cost of waiting is small.\n\nUnsure is not the same as unsafe to act. Pick the answer you can defend, write down why, and follow it with the checks that tell you whether it was enough."
+    },
+    {
+      "heading": "The real product is careful too",
+      "text": "When BruceEDR runs in enforce mode, it suspends the process first, because freezing it makes every later step safe against its pid being reused. A containment guard refuses to touch a process that keeps Windows running or one you put on the safe-process list. A response that is wrong in one place is a response that could take a machine down, so the product assumes it can be wrong."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 4 and then incident 2. In each, before you choose, write down what the attack has already finished and what is still to come. Then pick the action that matches the situation.\n\nWhen the report arrives, compare your choice with the accepted answers and read the text on what a security team would do, which includes steps the lab cannot do for you, such as checking other machines."
+    }
+  ],
+  "keyPoints": [
+    "Kill, suspend, remove persistence, block network, isolate host, disable account: each answers a different situation.",
+    "Choose the action that fits what the attack has already done. Killing a finished script changes nothing.",
+    "Cut the network before the upload finishes. After a credential dump, isolate and reset.",
+    "Every action has a cost. Pick the smallest that works, and widen when you are unsure."
+  ],
+  "check": [
+    {
+      "question": "In incident 4 a script created a Run value, a scheduled task and a Startup shortcut, and then exited. Which containment works?",
+      "options": [
+        "Kill the script's process, wscript.exe, together with everything it started.",
+        "Block the machine's network so that nothing it starts can connect out.",
+        "Remove the autostarts that the script created, and delete the program."
+      ],
+      "answer": 2,
+      "why": "The script has already finished, so there is nothing left to end. What it left behind will start the program again at the next sign-in. Removing the autostarts is the action that matches the situation. Blocking the network would not remove any of the three ways back."
+    },
+    {
+      "question": "You are not sure what a process has done yet. You want to look at it without letting it carry on. Which action fits?",
+      "options": [
+        "Kill it, because a dead process cannot do any more harm.",
+        "Suspend it, so that it is frozen and can be examined.",
+        "Remove its persistence, so that it cannot start again."
+      ],
+      "answer": 1,
+      "why": "Suspending freezes the process and keeps everything in its memory for inspection. A suspended process that turns out to be harmless can be released. Ending it destroys what exists only in memory and cannot be undone, and it removes no autostart."
+    },
+    {
+      "question": "A remote access trojan has been calling home, and a person may already have used the machine. Which choice is the most defensible?",
+      "options": [
+        "Isolate the host and investigate, since a person may already have acted.",
+        "Kill the process and consider the job done, because the process is gone.",
+        "Suspend the process and leave it frozen on the network until the weekend."
+      ],
+      "answer": 0,
+      "why": "Killing the process stops the trojan, but it does not tell you what the person did while they were connected. Isolating limits further reach while you find out, and it can be reversed. Leaving a frozen process on a connected network leaves the problem where it is."
+    }
+  ],
+  "tryIncidents": [
+    2,
+    4
+  ],
+  "terms": [
+    {
+      "term": "Containment",
+      "meaning": "Limiting an attack once you know it is one: ending or freezing a process, blocking the network, isolating the machine."
+    },
+    {
+      "term": "Isolate host",
+      "meaning": "Cut the machine off from every network except the security team's."
+    },
+    {
+      "term": "Persistence",
+      "meaning": "Anything that makes a program start again after a restart."
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "id": "a2-reading-a-chain-when-the-obvious-answer-is-wrong",
+  "module": "advanced",
+  "order": 2,
+  "title": "Reading a chain when the obvious answer is wrong",
+  "minutes": 8,
+  "summary": "Find the process that actually deserves the action when the first alert, the name or the signature points at the wrong one.",
+  "sections": [
+    {
+      "heading": "The obvious answer",
+      "text": "The obvious answer is to act on the process that the first alert names. Usually that is right. This lesson is about the cases where it is not, and what to ask so that you notice.\n\nIn incident 10 the first alert is on powershell.exe, which has just added a Defender exclusion. By the time you read it, PowerShell has exited. Ending it stops nothing. The real problem is its parent, svcupd.exe, an unsigned program in C:\\Users\\Public. The warning is on the child, the target is the parent."
+    },
+    {
+      "heading": "Four questions",
+      "text": "First, who is the actor? Not whose name is on the alert, but which process is making the decisions. Second, what did it start or touch next? Third, is its identity, name, path and signer, consistent with what it is doing? Fourth, what has already finished? A finished process cannot be ended, but what it left behind still matters."
+    },
+    {
+      "heading": "Code inside a genuine program",
+      "text": "Some attacks do not run their own program. An attacker can inject code into a running genuine process, by opening it with the right to write to its memory and to start a thread inside it. Or they can hollow it out: start a genuine program and replace what it runs, so that the name and path stay benign while the contents are anything at all. BruceEDR can see one process opening another, as ProcessAccess signals, and it scores the opens that its rules describe, such as opening LSASS with write or thread-creation rights at 80 points. It works from the events Windows reports, so what a program does inside its own memory is mostly out of its view.\n\nThe consequence is that the name and signer on the alert are the victim's, not the attacker's. The behaviour is the evidence."
+    },
+    {
+      "heading": "Side-loading and trusted updaters",
+      "text": "A genuine, signed program can be made to load an attacker's library: the attacker places a library with the expected name next to the program, and Windows loads it from there. This is DLL side-loading. A genuine updater can also be the delivery route: it fetches a file, writes it to a folder, and runs it, and the updater is real while the file is not.\n\nIn both cases the first question has a trap. The program is genuine, signed and perhaps on your trusted list, so the instinct is to close the alert. The right question is what it just loaded or wrote, and whether that is consistent with its job."
+    },
+    {
+      "heading": "Lineage can lie",
+      "text": "The chain on screen is what the monitor reported. A program can choose its parent, which is PPID spoofing, so a real Word to PowerShell chain can read as Explorer to PowerShell. Lineage is a good clue and a poor proof. When it looks perfectly ordinary and the behaviour does not, believe the behaviour."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 10 and, at the first alert, write the four questions and your answers before you act. Then play incidents 16 and 17 when they are available, and ask the same four questions of each. For each, say what the obvious answer would have been, and why it is wrong."
+    }
+  ],
+  "keyPoints": [
+    "The process on the first alert is not always the one to act on. Ask who the actor is.",
+    "A finished child cannot be ended. Act on the parent and on what it left behind.",
+    "Code can run inside a genuine program, so its name and signer are the victim's, not the attacker's.",
+    "Ask what a genuine program just loaded or wrote, and whether that fits its job.",
+    "Lineage is reported, not proven. When the behaviour disagrees with it, believe the behaviour."
+  ],
+  "check": [
+    {
+      "question": "An alert names a signed, well-known updater that has just written a new executable into a user folder and started it. What is the best first question?",
+      "options": [
+        "What did it fetch and from where, and does that fit the updater's job?",
+        "Is the signature valid? If it is, the alert can be closed as a false positive.",
+        "Which user is signed in, and has that user's password recently been changed?"
+      ],
+      "answer": 0,
+      "why": "The signature tells you that the updater is genuine, and the alert is about what it did. A genuine updater can be the delivery route for something that is not genuine. What it fetched and where it came from is where the answer is."
+    },
+    {
+      "question": "Why can the real attack be inside a program that is genuine, signed and trusted?",
+      "options": [
+        "Because trusted programs are never scored, so attackers deliberately pick them.",
+        "Because signatures are removed from a program's file once it starts running.",
+        "Because attacker code can run inside it, so the name and signer are the victim's."
+      ],
+      "answer": 2,
+      "why": "Trust attaches to the file and the publisher. If code is loaded into the process, or the process is replaced from inside, the file and the publisher are unchanged and the behaviour is not. Trusted programs are still scored, but their discount lowers the verdict, which is exactly why the behaviour must be read."
+    },
+    {
+      "question": "A chain reads explorer.exe, then powershell.exe, and looks ordinary, but the PowerShell command line is encoded and hidden and it connects to a bare address. What should you remember?",
+      "options": [
+        "Explorer never starts PowerShell, so a chain like this must have been forged.",
+        "A program can choose its parent, so lineage is context and behaviour has to agree.",
+        "Lineage is proof, so an ordinary chain means the alert is a false positive."
+      ],
+      "answer": 1,
+      "why": "Parent spoofing exists, so a plain chain is not an alert in itself. But Explorer starting PowerShell is also perfectly normal, so a plain chain is not a forgery either. What decides is the command line and what the process does, and those say attack."
+    }
+  ],
+  "tryIncidents": [
+    10,
+    16,
+    17
+  ],
+  "terms": [
+    {
+      "term": "Injection",
+      "meaning": "Running attacker code inside another, running program."
+    },
+    {
+      "term": "Hollowing",
+      "meaning": "Starting a genuine program and replacing what it runs, so the name and path look benign."
+    },
+    {
+      "term": "PPID spoofing",
+      "meaning": "Choosing another program as the parent of a new process."
+    }
+  ]
+}

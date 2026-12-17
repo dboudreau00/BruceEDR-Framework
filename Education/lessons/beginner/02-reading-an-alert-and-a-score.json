@@ -1,0 +1,95 @@
+{
+  "id": "b2-reading-an-alert-and-a-score",
+  "module": "beginner",
+  "order": 2,
+  "title": "Reading an alert and a score",
+  "minutes": 7,
+  "summary": "Read an alert's score, reasons and verdict, and say what it proves and what it does not.",
+  "sections": [
+    {
+      "heading": "What an alert shows",
+      "text": "An alert is the engine telling you that one process reached the warn or the contain verdict. It names the process and its process id (pid), the verdict, the score, and the reasons. Each reason says what was seen, how many points it added, which rule scored it, and which ATT&CK technique it belongs to. ATT&CK is a public catalogue of attacker behaviour, and a technique id such as T1059.001 is a way to look the behaviour up.\n\nIt also shows the lineage: who started this process, and who started that one. The next lesson is about reading it."
+    },
+    {
+      "heading": "A score is a running total",
+      "text": "Every reason adds points to the process that did the thing. In incident 5 a rule that looks for downloaders adds 45 points when curl.exe writes a program into a Temp folder. In incident 1 one rule adds 45 points because Word started PowerShell, and another adds 55 because the command line downloads a script and runs it in memory. The first example is a single suspicious step. The second is several steps by the same process, and together they push its score far past a single warning.\n\nThe score is a suspicion, not a conviction. It says how much of what this process did looks like an attack, and nothing about who is behind it."
+    },
+    {
+      "heading": "The two lines",
+      "text": "Two numbers turn a score into a verdict. At or above the warn score the verdict is warn. At or above the contain score it is the contain verdict. Below warn, the engine allows and keeps watching.\n\nIn the lab exercises the lines are fixed at warn 40 and contain 70, so everyone sees the same thing. On your own PC the numbers come from the monitoring profile you chose on the set-up screen. Aggressive warns at 40 and contains at 70. Neutral warns at 50 and contains at 80, and does not flag a program for reading a folder named after itself. You can edit both numbers."
+    },
+    {
+      "heading": "Read the reasons, not only the total",
+      "text": "Two processes can both have a score of 75 and mean very different things. One may have earned it with a single high rule on one odd step. Another may have earned it with five separate behaviours that all fit one story: started by an Office program, hidden window, a download, a new file in a user folder, a connection to a bare address. The second is far more convincing.\n\nThe engine tries not to count the same thing twice. A rule and a built-in check that describe the same behaviour on the same event are counted once, and a repeated behaviour is capped. But two different checks that merely overlap in meaning can both add points, so read what each reason actually says and ask whether it fits the story you can see."
+    },
+    {
+      "heading": "A word that misleads: quarantine",
+      "text": "You will see [QUARANTINE] in the console and the log next to a process. In BruceEDR that is only the code's name for the contain verdict, meaning the score reached the contain line. It does not mean that a file was moved. In this project, quarantine means moving a file into the encrypted vault and nothing else. When you read an alert, read it as: the engine has decided that this process should be contained."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 1 and then incident 5. For each, write down four things from the first alert: which process, which verdict, what score, and which reasons. Then watch how the score moves over the rest of the incident. In one of them it reaches the contain line, and in the other it never does.\n\nDecide, from the reasons and not from the numbers, whether you believe the verdict, and compare your decision with the explanation in the report at the end."
+    }
+  ],
+  "keyPoints": [
+    "An alert names a process and shows its verdict, score, reasons and lineage.",
+    "The score is the total of the reasons. It is a suspicion, not proof.",
+    "In the lab, warn is 40 and contain is 70. Your own PC uses the lines of your monitoring profile.",
+    "Read each reason and ask whether the reasons fit one story.",
+    "[QUARANTINE] in the console is the name of the contain verdict. It does not mean a file was moved."
+  ],
+  "check": [
+    {
+      "question": "In the lab, a process reaches a score of 55. What does the engine decide?",
+      "options": [
+        "Allow, because nothing is contained until the score is 100.",
+        "The contain verdict, because 55 is more than half of the way to 100.",
+        "Warn. It is past 40 and not yet at 70."
+      ],
+      "answer": 2,
+      "why": "There are two lines, not one percentage. At 40 the engine warns and at 70 it raises the contain verdict. A warn tells you to look at the process, and it is not an order to act. The 100 in the wrong options does not exist as a line."
+    },
+    {
+      "question": "An alert says a process has a score of 80. What should you do before you contain it?",
+      "options": [
+        "Read the reasons and the lineage, and check that they fit one story.",
+        "Nothing more. A score above the contain line is already proof enough.",
+        "Wait until it passes 100, so that you can be completely certain first."
+      ],
+      "answer": 0,
+      "why": "A score above the line says the evidence added up that far. It does not say the evidence is right. Incident 5 warns on an ordinary developer build because one rule describes the behaviour of a downloader. The reasons and the context are what let you tell the difference. Waiting for 100 is no better, because a score has no natural ceiling that means certainty."
+    },
+    {
+      "question": "The live console prints [QUARANTINE] beside a process. What has happened to that process's files?",
+      "options": [
+        "The program was moved into the vault, so that it can no longer run.",
+        "Nothing has moved. It is the code's name for the contain verdict.",
+        "The process has been ended and its files have been deleted from disk."
+      ],
+      "answer": 1,
+      "why": "The word is a historical name for the contain verdict. Quarantine in BruceEDR means one thing, moving a file into the vault, and the verdict alone moves nothing. Whether anything is done depends on the mode and on the response rules."
+    }
+  ],
+  "tryIncidents": [
+    1,
+    2
+  ],
+  "terms": [
+    {
+      "term": "Score",
+      "meaning": "The running total of the points a process has earned from reasons. A suspicion, not a proof."
+    },
+    {
+      "term": "Reason",
+      "meaning": "One observation that added or removed points, with the rule that scored it."
+    },
+    {
+      "term": "Warn score, contain score",
+      "meaning": "The two lines on the score: at the first the verdict is warn, at the second it is the contain verdict."
+    },
+    {
+      "term": "ATT&CK technique",
+      "meaning": "An id in MITRE's public catalogue of attacker behaviour, such as T1059.001."
+    }
+  ]
+}

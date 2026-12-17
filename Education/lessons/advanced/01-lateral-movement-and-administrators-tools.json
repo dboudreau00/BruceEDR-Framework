@@ -1,0 +1,90 @@
+{
+  "id": "a1-lateral-movement-and-administrators-tools",
+  "module": "advanced",
+  "order": 1,
+  "title": "Lateral movement and administrators' tools",
+  "minutes": 7,
+  "summary": "Recognise an attacker moving from one machine to another with the tools an administrator uses, and respond to both machines.",
+  "sections": [
+    {
+      "heading": "Moving sideways",
+      "text": "After the first machine falls, the attacker's next goal is usually another one: a file server, a database, a machine where an administrator is signed in. Moving from one machine to another inside a network is lateral movement. It needs credentials, which is why the credential lessons come first, and a way to run something on the other side.\n\nThe way is nearly always an administrator's own toolkit. That is the point. These tools are built to do exactly this, so each step looks like administration."
+    },
+    {
+      "heading": "Three tools in one chain",
+      "text": "Incident 8 uses three. WMI, the Windows management interface, runs a command on a remote machine. The tell is on the receiving side: the parent of the new PowerShell is wmiprvse.exe, the WMI provider host, because that is what runs a command that arrived through WMI. The ADMIN$ share is the hidden share that maps to a machine's Windows folder. A file written to \\\\192.0.2.15\\ADMIN$ lands in the Windows folder of that server, and it travels over SMB on port 445. sc.exe is the service control tool, and sc.exe \\\\192.0.2.15 create makes a service on another machine that runs the copied file. A second call starts it.\n\nCopy, create, start. At the end the attacker is running code on a server, and no vulnerability was needed, only a valid administrator credential."
+    },
+    {
+      "heading": "What gives it away",
+      "text": "Each step is ordinary. The context is not. The PowerShell is hidden and its command is encoded with -enc, while real administration scripts rarely hide what they do. It is 03:25 in the morning. WMI started it, so it came from elsewhere. The file being pushed is an unknown program, not a patch. The shipped rules score the encoded command at 40 points and the obfuscation markers in the decoded script at 35, and together they reach the contain verdict on the PowerShell. A service created from a command line scores 45 on sc.exe, a warn of its own."
+    },
+    {
+      "heading": "This machine is a hop, not the start",
+      "text": "The alert is on a workstation, but that machine was only the stepping stone. The WMI command came from somewhere else, and the server at the other end may already be running the service. So the response has two halves. Isolate this host and disable the administrator account that is being used. Then check the server: the service and the file, and where the command really came from. A security team would isolate both machines, delete the service and the file on the server, and trace the account back to the machine that issued the command.\n\nIt matters that an account was used, not only a machine. The recovery has to reset that account everywhere it works."
+    },
+    {
+      "heading": "Making it harder",
+      "text": "Two changes shrink this class of attack. Give administrators separate accounts for separate tiers, so that an account that can manage a server is not also signed in on a workstation. And block SMB between workstations and servers wherever it is not needed, so that a workstation cannot reach the ADMIN$ share of a server at all."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 8. Write down the three steps of the chain with their times. List which facts you used to decide that this is not routine administration. Then name the two machines you have to act on, and what you would do on each."
+    }
+  ],
+  "keyPoints": [
+    "Lateral movement is moving from one machine to another with the administrators' own tools: WMI, admin shares, sc.exe.",
+    "A PowerShell whose parent is wmiprvse.exe was started remotely.",
+    "The context, not the tools, gives it away: hidden, encoded, at night, pushing an unknown file.",
+    "The alerted machine is a hop. Respond on both machines, and disable the account.",
+    "Separate admin accounts per tier and blocked SMB between workstations and servers reduce the risk."
+  ],
+  "check": [
+    {
+      "question": "The parent of a hidden PowerShell is wmiprvse.exe. What does that tell you?",
+      "options": [
+        "A Windows update is installing and has started PowerShell to finish its work.",
+        "The command came from another machine, run remotely through WMI.",
+        "The user opened PowerShell from the Start menu and chose to hide its window."
+      ],
+      "answer": 1,
+      "why": "A user who opens PowerShell from the Start menu would have Explorer as its parent. The WMI provider host is what runs a command that arrived over WMI, so the command came from somewhere else. That is why an alert on this machine is the middle of the story, not the start."
+    },
+    {
+      "question": "You have isolated the workstation that ran the hidden PowerShell. Why is the incident not over?",
+      "options": [
+        "An isolated workstation reconnects by itself after an hour, so the attack resumes.",
+        "Isolating a machine deletes the logs, so nothing can be traced afterwards.",
+        "The attack has already reached the server, and the account it used still works."
+      ],
+      "answer": 2,
+      "why": "The alert is on a hop. The file was already copied to the server and a service created to run it. Isolating one machine does not touch the other, and does nothing about an account that works everywhere. The server and the account are the next things to check."
+    },
+    {
+      "question": "Which change makes this kind of attack harder over the long run?",
+      "options": [
+        "Use separate administrator accounts per tier, and block SMB from workstations to servers.",
+        "Switch PowerShell off on every machine, because attackers cannot use what is not there.",
+        "Make every user's password longer, so that stolen credentials are harder to use."
+      ],
+      "answer": 0,
+      "why": "The attacker needed a credential that works on a server and a path from a workstation to the server's admin share. Tiered accounts and blocked SMB remove both. A longer password does not help once a credential has been stolen, and switching PowerShell off breaks administration without stopping WMI or sc.exe."
+    }
+  ],
+  "tryIncidents": [
+    8
+  ],
+  "terms": [
+    {
+      "term": "Lateral movement",
+      "meaning": "Moving from one machine to another inside a network."
+    },
+    {
+      "term": "ADMIN$",
+      "meaning": "The hidden administrative share that maps to a machine's Windows folder."
+    },
+    {
+      "term": "WMI",
+      "meaning": "Windows Management Instrumentation: a management interface that can also run commands on another machine."
+    }
+  ]
+}

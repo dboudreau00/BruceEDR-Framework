@@ -1,0 +1,90 @@
+{
+  "id": "m2-evasion-and-masquerading",
+  "module": "mastery",
+  "order": 2,
+  "title": "Evasion and masquerading: names are not evidence",
+  "minutes": 7,
+  "summary": "Judge a process by where it runs from, who signed it, who started it and what it does, and know where a behavioural check can be dodged.",
+  "sections": [
+    {
+      "heading": "A name is a claim",
+      "text": "Anyone can copy a program and give it any name. A malicious program called svchost.exe, igfxhlp.exe or teamsupd.exe is only a malicious program with a name that is meant to be ignored. So the first rule of reading a process at this level is that its name tells you what it claims, and nothing about what it is."
+    },
+    {
+      "heading": "What is harder to fake",
+      "text": "Four things are costlier to fake than a name. Where the file lives: in incident 6 the program igfxhlp.exe runs from AppData\\Roaming\\Intel\\GfxHelper, but real Intel software installs under Program Files, where a standard user cannot write. In incident 1 the second stage is teamsupd.exe in the user's own Teams folder, a place the user can write. Who signed it: unsigned, or signed by a name that does not belong to the product. Who started it: a program from Downloads started by Explorer is a different story from a service started by the system. And what it does, which is the one thing an attacker cannot hide while it still has to do its job.\n\nNames in other places lie in the same way. A Run value called OneDriveSync that points to a program in Temp is not OneDrive."
+    },
+    {
+      "heading": "Identity you can check",
+      "text": "BruceEDR has a field for this. The platform field gives the Windows component that a process verifiably is, such as wmiprvse.exe or svchost.exe, and it is set only when the image sits at that component's own location in a folder no standard user can write. Unlike the process name, it cannot be had by renaming a file. The shipped LSASS rule uses it to leave out the genuine WMI host, the Defender engine and Task Manager. When you write an exemption, prefer identity like this over a name."
+    },
+    {
+      "heading": "Evading the detector",
+      "text": "Attackers also shape their behaviour to the checks they expect. A beacon that sleeps for a random time over a wide range has a spread too large to look regular, and the beacon check stays quiet. A check-in once a day never collects enough samples. A program that encrypts a file in place under its own name is not seen by a rename check. An encoded command line hides the words a rule is looking for, although the decoded script may still be seen through AMSI. Pick the right lesson from each of these. Not that checks are useless, but that no single check is enough, and that a defender combines signals that fail in different ways: location, parent, signature, command line, connections."
+    },
+    {
+      "heading": "Say what you do not see",
+      "text": "BruceEDR is a prototype for learning. It sees what ETW reports, on one machine. A quiet engine is not the same as a quiet network. When you write a conclusion, say what the evidence does and does not cover. That is part of the skill, and it is what the report's reader needs."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 21. For every process whose name you recognise, check the path, the signer and the parent before you trust the name, and write down the claim the name makes and what the evidence says.\n\nThen play incident 20, where no new file is dropped at all, and ask what is left to see when there is no new program."
+    }
+  ],
+  "keyPoints": [
+    "A name is a claim. Anyone can copy a program and rename it.",
+    "Where the file lives, who signed it, who started it and what it does are costlier to fake.",
+    "Use identity that cannot be had by renaming, such as the platform field, in an exemption.",
+    "Every check has a way round it. Combine signals that fail in different ways, and say what you cannot see."
+  ],
+  "check": [
+    {
+      "question": "A process named svchost.exe is running from C:\\Users\\Public. What is the best first reading?",
+      "options": [
+        "A normal Windows service, because svchost.exe is the name of a system process.",
+        "A false positive, because that name is on the trusted list of every PC.",
+        "Suspicious. The genuine svchost.exe lives in System32, where users cannot write."
+      ],
+      "answer": 2,
+      "why": "The name is a claim and the folder is evidence. Genuine system components sit in protected folders. A program with a system name in a folder any user can write is a common disguise, and the platform field exists so that rules can tell the two apart."
+    },
+    {
+      "question": "Why is a rule that fires on a process name alone weak?",
+      "options": [
+        "Names are too long to compare quickly, so a name rule slows the engine down.",
+        "A rename costs the attacker nothing, so a rule should look at behaviour, location and signer.",
+        "Windows prevents a signed program from being renamed, so the rule would almost never fire."
+      ],
+      "answer": 1,
+      "why": "A rename costs the attacker nothing, and it defeats a name rule completely. A rule that describes behaviour, such as a command line, a registry write or a pipe name, is harder to dodge."
+    },
+    {
+      "question": "A beacon sleeps for a random time between 30 seconds and 10 minutes. BruceEDR's beacon check says nothing. What does that mean?",
+      "options": [
+        "It needs a regular rhythm, so a wide random sleep slips by. Other evidence must catch it.",
+        "There is no beacon, because the check would certainly have found one by now.",
+        "The check is broken after an update and should be replaced as soon as possible."
+      ],
+      "answer": 0,
+      "why": "The check measures how regular the gaps are, and a wide random sleep is not regular. That is a known limit, and the code says so. Where the program runs from, what it loaded, the pipe it opened and the autostart it wrote are the other places the evidence is."
+    }
+  ],
+  "tryIncidents": [
+    21,
+    20
+  ],
+  "terms": [
+    {
+      "term": "Masquerading",
+      "meaning": "Giving a malicious program the name or look of a legitimate one."
+    },
+    {
+      "term": "Platform field",
+      "meaning": "A rule field that names the Windows component a process verifiably is, set only for a genuine file in a protected location."
+    },
+    {
+      "term": "Evasion",
+      "meaning": "Shaping behaviour so that a detection check does not fire."
+    }
+  ]
+}
