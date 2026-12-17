@@ -144,6 +144,7 @@
 
                         <Grid Background="{StaticResource Brush.InkRaised}">
                             <v:WorldMapCanvas x:Name="Map" Margin="6"
+                                              AutomationProperties.Name="World map of outbound traffic. The destinations list beside it has the same places."
                                               World="{Binding World}"
                                               Markers="{Binding Markers}"
                                               Home="{Binding Home}">
