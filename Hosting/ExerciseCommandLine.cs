@@ -58,7 +58,8 @@ public static class ExerciseCommandLine
         }
 
         string? key = LaunchModes.Value(args, "--exercise") is { } v && !v.StartsWith("--", StringComparison.Ordinal) ? v : null;
-        IReadOnlyList<ExerciseIncident> chosen = incidents;
+        // No number: the starter set of ten, as before there were modules. The other incidents are played by number or by module.
+        IReadOnlyList<ExerciseIncident> chosen = ExerciseCatalog.StarterSet(incidents) is { Count: > 0 } starter ? starter : incidents;
         if (key is not null)
         {
             var one = ExerciseCatalog.Find(incidents, key);

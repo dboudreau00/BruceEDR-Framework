@@ -52,12 +52,50 @@ public sealed class EducationCommandLineTests : IDisposable
         var files = Directory.GetFiles(_out).Select(f => Path.GetFileName(f)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
         Assert.Equal(new[] { "exercise-certificate-20261213-093000.pdf", "exercise-report-20261213-093000.md" }, files);
         string md = File.ReadAllText(Path.Combine(_out, files[1]));
-        foreach (var i in Shipped()) Assert.Contains($"### {i.Number}. {i.Info.Title}", md);
+        var starter = ExerciseCatalog.StarterSet(Shipped());
+        foreach (var i in starter) Assert.Contains($"### {i.Number}. {i.Info.Title}", md);
+        Assert.Equal(starter.Count, System.Text.RegularExpressions.Regex.Matches(md, @"^### \d+\. ", System.Text.RegularExpressions.RegexOptions.Multiline).Count);
 
         var verify = new StringWriter();
         Assert.Equal(0, ExerciseCommandLine.Verify(Path.Combine(_out, files[0]), verify));
         Assert.Contains("0123-4567-89AB-CDEF", verify.ToString());
+        Assert.Contains($"BruceEDR starter set ({starter.Count} incidents)", verify.ToString());
+    }
+
+    /// <summary>The shipped incidents plus an eleventh (a copy of the first, renumbered and made a Mastery incident), in a temp folder.</summary>
+    private string DirWithAnEleventh()
+    {
+        string dir = Path.Combine(_dir, "incidents");
+        Directory.CreateDirectory(dir);
+        foreach (var f in Directory.GetFiles(Dir(), "*.jsonl")) File.Copy(f, Path.Combine(dir, Path.GetFileName(f)));
+        string text = File.ReadAllText(Path.Combine(Dir(), "01-phishing-macro-cradle.jsonl"));
+        text = System.Text.RegularExpressions.Regex.Replace(text, "\"order\":\\s*1\\b", "\"order\":11");
+        text = text.Replace("\"name\":\"edu-01-phishing-macro-cradle\"", "\"name\":\"edu-11-extra\"");
+        text = System.Text.RegularExpressions.Regex.Replace(text, "\"difficulty\":\\s*\"[a-z]+\"", "\"difficulty\":\"mastery\"");
+        File.WriteAllText(Path.Combine(dir, "11-extra.jsonl"), text);
+        return dir;
+    }
+
+    [Fact]
+    public void Without_a_module_the_set_is_the_starter_set_of_ten_however_many_incidents_ship_and_a_number_still_plays_one()
+    {
+        var env = Env() with { IncidentsDirectory = DirWithAnEleventh() };
+        var output = new StringWriter();
+        Assert.Equal(0, ExerciseCommandLine.Run(new[] { "--exercise", "--learner", "model-answer", "--out", _out }, TextReader.Null, output, env));
+        string text = output.ToString();
+        Assert.Contains("10 incident(s)", text);
+        Assert.Contains("Grade: A (100%)", text);
+        var report = Directory.GetFiles(_out, "*.md").Single();
+        Assert.DoesNotContain("### 11.", File.ReadAllText(report));
+        var verify = new StringWriter();
+        Assert.Equal(0, ExerciseCommandLine.Verify(Directory.GetFiles(_out, "*.pdf").Single(), verify));
         Assert.Contains("BruceEDR starter set (10 incidents)", verify.ToString());
+
+        var one = new StringWriter();
+        string outOne = Path.Combine(_out, "one");
+        Assert.Equal(0, ExerciseCommandLine.Run(new[] { "--exercise", "11", "--learner", "model-answer", "--out", outOne }, TextReader.Null, one, env));
+        Assert.Contains("1 incident(s)", one.ToString());
+        Assert.Contains("### 11. ", File.ReadAllText(Directory.GetFiles(outOne, "*.md").Single()));
     }
 
     [Fact]

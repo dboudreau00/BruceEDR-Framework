@@ -21,8 +21,9 @@ public class EducationDocsTests
     {
         string doc = Doc();
         var incidents = ExerciseCatalog.LoadDirectory(TeachingFixtures.RepoFile("Replay", "scenarios", "education"), out _);
-        Assert.Equal(10, incidents.Count);
-        foreach (var i in incidents) Assert.Contains($"| {i.Number} | {i.Info.Title} | {i.Info.Difficulty.ToString().ToLowerInvariant()} |", doc);
+        var starter = ExerciseCatalog.StarterSet(incidents);
+        Assert.Equal(10, starter.Count);   // the starter set the page documents; incidents added later are documented with their module
+        foreach (var i in starter) Assert.Contains($"| {i.Number} | {i.Info.Title} | {i.Info.Difficulty.ToString().ToLowerInvariant()} |", doc);
         foreach (var o in new[] { "--exercise", "--speed", "--learner", "--out", "--verify-certificate", "model-answer" }) Assert.Contains(o, doc);
         foreach (var a in Enum.GetNames<ContainmentAction>()) Assert.Contains(a, doc);
     }

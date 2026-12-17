@@ -37,10 +37,12 @@ public class ReplayShippedTests
     }
 
     [Fact]
-    public void The_Shipped_Folder_Has_Fourteen_Replays_And_The_Set_Up_Page_Lists_Them_All()
+    public void The_Shipped_Folder_Has_The_Four_Scenarios_And_Every_Incident_And_The_Set_Up_Page_Lists_Them_All()
     {
         string shipped = TeachingFixtures.RepoFile("Replay", "scenarios");
-        Assert.Equal(14, ReplayLoader.FindShipped(shipped).Length);   // the four scenarios and the ten incidents, as --selftest counts them
+        int incidents = Directory.GetFiles(Path.Combine(shipped, "education"), "*.jsonl").Length;
+        Assert.True(incidents >= 10);
+        Assert.Equal(4 + incidents, ReplayLoader.FindShipped(shipped).Length);   // the four scenarios and the incidents, as --selftest counts them
 
         string setup = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "SetupViewModel.cs"));
         Assert.Contains("ReplayLoader.FindShipped(dir)", setup);

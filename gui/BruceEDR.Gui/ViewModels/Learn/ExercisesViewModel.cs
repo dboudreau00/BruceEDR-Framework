@@ -334,6 +334,10 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
 
     public bool CanStart => _stage == ExerciseStage.Choosing && _library is { Incidents.Count: > 0, Rules: not null } && _selectedChoice is not null;
 
+    /// <summary>"The whole set" is the starter set (incidents 1 to 10), which earns the certificate; the other incidents are played singly or by module.</summary>
+    private static IReadOnlyList<ExerciseIncident> WholeSet(ExerciseLibrary lib)
+        => ExerciseCatalog.StarterSet(lib.Incidents) is { Count: > 0 } starter ? starter : lib.Incidents;
+
     /// <summary>Reads the incidents and the rule packs off the UI thread, the first time the page opens.</summary>
     public async Task EnsureLoadedAsync()
     {
@@ -349,9 +353,10 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
             foreach (var p in lib.Problems.Take(20)) LoadProblems.Add(p);
             if (lib.Incidents.Count > 0)
             {
-                int attacks = lib.Incidents.Count(i => !i.Info.FalsePositive);
-                int benign = lib.Incidents.Count - attacks;
-                Choices.Add(new ExerciseChoice($"The whole set: {lib.Incidents.Count} incidents", null,
+                var whole = WholeSet(lib);
+                int attacks = whole.Count(i => !i.Info.FalsePositive);
+                int benign = whole.Count - attacks;
+                Choices.Add(new ExerciseChoice($"The whole set: {whole.Count} incidents", null,
                     $"Investigate {attacks} attacks and {benign} false {(benign == 1 ? "alarm" : "alarms")}. Completing the full set earns the PDF certificate."));
                 foreach (var i in lib.Incidents)
                     Choices.Add(new ExerciseChoice($"Incident {i.Number}: {i.Info.Title}", i.Number,
@@ -414,7 +419,7 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
     {
         if (!CanStart || _library is null || _selectedChoice is null) return;
         var lib = _library;
-        var chosen = _selectedChoice.Incident is { } n ? lib.Incidents.Where(i => i.Number == n).ToList() : lib.Incidents.ToList();
+        var chosen = _selectedChoice.Incident is { } n ? lib.Incidents.Where(i => i.Number == n).ToList() : WholeSet(lib).ToList();
         if (chosen.Count == 0) return;
 
         var session = new ExerciseSession(chosen, lib.Rules, ExerciseCatalog.StarterSetName, fullSet: _selectedChoice.Incident is null);
