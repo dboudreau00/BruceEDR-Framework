@@ -18,12 +18,18 @@ public sealed record ExerciseEnvironment
     public string? RulesDirectory { get; init; }
     /// <summary>Where reports go when --out is not given; null for Documents\BruceEDR exercises.</summary>
     public string? DefaultOutDirectory { get; init; }
+    /// <summary>The lessons' folder; null for the shipped one.</summary>
+    public string? LessonsDirectory { get; init; }
+    /// <summary>The folder education-progress.json lives in; null for the app's local data folder.</summary>
+    public string? ProgressFolder { get; init; }
 }
 
 /// <summary>
-/// <c>--exercise [&lt;incident&gt;] [--speed &lt;n&gt;] [--learner &lt;file|model-answer&gt;] [--out &lt;dir&gt;]</c> and
-/// <c>--verify-certificate &lt;file.pdf&gt;</c>. The exercise is a replay: it starts no monitor, loads no driver, needs no
-/// administrator, and changes nothing on this PC; the only files it writes are the report and the certificate.
+/// <c>--exercise [&lt;incident&gt; | --module &lt;name&gt;] [--speed &lt;n&gt;] [--learner &lt;file|model-answer&gt;] [--out &lt;dir&gt;] [--progress]</c>,
+/// <c>--verify-certificate &lt;file.pdf&gt;</c>, <c>--lessons [&lt;id&gt; [--answers &lt;list&gt;]]</c> and <c>--progress [--reset]</c>.
+/// The exercise is a replay: it starts no monitor, loads no driver, needs no administrator, and changes nothing on this PC;
+/// the only files it writes are the report and the certificate, and the learner's progress file when asked to
+/// (<c>--module</c> or <c>--progress</c>).
 /// </summary>
 public static class ExerciseCommandLine
 {
@@ -58,8 +64,39 @@ public static class ExerciseCommandLine
         }
 
         string? key = LaunchModes.Value(args, "--exercise") is { } v && !v.StartsWith("--", StringComparison.Ordinal) ? v : null;
-        // No number: the starter set of ten, as before there were modules. The other incidents are played by number or by module.
+        bool wantsModule = HasOption(args, "--module");
+        bool wantsProgress = HasOption(args, "--progress");
+        EducationModule? module = null;
+        string setName = ExerciseCatalog.StarterSetName;
+        // No number and no module: the starter set of ten, as before there were modules. The other incidents are played by number or by module.
         IReadOnlyList<ExerciseIncident> chosen = ExerciseCatalog.StarterSet(incidents) is { Count: > 0 } starter ? starter : incidents;
+        if (wantsModule)
+        {
+            if (!HasOption(args, "--exercise"))
+            {
+                Say("--module goes with --exercise: BruceEDR.exe --exercise --module " + Modules.All[0].Id);
+                return 2;
+            }
+            if (key is not null)
+            {
+                Say($"Choose one incident number or one module, not both: --exercise {key} plays incident {key}; --exercise --module <name> plays a module.");
+                return 2;
+            }
+            if (!Modules.TryParse(LaunchModes.Value(args, "--module"), out var found))
+            {
+                Say($"There is no module '{LaunchModes.Value(args, "--module")}'. The modules are {Modules.IdList}.");
+                return 2;
+            }
+            var mine = Modules.IncidentsOf(found, incidents);
+            if (mine.Count == 0)
+            {
+                Say($"The {found.Name} module has no incident installed yet, so there is nothing to play. Try one of the other modules: {Modules.IdList}.");
+                return 2;
+            }
+            module = found;
+            chosen = mine;
+            setName = found.SetName;
+        }
         if (key is not null)
         {
             var one = ExerciseCatalog.Find(incidents, key);
@@ -112,7 +149,7 @@ public static class ExerciseCommandLine
         }
 
         // ---- play
-        var session = new ExerciseSession(chosen, rules, ExerciseCatalog.StarterSetName, fullSet: key is null);
+        var session = new ExerciseSession(chosen, rules, setName, fullSet: key is null, module: module);
         session.LineAdded += (_, line) => Say(line.Text);
 
         Say("BruceEDR exercise: a replay. No monitor runs and nothing on this PC is touched.");
@@ -161,6 +198,13 @@ public static class ExerciseCommandLine
         Say($"MTTD {D(report.Metrics.Mttd)}, MTTR {D(report.Metrics.Mttr)}, RTO met {report.Metrics.RtoMet} of {report.Metrics.RtoTotal}, " +
             $"RPO met {report.Metrics.RpoMet} of {report.Metrics.RpoTotal}, misses {report.Metrics.Misses}, false positives contained {report.Metrics.FalsePositivesContained}.");
         Say("Report: " + reportPath);
+        if (module is not null || wantsProgress)
+        {
+            var store = new ProgressStore(env.ProgressFolder ?? ProgressStore.DefaultFolder(), () => env.Clock.UtcNow, m => Say(m));
+            Say(store.RecordReport(report, module)
+                ? "Progress saved (--progress shows it)."
+                : "Your progress could not be saved: " + store.LastError);
+        }
         if (report.FullSet)
         {
             var cert = Certificate.From(report, env.Machine());
@@ -170,9 +214,201 @@ public static class ExerciseCommandLine
         }
         else
         {
-            Say("A certificate is for the whole set: run --exercise without an incident number to earn one.");
+            Say("A certificate is for the whole set or a whole module: run --exercise without an incident number, or with --module <name>, to earn one.");
         }
         Say("These are simulated measurements from a lab replay, for practice. Read the report for the walkthrough of each attack.");
+        return 0;
+    }
+
+    private static bool HasOption(IReadOnlyList<string> args, string option)
+        => args.Any(a => string.Equals(a, option, StringComparison.OrdinalIgnoreCase));
+
+    // ------------------------------------------------------------------ lessons
+
+    /// <summary>
+    /// <c>--lessons</c> lists the lessons, <c>--lessons &lt;id&gt;</c> prints one with its check questions, and
+    /// <c>--lessons &lt;id&gt; --answers 1,0,2</c> grades the answers (0 passed, 1 not passed, 2 could not run). Reads files only;
+    /// with <c>--progress</c> it also remembers the result (and, in the list, shows where each lesson stands).
+    /// </summary>
+    public static int Lessons(IReadOnlyList<string> args, TextWriter output, ExerciseEnvironment? env = null)
+    {
+        env ??= new ExerciseEnvironment();
+        void Say(string s) => output.WriteLine(s);
+        string? id = LaunchModes.Value(args, "--lessons") is { } v && !v.StartsWith("--", StringComparison.Ordinal) ? v : null;
+        string? answers = LaunchModes.Value(args, "--answers");
+        bool progress = HasOption(args, "--progress");
+        if (!HasOption(args, "--lessons"))
+        {
+            Say("--answers goes with a lesson: BruceEDR.exe --lessons <id> --answers 1,0,2");
+            return 2;
+        }
+        if (answers is not null && id is null)
+        {
+            Say("--answers needs the lesson to grade: BruceEDR.exe --lessons <id> --answers 1,0,2 (list the ids with --lessons).");
+            return 2;
+        }
+        if (HasOption(args, "--module") || HasOption(args, "--reset"))
+        {
+            Say("--lessons cannot be used with --module or --reset.");
+            return 2;
+        }
+
+        var lessons = LoadLessons(env, Say);
+        if (lessons is null) return 2;
+
+        var store = progress ? new ProgressStore(env.ProgressFolder ?? ProgressStore.DefaultFolder(), null, m => Say(m)) : null;
+        if (id is null)
+        {
+            var snapshot = store?.Load();
+            Say($"BruceEDR lessons: {lessons.Count} lessons in {Modules.All.Count} modules. Read one with --lessons <id>; grade your answers with --answers.");
+            foreach (var m in Modules.All)
+            {
+                Say("");
+                Say($"{m.Name} module: {m.Audience}");
+                var mine = LessonCatalog.In(m, lessons);
+                if (mine.Count == 0) Say("  (no lessons installed)");
+                foreach (var l in mine)
+                {
+                    string state = snapshot is null ? "" : snapshot.Lessons.TryGetValue(l.Id, out var r) ? (r.Passed ? "  [passed]" : "  [read]") : "  [not started]";
+                    Say($"  {l.Id}  {l.Title} ({l.Minutes} min){state}");
+                }
+            }
+            return 0;
+        }
+
+        var lesson = LessonCatalog.Find(lessons, id);
+        if (lesson is null)
+        {
+            Say($"There is no lesson '{id}'. The lessons are:");
+            foreach (var l in lessons) Say($"  {l.Id}  {l.Title}");
+            return 2;
+        }
+
+        if (answers is null)
+        {
+            Print(lesson, Say);
+            if (store is not null && !store.RecordLessonRead(lesson.Id)) Say("Your progress could not be saved: " + store.LastError);
+            return 0;
+        }
+
+        var given = LessonCatalog.ParseAnswers(lesson, answers, out string error);
+        if (given is null)
+        {
+            Say(error);
+            return 2;
+        }
+        var result = LessonCatalog.Grade(lesson, given);
+        Say($"Lesson: {lesson.Title} ({lesson.Module.Name} module)");
+        foreach (var a in result.Answers)
+        {
+            var q = lesson.Check[a.Question];
+            Say($"Question {a.Question + 1}: {q.Question}");
+            Say($"  Your answer: {a.Chosen} ({q.Options[a.Chosen!.Value]}). " + (a.IsRight ? "Right." : $"Not right. The answer is {a.Correct} ({q.Options[a.Correct]})."));
+            Say("  Why: " + a.Why);
+        }
+        Say($"{result.Right} of {result.Total} right. " + (result.Passed
+            ? "Lesson passed."
+            : $"Not passed yet: you need {LessonCatalog.PassMark} of {result.Total}. Read the lesson again and try once more."));
+        if (store is not null)
+            Say(store.RecordLesson(result) ? "Progress saved (--progress shows it)." : "Your progress could not be saved: " + store.LastError);
+        else
+            Say("Add --progress to remember this result.");
+        return result.Passed ? 0 : 1;
+    }
+
+    private static IReadOnlyList<Lesson>? LoadLessons(ExerciseEnvironment env, Action<string> say)
+    {
+        string? dir = env.LessonsDirectory ?? LessonCatalog.DefaultDirectory();
+        if (dir is null || !Directory.Exists(dir))
+        {
+            say($"The lessons were not found ({LessonCatalog.RelativeDirectory} beside BruceEDR.exe). Reinstall BruceEDR to bring them back.");
+            return null;
+        }
+        // The incidents are loaded so a lesson that sends the learner to an incident that does not exist is caught.
+        string? incidentsDir = env.IncidentsDirectory ?? ExerciseCatalog.DefaultDirectory();
+        IReadOnlyList<ExerciseIncident>? incidents = incidentsDir is not null && Directory.Exists(incidentsDir)
+            ? ExerciseCatalog.LoadDirectory(incidentsDir, out _) : null;
+        var lessons = LessonCatalog.LoadDirectory(dir, incidents, out var problems);
+        if (problems.Count > 0 || lessons.Count == 0)
+        {
+            say("The lessons did not load, so none is shown:");
+            foreach (var p in problems.Take(20)) say("  " + p);
+            if (lessons.Count == 0 && problems.Count == 0) say($"  {dir} holds no lesson.");
+            return null;
+        }
+        return lessons;
+    }
+
+    private static void Print(Lesson l, Action<string> say)
+    {
+        say($"{l.Title}");
+        say($"{l.Module.Name} module, about {l.Minutes} minutes. Lesson id: {l.Id}");
+        say(l.Summary);
+        foreach (var s in l.Sections)
+        {
+            say("");
+            say(s.Heading);
+            foreach (var p in s.Paragraphs) say("  " + p);
+        }
+        say("");
+        say("Keep in mind:");
+        foreach (var k in l.KeyPoints) say("  - " + k);
+        if (l.Terms.Count > 0)
+        {
+            say("");
+            say("Words used here:");
+            foreach (var t in l.Terms) say($"  {t.Term}: {t.Meaning}");
+        }
+        say("");
+        say("Check yourself:");
+        for (int i = 0; i < l.Check.Count; i++)
+        {
+            say($"Question {i + 1}: {l.Check[i].Question}");
+            for (int o = 0; o < l.Check[i].Options.Count; o++) say($"  {o}  {l.Check[i].Options[o]}");
+        }
+        say("");
+        say($"Answer with the number of each option you choose, for example: BruceEDR.exe --lessons {l.Id} --answers {string.Join(",", Enumerable.Repeat("0", l.Check.Count))}");
+        say($"You pass with {LessonCatalog.PassMark} of {l.Check.Count} right. The answers explain themselves after you give them.");
+        if (l.TryIncidents.Count > 0)
+            say("Then try: " + string.Join(", ", l.TryIncidents.Select(n => $"BruceEDR.exe --exercise {n}")));
+    }
+
+    // ------------------------------------------------------------------ progress
+
+    /// <summary><c>--progress</c> prints the learner's progress in plain words; <c>--progress --reset</c> forgets it. Reads and writes one small file in the app's local data folder.</summary>
+    public static int Progress(IReadOnlyList<string> args, TextWriter output, ExerciseEnvironment? env = null)
+    {
+        env ??= new ExerciseEnvironment();
+        void Say(string s) => output.WriteLine(s);
+        bool reset = HasOption(args, "--reset");
+        if (!HasOption(args, "--progress"))
+        {
+            Say("--reset goes with --progress: BruceEDR.exe --progress --reset");
+            return 2;
+        }
+        var store = new ProgressStore(env.ProgressFolder ?? ProgressStore.DefaultFolder(), null, m => Say(m));
+        if (reset)
+        {
+            if (!store.Reset())
+            {
+                Say("Your progress could not be forgotten: " + store.LastError);
+                return 2;
+            }
+            Say("Your education progress was forgotten. Nothing else was changed.");
+            return 0;
+        }
+
+        // The lessons and incidents are read only to say how much there is; a problem with them does not hide the progress.
+        string? incidentsDir = env.IncidentsDirectory ?? ExerciseCatalog.DefaultDirectory();
+        var incidents = incidentsDir is not null && Directory.Exists(incidentsDir)
+            ? ExerciseCatalog.LoadDirectory(incidentsDir, out _) : Array.Empty<ExerciseIncident>();
+        string? lessonsDir = env.LessonsDirectory ?? LessonCatalog.DefaultDirectory();
+        var lessons = lessonsDir is not null && Directory.Exists(lessonsDir)
+            ? LessonCatalog.LoadDirectory(lessonsDir, incidents, out _) : Array.Empty<Lesson>();
+        var progress = store.Load();
+        if (progress.IsEmpty) Say("No progress yet: nothing has been recorded on this PC.");
+        output.Write(ProgressStore.Describe(progress, lessons, incidents));
+        Say($"Kept in {store.FilePath}. It holds lesson ids, incident numbers, grades and dates; no name and no account. --progress --reset forgets it.");
         return 0;
     }
 

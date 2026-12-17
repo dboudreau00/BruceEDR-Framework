@@ -293,27 +293,27 @@ public static class LessonCatalog
         => Grade(lesson, answers.Select(a => a < 0 ? (int?)null : a).ToList());
 
     /// <summary>
-    /// Reads the <c>--answers</c> text: option numbers separated by commas, counted from 1 as a learner counts ("2,1,3").
-    /// Returns the 0-based list, or null with the reason in <paramref name="error"/>.
+    /// Reads the <c>--answers</c> text: the number of the chosen option for each question, separated by commas, counted from 0
+    /// as the lesson prints them ("1,0,2"). Returns the list, or null with the reason in <paramref name="error"/>.
     /// </summary>
     public static IReadOnlyList<int>? ParseAnswers(Lesson lesson, string text, out string error)
     {
         var parts = (text ?? "").Split(',', StringSplitOptions.TrimEntries);
         if (parts.Length != lesson.Check.Count)
         {
-            error = $"This lesson has {lesson.Check.Count} questions: give {lesson.Check.Count} numbers separated by commas, for example {string.Join(",", Enumerable.Repeat("1", lesson.Check.Count))}.";
+            error = $"This lesson has {lesson.Check.Count} questions: give {lesson.Check.Count} numbers separated by commas, for example {string.Join(",", Enumerable.Repeat("0", lesson.Check.Count))}.";
             return null;
         }
         var list = new List<int>();
         for (int i = 0; i < parts.Length; i++)
         {
             int options = lesson.Check[i].Options.Count;
-            if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out int n) || n < 1 || n > options)
+            if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out int n) || n >= options)
             {
-                error = $"Answer {i + 1} must be a number from 1 to {options} (the option you choose, counting from 1), not '{parts[i]}'.";
+                error = $"Answer {i + 1} must be a number from 0 to {options - 1} (the number printed before the option you choose), not '{parts[i]}'.";
                 return null;
             }
-            list.Add(n - 1);
+            list.Add(n);
         }
         error = "";
         return list;

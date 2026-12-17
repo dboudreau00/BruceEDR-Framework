@@ -101,6 +101,39 @@ public class EducationModuleTests
     }
 
     [Fact]
+    public void A_module_session_plays_the_modules_incidents_in_order_and_its_report_and_certificate_carry_the_module_name()
+    {
+        var catalog = WithDifficulties("mastery", "beginner", "advanced", "beginner", "mastery");
+        var session = ExerciseSession.ForModule(Modules.Of(Difficulty.Beginner), catalog, null);
+        Assert.Equal(new[] { 2, 4 }, session.Incidents.Select(i => i.Number));
+        Assert.Equal("BruceEDR Beginner module", session.SetName);
+        Assert.True(session.FullSet);
+        Assert.Equal("beginner", session.Module!.Id);
+
+        ExercisePlayer.RunToEnd(session, ScriptedLearner.ModelAnswer(session.Incidents));
+        var report = ExerciseReportBuilder.Build(session, new DateOnly(2026, 12, 17), "3.10.0");
+        Assert.Equal(("BruceEDR Beginner module", "beginner", true), (report.SetName, report.ModuleId, report.FullSet));
+        Assert.Contains("- Module: Beginner", ExerciseReportMarkdown.Render(report));
+
+        var cert = Certificate.From(report, new MachineIdentity("0123-4567-89AB-CDEF", false));
+        Assert.Equal(("BruceEDR Beginner module", 2), (cert.SetName, cert.Incidents));
+        var (check, _, read) = CertificatePdf.Verify(CertificatePdf.Write(cert));
+        Assert.Equal(CertificateCheck.Valid, check);
+        Assert.Equal("BruceEDR Beginner module", read!.SetName);
+    }
+
+    [Fact]
+    public void A_module_without_incidents_or_a_catalog_without_a_starter_set_is_refused_not_played_empty()
+    {
+        var catalog = WithDifficulties("beginner");
+        Assert.Throws<ArgumentException>(() => ExerciseSession.ForModule(Modules.Of(Difficulty.Mastery), catalog, null));
+        Assert.Throws<ArgumentException>(() => ExerciseSession.ForStarterSet(Array.Empty<ExerciseIncident>(), null));
+        var starter = ExerciseSession.ForStarterSet(WithDifficulties(Enumerable.Repeat("beginner", 12).ToArray()), null);
+        Assert.Equal(("BruceEDR starter set", 10, true), (starter.SetName, starter.Incidents.Count, starter.FullSet));
+        Assert.Null(starter.Module);
+    }
+
+    [Fact]
     public void The_starter_set_is_the_incidents_numbered_one_to_ten_whatever_else_the_catalog_holds()
     {
         var catalog = WithDifficulties(Enumerable.Repeat("beginner", 12).ToArray());

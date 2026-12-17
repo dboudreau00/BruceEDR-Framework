@@ -59,6 +59,11 @@ if (mode == LaunchMode.SigmaReport)
 // needs no administrator and no config, changes nothing on this PC; it writes only the report and the certificate.
 if (mode == LaunchMode.Exercise)
     return ExerciseCommandLine.Run(args, Console.In, Console.Out);
+// The lessons and the learner's progress: files only, nothing started, nothing changed on this PC beyond the one small progress file.
+if (mode == LaunchMode.Lessons)
+    return ExerciseCommandLine.Lessons(args, Console.Out);
+if (mode == LaunchMode.Progress)
+    return ExerciseCommandLine.Progress(args, Console.Out);
 if (mode == LaunchMode.VerifyCertificate)
     return ExerciseCommandLine.Verify(LaunchModes.Value(args, "--verify-certificate") ?? "", Console.Out);
 
@@ -500,12 +505,20 @@ static void PrintUsage()
         "                                  changes nothing; exit code 0 nothing detected, 3 detected, 2 not scanned or a scanner failed\n" +
         "  BruceEDR.exe --test-outputs     send one marked test event to every output that is on (event log, syslog, webhook) and say what happened\n" +
         "  BruceEDR.exe --set-webhook-secret   store the webhook's token where only SYSTEM and Administrators can read it (admin)\n" +
-        "  BruceEDR.exe --exercise [<incident>]   play the ten education incidents (or one) as a timed exercise here, then write\n" +
+        "  BruceEDR.exe --exercise [<incident>]   play the starter set of ten education incidents (or one) as a timed exercise here, then write\n" +
         "                                  a report, and a certificate for the whole set; a replay: starts no monitor, changes nothing (no admin)\n" +
+        "      --module <name>                  play one module's incidents in order instead (beginner, intermediate, advanced or mastery); the report\n" +
+        "                                  and certificate carry the module's name, and your result is remembered (see --progress)\n" +
+        "      --progress                       also remember this exercise's result (done anyway with --module)\n" +
         "      --speed <n>                      run the exercise clock n times faster than real time (1 to 100)\n" +
         "      --learner <file>                 play a scripted learner (a JSON script, or model-answer) instead of typing\n" +
         "      --out <dir>                      where to write the report and the certificate\n" +
-        "  BruceEDR.exe --verify-certificate <file>   check that an exercise certificate was not edited\n" +
+        "  BruceEDR.exe --verify-certificate <file>   check that an exercise certificate was not edited (the starter set's or a module's)\n" +
+        "  BruceEDR.exe --lessons [<id>]   list the education lessons, or print one with its check questions; reads files only (no admin)\n" +
+        "      --answers <list>                 grade your answers to that lesson's questions, one option number each, for example --answers 1,0,2;\n" +
+        "                                  exit code 0 passed, 1 not passed; add --progress to remember the result\n" +
+        "  BruceEDR.exe --progress         print your education progress in plain words (lessons passed, incidents played, what to do next)\n" +
+        "      --reset                          forget it: delete the progress file\n" +
         "  BruceEDR.exe --set-virustotal-key   store the VirusTotal API key where only SYSTEM and Administrators can read it (admin)\n" +
         "  BruceEDR.exe --set-unpacme-key      store the UnpacMe API key the same way (admin; UnpacMe is not reached in this version)\n" +
         "  BruceEDR.exe --lookup <file|sha256>  look one SHA-256 up at VirusTotal; sends the hash only, never the file\n" +

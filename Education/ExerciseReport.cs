@@ -131,8 +131,10 @@ public sealed record MetricExplanation(string Name, string Explanation);
 public sealed record ExerciseReport
 {
     public required string SetName { get; init; }
-    /// <summary>True when the whole starter set was played, which is what earns a certificate.</summary>
+    /// <summary>True when the whole starter set or a whole module was played, which is what earns a certificate.</summary>
     public required bool FullSet { get; init; }
+    /// <summary>The module id (beginner, intermediate, advanced, mastery) when a whole module was played; null otherwise.</summary>
+    public string? ModuleId { get; init; }
     public required DateOnly Date { get; init; }
     public required string Version { get; init; }
     /// <summary>How long the exercise ran on its own clock.</summary>
@@ -181,7 +183,7 @@ public static class ExerciseReportBuilder
     public static ExerciseReport Build(ExerciseSession session, DateOnly date, string version)
     {
         if (session.State != ExerciseState.Finished) throw new InvalidOperationException("the report is written once the exercise is over");
-        return Build(session.SetName, session.FullSet, session.Elapsed, session.Progress(), date, version);
+        return Build(session.SetName, session.FullSet, session.Elapsed, session.Progress(), date, version) with { ModuleId = session.Module?.Id };
     }
 
     /// <summary>The report from incident snapshots; <paramref name="end"/> is the exercise clock when it ended.</summary>

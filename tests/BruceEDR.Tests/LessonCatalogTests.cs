@@ -192,17 +192,19 @@ public sealed class LessonCatalogTests : IDisposable
     }
 
     [Fact]
-    public void The_answers_text_counts_from_one_and_is_checked_against_each_question()
+    public void The_answers_text_counts_from_zero_as_the_lesson_prints_the_options_and_is_checked_against_each_question()
     {
         var lesson = Parse(LessonFixtures.Beginner());   // 3, 4 and 3 options
-        Assert.Equal(new[] { 1, 0, 1 }, LessonCatalog.ParseAnswers(lesson, "2, 1,2", out var none));
+        Assert.Equal(new[] { 1, 0, 1 }, LessonCatalog.ParseAnswers(lesson, "1, 0,1", out var none));
+        Assert.Equal(new[] { 2, 3, 2 }, LessonCatalog.ParseAnswers(lesson, "2,3,2", out _));
         Assert.Equal("", none);
-        foreach (var bad in new[] { "", "1,2", "1,2,3,1", "0,1,1", "1,5,1", "1,1,4", "a,b,c", "1,-1,1", "1.5,1,1" })
+        foreach (var bad in new[] { "", "1,2", "1,2,3,1", "3,0,0", "0,4,0", "0,0,3", "a,b,c", "1,-1,1", "1.5,1,1" })
         {
             Assert.Null(LessonCatalog.ParseAnswers(lesson, bad, out var error));
             Assert.NotEqual("", error);
         }
-        Assert.Contains("Answer 2 must be a number from 1 to 4", LessonCatalog.ParseAnswers(lesson, "1,5,1", out var e2) is null ? e2 : "");
+        LessonCatalog.ParseAnswers(lesson, "1,5,1", out var e2);
+        Assert.Contains("Answer 2 must be a number from 0 to 3", e2);
     }
 
     [Fact]
