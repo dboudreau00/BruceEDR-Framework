@@ -96,48 +96,23 @@
 
             <StackPanel Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}">
 
-                <!-- Numbers for the whole session -->
-                <Border Style="{StaticResource Section.Card}" Padding="0">
-                    <ItemsControl ItemsSource="{Binding Cards}" Focusable="False" AutomationProperties.Name="Numbers for the whole session">
+                <!-- Which chart: one row of tabs, like the reference. What the chosen chart shows is said under its title. -->
+                <Border Style="{StaticResource Section.Card}" Padding="8,7">
+                    <ItemsControl ItemsSource="{x:Static vm:InsightsViewModel.Choices}" Focusable="False" AutomationProperties.Name="Charts">
                         <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+                            <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Style="{StaticResource Numbers.Cell}">
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding Label}" Style="{StaticResource Kpi.Label}"/>
-                                        <TextBlock Text="{Binding Value}" Style="{StaticResource Kpi.Value}" FontSize="24" Margin="0,6,0,2"
-                                                   ToolTip="{Binding Value}"
-                                                   Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                                        <TextBlock Text="{Binding Sub}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Faint}"/>
-                                    </StackPanel>
-                                </Border>
+                                <Button Content="{Binding Title}" Style="{StaticResource ChartChip}"/>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </Border>
 
-                <!-- Which chart -->
-                <Border Style="{StaticResource Section.Card}" Padding="10,10,10,12">
-                    <StackPanel>
-                        <ItemsControl ItemsSource="{x:Static vm:InsightsViewModel.Choices}" Focusable="False" AutomationProperties.Name="Charts">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Content="{Binding Title}" Style="{StaticResource ChartChip}"/>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Text="{Binding Blurb}" Style="{StaticResource Text.Caption}" Margin="6,10,6,0"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource Card}">
+                <Border Style="{StaticResource Section.Card}">
                     <DockPanel>
-                        <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
+                        <Grid DockPanel.Dock="Top" Margin="0,0,0,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
@@ -177,6 +152,7 @@
                                 </StackPanel>
                             </WrapPanel>
                         </Grid>
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding Blurb}" Style="{StaticResource Text.Caption}" Margin="0,0,0,16"/>
 
                         <Grid>
                             <!-- Activity -->
@@ -300,6 +276,89 @@
                             </Grid>
                         </Grid>
                     </DockPanel>
+                </Border>
+
+                <!-- Beside the chart, as in the reference: who did the most, and a ring of what became of the files. Both come from the
+                     numbers the charts above already use. The Top processes and Files charts show the same thing at full size, so the row steps aside there. -->
+                <Grid Margin="{StaticResource Layout.SectionBelow}">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Chart}" Value="Processes"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                <DataTrigger Binding="{Binding Chart}" Value="Files"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Style>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Style="{StaticResource Card}">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                                <TextBlock Text="Top processes" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
+                                <Border Style="{StaticResource Tag.Neutral}" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding MeasureTitle}" Style="{StaticResource Tag.Text}"/>
+                                </Border>
+                            </Grid>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="250" PreviewMouseWheel="Inner_PreviewMouseWheel">
+                                <StackPanel>
+                                    <v:BarList Items="{Binding TopProcesses}" AutomationProperties.Name="Processes ranked by the chosen measure"/>
+                                    <TextBlock Text="Nothing to rank on this measure yet." Style="{StaticResource Text.Muted}"
+                                               Visibility="{Binding NoTopProcesses, Converter={StaticResource BoolToVis}}"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{StaticResource Card}">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                                <TextBlock Text="What became of the files" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
+                                <Border Style="{StaticResource Tag.Neutral}" HorizontalAlignment="Right">
+                                    <TextBlock Text="This session" Style="{StaticResource Tag.Text}"/>
+                                </Border>
+                            </Grid>
+                            <Grid>
+                                <v:DonutChart Slices="{Binding FileMix}" Height="230" Caption="files" AutomationProperties.Name="Share of the files by what became of them">
+                                    <v:DonutChart.Style>
+                                        <Style TargetType="v:DonutChart">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding NoFiles}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </v:DonutChart.Style>
+                                </v:DonutChart>
+                                <TextBlock Text="No file was made, moved or removed." Style="{StaticResource Text.Muted}"
+                                           VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,40"
+                                           Visibility="{Binding NoFiles, Converter={StaticResource BoolToVis}}"/>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Numbers for the whole session -->
+                <Border Style="{StaticResource Section.Card}" Padding="0">
+                    <ItemsControl ItemsSource="{Binding Cards}" Focusable="False" AutomationProperties.Name="Numbers for the whole session">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Numbers.Cell}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Label}" Style="{StaticResource Kpi.Label}"/>
+                                        <TextBlock Text="{Binding Value}" Style="{StaticResource Kpi.Value}" FontSize="24" Margin="0,6,0,2"
+                                                   ToolTip="{Binding Value}"
+                                                   Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                        <TextBlock Text="{Binding Sub}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Faint}"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </Border>
             </StackPanel>
         </StackPanel>

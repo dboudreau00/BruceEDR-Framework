@@ -283,7 +283,7 @@ public class GuiMonitorViewsTests
         var doc = View("EventsView.xaml");
         string Widths(XElement grid) => string.Join(",", grid.Elements(Wpf + "Grid.ColumnDefinitions").Elements(Wpf + "ColumnDefinition").Select(c => (string?)c.Attribute("Width")));
         var header = doc.Descendants(Wpf + "Border").Single(b => (string?)b.Attribute("Style") == "{StaticResource EventsHeader}").Element(Wpf + "Grid")!;
-        var row = doc.Descendants(Wpf + "DataTemplate").Single().Descendants(Wpf + "Grid").First(g => g.Elements(Wpf + "Grid.ColumnDefinitions").Any() && g.Elements(Wpf + "Grid.ColumnDefinitions").Elements().Count() == 5);
+        var row = doc.Descendants(Wpf + "ItemsControl.ItemTemplate").Single().Descendants(Wpf + "Grid").First(g => g.Elements(Wpf + "Grid.ColumnDefinitions").Any() && g.Elements(Wpf + "Grid.ColumnDefinitions").Elements().Count() == 5);
         Assert.Equal(Widths(header), Widths(row));
         // The list's scroll bar takes 10 DIP the label row does not have; the label row gives it up while the bar shows.
         string xaml = Gui("Views", "EventsView.xaml");

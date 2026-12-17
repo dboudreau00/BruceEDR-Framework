@@ -89,7 +89,7 @@ public sealed class ThreatRow : ViewModelBase
     /// <summary>Why the state is "Would not contain" (what enforce mode would do instead), or "".</summary>
     public string StateNote { get; private set; } = "";
     public bool HasStateNote => StateNote.Length > 0;
-    public string Severity { get; private set; } = "watch";   // safe | watch | threat | ended
+    public string Severity { get; private set; } = "watch";   // neutral | watch | threat | ended
     public bool Trusted { get; private set; }
     /// <summary>Who signed the image ("signed by Mozilla Corporation", "unsigned"), or "" when it was not looked at.</summary>
     public string Signature { get; private set; } = "";

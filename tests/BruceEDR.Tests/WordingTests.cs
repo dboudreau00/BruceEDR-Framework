@@ -49,7 +49,8 @@ public class WordingTests
         Assert.Contains("EventLabels.Level(e.Level, e.Trigger)", Gui("ViewModels", "Rows.cs"));
         Assert.Contains("<TextBlock Text=\"Contain verdict\"/>", Gui("Views", "EventsView.xaml"));
         Assert.DoesNotContain("<TextBlock Text=\"Quarantine\"/>", Gui("Views", "EventsView.xaml"));
-        Assert.Contains("Text=\"contain verdict\"", Gui("Views", "DashboardView.xaml"));
+        // The Activity key says "Contain verdicts and warnings" for the second line (the first is every event).
+        Assert.Contains("Text=\"Contain verdicts and warnings\"", Gui("Views", "DashboardView.xaml"));
         Assert.DoesNotContain("Text=\"quarantine\"", Gui("Views", "DashboardView.xaml"));
         Assert.Contains("contain verdict {b.Threat}", Gui("Views", "Charts.cs"));
     }
