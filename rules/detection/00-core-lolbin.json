@@ -1,6 +1,6 @@
 {
   "name": "Core LOLBin and script-host abuse",
-  "description": "Execution-stage detections: signed Microsoft binaries used as a proxy for attacker code, script hosts launched from documents, and obfuscated script bodies surfaced by AMSI. These are the highest-yield, lowest-cost detections in the pack and are loaded first. The last three score the signed Windows tools ransomware runs to switch off recovery before it encrypts (shadow copies, the backup catalog, boot repair); the encryption itself, a burst of the user's documents renamed, is the engine's built-in mass-rename check, which joins the two when one program does both.",
+  "description": "Execution-stage detections: signed Microsoft binaries used as a proxy for attacker code, script hosts launched from documents, and obfuscated script bodies surfaced by AMSI. These are the highest-yield, lowest-cost detections in the pack and are loaded first. Three of them score the signed Windows tools ransomware runs to switch off recovery before it encrypts (shadow copies, the backup catalog, boot repair); the encryption itself, a burst of the user's documents renamed, is the engine's built-in mass-rename check, which joins the two when one program does both. The last three do not depend on a program's name: a style sheet that wmic.exe loads from the network, certutil's download arguments on a program with another name, and a Windows system process name in the wrong folder or under the wrong parent.",
   "rules": [
     {
       "id": "lolbin-office-parent",
