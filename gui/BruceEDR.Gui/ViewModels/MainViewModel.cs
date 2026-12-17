@@ -103,6 +103,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // The LEARN pages are replays: they run their own engine on a manual clock and never touch the one this app monitors with.
         Lab = new LabViewModel(new LabSource(configPath), a => _dispatcher.BeginInvoke(a), log: AppLog.Info);
         Exercises = new ExercisesViewModel(new ExerciseSource(), a => _dispatcher.BeginInvoke(a));
+        // The Learn page (four modules). It never starts an exercise: Play hands an incident or a module to the Exercises page, which chooses it.
+        Learn = new LearnViewModel(new LearnSource(AppPaths.DataRoot, AppLog.Info));
+        Learn.PlayIncidentRequested += n => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; Exercises.ChooseIncident(n); };
+        Learn.PlayModuleRequested += id => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; Exercises.ChooseModule(id); };
+        Exercises.ProgressRecorded += (_, _) => _ = Learn.RefreshProgressAsync();
         OpenLabCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = LabTabIndex; });
         OpenExercisesCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; });
 
@@ -908,7 +913,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         try { _composition?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose", ex); }
         try { _replay?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose replay", ex); }
         try { Triage.CancelAll(); } catch (Exception ex) { AppLog.Error("triage shutdown", ex); }
-        try { Lab.Dispose(); Exercises.Dispose(); } catch (Exception ex) { AppLog.Error("learn pages shutdown", ex); }
+        try { Lab.Dispose(); Exercises.Dispose(); Learn.Dispose(); } catch (Exception ex) { AppLog.Error("learn pages shutdown", ex); }
     }
 
     // -------------------------------------------------------------- commands
@@ -2312,6 +2317,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>Timed incident response practice with an end report, a grade and a certificate; see the class.</summary>
     public ExercisesViewModel Exercises { get; }
+
+    /// <summary>The four modules (lessons, incidents, rule challenges); see the class. Play on an incident or a module chooses it on the Exercises page.</summary>
+    public LearnViewModel Learn { get; }
 
     public ICommand OpenLabCommand { get; }
     public ICommand OpenExercisesCommand { get; }

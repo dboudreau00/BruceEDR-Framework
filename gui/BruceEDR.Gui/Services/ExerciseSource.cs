@@ -47,6 +47,9 @@ internal sealed class ExerciseSource : IExerciseSource
 
     public string ReportFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "BruceEDR exercises");
 
+    /// <summary>The learner's progress file, in the app's data folder: a finished exercise is remembered here, as the command line does.</summary>
+    public IEducationProgress? Progress { get; } = new StoreProgress(AppPaths.DataRoot, AppLog.Info);
+
     public string? WriteText(string path, string text)
     {
         try { File.WriteAllText(path, text); return null; }
