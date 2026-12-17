@@ -58,7 +58,7 @@
     <!-- The page scrolls when the window is shorter than the table needs: the body is as tall as the window (Height follows the viewport)
          and never shorter than MinHeight. The connection list scrolls inside its card, so the figures above it stay in view. -->
     <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
-        <Grid Style="{StaticResource Page.Content}" MinHeight="600" Height="{Binding ViewportHeight, ElementName=Scroller}">
+        <Grid Style="{StaticResource Page.Content}" MinHeight="560" Height="{Binding ViewportHeight, ElementName=Scroller}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -166,9 +166,9 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="15"/>
                                 <ColumnDefinition Width="50"/>
-                                <ColumnDefinition Width="*" MinWidth="90" MaxWidth="170"/>
+                                <ColumnDefinition Width="*" MinWidth="90" MaxWidth="210"/>
                                 <ColumnDefinition Width="2*" MinWidth="120"/>
-                                <ColumnDefinition Width="*" MinWidth="44" MaxWidth="150"/>
+                                <ColumnDefinition Width="*" MinWidth="44" MaxWidth="210"/>
                                 <ColumnDefinition Width="90"/>
                                 <ColumnDefinition Width="110"/>
                                 <ColumnDefinition Width="96"/>
@@ -212,7 +212,7 @@
                             <ItemsControl ItemsSource="{Binding Surface}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Style="{StaticResource Table.Row}" Padding="20,10">
+                                        <Border Style="{StaticResource Table.Row}" Padding="20,12">
                                             <Border.ToolTip>
                                                 <TextBlock>
                                                     <Run Text="{Binding Endpoint, Mode=OneWay}" FontWeight="SemiBold"/>
@@ -225,9 +225,9 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="15"/>
                                                     <ColumnDefinition Width="50"/>
-                                                    <ColumnDefinition Width="*" MinWidth="90" MaxWidth="170"/>
+                                                    <ColumnDefinition Width="*" MinWidth="90" MaxWidth="210"/>
                                                     <ColumnDefinition Width="2*" MinWidth="120"/>
-                                                    <ColumnDefinition Width="*" MinWidth="44" MaxWidth="150"/>
+                                                    <ColumnDefinition Width="*" MinWidth="44" MaxWidth="210"/>
                                                     <ColumnDefinition Width="90"/>
                                                     <ColumnDefinition Width="110"/>
                                                     <ColumnDefinition Width="96"/>
@@ -240,11 +240,17 @@
                                                            Foreground="{StaticResource Brush.Mist}"/>
                                                 <Button Grid.Column="2" Style="{StaticResource Btn.ProcessLink}" VerticalAlignment="Center" Margin="0,0,10,0"
                                                         ToolTip="Open this process on the Dashboard"
-                                                        AutomationProperties.Name="Show this process on the Dashboard"
+                                                        AutomationProperties.Name="{Binding Process, StringFormat='Show {0} on the Dashboard'}"
                                                         Command="{Binding DataContext.ShowProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding Pid}">
-                                                    <TextBlock Text="{Binding Process}" FontSize="{StaticResource Size.Control}" FontWeight="SemiBold"
-                                                               Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Border Style="{StaticResource IconWell}" Width="28" Height="28" Margin="0,0,10,0">
+                                                            <TextBlock Text="&#xE7C4;" Style="{StaticResource Icon}" FontSize="12" HorizontalAlignment="Center"
+                                                                       Foreground="{StaticResource Brush.Mist}"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Process}" FontSize="{StaticResource Size.Control}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
                                                 </Button>
                                                 <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="0,0,10,0">
                                                     <TextBlock Text="{Binding Endpoint}" TextTrimming="CharacterEllipsis"
@@ -253,7 +259,8 @@
                                                     <TextBlock Text="{Binding Detail}" FontSize="10.5" Margin="0,1,0,0"
                                                                FontFamily="{StaticResource Font.Data}"
                                                                Foreground="{StaticResource Brush.Faint}"
-                                                               TextTrimming="CharacterEllipsis"/>
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Visibility="{Binding Detail, Converter={StaticResource NonEmptyToVis}}"/>
                                                 </StackPanel>
                                                 <DockPanel Grid.Column="4" VerticalAlignment="Center" Margin="0,0,8,0" LastChildFill="True">
                                                     <Border DockPanel.Dock="Left" Style="{StaticResource Tag.Neutral}" Padding="6,2" Margin="0,0,7,0" MinWidth="32">

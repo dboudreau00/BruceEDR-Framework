@@ -34,6 +34,13 @@ public sealed class MapCanvas : FrameworkElement
     public static readonly DependencyProperty AnimateProperty = DependencyProperty.Register(
         nameof(Animate), typeof(bool), typeof(MapCanvas), new FrameworkPropertyMetadata(true, (d, _) => ((MapCanvas)d).WantFrames()));
 
+    private static readonly DependencyPropertyKey ZoomLabelKey = DependencyProperty.RegisterReadOnly(
+        nameof(ZoomLabel), typeof(string), typeof(MapCanvas), new FrameworkPropertyMetadata("100%"));
+    public static readonly DependencyProperty ZoomLabelProperty = ZoomLabelKey.DependencyProperty;
+
+    /// <summary>The camera's zoom as the page shows it ("100%"): read only, kept in step with the drawing.</summary>
+    public string ZoomLabel => (string)GetValue(ZoomLabelProperty);
+
     public MapNode? Root { get => (MapNode?)GetValue(RootProperty); set => SetValue(RootProperty, value); }
     public MapShape Shape { get => (MapShape)GetValue(ShapeProperty); set => SetValue(ShapeProperty, value); }
     public string? SelectedKey { get => (string?)GetValue(SelectedKeyProperty); set => SetValue(SelectedKeyProperty, value); }
@@ -201,23 +208,25 @@ public sealed class MapCanvas : FrameworkElement
         }
         else
         {
-            double labelSize = n.Kind is MapKind.Root ? 14 : n.Kind == MapKind.Group ? 13.5 : 12.5;
+            // The reference draws a node's name at 16 and its second line at 11; the camera never shows less than ReadableScale of that.
+            double labelSize = n.Kind is MapKind.Root ? 16 : n.Kind == MapKind.Group ? 15 : n.Kind == MapKind.File ? 14 : 15;
             bool bold = n.Kind != MapKind.File && n.Kind != MapKind.More;
-            v.Label = Text(n.Label, labelSize, n.Ghost ? Mist : Paper, bold, maxWidth: 230);
-            v.Sub = Text(n.Sub, 10.5, SubInk, mono: true, maxWidth: 230);
-            v.Badge = Text(badgeText, 10, Paper, bold: true, mono: true);
-            v.Mark = Text(n.Mark, n.Mark.Length > 2 ? 8.5 : 11, Paper, bold: true, mono: n.Kind == MapKind.File);
+            v.Label = Text(n.Label, labelSize, n.Ghost ? Mist : Paper, bold, maxWidth: 250);
+            v.Sub = Text(n.Sub, 11.5, SubInk, mono: true, maxWidth: 250);
+            v.Badge = Text(badgeText, 11.5, Paper, bold: true, mono: true);
+            v.Mark = Text(n.Mark, n.Mark.Length > 2 ? 10 : 14, Paper, bold: true, mono: n.Kind == MapKind.File);
             v.LabelWidth = Math.Max(v.Label.WidthIncludingTrailingWhitespace, v.Sub.WidthIncludingTrailingWhitespace);
             _texts[n.Key] = v;
         }
 
         bool badge = n.Collapsed && n.Hidden > 0 || n.Badge.Length > 0;
-        double w = 14 + 26 + v.LabelWidth + (badge ? v.Badge.Width + 20 : 0) + 8;
+        double lead = n.Kind switch { MapKind.Root => 60, MapKind.File => 58, _ => 54 };   // the avatar and the gaps either side of it
+        double w = lead + v.LabelWidth + (badge ? v.Badge.Width + 12 + 10 : 0) + 14;
         return n.Kind switch
         {
-            MapKind.Root => (Math.Max(150, w), 50),
-            MapKind.Group => (Math.Max(150, w), 42),
-            _ => (Math.Max(112, Math.Min(300, w)), 36)
+            MapKind.Root => (Math.Max(180, w), 62),
+            MapKind.Group => (Math.Max(170, w), 54),
+            _ => (Math.Max(150, Math.Min(340, w)), 52)
         };
     }
 
@@ -282,7 +291,7 @@ public sealed class MapCanvas : FrameworkElement
     // ---------------------------------------------------------------- camera
 
     /// <summary>Below this the labels are too small to read, so the automatic framing stops shrinking.</summary>
-    private const double ReadableScale = 0.72;
+    private const double ReadableScale = 0.9;
     // A fixed 56 px on each edge can consume most of the canvas in a compact window.
     private double FitMargin => Math.Min(56, Math.Min(ActualWidth, ActualHeight) * 0.1);
 
@@ -586,6 +595,8 @@ public sealed class MapCanvas : FrameworkElement
         double now = Clock.Elapsed.TotalSeconds;
         dc.DrawRectangle(Backdrop, null, new Rect(0, 0, w, h));
         DrawGrid(dc, w, h);
+        string zoom = (_scale * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
+        if (zoom != ZoomLabel) SetValue(ZoomLabelKey, zoom);
 
         if (_nodes.Count > 0)
         {
@@ -786,25 +797,25 @@ public sealed class MapCanvas : FrameworkElement
         if (selected)
             dc.DrawRoundedRectangle(null, GlowPen, new Rect(r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6), radius + 3, radius + 3);
 
-        // The disc (a process's initial, a group's count) or the extension tag of a file.
+        // The avatar (a process's initial, a group's count) or the extension tag of a file: a squared tile, as in the reference.
         double midY = r.Y + r.Height / 2;
         double textX;
         if (n.Kind == MapKind.File)
         {
-            var tag = new Rect(r.X + 8, midY - 10, 30, 20);
-            dc.DrawRoundedRectangle(ink.Disc, null, tag, 3, 3);
+            var tag = new Rect(r.X + 10, midY - 12, 36, 24);
+            dc.DrawRoundedRectangle(ink.Disc, null, tag, 4, 4);
             v.Mark.SetForegroundBrush(ink.Core);
             dc.DrawText(v.Mark, new Point(tag.X + (tag.Width - v.Mark.Width) / 2, midY - v.Mark.Height / 2));
-            textX = tag.Right + 8;
+            textX = tag.Right + 10;
         }
         else
         {
-            double dr = n.Kind == MapKind.Root ? 15 : 12;
-            var c = new Point(r.X + 10 + dr, midY);
-            dc.DrawEllipse(ink.Disc, null, c, dr, dr);
+            double side = n.Kind == MapKind.Root ? 40 : 34;
+            var avatar = new Rect(r.X + 10, midY - side / 2, side, side);
+            dc.DrawRoundedRectangle(ink.Disc, null, avatar, 5, 5);
             v.Mark.SetForegroundBrush(n.Kind == MapKind.Root ? Paper : ink.Core);
-            dc.DrawText(v.Mark, new Point(c.X - v.Mark.Width / 2, c.Y - v.Mark.Height / 2));
-            textX = c.X + dr + 9;
+            dc.DrawText(v.Mark, new Point(avatar.X + (avatar.Width - v.Mark.Width) / 2, midY - v.Mark.Height / 2));
+            textX = avatar.Right + 10;
         }
 
         bool two = v.Sub.Text.Length > 0;
@@ -813,19 +824,19 @@ public sealed class MapCanvas : FrameworkElement
         if (n.Strike)
         {
             double sy = ty + v.Label.Height * 0.55;
-            dc.DrawLine(StrikePen, new Point(textX, sy), new Point(textX + Math.Min(v.Label.Width, 230), sy));
+            dc.DrawLine(StrikePen, new Point(textX, sy), new Point(textX + Math.Min(v.Label.Width, 250), sy));
         }
         if (two) dc.DrawText(v.Sub, new Point(textX, ty + v.Label.Height - 1));
 
         bool badge = n.Collapsed && n.Hidden > 0 || n.Badge.Length > 0;
         if (badge)
         {
-            double bw = v.Badge.Width + 12;
-            var br = new Rect(r.Right - bw - 8, midY - 9, bw, 18);
+            double bw = v.Badge.Width + 14;
+            var br = new Rect(r.Right - bw - 10, midY - 11, bw, 22);
             bool fold = n.Collapsed && n.Hidden > 0;
             dc.DrawRoundedRectangle(fold ? FoldFill : ink.Disc, fold ? SelectPen : null, br, 3, 3);
             v.Badge.SetForegroundBrush(fold ? Paper : ink.Core);
-            dc.DrawText(v.Badge, new Point(br.X + 6, br.Y + (br.Height - v.Badge.Height) / 2));
+            dc.DrawText(v.Badge, new Point(br.X + 7, br.Y + (br.Height - v.Badge.Height) / 2));
         }
 
         if (scaleIn < 0.999) dc.Pop();

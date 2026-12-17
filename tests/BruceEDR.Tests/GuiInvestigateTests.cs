@@ -413,7 +413,9 @@ public class GuiInvestigateTests
         var body = scroller.Elements(Wpf + "Grid").Single();
         Assert.Equal("{StaticResource Page.Content}", StyleOf(body));
         Assert.Equal("{Binding ViewportHeight, ElementName=Scroller}", Attr(body, "Height"));
-        Assert.True(double.Parse(Attr(body, "MinHeight")!, CultureInfo.InvariantCulture) >= 600, "the body keeps room for a map under the header and toolbar");
+        // Wave 3: the body must also fit a 1240 x 780 window (a 593 DIP viewport) without cutting the card, so the floor is 540, not 600.
+        double minHeight = double.Parse(Attr(body, "MinHeight")!, CultureInfo.InvariantCulture);
+        Assert.InRange(minHeight, 540, 593);
 
         var rows = body.Element(Wpf + "Grid.RowDefinitions")!.Elements(Wpf + "RowDefinition").Select(r => Attr(r, "Height") ?? "*").ToList();
         Assert.Equal("*", rows[^1]);
