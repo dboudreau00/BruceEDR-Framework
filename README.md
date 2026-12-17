@@ -15,7 +15,7 @@ your machine actually talks to.**
 [![License: MIT](https://img.shields.io/badge/License-MIT-3FA9B8.svg)](LICENSE)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0E1621.svg)](#)
-[![Tests](https://img.shields.io/badge/tests-5594%20passing-3FA9B8.svg)](#verifying-a-build)
+[![Tests](https://img.shields.io/badge/tests-5646%20passing-3FA9B8.svg)](#verifying-a-build)
 
 
 Integrate it into whatever you want, partially or in full, credit or none, as long as it ruins a TA's day.
@@ -518,7 +518,7 @@ behavioural rules and does not replace them.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every
 detection scenario. As of this commit:
 
-- **5,594 tests passing**, 0 skipped
+- **5,646 tests passing**, 0 skipped
 - **0 build warnings**
 - 80 pack rules and 3 example Sigma rules loaded
 - 32/32 replay scenarios passing: 23 education incidents, 5 rule challenge replays and 4 others
