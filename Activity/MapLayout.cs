@@ -308,3 +308,49 @@ public static class MapNotes
         return note.Length == 0 ? said : note + " " + said;
     }
 }
+
+/// <summary>Where the map is drawn: world point x lands on screen at x * Scale + Tx (the same for y).</summary>
+public readonly record struct MapCamera(double Scale, double Tx, double Ty);
+
+/// <summary>
+/// The fitting arithmetic of a map's camera, apart from any window: the scale and offset that put the whole
+/// content in a viewport with a margin all round, and keep the root in view when the scale had to stop short.
+/// </summary>
+public static class MapFit
+{
+    /// <summary>
+    /// Fits <paramref name="content"/> into a viewport of <paramref name="viewW"/> by <paramref name="viewH"/>, centred, with
+    /// <paramref name="margin"/> free on each side. The scale is the largest that fits, kept between the two limits. When the
+    /// lower limit stops the whole map fitting, the camera is moved the least that brings <paramref name="root"/> (its box in
+    /// world space) inside the margins, so the start of the map is never the part that is off screen.
+    /// </summary>
+    public static MapCamera Fit(MapBounds content, double viewW, double viewH, double margin,
+                                double minScale, double maxScale, MapBounds? root = null)
+    {
+        double availW = Math.Max(1, viewW - 2 * margin), availH = Math.Max(1, viewH - 2 * margin);
+        double scale = Math.Min(availW / Math.Max(1, content.Width), availH / Math.Max(1, content.Height));
+        scale = Math.Clamp(scale, minScale, maxScale);
+
+        double tx = viewW / 2 - (content.Left + content.Right) / 2 * scale;
+        double ty = viewH / 2 - (content.Top + content.Bottom) / 2 * scale;
+        if (root is { } r)
+        {
+            tx = Nudge(tx, r.Left * scale, r.Right * scale, viewW, margin);
+            ty = Nudge(ty, r.Top * scale, r.Bottom * scale, viewH, margin);
+        }
+        return new MapCamera(scale, tx, ty);
+    }
+
+    /// <summary>The offset moved the least so that [lo, hi] (already scaled) sits inside the margins; the start wins when it cannot all fit.</summary>
+    private static double Nudge(double t, double lo, double hi, double view, double margin)
+    {
+        if (hi + t > view - margin) t = view - margin - hi;
+        if (lo + t < margin) t = margin - lo;
+        return t;
+    }
+
+    /// <summary>True when the box, drawn with this camera, lies wholly inside the viewport.</summary>
+    public static bool IsInside(MapBounds box, MapCamera cam, double viewW, double viewH)
+        => box.Left * cam.Scale + cam.Tx >= 0 && box.Right * cam.Scale + cam.Tx <= viewW
+        && box.Top * cam.Scale + cam.Ty >= 0 && box.Bottom * cam.Scale + cam.Ty <= viewH;
+}

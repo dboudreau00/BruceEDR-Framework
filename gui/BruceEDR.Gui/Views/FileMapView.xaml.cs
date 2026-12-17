@@ -9,6 +9,7 @@ public partial class FileMapView : UserControl
     public FileMapView()
     {
         InitializeComponent();
+        MapPage.Follow(Scroller, Body, 4);
         Map.Describe = n => (DataContext as FileMapViewModel)?.Describe(n);
         Map.NodeActivated += (_, n) => (DataContext as FileMapViewModel)?.Activate(n);
         DataContextChanged += (_, e) =>

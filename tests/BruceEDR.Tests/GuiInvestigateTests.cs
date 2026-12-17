@@ -412,7 +412,10 @@ public class GuiInvestigateTests
         // As tall as the window, never shorter than the map needs: a short window scrolls the page, not the inspector.
         var body = scroller.Elements(Wpf + "Grid").Single();
         Assert.Equal("{StaticResource Page.Content}", StyleOf(body));
-        Assert.Equal("{Binding ViewportHeight, ElementName=Scroller}", Attr(body, "Height"));
+        // Wave 4: the height is set in code (MapPage.Follow) from the viewport and the rows above the map, so the map card keeps 440 DIP
+        // and the page scrolls on a short window; the XAML no longer binds Height to the viewport.
+        Assert.Null(Attr(body, "Height"));
+        Assert.Equal("Body", Name(body));
         // Wave 3: the body must also fit a 1240 x 780 window (a 593 DIP viewport) without cutting the card, so the floor is 540, not 600.
         double minHeight = double.Parse(Attr(body, "MinHeight")!, CultureInfo.InvariantCulture);
         Assert.InRange(minHeight, 540, 593);
