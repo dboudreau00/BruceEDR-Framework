@@ -327,7 +327,7 @@
                 <!-- 15: the Learn hub (added in 3.10.0; the rail lists it first under LEARN) -->
                 <TabItem Header="Learn" Style="{StaticResource Nav.Item}" ToolTip="Ctrl+Shift+H"
                          v:Nav.Icon="&#xE7BC;">
-                    <v:LearnView/>
+                    <v:LearnView DataContext="{Binding Learn}"/>
                 </TabItem>
             </TabControl>
 

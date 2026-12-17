@@ -595,11 +595,16 @@ public class GuiShellTests
     {
         var learn = Doc("Views", "LearnView.xaml");
         Assert.Equal("{StaticResource View.Root}", (string?)learn.Root!.Attribute("Style"));
-        Assert.Equal("{StaticResource Page.Scroll}", (string?)learn.Descendants(Wpf + "ScrollViewer").Single().Attribute("Style"));
+        // One scrolling frame (the code boxes have a scroll host of their own inside their template, named PART_ContentHost).
+        Assert.Single(learn.Descendants(Wpf + "ScrollViewer"), v => (string?)v.Attribute("Style") == "{StaticResource Page.Scroll}");
+        // The page has four levels now (the stub had one): the title and the sentence under it follow the level the view model is on.
         var header = learn.Descendants(Wpf + "HeaderedContentControl").Single(h => (string?)h.Attribute("Style") == "{StaticResource Page.Header}");
-        Assert.Equal("Learn", (string?)header.Attribute("Header"));
-        Assert.False(string.IsNullOrWhiteSpace((string?)header.Attribute("Tag")));
-        Assert.Contains(learn.Descendants(Wpf + "HeaderedContentControl"), h => (string?)h.Attribute("Style") == "{StaticResource Empty.State}");
+        Assert.Equal("{Binding PageTitle}", (string?)header.Attribute("Header"));
+        var sentence = header.Element(Wpf + "HeaderedContentControl.Tag")!.Element(Wpf + "MultiBinding")!;
+        Assert.Equal("{StaticResource Learn.HomeSentence}", (string?)sentence.Attribute("Converter"));
+        Assert.False(string.IsNullOrWhiteSpace(LearnLevels.Sentence(LearnPage.Home, "")));
+        // Nothing installed for a module is the one empty state left (Learn.EmptyModule is based on Empty.State).
+        Assert.Contains(learn.Descendants(Wpf + "Style"), s => (string?)s.Attribute("BasedOn") == "{StaticResource Empty.State}");
         Assert.True(File.Exists(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "LearnView.xaml.cs")));
     }
 
