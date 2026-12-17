@@ -174,4 +174,15 @@ public sealed class GuiW3ShellTests
         Assert.Equal("{StaticResource Brush.Mist}", Setter(notice, "Foreground"));
         Assert.Equal("{StaticResource Brush.Paper}", Setter(Style(palette, "Text.Title", "Themes"), "Foreground"));
     }
+
+    [Fact]
+    public void An_Answered_Dialog_Does_Not_Hand_The_Focus_Back_Because_That_Would_Undo_The_Page_It_Chose()
+    {
+        // 3.10 lab: Ctrl+K, Enter closed the finder but the page did not change. The host queued "focus the element that had it before";
+        // focusing a tab item selects it, so the old page came back after the finder had selected the new one. Only Esc and the scrim return focus.
+        string host = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "DialogHost.cs"));
+        Assert.Contains("if (!result && back is UIElement { IsVisible: true } element)", host);
+        string window = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "MainWindow.xaml.cs"));
+        Assert.Contains("page.Focus();", window);   // the caller places the focus itself when a page was chosen
+    }
 }

@@ -73,8 +73,10 @@ public sealed class DialogHost : Grid
         _card.Child = null;
         var back = _returnFocusTo;
         _returnFocusTo = null;
-        // Esc (and the scrim) give the focus back to where it was, so a keyboard user is not dropped at the top of the window.
-        if (back is UIElement { IsVisible: true } element)
+        // Esc (and the scrim) give the focus back to where it was, so a keyboard user is not dropped at the top of the window. A dialog that
+        // was ANSWERED does not: the caller acts on the answer and places the focus itself, and a late "back to where it was" would undo it
+        // (focusing a tab item selects it, so the finder's chosen page was swapped back for the page that had the focus before).
+        if (!result && back is UIElement { IsVisible: true } element)
             element.Dispatcher.BeginInvoke(() => element.Focus(), System.Windows.Threading.DispatcherPriority.Input);
         answer.TrySetResult(result);
     }
