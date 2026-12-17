@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using BruceEDR.Gui.Services;
 using BruceEDR.Gui.ViewModels;
 
@@ -65,4 +67,34 @@ public partial class ExercisesView : UserControl
             $"The guide was not found beside this copy of the app.\n\nIt is {guide} in the BruceEDR folder you downloaded, and in the project's repository.",
             "BruceEDR guide", MessageBoxButton.OK, MessageBoxImage.Information);
     }
+}
+
+/// <summary>
+/// The page title and the sentence under it follow the stage the exercise is in, as the owner's reference does: Exercises while
+/// choosing, Exercise in progress (Practice session for one incident) while it runs, Exercise report at the end. It reads only the
+/// stage and whether one incident is chosen; the parameter says which of the two strings is wanted ("title" or "sentence").
+/// </summary>
+public sealed class ExerciseHeadlineConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        var stage = values.Length > 0 && values[0] is ExerciseStage s ? s : ExerciseStage.Choosing;
+        bool single = values.Length > 1 && values[1] is true;
+        bool title = string.Equals(parameter as string, "title", StringComparison.Ordinal);
+        return stage switch
+        {
+            ExerciseStage.Running => title
+                ? (single ? "Practice session" : "Exercise in progress")
+                : "Your choices are scored in the replay and change nothing on this PC.",
+            ExerciseStage.Report => title
+                ? "Exercise report"
+                : "How it went, the measures behind the grade, and each incident's walkthrough.",
+            _ => title
+                ? "Exercises"
+                : "Timed incident response practice. Your actions affect only the replay.",
+        };
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
+        => throw new NotSupportedException();
 }

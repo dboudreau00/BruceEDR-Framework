@@ -131,7 +131,7 @@ public sealed class GuiLearnViewTextTests
     public void Every_binding_on_the_Exercises_page_names_a_member_of_the_view_model_or_of_its_row()
     {
         string xaml = Gui("Views", "ExercisesView.xaml");
-        var known = Members(typeof(ExercisesViewModel), typeof(ExerciseIncidentRow), typeof(ExerciseChoice), typeof(LabOption<int>), typeof(ContainOption),
+        var known = Members(typeof(ExercisesViewModel), typeof(ExerciseIncidentRow), typeof(ExerciseChoice), typeof(ModuleChoice), typeof(LabOption<int>), typeof(ContainOption),
             typeof(ProcessChoice), typeof(GradePartRow), typeof(MetricRow), typeof(IncidentReportRow), typeof(WalkRow), typeof(MetricExplanation));
         var paths = BindingPaths(xaml).ToList();
         Assert.True(paths.Count >= 50, "the page binds its three stages");
@@ -145,11 +145,14 @@ public sealed class GuiLearnViewTextTests
             "ContainOptions", "SelectedContain", "Processes", "SelectedProcess", "ContainHint",
             "Grade", "GradeLine", "GradeParts", "Bands", "SetMetrics", "IncidentReports", "Walkthrough", "Explanations", "Honesty",
             "MachineLine", "CertificateLine", "CanSaveCertificate", "SaveLine", "NewExerciseCommand",
+            // the module choice, the Learn page's note, the stage and the progress line
+            "ModuleChoices", "SelectedModuleChoice", "FullSession", "SingleSession", "StartLabel", "ChoiceDetail", "ChoiceNote", "ChoiceNoteLevel",
+            "ProgressLine", "ProgressLevel", "CardText", "Available",
         })
             Assert.Contains(needed, paths);
 
         ListsBindTheirRows(xaml,
-            ("Choices", typeof(ExerciseChoice)), ("Incidents", typeof(ExerciseIncidentRow)), ("GradeParts", typeof(GradePartRow)),
+            ("Choices", typeof(ExerciseChoice)), ("ModuleChoices", typeof(ModuleChoice)), ("Incidents", typeof(ExerciseIncidentRow)), ("GradeParts", typeof(GradePartRow)),
             ("SetMetrics", typeof(MetricRow)), ("IncidentReports", typeof(IncidentReportRow)), ("Explanations", typeof(MetricExplanation)),
             ("Facts", typeof(MetricRow)), ("Walkthrough", typeof(WalkRow)), ("ContainOptions", typeof(ContainOption)),
             ("Processes", typeof(ProcessChoice)), ("Bands", typeof(string)));
