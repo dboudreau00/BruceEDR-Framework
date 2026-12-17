@@ -101,7 +101,7 @@ public class WordingTests
 
         Assert.Contains("A coloured cell means at least one rule cites that technique. It does not mean the technique is detected.", coverage);
         Assert.Contains("covered: a rule cites it", coverage);
-        Assert.Contains("CITED BY A RULE", coverage);
+        Assert.Contains("Cited by a rule", coverage, StringComparison.OrdinalIgnoreCase);   // sentence case in the 3.10 theme
     }
 
     // ------------------------------------------------------------ quarantine means the vault

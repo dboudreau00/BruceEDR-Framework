@@ -13,6 +13,7 @@
             </CollectionViewSource.GroupDescriptions>
         </CollectionViewSource>
 
+        <!-- The state dot of a list row: the colour is never the only sign, the Status text sits beside it -->
         <Style x:Key="TechniqueDot" TargetType="Border">
             <Setter Property="Width" Value="7"/>
             <Setter Property="Height" Value="7"/>
@@ -28,23 +29,43 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="TechniqueRowBg" TargetType="Border">
-            <Setter Property="Background" Value="Transparent"/>
+        <Style x:Key="TechniqueRowBg" TargetType="Border" BasedOn="{StaticResource Table.Row}">
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Severity}" Value="threat">
                     <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
                 </DataTrigger>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{StaticResource Brush.PanelHover}"/>
-                </Trigger>
             </Style.Triggers>
         </Style>
 
-        <!-- Segmented toggle: the active segment is filled -->
-        <Style x:Key="Segment" TargetType="Button" BasedOn="{StaticResource Chip}">
+        <!-- The Matrix / List switch: the chosen segment is the violet wash of the shared segmented control -->
+        <Style x:Key="Segment" TargetType="Button">
             <Setter Property="Command" Value="{Binding SetCoverageModeCommand}"/>
             <Setter Property="CommandParameter" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
-            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="13,6"/>
+            <Setter Property="Margin" Value="1,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                CornerRadius="{StaticResource Radius.Chip}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.LineStrong}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
             <Style.Triggers>
                 <DataTrigger Value="True">
                     <DataTrigger.Binding>
@@ -53,29 +74,35 @@
                             <Binding Path="Tag" RelativeSource="{RelativeSource Self}"/>
                         </MultiBinding>
                     </DataTrigger.Binding>
-                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
 
-        <!-- One technique cell of the matrix; click opens the MITRE page -->
+        <!-- One technique cell of the matrix; a click opens the MITRE page. gap: no rule cites it. covered: a rule does, the
+             tint is stronger with more rules. observed: seen in the activity shown, in the warning colour. The Id is always
+             written in the cell, and the tooltip and the help text say the state in words. -->
         <Style x:Key="MatrixCell" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
-            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="Width" Value="112"/>
+            <Setter Property="Height" Value="46"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Border x:Name="base" CornerRadius="4" BorderThickness="1"
-                                    Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.LineSoft}"/>
-                            <Border x:Name="tint" CornerRadius="4" Background="{StaticResource Brush.Accent}" Opacity="0"/>
-                            <StackPanel Margin="6,4">
-                                <TextBlock x:Name="id" Text="{Binding Id}" FontFamily="{StaticResource Font.Data}" FontSize="10"
+                            <Border x:Name="base" CornerRadius="{StaticResource Radius.Chip}" BorderThickness="1"
+                                    Background="{StaticResource Brush.Control}" BorderBrush="{StaticResource Brush.LineSoft}"/>
+                            <Border x:Name="tint" CornerRadius="{StaticResource Radius.Chip}" Background="{StaticResource Brush.AccentLine}" Opacity="0"/>
+                            <StackPanel Margin="8,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="id" Text="{Binding Id}" FontFamily="{StaticResource Font.Data}" FontSize="11.5"
                                            FontWeight="SemiBold" Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock x:Name="name" Text="{Binding ShortName}" FontSize="9.5" Margin="0,1,0,0"
+                                <TextBlock x:Name="name" Text="{Binding ShortName}" FontFamily="{StaticResource Font.Ui}" FontSize="10.5" Margin="0,1,0,0"
                                            Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Grid>
@@ -83,17 +110,17 @@
                             <DataTrigger Binding="{Binding State}" Value="covered">
                                 <Setter TargetName="tint" Property="Opacity" Value="{Binding Strength}"/>
                                 <Setter TargetName="base" Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-                                <Setter TargetName="id" Property="Foreground" Value="{StaticResource Brush.Paper}"/>
-                                <Setter TargetName="name" Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                                <Setter TargetName="id" Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                                <Setter TargetName="name" Property="Foreground" Value="{StaticResource Brush.Mist}"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding State}" Value="observed">
-                                <Setter TargetName="base" Property="Background" Value="{StaticResource Brush.Threat}"/>
-                                <Setter TargetName="base" Property="BorderBrush" Value="{StaticResource Brush.Threat}"/>
-                                <Setter TargetName="id" Property="Foreground" Value="{StaticResource Brush.OnAccent}"/>
-                                <Setter TargetName="name" Property="Foreground" Value="{StaticResource Brush.OnAccent}"/>
+                                <Setter TargetName="base" Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                                <Setter TargetName="base" Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                                <Setter TargetName="id" Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                <Setter TargetName="name" Property="Foreground" Value="{StaticResource Brush.Threat}"/>
                             </DataTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="base" Property="BorderBrush" Value="{StaticResource Brush.Paper}"/>
+                                <Setter TargetName="base" Property="BorderBrush" Value="{StaticResource Brush.AccentHover}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -102,15 +129,17 @@
         </Style>
 
         <!-- "On this host" is wrong in a replay: the activity is recorded, from another machine. -->
-        <Style x:Key="ActiveLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
-            <Setter Property="Text" Value="ACTIVE ON THIS HOST"/>
+        <Style x:Key="ActiveLabel" TargetType="TextBlock" BasedOn="{StaticResource Kpi.Label}">
+            <Setter Property="Text" Value="Active on this host"/>
+            <Setter Property="TextTrimming" Value="None"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsReplay}" Value="True">
-                    <Setter Property="Text" Value="SEEN IN THIS REPLAY"/>
+                    <Setter Property="Text" Value="Seen in this replay"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="SeenLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+        <Style x:Key="SeenLabel" TargetType="TextBlock" BasedOn="{StaticResource Tag.Text}">
             <Setter Property="Text" Value="seen on this host"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsReplay}" Value="True">
@@ -118,192 +147,142 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="TileValue" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
-            <Setter Property="FontSize" Value="25"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
-            <Setter Property="Margin" Value="0,4,0,0"/>
+        <Style x:Key="KpiCaption" TargetType="TextBlock" BasedOn="{StaticResource Kpi.Caption}">
+            <Setter Property="TextTrimming" Value="None"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
-        <Style x:Key="LegendSwatch" TargetType="Border">
-            <Setter Property="Width" Value="10"/>
-            <Setter Property="Height" Value="10"/>
-            <Setter Property="CornerRadius" Value="2"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="12,0,5,0"/>
+        <Style x:Key="KpiLabel" TargetType="TextBlock" BasedOn="{StaticResource Kpi.Label}">
+            <Setter Property="TextTrimming" Value="None"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,0,28,0"/>
+        </Style>
+        <Style x:Key="KpiGlyph" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="22,20,22,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <Grid Grid.Row="0" Margin="0,0,0,14">
-            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" MaxWidth="540">
-                <Label Content="Detection coverage" Tag="&#xE8A9;" Style="{StaticResource Page.Heading}"/>
-                <!-- No rules loaded: the page below is all zeros, and the reason belongs on it. -->
-                <Border Margin="0,8,0,4" Padding="11,7" CornerRadius="6" BorderThickness="1" HorizontalAlignment="Left"
-                        Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D">
-                    <Border.Style>
-                        <Style TargetType="Border">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding RuleCount}" Value="0">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Border.Style>
-                    <TextBlock Text="{Binding Setup.RulesSummary}" TextWrapping="Wrap" FontSize="11.5" Foreground="{StaticResource Brush.Watch}"
-                               AutomationProperties.Name="No detection rules loaded"/>
+    <ScrollViewer Style="{StaticResource Page.Scroll}">
+        <StackPanel Style="{StaticResource Page.Content}">
+            <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Detection coverage"
+                                    Tag="Compare the ATT&amp;CK techniques your rules cite with the activity seen here.">
+                <Border Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1"
+                        CornerRadius="{StaticResource Radius.Control}" Padding="3" VerticalAlignment="Top" HorizontalAlignment="Right">
+                    <StackPanel Orientation="Horizontal">
+                        <Button Style="{StaticResource Segment}" Tag="matrix" Content="Matrix"/>
+                        <Button Style="{StaticResource Segment}" Tag="list" Content="List"/>
+                    </StackPanel>
                 </Border>
-                <!-- "Covered" is a claim about the rules, not about attacks: say so where the number is read. -->
-                <TextBlock Style="{StaticResource Text.Body}" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="11.5"
-                           Foreground="{StaticResource Brush.Faint}"
-                           Text="A coloured cell means at least one rule cites that technique. It does not mean the technique is detected. The table lists only the techniques this project catalogues, a part of ATT&amp;CK."/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button Style="{StaticResource Segment}" Tag="matrix" Margin="0,0,4,0">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE8A9;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,6,0"/>
-                        <TextBlock Text="Matrix"/>
-                    </StackPanel>
-                </Button>
-                <Button Style="{StaticResource Segment}" Tag="list">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE8FD;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,6,0"/>
-                        <TextBlock Text="List"/>
-                    </StackPanel>
-                </Button>
-            </StackPanel>
-        </Grid>
+            </HeaderedContentControl>
 
-        <Grid Grid.Row="1" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="14,10" Margin="0,0,7,0">
-                <StackPanel Orientation="Horizontal">
-                    <v:ScoreRing Width="64" Height="64" Value="{Binding CoveragePercentRounded}" Severity="accent"
-                                 Caption="%" ShowTicks="False"/>
-                    <StackPanel VerticalAlignment="Center" Margin="12,0,6,0">
-                        <TextBlock Text="CITED BY A RULE" Style="{StaticResource Text.Label}"/>
-                        <TextBlock Margin="0,4,0,0" FontFamily="{StaticResource Font.Data}" FontSize="12"
-                                   Foreground="{StaticResource Brush.Mist}">
-                            <Run Text="{Binding CoveredTechniqueCount, Mode=OneWay}" Foreground="{StaticResource Brush.Paper}"/>
-                            <Run Text="of"/>
-                            <Run Text="{Binding CatalogTechniqueCount, Mode=OneWay}"/>
-                        </TextBlock>
-                    </StackPanel>
+            <!-- No rules loaded: the page below is all zeros, and the reason belongs on it. -->
+            <Border Margin="{StaticResource Layout.SectionBelow}">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource Notice.Watch}">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding RuleCount}" Value="0">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <TextBlock Text="No detection rules are loaded" Style="{StaticResource Notice.Title}"/>
+                    <TextBlock Text="{Binding Setup.RulesSummary}" Style="{StaticResource Notice.Text}"
+                               AutomationProperties.Name="No detection rules loaded"/>
                 </StackPanel>
             </Border>
-            <Border Grid.Column="1" Style="{StaticResource Card}" Padding="16,13" Margin="7,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="DETECTION RULES" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis" ToolTip="Detection rules"/>
-                        <TextBlock Text="{Binding RuleCount}" Style="{StaticResource TileValue}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}">
-                        <TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Accent}"/>
-                    </Border>
-                </Grid>
-            </Border>
-            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16,13" Margin="7,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="TECHNIQUES COVERED" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis" ToolTip="Techniques covered"/>
-                        <TextBlock Text="{Binding CoveredTechniqueCount}" Style="{StaticResource TileValue}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.SafeDim}" BorderBrush="#4D34D399">
-                        <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Safe}"/>
-                    </Border>
-                </Grid>
-            </Border>
-            <Border Grid.Column="3" Style="{StaticResource Card}" Padding="16,13" Margin="7,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource ActiveLabel}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis"
-                                   ToolTip="Techniques seen in the activity this screen is showing. In a replay that activity is recorded and from another machine."/>
-                        <TextBlock Text="{Binding ObservedTechniqueCount}" Style="{StaticResource TileValue}"
-                                   Foreground="{StaticResource Brush.Threat}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.ThreatDim}" BorderBrush="#4DF2555A">
-                        <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Threat}"/>
-                    </Border>
-                </Grid>
-            </Border>
-            <Border Grid.Column="4" Style="{StaticResource Card}" Padding="16,13" Margin="7,0,0,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="INDICATORS" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis" ToolTip="Indicators"/>
-                        <TextBlock Text="{Binding IndicatorCount}" Style="{StaticResource TileValue}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right">
-                        <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Mist}"/>
-                    </Border>
-                </Grid>
-            </Border>
-        </Grid>
 
-        <!-- Matrix -->
-        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0"
-                Visibility="{Binding IsMatrixMode, Converter={StaticResource BoolToVis}}">
-            <DockPanel>
-                <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Brush.LineSoft}" BorderThickness="0,0,0,1" Padding="14,9">
-                    <StackPanel Orientation="Horizontal">
-                        <Border Style="{StaticResource LegendSwatch}" Margin="0,0,5,0" Background="{StaticResource Brush.Threat}"
-                                BorderBrush="{StaticResource Brush.Threat}"/>
-                        <TextBlock Style="{StaticResource SeenLabel}" FontWeight="Medium"/>
-                        <Border Style="{StaticResource LegendSwatch}" Background="{StaticResource Brush.Accent}"
-                                BorderBrush="{StaticResource Brush.AccentLine}"/>
-                        <TextBlock Text="covered: a rule cites it (stronger with more rules)" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
-                        <Border Style="{StaticResource LegendSwatch}" Background="{StaticResource Brush.InkRaised}"
-                                BorderBrush="{StaticResource Brush.Line}"/>
-                        <TextBlock Text="no rule" Style="{StaticResource Text.Label}" FontWeight="Medium"/>
-                    </StackPanel>
+            <!-- The figures -->
+            <v:FlowPanel DefaultBasis="220" DefaultGrow="1" Margin="{StaticResource Layout.SectionBelow}">
+                <Border Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Detection rules" Style="{StaticResource KpiLabel}"/>
+                            <TextBlock Text="{Binding RuleCount}" Style="{StaticResource Kpi.Value}"/>
+                            <TextBlock Text="Loaded from every rule pack" Style="{StaticResource KpiCaption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE9D9;" Style="{StaticResource KpiGlyph}" Foreground="{StaticResource Brush.AccentHover}"/>
+                    </Grid>
                 </Border>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="10,10,10,6">
-                    <ItemsControl ItemsSource="{Binding TacticColumns}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <UniformGrid Rows="1"/>
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
+                <Border Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Techniques covered" Style="{StaticResource KpiLabel}"
+                                       ToolTip="Techniques that at least one rule cites. A rule citing a technique is not proof that the technique is detected."/>
+                            <TextBlock Text="{Binding CoveredTechniqueCount}" Style="{StaticResource Kpi.Value}"/>
+                            <TextBlock Style="{StaticResource KpiCaption}">
+                                <Run Text="Cited by a rule: "/>
+                                <Run Text="{Binding CoveragePercentRounded, Mode=OneWay}"/>
+                                <Run Text="% of "/>
+                                <Run Text="{Binding CatalogTechniqueCount, Mode=OneWay}"/>
+                                <Run Text=" catalogued"/>
+                            </TextBlock>
+                        </StackPanel>
+                        <TextBlock Text="&#xE73E;" Style="{StaticResource KpiGlyph}" Foreground="{StaticResource Brush.Safe}"/>
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource ActiveLabel}"
+                                       ToolTip="Techniques seen in the activity this screen is showing. In a replay that activity is recorded and from another machine."/>
+                            <TextBlock Text="{Binding ObservedTechniqueCount}" Style="{StaticResource Kpi.Value}" Foreground="{StaticResource Brush.Threat}"/>
+                            <TextBlock Text="Techniques in the activity shown here" Style="{StaticResource KpiCaption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE7BA;" Style="{StaticResource KpiGlyph}" Foreground="{StaticResource Brush.Threat}"/>
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Indicators" Style="{StaticResource KpiLabel}"/>
+                            <TextBlock Text="{Binding IndicatorCount}" Style="{StaticResource Kpi.Value}"/>
+                            <TextBlock Text="Loaded with the rules" Style="{StaticResource KpiCaption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE721;" Style="{StaticResource KpiGlyph}" Foreground="{StaticResource Brush.Mist}"/>
+                    </Grid>
+                </Border>
+            </v:FlowPanel>
+
+            <!-- Matrix: one line per tactic, a cell per technique -->
+            <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Technique matrix"
+                                    Visibility="{Binding IsMatrixMode, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <WrapPanel Margin="0,0,0,14">
+                        <Border Style="{StaticResource Tag.Threat}" Margin="0,0,8,6">
+                            <TextBlock Style="{StaticResource SeenLabel}"/>
+                        </Border>
+                        <Border Style="{StaticResource Tag.Accent}" Margin="0,0,8,6">
+                            <TextBlock Text="covered: a rule cites it (stronger with more rules)" Style="{StaticResource Tag.Text}"/>
+                        </Border>
+                        <Border Style="{StaticResource Tag.Neutral}" Margin="0,0,0,6">
+                            <TextBlock Text="no rule" Style="{StaticResource Tag.Text}"/>
+                        </Border>
+                    </WrapPanel>
+                    <ItemsControl ItemsSource="{Binding TacticColumns}" Focusable="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Margin="2,0">
-                                    <Border Padding="6,0,6,8" Height="58">
-                                        <StackPanel>
-                                            <TextBlock Text="{Binding Name}" FontSize="11" FontWeight="SemiBold" ToolTip="{Binding Name}"
-                                                       Foreground="{StaticResource Brush.Paper}" TextWrapping="WrapWithOverflow"
-                                                       MaxHeight="30" TextTrimming="CharacterEllipsis"/>
-                                            <Grid Margin="0,4,0,0">
-                                                <TextBlock Text="{Binding Summary}" FontFamily="{StaticResource Font.Data}" FontSize="9.5"
-                                                           Foreground="{StaticResource Brush.Faint}"/>
-                                            </Grid>
-                                            <ProgressBar Style="{StaticResource Meter}" Height="3" Margin="0,4,0,0"
-                                                         Value="{Binding Percent, Mode=OneWay}"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <ItemsControl ItemsSource="{Binding Cells}">
+                                <v:FlowPanel Gap="18" RowGap="4" Margin="0,0,0,12">
+                                    <StackPanel v:FlowPanel.Basis="190" v:FlowPanel.Grow="0" Margin="0,4,0,8">
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontSize="{StaticResource Size.Control}"
+                                                   FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Summary}" Style="{StaticResource Text.Data}" FontSize="{StaticResource Size.DataSmall}"
+                                                   Foreground="{StaticResource Brush.Faint}" Margin="0,3,0,0"/>
+                                        <ProgressBar Style="{StaticResource Meter}" Height="4" Margin="0,5,0,0" Value="{Binding Percent, Mode=OneWay}"/>
+                                    </StackPanel>
+                                    <ItemsControl ItemsSource="{Binding Cells}" Focusable="False" v:FlowPanel.Basis="320" v:FlowPanel.Grow="1">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <Button Style="{StaticResource MatrixCell}" ToolTip="{Binding Tooltip}"
+                                                        AutomationProperties.HelpText="{Binding Tooltip}"
                                                         Command="{Binding DataContext.OpenUrlCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding Url}">
                                                     <AutomationProperties.Name>
@@ -316,82 +295,104 @@
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
-                                </StackPanel>
+                                </v:FlowPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </ScrollViewer>
-            </DockPanel>
-        </Border>
+                </StackPanel>
+            </HeaderedContentControl>
 
-        <!-- List -->
-        <Border Grid.Row="2" Padding="4">
-            <Border.Style>
-                <Style TargetType="Border" BasedOn="{StaticResource Card}">
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsMatrixMode}" Value="True">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Border.Style>
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding Source={StaticResource GroupedTechniques}}">
-                    <ItemsControl.GroupStyle>
-                        <GroupStyle>
-                            <GroupStyle.HeaderTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="10,14,12,6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="180"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Title}" FontSize="12.5"/>
-                                            <TextBlock Text="{Binding Items, Converter={StaticResource TacticSummary}}"
-                                                       FontSize="10.5" Foreground="{StaticResource Brush.Faint}"
-                                                       VerticalAlignment="Center" Margin="10,1,0,0"/>
+            <!-- List: the same techniques, grouped by tactic -->
+            <Border Padding="0">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource Section.Card}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsMatrixMode}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <TextBlock Text="Techniques by tactic" Style="{StaticResource Section.Title}" Margin="20,18,20,14"/>
+                    <ItemsControl ItemsSource="{Binding Source={StaticResource GroupedTechniques}}" Focusable="False">
+                        <ItemsControl.GroupStyle>
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource Table.Header}" BorderThickness="0,1,0,1">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontSize="{StaticResource Size.Control}"
+                                                               FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding Items, Converter={StaticResource TacticSummary}}" Style="{StaticResource Text.Data}"
+                                                               FontSize="{StaticResource Size.DataSmall}" Foreground="{StaticResource Brush.Faint}"
+                                                               VerticalAlignment="Center" Margin="12,1,0,0"/>
+                                                </StackPanel>
+                                                <ProgressBar Grid.Column="1" Style="{StaticResource Meter}" Width="150" VerticalAlignment="Center" Margin="14,0,0,0"
+                                                             Value="{Binding Items, Converter={StaticResource TacticProgress}, Mode=OneWay}"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </ItemsControl.GroupStyle>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource TechniqueRowBg}" Padding="20,10">
+                                    <v:FlowPanel Gap="12" RowGap="4">
+                                        <StackPanel Orientation="Horizontal" v:FlowPanel.Basis="112" v:FlowPanel.Grow="0">
+                                            <Border Style="{StaticResource TechniqueDot}" Margin="0,0,12,0"/>
+                                            <TextBlock Text="{Binding Id}" VerticalAlignment="Center" FontFamily="{StaticResource Font.Data}"
+                                                       FontSize="{StaticResource Size.Data}" FontWeight="Medium" Foreground="{StaticResource Brush.AccentHover}"/>
                                         </StackPanel>
-                                        <ProgressBar Grid.Column="1" Style="{StaticResource Meter}" VerticalAlignment="Center"
-                                                     Value="{Binding Items, Converter={StaticResource TacticProgress}, Mode=OneWay}"/>
-                                    </Grid>
-                                </DataTemplate>
-                            </GroupStyle.HeaderTemplate>
-                        </GroupStyle>
-                    </ItemsControl.GroupStyle>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Padding="12,7" Margin="2,1" CornerRadius="4" Style="{StaticResource TechniqueRowBg}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="86"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="150"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="0" Style="{StaticResource TechniqueDot}" Margin="2,0,12,0"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Id}" VerticalAlignment="Center"
-                                               FontFamily="{StaticResource Font.Data}" FontSize="11"
-                                               FontWeight="Medium" Foreground="{StaticResource Brush.Accent}"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center"
-                                               FontSize="{StaticResource Size.Body}" Foreground="{StaticResource Brush.Paper}"
-                                               TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
-                                    <TextBlock Grid.Column="3" Text="{Binding Status}" VerticalAlignment="Center"
-                                               Foreground="{StaticResource Brush.Faint}" FontSize="11"
-                                               TextTrimming="CharacterEllipsis"/>
-                                    <Button Grid.Column="4" Content="&#xE8A7;" Style="{StaticResource Btn.Icon}" Width="26" Height="24"
-                                            FontSize="10" ToolTip="Open the MITRE ATT&amp;CK page"
-                                            Command="{Binding DataContext.OpenUrlCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding Url}">
-                                        <AutomationProperties.Name><Binding Path="Id" StringFormat="Open the MITRE ATT&amp;CK page for {0}"/></AutomationProperties.Name>
-                                    </Button>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
-        </Border>
-    </Grid>
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Table.Cell}" TextWrapping="Wrap" TextTrimming="None"
+                                                   v:FlowPanel.Basis="200" v:FlowPanel.Grow="1"/>
+                                        <TextBlock Text="{Binding Status}" Style="{StaticResource Table.Cell}" Foreground="{StaticResource Brush.Mist}"
+                                                   FontSize="{StaticResource Size.Small}" TextWrapping="Wrap" TextTrimming="None"
+                                                   v:FlowPanel.Basis="150" v:FlowPanel.Grow="0"/>
+                                        <Button Content="&#xE8A7;" Style="{StaticResource Btn.Icon}" Width="30" Height="26" FontSize="11"
+                                                v:FlowPanel.Basis="30" v:FlowPanel.Grow="0" ToolTip="Open the MITRE ATT&amp;CK page"
+                                                Command="{Binding DataContext.OpenUrlCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding Url}">
+                                            <AutomationProperties.Name><Binding Path="Id" StringFormat="Open the MITRE ATT&amp;CK page for {0}"/></AutomationProperties.Name>
+                                        </Button>
+                                    </v:FlowPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- What "covered" means: a claim about the rules, not about attacks -->
+            <Border Style="{StaticResource Notice.Info}" Margin="{StaticResource Layout.SectionBelow}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                    <v:FlowPanel Grid.Column="1" Gap="16" RowGap="10">
+                        <StackPanel v:FlowPanel.Basis="320" v:FlowPanel.Grow="1">
+                            <TextBlock Text="A rule citation shows intended coverage" Style="{StaticResource Notice.Title}"/>
+                            <TextBlock Style="{StaticResource Notice.Text}"
+                                       Text="A coloured cell means at least one rule cites that technique. It does not mean the technique is detected. The table lists only the techniques this project catalogues, a part of ATT&amp;CK."/>
+                        </StackPanel>
+                        <Button Style="{StaticResource Btn.Subtle}" Command="{Binding OpenLabCommand}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                AutomationProperties.Name="Open the Detection lab to check how the rules respond to recorded activity">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE943;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                                <TextBlock Text="Detection lab"/>
+                            </StackPanel>
+                        </Button>
+                    </v:FlowPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>
