@@ -518,7 +518,7 @@ behavioural rules and does not replace them.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every
 detection scenario. As of this commit:
 
-- **5,646 tests passing**, 0 skipped
+- **5,700 tests passing**, 0 skipped
 - **0 build warnings**
 - 80 pack rules and 3 example Sigma rules loaded
 - 32/32 replay scenarios passing: 23 education incidents, 5 rule challenge replays and 4 others
