@@ -39,6 +39,16 @@ public static class Nav
     public static string GetSection(DependencyObject o) => (string)o.GetValue(SectionProperty);
     public static void SetSection(DependencyObject o, string v) => o.SetValue(SectionProperty, v);
 
+    /// <summary>
+    /// True while the window is narrower than the compact threshold (1080 DIP): the rail shrinks to an icon column and a page
+    /// may narrow its inspector. Set on the window, inherited by everything inside it, so a trigger on
+    /// <c>v:Nav.Compact</c> works in any template or style.
+    /// </summary>
+    public static readonly DependencyProperty CompactProperty = DependencyProperty.RegisterAttached(
+        "Compact", typeof(bool), typeof(Nav), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
+    public static bool GetCompact(DependencyObject o) => (bool)o.GetValue(CompactProperty);
+    public static void SetCompact(DependencyObject o, bool v) => o.SetValue(CompactProperty, v);
+
     /// <summary>threat | watch | neutral: the badge colour.</summary>
     public static readonly DependencyProperty BadgeLevelProperty = DependencyProperty.RegisterAttached(
         "BadgeLevel", typeof(string), typeof(Nav), new PropertyMetadata("neutral"));

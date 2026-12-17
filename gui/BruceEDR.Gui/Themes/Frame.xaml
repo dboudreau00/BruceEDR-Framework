@@ -1,0 +1,356 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:v="clr-namespace:BruceEDR.Gui.Views">
+
+    <!-- ============================================================
+         THE PAGE FRAME: the shared pieces every page is built from, so the pages look like one product.
+         App.xaml merges this after Palette.xaml and Controls.xaml, and every key here may use theirs.
+         Layout rules (the values are in Palette.xaml as Layout.*):
+           page inset 30 DIP left and right, 27 above, 28 below  (Layout.PageInset)
+           title block, then 23 DIP, then the first card          (Page.Header carries the 23)
+           18 DIP between cards, rows and columns                 (Layout.SectionBelow, Layout.GapColumn)
+           20 DIP inside every card                               (Layout.PanelPadding, set by Card)
+         notes/ui-shell-keys.md lists every key with an example.
+         ============================================================ -->
+
+    <GridLength x:Key="Layout.GapColumn">18</GridLength>
+
+    <!-- ============================ Page ============================ -->
+    <!-- The scrolling frame of a page. Put one StackPanel (or Grid) with Style Page.Content inside it. -->
+    <Style x:Key="Page.Scroll" TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="Padding" Value="{StaticResource Layout.PageInset}"/>
+    </Style>
+
+    <!-- The one column of a page: as wide as the window up to 1640 DIP, never wider -->
+    <Style x:Key="Page.Content" TargetType="FrameworkElement">
+        <Setter Property="MaxWidth" Value="{StaticResource Layout.ContentMax}"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    </Style>
+
+    <!-- The sentence under a page title, in Mist -->
+    <Style x:Key="Page.Subtitle" TargetType="TextBlock" BasedOn="{StaticResource Text.Muted}">
+        <Setter Property="Margin" Value="0,6,0,0"/>
+        <Setter Property="MaxWidth" Value="820"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+    </Style>
+
+    <!-- The page header: the title as a level 1 heading (30 DIP), one sentence under it, and the page's own buttons at the
+         right. Header is the title, Tag is the sentence, Content is the buttons (a horizontal StackPanel or a WrapPanel).
+           <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Exercises" Tag="Timed incident response practice.">
+               <StackPanel Orientation="Horizontal"> ...buttons... </StackPanel>
+           </HeaderedContentControl> -->
+    <Style x:Key="Page.Header" TargetType="HeaderedContentControl">
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Margin" Value="0,0,0,23"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="HeaderedContentControl">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Top">
+                            <Label Content="{TemplateBinding Header}" Style="{StaticResource Page.Heading}"/>
+                            <TextBlock x:Name="sentence" Text="{TemplateBinding Tag}" Style="{StaticResource Page.Subtitle}"/>
+                        </StackPanel>
+                        <ContentPresenter Grid.Column="1" ContentSource="Content" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                          Margin="18,4,0,0"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="{x:Null}">
+                            <Setter TargetName="sentence" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ============================ Section card ============================ -->
+    <!-- A card with 18 DIP under it, for pages that lay the card out themselves (Grid.Column cells add their own margin) -->
+    <Style x:Key="Section.Card" TargetType="Border" BasedOn="{StaticResource Card}">
+        <Setter Property="Margin" Value="{StaticResource Layout.SectionBelow}"/>
+    </Style>
+
+    <!-- A panel title: 16 DIP, level 2 heading -->
+    <Style x:Key="Section.Title" TargetType="TextBlock" BasedOn="{StaticResource Text.Title}">
+        <Setter Property="AutomationProperties.HeadingLevel" Value="Level2"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+
+    <!-- The whole panel in one element: Header is the title, Tag (optional) is what sits at the right of the title row, a link
+         or a button, and Content is the body.
+           <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Process verdicts">
+               <HeaderedContentControl.Tag><Button Content="Live events" Style="{StaticResource Btn.Subtle}"/></HeaderedContentControl.Tag>
+               ...body...
+           </HeaderedContentControl> -->
+    <Style x:Key="Section.Panel" TargetType="HeaderedContentControl">
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Margin" Value="{StaticResource Layout.SectionBelow}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="HeaderedContentControl">
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <Grid x:Name="head" DockPanel.Dock="Top" Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{TemplateBinding Header}" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
+                                <ContentPresenter Grid.Column="1" Content="{TemplateBinding Tag}" HorizontalAlignment="Right"
+                                                  VerticalAlignment="Center" Margin="14,0,0,0"/>
+                            </Grid>
+                            <ContentPresenter ContentSource="Content"/>
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Header" Value="{x:Null}">
+                            <Setter TargetName="head" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- The inspector beside a list: 335 DIP, 280 DIP in compact mode (window narrower than 1080 DIP). -->
+    <Style x:Key="Inspector.Panel" TargetType="Border" BasedOn="{StaticResource Card}">
+        <Setter Property="Width" Value="{StaticResource Layout.Inspector}"/>
+        <Setter Property="VerticalAlignment" Value="Stretch"/>
+        <Style.Triggers>
+            <Trigger Property="v:Nav.Compact" Value="True">
+                <Setter Property="Width" Value="{StaticResource Layout.InspectorCompact}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- ============================ KPI card ============================ -->
+    <!-- A figure with a label and a line under it:
+           <Border Style="{StaticResource Kpi.Card}"><StackPanel>
+               <TextBlock Text="Processes" Style="{StaticResource Kpi.Label}"/>
+               <TextBlock Text="{Binding Count}" Style="{StaticResource Kpi.Value}"/>
+               <TextBlock Text="Seen this session" Style="{StaticResource Kpi.Caption}"/>
+           </StackPanel></Border>
+         The number is the card's fact; a sparkline, if any, goes in the same Grid cell, behind the text. -->
+    <Style x:Key="Kpi.Card" TargetType="Border" BasedOn="{StaticResource Card}">
+        <Setter Property="Padding" Value="19,17"/>
+        <Setter Property="MinHeight" Value="112"/>
+    </Style>
+    <Style x:Key="Kpi.Label" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style x:Key="Kpi.Value" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="FontSize" Value="{StaticResource Size.Kpi}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Margin" Value="0,8,0,4"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style x:Key="Kpi.Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="FontSize" Value="{StaticResource Size.Small}"/>
+        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+
+    <!-- ============================ Tables and lists ============================ -->
+    <!-- A DataGrid takes Grid.Base (column labels in small capitals on a darker band, a violet bar on the selected row).
+         Rows built by hand use these four, with the same measures:
+           Table.Header (Border) holding Table.HeaderText labels in capitals, then one Table.Row (Border) per row with
+           Table.Cell text; a selectable list uses ListBox with ItemContainerStyle List.Item. -->
+    <Style x:Key="Table.Header" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource Brush.TableHead}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
+        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        <Setter Property="Padding" Value="20,11"/>
+    </Style>
+    <Style x:Key="Table.HeaderText" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+        <Setter Property="FontSize" Value="10.5"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style x:Key="Table.Row" TargetType="Border">
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
+        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        <Setter Property="Padding" Value="20,13"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource Brush.PanelHover}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="Table.Cell" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <!-- A row of a selectable list (a ListBox): hover wash, and the violet bar and wash when it is the chosen row -->
+    <Style x:Key="List.Item" TargetType="ListBoxItem">
+        <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+        <Setter Property="Padding" Value="20,13"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="bd" Background="Transparent" BorderBrush="{StaticResource Brush.LineSoft}" BorderThickness="0,0,0,1"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.RowSelected}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.48"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A plain ListBox that draws no frame of its own, for List.Item rows -->
+    <Style x:Key="List.Plain" TargetType="ListBox">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="ItemContainerStyle" Value="{StaticResource List.Item}"/>
+    </Style>
+
+    <!-- ============================ Tags (chip variants) ============================ -->
+    <!-- A squared tag (radius 6): a dim fill, a hairline of the same colour, text in that colour. Always put words in it: colour
+         alone never says anything.
+           <Border Style="{StaticResource Tag.Watch}"><TextBlock Text="Unsigned" Style="{StaticResource Tag.Text}"/></Border> -->
+    <Style x:Key="Tag.Neutral" TargetType="Border" BasedOn="{StaticResource Pill}">
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Mist}"/>
+    </Style>
+    <Style x:Key="Tag.Safe" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+    </Style>
+    <Style x:Key="Tag.Watch" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+    </Style>
+    <Style x:Key="Tag.Threat" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
+    </Style>
+    <Style x:Key="Tag.Accent" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.AccentHover}"/>
+    </Style>
+    <Style x:Key="Tag.Info" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.InfoDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.InfoLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Info}"/>
+    </Style>
+    <!-- The text of a tag takes its colour from the Border it sits in -->
+    <Style x:Key="Tag.Text" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
+        <Setter Property="FontSize" Value="{StaticResource Size.Tag}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <!-- ============================ Inline notice ============================ -->
+    <!-- A message that stays in the page: a tinted bar with an icon, a title, a sentence and, at the right, at most one
+         button. The Border colours everything inside it (icon and title); Notice.Text is the sentence.
+           <Border Style="{StaticResource Notice.Watch}">
+               <Grid> icon (Style Icon), StackPanel with TextBlock Notice.Title and TextBlock Notice.Text, optional Button </Grid>
+           </Border> -->
+    <Style x:Key="Notice.Neutral" TargetType="Border">
+        <Setter Property="Padding" Value="15,13"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
+        <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Paper}"/>
+    </Style>
+    <Style x:Key="Notice.Info" TargetType="Border" BasedOn="{StaticResource Notice.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.InfoDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.InfoLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Info}"/>
+    </Style>
+    <Style x:Key="Notice.Safe" TargetType="Border" BasedOn="{StaticResource Notice.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+    </Style>
+    <Style x:Key="Notice.Watch" TargetType="Border" BasedOn="{StaticResource Notice.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+    </Style>
+    <Style x:Key="Notice.Threat" TargetType="Border" BasedOn="{StaticResource Notice.Neutral}">
+        <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
+    </Style>
+    <Style x:Key="Notice.Title" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
+        <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="Notice.Text" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+        <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+        <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="Margin" Value="0,3,0,0"/>
+    </Style>
+
+    <!-- ============================ Empty state ============================ -->
+    <!-- Nothing to show yet, and what to do about it: a card with an icon well, a title and a sentence or a button.
+         Header is the title, Tag is the icon glyph (a Segoe Fluent Icons code), Content is the sentence or a panel.
+           <HeaderedContentControl Style="{StaticResource Empty.State}" Header="No lessons yet" Tag="&#xE7BC;" Content="Lessons appear here."/> -->
+    <Style x:Key="Empty.State" TargetType="HeaderedContentControl">
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Margin" Value="{StaticResource Layout.SectionBelow}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="HeaderedContentControl">
+                    <Border Style="{StaticResource Card}" Padding="30,40">
+                        <StackPanel HorizontalAlignment="Center" MaxWidth="480">
+                            <Border Width="44" Height="44" CornerRadius="{StaticResource Radius.Control}" HorizontalAlignment="Center"
+                                    Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1">
+                                <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource Font.Icon}" FontSize="20"
+                                           Foreground="{StaticResource Brush.AccentHover}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="{TemplateBinding Header}" Style="{StaticResource Section.Title}" HorizontalAlignment="Center"
+                                       TextAlignment="Center" TextWrapping="Wrap" Margin="0,16,0,0"/>
+                            <ContentPresenter HorizontalAlignment="Center" Margin="0,8,0,0"
+                                              TextElement.Foreground="{StaticResource Brush.Mist}" TextElement.FontSize="14">
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextWrapping" Value="Wrap"/>
+                                        <Setter Property="TextAlignment" Value="Center"/>
+                                    </Style>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>
