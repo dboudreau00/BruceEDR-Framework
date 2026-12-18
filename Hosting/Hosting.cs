@@ -95,6 +95,8 @@ public sealed partial class Composition : IDisposable
     private readonly IocFeedHolder _intelHolder;
     private readonly WatchlistHolder _watchHolder;
     private readonly ProfileHolder _profileHolder;
+    /// <summary>detection.exceptions as the engine reads them; a reload swaps the list.</summary>
+    private ExceptionsHolder _exceptionsHolder = new();
     private FileSystemWatcher? _configWatcher;
     private KernelSupervisor<MinifilterClient>? _kernel;
     /// <summary>Serialises the kernel part of a reload with a reconnect, so neither pushes a stale policy over the other.</summary>
@@ -285,6 +287,8 @@ public sealed partial class Composition : IDisposable
         var watchHolder = new WatchlistHolder();
         var watchlist = LoadWatchlist(cfg.Watchlist, log);
         watchHolder.Set(watchlist);
+        var exceptionsHolder = new ExceptionsHolder();
+        exceptionsHolder.Set(LoadExceptions(cfg.Detection, log));
         var profileHolder = new ProfileHolder { OwnStores = MonitoringProfiles.ExemptsOwnStores(cfg.Detection.Profile) };
 
         var tree = new ProcessTree(clock);
@@ -310,6 +314,7 @@ public sealed partial class Composition : IDisposable
             // holder alone carries the on/off state across a reload.
             IntelProvider = () => intelHolder.Feed,
             WatchlistProvider = () => watchHolder.List,
+            ExceptionsProvider = () => exceptionsHolder.List,
             OwnStoreExemption = () => profileHolder.OwnStores,
             Surface = cfg.Api.EnableSurfaceInventory ? surface : null,
             // Wired unconditionally. This hasher serves BOTH indicator feeds and watchlist
@@ -325,6 +330,10 @@ public sealed partial class Composition : IDisposable
             ProcessCreated = ContainmentGuard.CreatedUtc,
             // The verifier's list is the one a config reload replaces, so the engine reads it live.
             TrustedPublisher = verifier.IsAllowlistedPublisher,
+            // Says when a process cannot be read (exited, access denied), so its file is judged by path instead.
+            ProcessTrust = verifier.TrustOfProcess,
+            // A reload that changes who is trusted is applied to the processes already scored.
+            TrustVersion = () => verifier.AllowlistVersion,
             SelfPid = Environment.ProcessId
         };
 
@@ -403,6 +412,7 @@ public sealed partial class Composition : IDisposable
         };
 
         compRef = comp;
+        comp._exceptionsHolder = exceptionsHolder;
         comp.CompanionHub = companionHub;
         comp.HostActuators = scoutActions;
         comp.SecurityProducts = securityProducts;
@@ -623,6 +633,18 @@ public sealed partial class Composition : IDisposable
             log.Info($"watchlist: {list.Count} entr{(list.Count == 1 ? "y" : "ies")} armed" +
                      (contain > 0 ? $", {contain} set to contain on sight" : ""));
         }
+        return list;
+    }
+
+    /// <summary>
+    /// Compiles detection.exceptions. Each entry that names too little is skipped and named in a warning, as a refused
+    /// watchlist entry is: an exception that did not load is a false positive the operator believes is gone.
+    /// </summary>
+    internal static DetectionExceptionList LoadExceptions(DetectionConfig d, Logger log)
+    {
+        var list = DetectionExceptionList.Compile(d.Exceptions, DetectionExceptionList.AdminOnly, m => log.Warn("exceptions: " + m));
+        if (list.Count > 0)
+            log.Info($"exceptions: {list.Count} in force, each stopping one rule for one program");
         return list;
     }
 
@@ -1162,6 +1184,8 @@ public sealed partial class Composition : IDisposable
             Watchlist = watch;
             if (watch.Count == 0)
                 Log.Info(next.Watchlist.Enabled ? "watchlist: empty" : "watchlist: disabled");
+            // The same for the exceptions: the engine applies a new list to the processes it follows.
+            _exceptionsHolder.Set(LoadExceptions(next.Detection, Log));
 
             ApiPolicy = BuildApiPolicy(next.Api.Studio);
 
@@ -1476,6 +1500,17 @@ internal sealed class WatchlistHolder
     private volatile Watchlist _list = Watchlist.Empty;
     public Watchlist List => _list;
     public void Set(Watchlist list) => _list = list;
+}
+
+/// <summary>
+/// Same atomic-swap treatment for detection.exceptions. The engine reads the list on its own thread and applies a new
+/// one to the processes it follows (it takes back what an excepted rule already gave them).
+/// </summary>
+internal sealed class ExceptionsHolder
+{
+    private volatile DetectionExceptionList _list = DetectionExceptionList.Empty;
+    public DetectionExceptionList List => _list;
+    public void Set(DetectionExceptionList list) => _list = list;
 }
 
 /// <summary>

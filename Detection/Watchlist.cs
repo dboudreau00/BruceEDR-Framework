@@ -49,6 +49,12 @@ public sealed class WatchlistEntry
     public string RuleId { get; init; } = "";
     /// <summary>ATT&amp;CK techniques attributed to a hit, if the operator supplied any.</summary>
     public IReadOnlyList<string> Techniques { get; init; } = Array.Empty<string>();
+    /// <summary>
+    /// The publisher whose valid signature the file must carry for the entry to match, or "" for any file. Lets an allow
+    /// entry name a per-user program by its path and survive the program's updates, while a different or unsigned file put
+    /// at that path does not match.
+    /// </summary>
+    public string Signer { get; init; } = "";
 
     private readonly bool _isGlob;
 
@@ -230,8 +236,17 @@ public sealed class Watchlist
                 onError?.Invoke($"watchlist entry '{raw}' skipped: allow needs the full path of one file, without wildcards");
                 continue;
             }
+            // A shell, script engine, interpreter or proxy program runs whatever it is given: allowing it would stop
+            // detection for every script on the PC. The safe-process lists refuse the same programs in the same words.
+            if (action == WatchAction.Allow && kind == WatchMatchKind.Path && Security.ProgramHosts.IsHost(raw))
+            {
+                onError?.Invoke($"watchlist entry '{raw}' skipped: {Path.GetFileName(raw)} runs whatever it is given, so it can " +
+                                "never be allowed. Stop the one rule it trips for it with an exception instead");
+                continue;
+            }
 
             string pattern = Normalise(kind, raw);
+            string signer = (c.Signer ?? "").Trim();
 
             if (kind == WatchMatchKind.Hash && !IsSha256(pattern))
             {
@@ -245,7 +260,7 @@ public sealed class Watchlist
                 continue;
             }
 
-            string key = kind + "|" + pattern;
+            string key = kind + "|" + pattern + "|" + signer.ToLowerInvariant();
             if (!seen.Add(key))
             {
                 onError?.Invoke($"watchlist entry '{raw}' skipped: duplicate of an earlier entry");
@@ -264,6 +279,7 @@ public sealed class Watchlist
                 // already 50 in the config, and one out of range is clamped and reported when the config loads.
                 Score = action == WatchAction.Score ? Math.Clamp(c.Score, 0, 100) : action == WatchAction.Allow ? 0 : c.Score,
                 Note = (c.Note ?? "").Trim(),
+                Signer = signer,
                 RuleId = $"watchlist:{kind.ToString().ToLowerInvariant()}:{pattern}",
                 Techniques = (c.Techniques ?? Array.Empty<string>())
                     .Where(t => !string.IsNullOrWhiteSpace(t))
@@ -282,9 +298,12 @@ public sealed class Watchlist
     /// <summary>
     /// First matching entry for a process identity, or null. Entries are evaluated in
     /// configured order, so an operator can put a specific allow-ish Score entry above a
-    /// broader Quarantine one and have it win.
+    /// broader Quarantine one and have it win. <paramref name="signature"/> says whether a valid
+    /// signature covers the image and who it names; it is asked only for an entry that names a
+    /// signer, and without it such an entry does not match.
     /// </summary>
-    public WatchHit? Match(string processName, string imagePath, string commandLine, string? sha256)
+    public WatchHit? Match(string processName, string imagePath, string commandLine, string? sha256,
+                           Func<(bool Signed, string Publisher)>? signature = null)
     {
         if (_entries.Length == 0) return null;
 
@@ -292,6 +311,8 @@ public sealed class Watchlist
         string path = (imagePath ?? "").ToLowerInvariant();
         string cmd = (commandLine ?? "").ToLowerInvariant();
         string hash = (sha256 ?? "").ToLowerInvariant();
+        bool host = Security.ProgramHosts.IsHost(processName) || Security.ProgramHosts.IsHost(imagePath);
+        (bool Signed, string Publisher)? signed = null;
 
         foreach (var e in _entries)
         {
@@ -304,6 +325,19 @@ public sealed class Watchlist
                 _ => false,
             };
             if (!hit) continue;
+            // No allow entry covers a process running as a shell, script engine or proxy program, by hash included.
+            if (e.Action == WatchAction.Allow && host) continue;
+            if (e.Signer.Length > 0)
+            {
+                if (signature is null) continue;
+                if (signed is null)
+                {
+                    try { signed = signature(); }
+                    catch { signed = (false, ""); }
+                }
+                if (!signed.Value.Signed ||
+                    !string.Equals(e.Signer, (signed.Value.Publisher ?? "").Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+            }
 
             // Safety valve: never hand a containment action for a core OS process to the
             // response worker. Report it, loudly, as a Warn instead.
@@ -338,6 +372,7 @@ public sealed class Watchlist
         {
             sb.Append(e.Kind == WatchMatchKind.Hash ? "Allowed by the operator: image hash '" : "Allowed by the operator: '")
               .Append(e.RawPattern).Append('\'');
+            if (e.Signer.Length > 0) sb.Append(" signed by ").Append(e.Signer);
             if (e.Note.Length > 0) sb.Append(" (").Append(e.Note).Append(')');
             return sb.ToString();
         }

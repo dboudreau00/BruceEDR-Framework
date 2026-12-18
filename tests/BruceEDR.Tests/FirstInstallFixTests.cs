@@ -269,26 +269,34 @@ public sealed class FirstInstallFixTests
             sim.Dns(1000, d);
         Assert.Equal(0, sim.Score(1000));               // was 180: 20 for each as "dynamic DNS"
 
-        sim.Dns(1000, "c2-node.duckdns.org");           // a real dynamic-DNS name still is one
-        Assert.True(sim.Score(1000) >= 20);
+        // 3.11: a person's browser opening a dynamic-DNS address is not scored for it either; a program that only has the
+        // browser's name still is.
+        sim.Dns(1000, "c2-node.duckdns.org");
+        Assert.Equal(0, sim.Score(1000));
+        string lookAlike = @"C:\Users\lab\AppData\Local\Temp\chrome.exe";
+        var copy = new Sim(Aggressive);
+        copy.Start(1000, 900, "chrome.exe", lookAlike, Unsigned(false, lookAlike));
+        copy.Dns(1000, "c2-node.duckdns.org");
+        Assert.True(copy.Score(1000) >= 20);
     }
 
     [Fact]
-    public void An_installed_browser_resolving_a_paste_site_again_and_again_scores_it_once()
+    public void An_installed_browser_resolving_a_paste_site_again_and_again_is_not_scored_for_it()
     {
         const string Chrome = @"C:\Program Files\Google\Chrome\Application\chrome.exe";
         var sim = new Sim(Aggressive);
         sim.Start(1000, 900, "chrome.exe", Chrome, SignedAdmin("Google LLC", Chrome));
         for (int i = 0; i < 4; i++) { sim.At(i * 75); sim.Dns(1000, "pastebin.com"); }
-        Assert.Equal(40, sim.Score(1000));              // was 160: 40 per lookup
+        Assert.Equal(0, sim.Score(1000));               // was 160: 40 per lookup; then 40 once; 3.11 the browser is not scored
     }
 
     [Fact]
     public void A_per_user_updater_registering_COM_servers_is_scored_once_and_not_for_creating_keys()
     {
-        const string Updater = @"C:\Users\lab\AppData\Local\Google\Update\GoogleUpdate.exe";
+        // Unsigned: since 3.11 a signed program registering its own COM servers is not scored at all (QuietFirstInstallTests).
+        const string Updater = @"C:\Users\lab\AppData\Local\Vendor\Update\Update.exe";
         var sim = new Sim(Aggressive);
-        sim.Start(1000, 900, "GoogleUpdate.exe", Updater, SignedUser("Google LLC", Updater));
+        sim.Start(1000, 900, "Update.exe", Updater, Unsigned(false, Updater));
         for (int i = 0; i < 3; i++)
         {
             string key = $@"HKCU\Software\Classes\CLSID\{{0000000{i}-1111-2222-3333-444444444444}}\LocalServer32";

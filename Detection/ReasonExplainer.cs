@@ -122,7 +122,7 @@ public static class BuiltinRuleText
         ["builtin-rat-module"] = E(
             "Remote-control module loaded",
             "A DLL whose name matches a well-known remote-access tool (vnc, remcos, quasar, asyncrat, njrat, meterpreter) was loaded into the process. The name is the strongest single clue in this check and also the easiest for an attacker to change.",
-            "Genuine VNC servers and remote-support products load modules with vnc in the name, and so does a security researcher's lab."),
+            "Genuine VNC servers and remote-support products load modules with vnc in the name, and so does a security researcher's lab. A VNC product signed and installed where only administrators write is not scored for its own modules; a malware family's module name (hidden VNC, Remcos, Quasar and the rest) always is."),
 
         ["builtin-credential-store"] = E(
             "Touched a credential or secret store",
@@ -131,7 +131,7 @@ public static class BuiltinRuleText
 
         ["builtin-archive-staged"] = E(
             "Archive created in a staging folder",
-            "A .zip, .7z, .rar, .tar, .gz or .cab file was created in a folder malware likes to stage in (Temp, ProgramData, Public). Attackers gather what they took into one archive so that it leaves in a single connection. Look at what is inside and what happened next.",
+            "A .zip, .7z, .rar, .tar, .gz or .cab file was created in a folder malware likes to stage in (Temp, ProgramData, Public). Attackers gather what they took into one archive so that it leaves in a single connection. Look at what is inside and what happened next. It counts once per process however many archives are made (each one is still kept for the vault), and a signed program that is not a shell, script engine or proxy program scores half.",
             "Developers zip release folders in Temp, installers unpack cabinets there, and browsers download archives there."),
 
         ["builtin-collect-then-stage"] = E(
@@ -146,7 +146,7 @@ public static class BuiltinRuleText
 
         ["builtin-exfil-chain"] = E(
             "Outbound connection soon after staging an archive",
-            "The process connected to an outside address within the correlation window after it staged an archive. That is the last step of collect, stage, exfiltrate: the moment stolen data can leave. It is why the order of events matters more than any single event.",
+            "The process connected to an outside address within the correlation window after it staged an archive, and it had collected something first: it read a credential or secret store, or another check found it gathering data. That is the last step of collect, stage, exfiltrate: the moment stolen data can leave. It is why the order of events matters more than any single event. An installer or a download that unpacks an archive and then connects collected nothing, so it is not counted.",
             "A user uploading a file they just zipped, or a backup tool, looks identical. Check the destination: who owns it, whether this computer has used it before, and how much was sent."),
 
         ["builtin-flagged-egress"] = E(
@@ -171,7 +171,7 @@ public static class BuiltinRuleText
 
         ["builtin-run-key"] = E(
             "Wrote an autostart registry key",
-            "A value was written to a Run key or the Startup folder setting, so the program starts again at sign-in. Persistence is how an attack survives a reboot. Look at the value's data: the file it starts, where that file lives and who wrote the value.",
+            "A value was written to a Run key or the Startup folder setting, so the program starts again at sign-in. Persistence is how an attack survives a reboot. Look at the value's data: the file it starts, where that file lives and who wrote the value. A signed program that is not a shell, script engine or proxy program scores 25 for it, anything else 40; a shell or reg.exe writing it is the stronger pack rule.",
             "Installers and updaters write Run keys all the time. What makes it interesting is who wrote it (a script host rather than an installer) and what it starts."),
 
         ["builtin-ifeo"] = E(
@@ -231,7 +231,7 @@ public static class BuiltinRuleText
 
         ["builtin-beacon"] = E(
             "Regular check-in pattern to one address",
-            "Connections to one address came at a steady rhythm. Software that checks in for orders (a beacon) does this, and a little random delay (jitter) is added to hide it, so the check measures the median gap and how much the gaps vary rather than asking for equal gaps. A wide random delay, or a beacon slower than the observation window, defeats it.",
+            "Connections to one address came at a steady rhythm. Software that checks in for orders (a beacon) does this, and a little random delay (jitter) is added to hide it, so the check measures the median gap and how much the gaps vary rather than asking for equal gaps. A wide random delay, or a beacon slower than the observation window, defeats it. It counts once per process, and who runs the poller decides the points: nothing for a Windows component or a signed program installed where only administrators write, 15 for a signed program in a folder users can write, the full score for anything else and always for a shell, script engine or proxy program. Every address that keeps the rhythm stays marked on the network map.",
             "Update checkers, mail clients and telemetry agents poll on a schedule and look the same. Correlate with the program's path and signer and with who owns the destination."),
 
         ["builtin-pe-packed"] = E(
