@@ -343,6 +343,16 @@ public sealed class GuiRuleExceptionTests : IDisposable
     }
 
     [Fact]
+    public void A_reason_without_a_rule_id_is_judged_by_its_technique_only()
+    {
+        // Rows that follow the service's incident log carry a rule id only where a reason's title matched a loaded rule. A reason
+        // without one cannot be told apart from a repeat, so only a new technique brings the verdict back.
+        var list = Reviewed(Snap());
+        Assert.Equal(ReviewState.Hidden, list.Check(Snap(reasons: new[] { ("builtin-beacon", 35), ("", 40) })));
+        Assert.Equal(ReviewState.CameBack, list.Check(Snap(techniques: new[] { "T1071", "T1555.003" }, reasons: new[] { ("builtin-beacon", 35), ("", 40) })));
+    }
+
+    [Fact]
     public void Another_program_under_the_same_id_is_not_the_one_that_was_reviewed()
         => Assert.Equal(ReviewState.Listed, Reviewed(Snap()).Check(Snap(image: @"C:\Users\alex\Downloads\other.exe")));
 

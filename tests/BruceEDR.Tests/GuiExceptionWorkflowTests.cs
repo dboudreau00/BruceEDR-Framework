@@ -151,13 +151,20 @@ public class GuiExceptionWorkflowTests
         Assert.Contains("if (editor.RemainingScore < WarnAt && Threats.Contains(row) && !row.CanRelease)", vm);
         Assert.Contains("ReviewedIncidents.Excepted", vm);
         // The refresh lists, counts and colours the header from what is not set aside; the library and the maps get every verdict.
+        // Every source of Dashboard rows (this app's engine, the service's incident log) goes through MergeThreats, so the filter is there.
+        int merge = vm.IndexOf("private IReadOnlyList<ProfileSnapshot> MergeThreats(IReadOnlyList<ProfileSnapshot> snaps)", StringComparison.Ordinal);
+        Assert.True(merge > 0);
+        string merged = vm[merge..vm.IndexOf("private void MergeSurface", merge, StringComparison.Ordinal)];
+        int filter = merged.IndexOf("snaps = WithoutSetAside(snaps);", StringComparison.Ordinal);
+        Assert.True(filter > 0 && filter < merged.IndexOf("foreach (var s in snaps)", StringComparison.Ordinal), "set-aside verdicts are left out before rows are made");
+        Assert.Contains("return snaps;", merged);
+        // The refresh counts and colours the header from what was listed; the library and the maps get every verdict.
         int refresh = vm.IndexOf("private async Task RefreshAsync()", StringComparison.Ordinal);
         string body = vm[refresh..vm.IndexOf("private string _lastHealthAlert", refresh, StringComparison.Ordinal)];
-        int aside = body.IndexOf("snaps = WithoutSetAside(every);", StringComparison.Ordinal);
-        Assert.True(aside > 0, "the refresh takes the set-aside verdicts out");
-        Assert.True(body.IndexOf("MergeThreats(snaps);", StringComparison.Ordinal) > aside);
-        Assert.True(body.IndexOf("ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(snaps) : contained;", StringComparison.Ordinal) > aside);
-        Assert.True(body.IndexOf(": snaps.Count > 0 ? \"watch\"", StringComparison.Ordinal) > aside);
+        int listed = body.IndexOf("snaps = MergeThreats(every);", StringComparison.Ordinal);
+        Assert.True(listed > 0, "the refresh keeps what MergeThreats listed");
+        Assert.True(body.IndexOf("ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(snaps) : contained;", StringComparison.Ordinal) > listed);
+        Assert.True(body.IndexOf(": snaps.Count > 0 ? \"watch\"", StringComparison.Ordinal) > listed);
         Assert.Contains("CaptureIncidents(every);", body);
         Assert.Contains("FeedActivity(every);", body);
         Assert.Contains("if (!ReviewedIncidents.MayHold(s, IsMonitorOnly))", vm);

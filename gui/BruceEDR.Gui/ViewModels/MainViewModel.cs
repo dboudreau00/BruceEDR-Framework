@@ -1630,11 +1630,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 _trustDiscount = Math.Max(0, detection.TrustDiscount);
                 Activity.TrustDiscount = _trustDiscount;
             }
-            // What was set aside by hand (an exception that took it under the warn score, a review) stays off the list and out of the
-            // counts and the header below while it scores nothing new. The incident library and the maps still get every verdict.
+            // MergeThreats lists all but what was set aside by hand (an exception that took it under the warn score, a review) while it
+            // scores nothing new, and returns what it listed: the counts and the header below follow the list. The incident library and
+            // the maps still get every verdict.
             var every = snaps;
-            snaps = WithoutSetAside(every);
-            MergeThreats(snaps);
+            snaps = MergeThreats(every);
             CaptureIncidents(every);
             FeedActivity(every);
 
@@ -1812,7 +1812,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     // engine (a second or two), so a refresh in between does not put them back.
     private readonly Dictionary<string, DateTime> _justAllowed = new(StringComparer.OrdinalIgnoreCase);
 
-    private void MergeThreats(IReadOnlyList<ProfileSnapshot> snaps)
+    /// <summary>
+    /// Brings the Dashboard list in line with <paramref name="snaps"/> and returns the verdicts it lists. Every source of rows goes
+    /// through here (this app's engine, the service's incident log), so this is where a program just allowed, and a verdict set aside
+    /// by hand that has scored nothing new (Mark reviewed, or an exception that took it under the warn score), are kept off the list.
+    /// </summary>
+    private IReadOnlyList<ProfileSnapshot> MergeThreats(IReadOnlyList<ProfileSnapshot> snaps)
     {
         try
         {
@@ -1823,6 +1828,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     _justAllowed.Remove(stale);
                 snaps = snaps.Where(s => !_justAllowed.ContainsKey(s.ImagePath)).ToList();
             }
+            snaps = WithoutSetAside(snaps);
             foreach (var s in snaps)
             {
                 // By generation, not pid: a pid that passed to another process is another row, and a process that
@@ -1841,6 +1847,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             CommandManager.InvalidateRequerySuggested();
         }
         catch (Exception ex) { AppLog.Error("merge", ex); }
+        return snaps;
     }
 
     private void MergeSurface(IReadOnlyList<SurfaceEndpoint> endpoints)
