@@ -933,8 +933,8 @@ public sealed class BruceHost : IDisposable
     public ActionResult Kill(int pid, long generation = 0) => PostAction(ActionKind.Kill, pid, generation);
     public ActionResult Info(int pid) => PostAction(ActionKind.Info, pid, 0);
 
-    /// <summary>Apply a hot-reloaded detection posture on the owner thread.</summary>
-    public void ApplyDetectionConfig(int warn, int quarantine, int windowSeconds, int trustDiscount, bool autoKill)
+    /// <summary>Apply a hot-reloaded detection posture on the owner thread. False when it could not be handed over (said as an error).</summary>
+    public bool ApplyDetectionConfig(int warn, int quarantine, int windowSeconds, int trustDiscount, bool autoKill)
     {
         bool posted = TryPost(new ConfigCommand
         {
@@ -950,6 +950,7 @@ public sealed class BruceHost : IDisposable
         if (!posted)
             _log.Error("detection config reload not applied",
                 new InvalidOperationException("control queue full or agent shutting down"));
+        return posted;
     }
 
     /// <summary>

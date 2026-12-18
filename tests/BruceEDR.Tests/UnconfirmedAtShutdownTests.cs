@@ -437,14 +437,16 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         {
             string pipe = RandomPipe();
             Assert.True(comp.StartCompanionHub(pipe));
+            // Written when the first companion connects, not at every start of a PC that has none (U14).
+            Assert.DoesNotContain(sink.All(), e => e.Message.StartsWith("companion hub: the events of this run are numbered from ", StringComparison.Ordinal));
+            using var fromTheStart = await RawClient.HelloAsync(pipe, CompanionNames.AvBridge);
+            Assert.NotNull(await fromTheStart.ReadUntilAsync(CompanionMessageTypes.Welcome));
             var start = Assert.Single(sink.All(), e => e.Message.StartsWith("companion hub: the events of this run are numbered from ", StringComparison.Ordinal));
             long first = long.Parse(System.Text.RegularExpressions.Regex.Match(start.Message, @"numbered from (\d+)\.").Groups[1].Value);
             Assert.Contains($"reports a gap ending at {first - 1}", start.Message);
             Assert.Contains($"numbered from {first}.", File.ReadAllText(Path.Combine(_dir, "incidents.jsonl")));
 
             // The number is exact: the first event a companion can be handed in this run carries it.
-            using var fromTheStart = await RawClient.HelloAsync(pipe, CompanionNames.AvBridge);
-            Assert.NotNull(await fromTheStart.ReadUntilAsync(CompanionMessageTypes.Welcome));
             await fromTheStart.SendAsync(new SubscribeMessage { SinceSeq = first - 1 });
             var firstEvent = await fromTheStart.ReadUntilAsync(CompanionMessageTypes.Event);
             Assert.Equal(first, firstEvent!.Value.GetProperty("seq").GetInt64());

@@ -10,8 +10,17 @@ namespace BruceEDR.Security;
 /// </summary>
 public static class AvBridgeNotice
 {
-    /// <summary>Where the notice and the doctor tell a person to go.</summary>
-    public const string Fix = "Add the AvBridge feature with the BruceEDR installer, or run BruceEDR.AvBridge.exe --install from an administrator prompt (docs/COMPANIONS.md).";
+    /// <summary>Where the notice and the doctor tell a person to go when the bridge is not installed.</summary>
+    public const string Fix = "Add it: Apps, BruceEDR, Modify, then select AvBridge (or run BruceEDR.AvBridge.exe --install from an administrator prompt).";
+
+    /// <summary>Where they tell a person to go when the bridge is installed and not running.</summary>
+    public const string StartFix = "Start it from an administrator prompt: sc start BruceEDRAvBridge (BruceEDR.AvBridge.exe --doctor says what it needs).";
+
+    /// <summary>
+    /// How long an installed bridge that is not running yet is given before the core says so. Its service starts with a delay after
+    /// boot (delayed automatic start) and the core's does not, so at boot the bridge's status file still says it is stopped.
+    /// </summary>
+    public static readonly TimeSpan StartGrace = TimeSpan.FromMinutes(5);
 
     /// <summary>The separator between the bridge's three parts in its status line.</summary>
     public const string DetailSeparator = " | ";
@@ -30,15 +39,87 @@ public static class AvBridgeNotice
     }
 
     /// <summary>
-    /// The sentence to log when the engine starts or reloads, or null when nothing needs saying: nothing is switched on, or the bridge is
-    /// running. Pure, so a test can give it any reading of the status file.
+    /// The one line to log, or null when nothing needs saying: nothing is switched on, or the bridge is running. It says what to do for
+    /// the state the bridge is in: add it when it is not installed, start it when it is installed and stopped. Pure, so a test can give it
+    /// any reading of the status file.
     /// </summary>
     public static string? Message(IntegrationsConfig i, CompanionStatusReading bridge)
     {
         var on = Wanted(i);
         if (on.Count == 0 || bridge.Running) return null;
-        return $"{string.Join(", ", on)} {(on.Count == 1 ? "is" : "are")} done by the antivirus bridge companion, which is not running, so " +
-               $"{(on.Count == 1 ? "it does" : "they do")} not happen. {Fix}";
+        bool one = on.Count == 1;
+        string list = one ? on[0] : string.Join(", ", on.Take(on.Count - 1)) + " and " + on[^1];
+        string what = $"{list} {(one ? "is" : "are")} switched on, but the antivirus bridge companion that does {(one ? "it" : "them")}";
+        string effect = one ? "it does not happen" : "they do not happen";
+        return bridge.Freshness switch
+        {
+            CompanionFreshness.Missing => $"{what} is not installed, so {effect}. {Fix}",
+            CompanionFreshness.Stale => $"{what} is installed and not running, so {effect}. {StartFix}",
+            _ => $"{what} could not be checked ({bridge.Problem ?? "its status file could not be read"}), so whether " +
+                 $"{(one ? "it happens" : "they happen")} is not known. Run BruceEDR.AvBridge.exe --doctor from an administrator prompt."
+        };
+    }
+
+    /// <summary>
+    /// Says <see cref="Message"/> when the engine starts: at once when the bridge is not installed or its state cannot be read, and after
+    /// <paramref name="grace"/> (<see cref="StartGrace"/>) when it is installed and not running yet, if it is still not running then.
+    /// Nothing when nothing needs it or it runs. Returns the later check, which the composition disposes when it stops so a stopped
+    /// engine says nothing; null when there is none. <paramref name="config"/> is read again at the later check, so a reload counts.
+    /// Never throws: a notice must never stop the engine from starting.
+    /// </summary>
+    public static IDisposable? Start(Func<IntegrationsConfig> config, Action<string> info, Func<CompanionStatusReading>? read = null, TimeSpan? grace = null)
+    {
+        try
+        {
+            var reader = read ?? Read;
+            var i = config();
+            if (Wanted(i).Count == 0) return null;
+            var bridge = reader();
+            if (bridge.Running) return null;
+            if (bridge.Freshness != CompanionFreshness.Stale)
+            {
+                if (Message(i, bridge) is { } now) info(now);
+                return null;
+            }
+            return new LaterCheck(config, info, reader, grace ?? StartGrace);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>The look again after the grace time. Disposing it first means it never logs after that.</summary>
+    private sealed class LaterCheck : IDisposable
+    {
+        private readonly object _gate = new();
+        private readonly Func<IntegrationsConfig> _config;
+        private readonly Action<string> _info;
+        private readonly Func<CompanionStatusReading> _read;
+        private readonly Timer _timer;
+        private bool _done;
+
+        public LaterCheck(Func<IntegrationsConfig> config, Action<string> info, Func<CompanionStatusReading> read, TimeSpan after)
+        {
+            _config = config;
+            _info = info;
+            _read = read;
+            _timer = new Timer(_ => Fire(), null, after, Timeout.InfiniteTimeSpan);
+        }
+
+        private void Fire()
+        {
+            lock (_gate)
+            {
+                if (_done) return;
+                _done = true;
+                try { if (Message(_config(), _read()) is { } message) _info(message); }
+                catch { /* a notice must never break the engine */ }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate) _done = true;
+            _timer.Dispose();
+        }
     }
 
     /// <summary>Test seam: how the bridge's status file is read. Null reads this PC's.</summary>

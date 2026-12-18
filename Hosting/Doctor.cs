@@ -370,6 +370,15 @@ internal sealed class ConfigCheck : IDoctorCheck
         yield return c.Config.Response.IsEnforcing
             ? DoctorFinding.Info("Response mode is ENFORCE: the playbook suspends, blocks and quarantines by itself. Use it in a virtual machine until you trust your tuning.")
             : DoctorFinding.Ok("Response mode is monitor: detections are reported and nothing is suspended, blocked or ended automatically.");
+
+        // Said here once rather than at every start of the engine, where a new user could not act on it (U14).
+        if (!c.Config.Allowlist.CheckRevocation)
+            yield return DoctorFinding.Info(
+                "Signatures are checked without asking whether the signer's certificate was revoked (allowlist.checkRevocation is false). " +
+                "That needs no network, which suits a lab or an offline PC, and a program signed with a revoked certificate still counts as signed.",
+                "On a PC that can reach the internet, set allowlist.checkRevocation to true: each signature check then asks the certificate " +
+                "authority over the network, and where it cannot be reached the check is slow or fails. Stricter still: list the publishers' " +
+                "thumbprints in allowlist.thumbprints and set allowlist.allowSubjectMatch to false.");
     }
 
     /// <summary>The multi-line message of <see cref="ConfigPreflight"/> folded into one line: where and why.</summary>
@@ -1040,7 +1049,8 @@ internal sealed class AvBridgeCheck : IDoctorCheck
         else if (bridge.Freshness == CompanionFreshness.Missing && !virusTotal)
             yield return DoctorFinding.Info(text, AvBridgeNotice.Fix);
         else
-            yield return DoctorFinding.Warning(text, AvBridgeNotice.Fix);
+            // Installed and stopped is started, not installed again.
+            yield return DoctorFinding.Warning(text, bridge.Freshness == CompanionFreshness.Stale ? AvBridgeNotice.StartFix : AvBridgeNotice.Fix);
     }
 
     private static string Describe(CompanionStatus s)

@@ -6,11 +6,16 @@ namespace BruceEDR.Hosting;
 
 public sealed partial class Composition
 {
+    /// <summary>The bridge notice's look again after the grace time, while it is pending; <see cref="Dispose"/> ends it.</summary>
+    private IDisposable? _avBridgeNotice;
+
     /// <summary>
     /// Says once, as an Info event, what the config asks of the antivirus bridge companion when it is not running (the second opinion,
-    /// Microsoft Defender's detections, VirusTotal): since 3.9 the core does none of it itself.
+    /// Microsoft Defender's detections, VirusTotal): since 3.9 the core does none of it itself. A bridge that is not installed is said
+    /// at once; an installed one that is not running yet is given <see cref="AvBridgeNotice.StartGrace"/> to start (its service starts
+    /// after the core's at boot), and nothing is said when it runs (U14).
     /// </summary>
-    internal void LogAvBridgeNotice() => AvBridgeNotice.Log(Config.Integrations, Log.Info);
+    internal void LogAvBridgeNotice() => _avBridgeNotice = AvBridgeNotice.Start(() => Config.Integrations, Log.Info);
 
     /// <summary>
     /// The playbook action ScanWithAntivirus: asks the connected antivirus bridge to scan the program file of this process. The scan runs

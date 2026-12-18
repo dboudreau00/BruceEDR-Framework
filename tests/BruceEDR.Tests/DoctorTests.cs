@@ -86,7 +86,10 @@ public sealed class DoctorTests : IDisposable
         public string? WebhookSecretProblem(WebhookConfig webhook) { SecretReads++; return SecretProblem; }
         /// <summary>The Forwarder's status file: a correct install that sends to a SIEM has it running and connected.</summary>
         public CompanionStatusReading Forwarder { get; set; } = ForwarderReading(CompanionFreshness.Fresh);
-        public CompanionStatusReading CompanionStatus(string name) => name == CompanionNames.Forwarder ? Forwarder : new(CompanionFreshness.Missing, null, null);
+        /// <summary>The antivirus bridge's status file: not there, as on a PC that never had the bridge.</summary>
+        public CompanionStatusReading Bridge { get; set; } = new(CompanionFreshness.Missing, null, null);
+        public CompanionStatusReading CompanionStatus(string name)
+            => name == CompanionNames.Forwarder ? Forwarder : name == CompanionNames.AvBridge ? Bridge : new(CompanionFreshness.Missing, null, null);
         public static CompanionStatusReading ForwarderReading(CompanionFreshness freshness, string hub = "connected", string state = "running", string? problem = null)
             => freshness is CompanionFreshness.Fresh or CompanionFreshness.Stale
                 ? new(freshness, new CompanionStatus { Name = "forwarder", Version = "3.9.0", State = state, Hub = hub, LastProblem = problem, WrittenUtc = DateTime.UtcNow }, null)
@@ -404,6 +407,20 @@ public sealed class DoctorTests : IDisposable
         var enforce = Findings<ConfigCheck>(new FakePc(), Config("{ \"response\": { \"mode\": \"enforce\" } }"));
         Assert.Contains(enforce, f => f.Level == DoctorLevel.Info && f.Text.Contains("ENFORCE", StringComparison.Ordinal));
         Assert.DoesNotContain(enforce, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
+    }
+
+    [Fact]
+    public void Revocation_checking_off_is_a_note_with_its_trade_off_instead_of_a_line_at_every_start()
+    {
+        var off = Findings<ConfigCheck>(new FakePc(), Config("{ \"allowlist\": { \"checkRevocation\": false } }"));
+        var note = Assert.Single(off, f => f.Text.Contains("allowlist.checkRevocation", StringComparison.Ordinal));
+        Assert.Equal(DoctorLevel.Info, note.Level);
+        Assert.Contains("revoked", note.Text);
+        Assert.Contains("network", note.Fix);                       // the trade-off: checking it asks over the network
+        Assert.Contains("allowlist.checkRevocation to true", note.Fix);
+
+        var on = Findings<ConfigCheck>(new FakePc(), Config("{ \"allowlist\": { \"checkRevocation\": true } }"));
+        Assert.DoesNotContain(on, f => f.Text.Contains("checkRevocation", StringComparison.Ordinal) || f.Fix.Contains("checkRevocation", StringComparison.Ordinal));
     }
 
     // ------------------------------------------------------------------ folders
@@ -751,6 +768,27 @@ public sealed class DoctorTests : IDisposable
         Assert.DoesNotContain(Findings<ScoutCheck>(pc), f => f.Text.Contains("companion", StringComparison.Ordinal));
         Assert.DoesNotContain(Findings<ScoutCheck>(pc, Config("""{ "scout": { "mode": "off", "rules": [ { "id": "r1", "mode": "armed", "names": ["a.exe"], "steps": [ { "id": "s1", "action": "Log" } ] } ] } }""")),
             f => f.Text.Contains("companion", StringComparison.Ordinal));
+    }
+
+    // ------------------------------------------------------------------ the antivirus bridge
+
+    [Fact]
+    public void A_bridge_that_is_not_installed_says_how_to_add_it_and_one_that_stopped_says_how_to_start_it()
+    {
+        // The shipped config switches on Defender's detections and the second opinion, which the bridge does.
+        string asks = Config("""{ "integrations": { "defenderEvents": { "enabled": true }, "scan": { "secondOpinion": "onVerdict" } } }""");
+
+        var missing = Assert.Single(Findings<AvBridgeCheck>(new FakePc(), asks));
+        Assert.Equal(DoctorLevel.Info, missing.Level);                                  // a core-only install is a choice
+        Assert.Contains("not installed", missing.Text);
+        Assert.Contains("Apps, BruceEDR, Modify", missing.Fix);
+
+        var pc = new FakePc { Bridge = new(CompanionFreshness.Stale, new CompanionStatus { Name = "avbridge", Version = "3.11.0", WrittenUtc = DateTime.UtcNow.AddHours(-3) }, null) };
+        var stopped = Assert.Single(Findings<AvBridgeCheck>(pc, asks));
+        Assert.Equal(DoctorLevel.Warning, stopped.Level);
+        Assert.Contains("is not running now", stopped.Text);
+        Assert.Contains("sc start BruceEDRAvBridge", stopped.Fix);
+        Assert.DoesNotContain("Modify", stopped.Fix);
     }
 
     // ------------------------------------------------------------------ disk
