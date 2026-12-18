@@ -365,6 +365,47 @@ public sealed class QuietFirstInstallTests
         Assert.Equal(points, PointsOf(sim, 1000, "archive-utility-over-user-data"));
     }
 
+    // ------------------------------------------------------------------ per-user COM registration (E11)
+
+    private static void RegisterComServers(Sim sim, int pid)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            string key = $@"HKCU\Software\Classes\CLSID\{{0000000{i}-1111-2222-3333-444444444444}}\LocalServer32";
+            sim.Reg(pid, key, null, "create-key");
+            sim.Reg(pid, key, "", "set-value");
+        }
+    }
+
+    [Fact]
+    public void A_signed_per_user_updater_registering_its_own_com_servers_is_not_scored()
+    {
+        string updater = Alex + @"\AppData\Local\Google\Update\GoogleUpdate.exe";
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "GoogleUpdate.exe", updater, SignedUser("Google LLC", updater));
+        RegisterComServers(sim, 1000);
+        Assert.Equal(0, sim.Score(1000));                                  // was 50
+    }
+
+    [Fact]
+    public void A_shell_a_registry_editor_or_an_unsigned_program_writing_a_per_user_com_server_still_scores()
+    {
+        const string reg = @"C:\Windows\System32\reg.exe";
+        string tool = Alex + @"\AppData\Roaming\x\x.exe";
+        foreach (var (name, image, standing) in new[]
+        {
+            ("powershell.exe", Ps, SignedAdmin("Microsoft Windows", Ps)),
+            ("reg.exe", reg, SignedAdmin("Microsoft Windows", reg)),
+            ("x.exe", tool, Unsigned(false, tool)),
+        })
+        {
+            var sim = new Sim(Neutral);
+            sim.Start(1000, 900, name, image, standing, trusted: standing.Signed);
+            RegisterComServers(sim, 1000);
+            Assert.True(PointsOf(sim, 1000, "com-hijack-user-hive") == 50, name);
+        }
+    }
+
     [Fact]
     public void Telegram_resolving_its_own_api_is_still_left_alone()
     {

@@ -293,9 +293,10 @@ public sealed class FirstInstallFixTests
     [Fact]
     public void A_per_user_updater_registering_COM_servers_is_scored_once_and_not_for_creating_keys()
     {
-        const string Updater = @"C:\Users\lab\AppData\Local\Google\Update\GoogleUpdate.exe";
+        // Unsigned: since 3.11 a signed program registering its own COM servers is not scored at all (QuietFirstInstallTests).
+        const string Updater = @"C:\Users\lab\AppData\Local\Vendor\Update\Update.exe";
         var sim = new Sim(Aggressive);
-        sim.Start(1000, 900, "GoogleUpdate.exe", Updater, SignedUser("Google LLC", Updater));
+        sim.Start(1000, 900, "Update.exe", Updater, Unsigned(false, Updater));
         for (int i = 0; i < 3; i++)
         {
             string key = $@"HKCU\Software\Classes\CLSID\{{0000000{i}-1111-2222-3333-444444444444}}\LocalServer32";
