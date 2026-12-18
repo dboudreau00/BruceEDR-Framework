@@ -94,8 +94,8 @@ public sealed class Sparkline : FrameworkElement
 }
 
 /// <summary>
-/// Stacked activity bars per time slice (quarantine, warn, action, info), with a hover readout.
-/// Drawn in one pass rather than templated, because it repaints on every refresh tick.
+/// Activity per time slice as two lines with an area under the first: every event, and the contain verdicts and warnings among them.
+/// The four levels of a slice stay in the hover readout. Drawn in one pass rather than templated, because it repaints on every refresh tick.
 /// </summary>
 public sealed class TimelineChart : FrameworkElement
 {
@@ -120,8 +120,8 @@ public sealed class TimelineChart : FrameworkElement
     }
 
     private int _hover = -1;
-    private const double AxisHeight = 16;
-    private const double LabelWidth = 26;
+    private const double AxisHeight = 18;
+    private const double LabelWidth = 30;
 
     public TimelineChart() => ClipToBounds = true;
 
@@ -133,13 +133,13 @@ public sealed class TimelineChart : FrameworkElement
 
         var buckets = Buckets;
         double left = ShowAxis ? LabelWidth : 0;
-        double top0 = ShowAxis ? 7 : 0;
-        double plotH = h - (ShowAxis ? AxisHeight : 0) - top0;
-        double plotW = w - left;
+        double top0 = ShowAxis ? 9 : 3;
+        double plotH = h - (ShowAxis ? AxisHeight : 0) - top0 - 3;
+        double plotW = w - left - 6;
         if (plotW <= 2 || plotH <= 2) return;
-        var grid = ChartInk.Get(this, "Brush.LineSoft", Color.FromRgb(0x17, 0x1C, 0x29));
-        var faint = ChartInk.Get(this, "Brush.Faint", Color.FromRgb(0x5C, 0x64, 0x79));
-        var gridPen = new Pen(grid, 1);
+        var grid = ChartInk.Get(this, "Brush.LineSoft", Color.FromRgb(0x22, 0x26, 0x32));
+        var faint = ChartInk.Get(this, "Brush.Faint", Color.FromRgb(0x91, 0x9B, 0xB4));
+        var gridPen = new Pen(grid, 1) { DashStyle = new DashStyle(new double[] { 3, 4 }, 0) };
         gridPen.Freeze();
 
         int max = buckets is null || buckets.Count == 0 ? 0 : buckets.Max(b => b.Total);
@@ -149,7 +149,7 @@ public sealed class TimelineChart : FrameworkElement
         {
             double y = Math.Round(top0 + plotH - plotH * i / 2.0) + 0.5;
             dc.DrawLine(gridPen, new Point(left, y), new Point(w, y));
-            if (ShowAxis && i > 0)
+            if (ShowAxis)
             {
                 var label = ChartInk.Text(this, (top * i / 2).ToString(CultureInfo.CurrentCulture), 9.5, faint, mono: true);
                 dc.DrawText(label, new Point(left - label.Width - 6, y - label.Height / 2));
@@ -158,32 +158,53 @@ public sealed class TimelineChart : FrameworkElement
 
         if (buckets is null || buckets.Count == 0) return;
 
-        var lanes = new[]
-        {
-            ChartInk.Get(this, "Brush.Threat", Color.FromRgb(0xF2, 0x55, 0x5A)),
-            ChartInk.Get(this, "Brush.Watch", Color.FromRgb(0xF2, 0xB3, 0x3D)),
-            ChartInk.Get(this, "Brush.Info", Color.FromRgb(0x4C, 0x8D, 0xFF)),
-            ChartInk.WithAlpha(ChartInk.Get(this, "Brush.Mist", Color.FromRgb(0x99, 0xA2, 0xB8)), 0x70),
-        };
+        var events = ChartInk.Get(this, "Brush.Accent", Color.FromRgb(0x90, 0x78, 0xFA));
+        var flagged = ChartInk.Get(this, "Brush.Watch", Color.FromRgb(0xF5, 0xBD, 0x6A));
+        double step = buckets.Count > 1 ? plotW / (buckets.Count - 1) : plotW;
+        double baseline = top0 + plotH;
+        Point P(int i, int v) => new(left + i * step, baseline - plotH * Math.Min(v, top) / top);
 
-        double slot = plotW / buckets.Count;
-        double barW = Math.Max(1, slot - Math.Min(3, slot * 0.28));
-        for (int i = 0; i < buckets.Count; i++)
+        // The area under the events line first, then the two lines over it.
+        var area = new StreamGeometry();
+        using (var ctx = area.Open())
         {
-            var b = buckets[i];
-            double x = left + i * slot + (slot - barW) / 2;
-            if (i == _hover)
-                dc.DrawRoundedRectangle(ChartInk.WithAlpha(faint, 0x30), null, new Rect(left + i * slot, top0, slot, plotH), 2, 2);
+            ctx.BeginFigure(new Point(left, baseline), true, true);
+            for (int i = 0; i < buckets.Count; i++) ctx.LineTo(P(i, buckets[i].Total), false, false);
+            ctx.LineTo(new Point(left + (buckets.Count - 1) * step, baseline), false, false);
+        }
+        area.Freeze();
+        var tint = (events as SolidColorBrush)?.Color ?? Color.FromRgb(0x90, 0x78, 0xFA);
+        var wash = new LinearGradientBrush(Color.FromArgb(0x58, tint.R, tint.G, tint.B), Color.FromArgb(0x00, tint.R, tint.G, tint.B), 90);
+        wash.Freeze();
+        dc.DrawGeometry(wash, null, area);
 
-            double y = top0 + plotH;
-            int[] counts = { b.Threat, b.Warn, b.Action, b.Info };
-            for (int lane = 0; lane < 4; lane++)
+        StreamGeometry Line(Func<ActivityBucket, int> value)
+        {
+            var g = new StreamGeometry();
+            using (var ctx = g.Open())
             {
-                if (counts[lane] == 0) continue;
-                double segH = Math.Max(1.5, plotH * counts[lane] / top);
-                y -= segH;
-                dc.DrawRoundedRectangle(lanes[lane], null, new Rect(x, y, barW, segH), Math.Min(1.5, barW / 2), Math.Min(1.5, barW / 2));
+                ctx.BeginFigure(P(0, value(buckets[0])), false, false);
+                for (int i = 1; i < buckets.Count; i++) ctx.LineTo(P(i, value(buckets[i])), true, true);
             }
+            g.Freeze();
+            return g;
+        }
+        var flagPen = new Pen(flagged, 1.5) { LineJoin = PenLineJoin.Round };
+        flagPen.Freeze();
+        var eventPen = new Pen(events, 1.75) { LineJoin = PenLineJoin.Round };
+        eventPen.Freeze();
+        dc.DrawGeometry(null, flagPen, Line(b => b.Threat + b.Warn));
+        dc.DrawGeometry(null, eventPen, Line(b => b.Total));
+
+        if (_hover >= 0 && _hover < buckets.Count)
+        {
+            var b = buckets[_hover];
+            double x = left + _hover * step;
+            var rule = new Pen(ChartInk.WithAlpha(faint, 0x90), 1) { DashStyle = new DashStyle(new double[] { 2, 3 }, 0) };
+            rule.Freeze();
+            dc.DrawLine(rule, new Point(x, top0), new Point(x, baseline));
+            dc.DrawEllipse(flagged, null, P(_hover, b.Threat + b.Warn), 3.5, 3.5);
+            dc.DrawEllipse(events, null, P(_hover, b.Total), 3.5, 3.5);
         }
 
         if (!ShowAxis) return;
@@ -191,8 +212,8 @@ public sealed class TimelineChart : FrameworkElement
         for (int i = 0; i < buckets.Count; i += every)
         {
             var label = ChartInk.Text(this, buckets[i].StartLocal.ToString("HH:mm:ss", CultureInfo.CurrentCulture), 9.5, faint, mono: true);
-            double lx = Math.Min(left + i * slot, w - label.Width);
-            dc.DrawText(label, new Point(lx, top0 + plotH + 3));
+            double lx = Math.Clamp(left + i * step - label.Width / 2, left, Math.Max(left, w - label.Width));
+            dc.DrawText(label, new Point(lx, baseline + 4));
         }
     }
 
@@ -209,9 +230,10 @@ public sealed class TimelineChart : FrameworkElement
         var buckets = Buckets;
         if (buckets is null || buckets.Count == 0) return;
         double left = ShowAxis ? LabelWidth : 0;
-        double slot = (ActualWidth - left) / buckets.Count;
-        if (slot <= 0 || ActualWidth - left <= 0) return;
-        int ix = (int)Math.Floor((e.GetPosition(this).X - left) / slot);
+        double plotW = ActualWidth - left - 6;
+        if (plotW <= 0) return;
+        double step = buckets.Count > 1 ? plotW / (buckets.Count - 1) : plotW;
+        int ix = (int)Math.Round((e.GetPosition(this).X - left) / step);
         ix = ix < 0 || ix >= buckets.Count ? -1 : ix;
         if (ix == _hover) return;
         _hover = ix;
@@ -289,7 +311,9 @@ public sealed class ScoreRing : FrameworkElement
             "threat" => ChartInk.Get(this, "Brush.Threat", Color.FromRgb(0xF2, 0x55, 0x5A)),
             "safe" => ChartInk.Get(this, "Brush.Safe", Color.FromRgb(0x34, 0xD3, 0x99)),
             "accent" => ChartInk.Get(this, "Brush.Accent", Color.FromRgb(0x7C, 0x6C, 0xFF)),
-            "ended" => ChartInk.Get(this, "Brush.Mist", Color.FromRgb(0x99, 0xA2, 0xB8)),
+            "ended" => ChartInk.Get(this, "Brush.Mist", Color.FromRgb(0xA4, 0xAC, 0xC2)),
+            // A program a trusted publisher signed is neither a threat nor healthy news: grey, never the green of "all clear".
+            "neutral" => ChartInk.Get(this, "Brush.Mist", Color.FromRgb(0xA4, 0xAC, 0xC2)),
             _ => ChartInk.Get(this, "Brush.Watch", Color.FromRgb(0xF2, 0xB3, 0x3D)),
         };
 

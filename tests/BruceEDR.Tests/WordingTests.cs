@@ -49,7 +49,8 @@ public class WordingTests
         Assert.Contains("EventLabels.Level(e.Level, e.Trigger)", Gui("ViewModels", "Rows.cs"));
         Assert.Contains("<TextBlock Text=\"Contain verdict\"/>", Gui("Views", "EventsView.xaml"));
         Assert.DoesNotContain("<TextBlock Text=\"Quarantine\"/>", Gui("Views", "EventsView.xaml"));
-        Assert.Contains("Text=\"contain verdict\"", Gui("Views", "DashboardView.xaml"));
+        // The Activity key says "Contain verdicts and warnings" for the second line (the first is every event).
+        Assert.Contains("Text=\"Contain verdicts and warnings\"", Gui("Views", "DashboardView.xaml"));
         Assert.DoesNotContain("Text=\"quarantine\"", Gui("Views", "DashboardView.xaml"));
         Assert.Contains("contain verdict {b.Threat}", Gui("Views", "Charts.cs"));
     }
@@ -101,7 +102,7 @@ public class WordingTests
 
         Assert.Contains("A coloured cell means at least one rule cites that technique. It does not mean the technique is detected.", coverage);
         Assert.Contains("covered: a rule cites it", coverage);
-        Assert.Contains("CITED BY A RULE", coverage);
+        Assert.Contains("Cited by a rule", coverage, StringComparison.OrdinalIgnoreCase);   // sentence case in the 3.10 theme
     }
 
     // ------------------------------------------------------------ quarantine means the vault

@@ -172,10 +172,11 @@ infrastructure you are investigating. It resolves the country an address block i
 
 ### Process map, file map and Insights
 
-The sidebar groups the screens: **Investigate** (incident triage, process map, file map),
-**Monitor** (dashboard, live events, insights), **Network** and **Configure**. A number on an
-entry says there is something to look at there. `Ctrl+1` to `Ctrl+0` switch screens in sidebar
-order and `Ctrl+,` opens Settings.
+The sidebar groups the screens: **Monitor** (dashboard, live events, insights), **Investigate**
+(incident triage, process map, file map), **Network**, **Learn** and **Configure**. A number on an
+entry says there is something to look at there. `Ctrl+K` finds a page by name. `Ctrl+1` to `Ctrl+0`
+reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the dashboard), Learn is
+`Ctrl+Shift+H` and `Ctrl+,` opens Settings.
 
 - **Process map** - who started what. Anything flagged, or that made or removed a file, is lit
   up; the colour says whether the engine would contain it. Pick a layout: **Outline** (one row
@@ -260,7 +261,7 @@ detection walkthrough below works with either front-end.
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 4,947 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 5,719 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -665,8 +666,8 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-The verification script checks that the solution builds and runs 4,947 tests.
-The release check loaded 75 pack rules and three Sigma rules. All 14 replay scenarios met their
+The verification script checks that the solution builds and runs 5,719 tests.
+The release check loaded 80 pack rules and three Sigma rules. All 32 replay scenarios met their
 expectations — including the benign one that must produce no verdicts at all.
 
 What is **not** verified: the four extended ETW monitors (registry, DNS, AMSI,

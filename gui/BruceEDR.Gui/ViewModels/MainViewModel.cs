@@ -103,6 +103,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // The LEARN pages are replays: they run their own engine on a manual clock and never touch the one this app monitors with.
         Lab = new LabViewModel(new LabSource(configPath), a => _dispatcher.BeginInvoke(a), log: AppLog.Info);
         Exercises = new ExercisesViewModel(new ExerciseSource(), a => _dispatcher.BeginInvoke(a));
+        // The Learn page (four modules). It never starts an exercise: Play hands an incident or a module to the Exercises page, which chooses it.
+        Learn = new LearnViewModel(new LearnSource(AppPaths.DataRoot, AppLog.Info));
+        Learn.PlayIncidentRequested += n => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; Exercises.ChooseIncident(n); };
+        Learn.PlayModuleRequested += id => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; Exercises.ChooseModule(id); };
+        Learn.ShowRequested += () => { IsSetupOpen = false; SelectedTabIndex = LearnTabIndex; };
+        Exercises.ProgressRecorded += (_, _) => _ = Learn.RefreshProgressAsync();
         OpenLabCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = LabTabIndex; });
         OpenExercisesCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ExercisesTabIndex; });
 
@@ -908,7 +914,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         try { _composition?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose", ex); }
         try { _replay?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose replay", ex); }
         try { Triage.CancelAll(); } catch (Exception ex) { AppLog.Error("triage shutdown", ex); }
-        try { Lab.Dispose(); Exercises.Dispose(); } catch (Exception ex) { AppLog.Error("learn pages shutdown", ex); }
+        try { Lab.Dispose(); Exercises.Dispose(); Learn.Dispose(); } catch (Exception ex) { AppLog.Error("learn pages shutdown", ex); }
     }
 
     // -------------------------------------------------------------- commands
@@ -1808,6 +1814,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var buckets = _timeline.Snapshot(now);
         TimelineBuckets = buckets;
         EventHistory = buckets.Skip(buckets.Length - 40).Select(b => (double)b.Total).ToArray();
+        // The same slices, kept as lines for the "Would contain" and "Flagged" cards: how many contain verdicts, and verdicts plus warnings.
+        VerdictHistory = buckets.Skip(buckets.Length - 40).Select(b => (double)b.Threat).ToArray();
+        FlaggedHistory = buckets.Skip(buckets.Length - 40).Select(b => (double)(b.Threat + b.Warn)).ToArray();
     }
 
     private void UpdateReplayProgress()
@@ -1903,6 +1912,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private double[] _eventHistory = Array.Empty<double>();
     public double[] EventHistory { get => _eventHistory; private set => Set(ref _eventHistory, value); }
 
+    private double[] _verdictHistory = Array.Empty<double>();
+    public double[] VerdictHistory { get => _verdictHistory; private set => Set(ref _verdictHistory, value); }
+
+    private double[] _flaggedHistory = Array.Empty<double>();
+    public double[] FlaggedHistory { get => _flaggedHistory; private set => Set(ref _flaggedHistory, value); }
+
     private double[] _rateHistory = Array.Empty<double>();
     public double[] RateHistory { get => _rateHistory; private set => Set(ref _rateHistory, value); }
 
@@ -1918,7 +1933,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public int ContainAt { get => _containAt; private set => Set(ref _containAt, value); }
 
     // ---- nav badges ----
-    // The sidebar, top to bottom. Saved tab positions from before this order are ignored (TabLayoutVersion).
+    // Tab identities: the position of each TabItem in MainWindow.xaml. These never change once a release has shipped them,
+    // because a saved tab position and every shortcut name one. What the rail shows, and in which group and order, is a
+    // separate list (RailLayout). A new page is appended at the end and gets the next number.
     public const int TriageTabIndex = 0;
     public const int ProcessMapTabIndex = 1;
     public const int FileMapTabIndex = 2;
@@ -1930,7 +1947,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public const int ScoutTabIndex = 11;
     public const int IntegrationsTabIndex = 13;
     public const int SettingsTabIndex = 14;
-    public const int TabLayoutVersion = 5;
+    public const int LearnTabIndex = 15;
+    // 6: the Learn hub was appended. A position saved under 5 (3.9.3) names the same page under 6 (see TabLayouts.Restore).
+    public const int TabLayoutVersion = 6;
 
     private static bool IsActivityTab(int i) => i is ProcessMapTabIndex or FileMapTabIndex or InsightsTabIndex;
 
@@ -2052,6 +2071,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private static readonly string s_appVersion = FormatVersion(typeof(MainViewModel).Assembly.GetName().Version);
     /// <summary>Product version for the sidebar, from the assembly (set once in Directory.Build.props).</summary>
     public string AppVersion => s_appVersion;
+
+    /// <summary>This PC's name, on the card at the bottom of the rail.</summary>
+    public string MachineName { get; } = Environment.MachineName;
 
     private static string FormatVersion(Version? v) => v is null ? "" : $"v{v.Major}.{v.Minor}.{Math.Max(v.Build, 0)}";
     public string ContainedLabel => _isMonitorOnly ? "WOULD CONTAIN" : "CONTAINED";
@@ -2289,7 +2311,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool HasHoveredMarker => _hoveredMarker is not null;
 
     /// <summary>Number of nav items, so shortcut clamping and saved state agree with the XAML.</summary>
-    public const int TabCount = 15;
+    public const int TabCount = 16;
 
     private int _selectedTabIndex;
     public int SelectedTabIndex
@@ -2303,6 +2325,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (value == IntegrationsTabIndex) { _integrationsSawEngine = _composition is not null; _ = Integrations.RefreshAsync(); }
             if (value == LabTabIndex) _ = Lab.EnsureRulesAsync();
             if (value == ExercisesTabIndex) _ = Exercises.EnsureLoadedAsync();
+            if (value == LearnTabIndex) _ = Learn.EnsureLoadedAsync();
         }
     }
 
@@ -2312,6 +2335,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>Timed incident response practice with an end report, a grade and a certificate; see the class.</summary>
     public ExercisesViewModel Exercises { get; }
+
+    /// <summary>The four modules (lessons, incidents, rule challenges); see the class. Play on an incident or a module chooses it on the Exercises page.</summary>
+    public LearnViewModel Learn { get; }
 
     public ICommand OpenLabCommand { get; }
     public ICommand OpenExercisesCommand { get; }
@@ -2333,7 +2359,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             var prompt = await Samples.PrepareSubmitAsync(target);
             if (prompt is null) return;
-            if (!Views.SubmitSampleDialog.Confirm(Application.Current?.MainWindow, prompt.Title, prompt.Text))
+            if (!await Views.SubmitSampleDialog.ConfirmAsync(Application.Current?.MainWindow, prompt.Title, prompt.Text))
             {
                 Samples.Cancelled(prompt);
                 return;

@@ -126,6 +126,9 @@ public sealed class ExerciseSession
 
     public string SetName { get; }
     public bool FullSet { get; }
+
+    /// <summary>The module this exercise plays when it is a module exercise; null for the starter set or a single incident.</summary>
+    public EducationModule? Module { get; }
     public ExerciseOptions Options { get; }
     public IReadOnlyList<ExerciseIncident> Incidents { get; }
 
@@ -134,8 +137,9 @@ public sealed class ExerciseSession
 
     /// <param name="incidents">The incidents to play, in order.</param>
     /// <param name="rules">The rule packs the engine loads; the shipped packs for a real exercise.</param>
-    /// <param name="fullSet">True when this is the whole starter set, which is what earns a certificate.</param>
-    public ExerciseSession(IReadOnlyList<ExerciseIncident> incidents, RuleSet? rules, string setName, bool fullSet, ExerciseOptions? options = null)
+    /// <param name="fullSet">True when this is the whole starter set or a whole module, which is what earns a certificate.</param>
+    /// <param name="module">The module being played in full, or null.</param>
+    public ExerciseSession(IReadOnlyList<ExerciseIncident> incidents, RuleSet? rules, string setName, bool fullSet, ExerciseOptions? options = null, EducationModule? module = null)
     {
         ArgumentNullException.ThrowIfNull(incidents);
         if (incidents.Count == 0) throw new ArgumentException("an exercise needs at least one incident", nameof(incidents));
@@ -143,6 +147,7 @@ public sealed class ExerciseSession
         Incidents = incidents.ToList();
         SetName = setName;
         FullSet = fullSet;
+        Module = module;
         _tracks = new Track[Incidents.Count];
         var at = TimeSpan.Zero;
         for (int i = 0; i < Incidents.Count; i++)
@@ -152,6 +157,30 @@ public sealed class ExerciseSession
             at += inc.Scenario.Duration + Options.GapBetweenIncidents;
         }
         ScheduledEnd = _tracks[^1].EndsAt + Options.ResponseWindow;
+    }
+
+    /// <summary>
+    /// The exercise of one module: its incidents in order, graded as one set, named "BruceEDR &lt;Module&gt; module" in the
+    /// report and on the certificate. <paramref name="catalog"/> is every loaded incident; the module's are picked from it.
+    /// </summary>
+    /// <exception cref="ArgumentException">The catalog has no incident in the module.</exception>
+    public static ExerciseSession ForModule(EducationModule module, IReadOnlyList<ExerciseIncident> catalog, RuleSet? rules, ExerciseOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(catalog);
+        var mine = Modules.IncidentsOf(module, catalog);
+        if (mine.Count == 0) throw new ArgumentException($"there is no incident in the {module.Name} module", nameof(catalog));
+        return new ExerciseSession(mine, rules, module.SetName, fullSet: true, options, module);
+    }
+
+    /// <summary>The exercise of the starter set (incidents 1 to 10), which earns the starter set's certificate.</summary>
+    /// <exception cref="ArgumentException">The catalog has no starter incident.</exception>
+    public static ExerciseSession ForStarterSet(IReadOnlyList<ExerciseIncident> catalog, RuleSet? rules, ExerciseOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        var starter = ExerciseCatalog.StarterSet(catalog);
+        if (starter.Count == 0) throw new ArgumentException("there is no starter incident in the catalog", nameof(catalog));
+        return new ExerciseSession(starter, rules, ExerciseCatalog.StarterSetName, fullSet: true, options);
     }
 
     public ExerciseState State { get { lock (_gate) return _state; } }

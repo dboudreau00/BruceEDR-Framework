@@ -75,7 +75,8 @@ public class GuiFirstRunTests
         {
             var search = XDocument.Parse(Gui("Views", file)).Descendants(Wpf + "TextBox")
                 .Single(t => (string?)t.Attribute("Style") == "{StaticResource Input.Search}");
-            Assert.Equal("WrapPanel", search.Parent!.Name.LocalName);
+            // Wave 4: the first toolbar row is a Grid (one row down to 980 DIP, the search box shrinking), not a wrapping panel.
+            Assert.Equal("Grid", search.Parent!.Name.LocalName);
         }
     }
 
@@ -112,7 +113,7 @@ public class GuiFirstRunTests
         var rail = doc.Descendants(Wpf + "Style").Single(e => (string?)e.Attribute(x + "Key") == "Nav.Rail");
         var host = rail.Descendants(Wpf + "ContentPresenter").Single(e => (string?)e.Attribute("ContentSource") == "SelectedContent");
         Assert.Equal("PART_SelectedContentHost", (string?)host.Attribute(x + "Name"));
-        var tabs = rail.Descendants(Wpf + "StackPanel").Single(e => (string?)e.Attribute("IsItemsHost") == "True");
+        var tabs = rail.Descendants().Single(e => (string?)e.Attribute("IsItemsHost") == "True");   // the RailPanel
         Assert.Equal("Once", (string?)tabs.Attribute("KeyboardNavigation.TabNavigation"));
     }
 
@@ -153,7 +154,8 @@ public class GuiFirstRunTests
     public void Coverage_Does_Not_Call_A_Replay_This_Host()
     {
         string coverage = Gui("Views", "CoverageView.xaml");
-        Assert.Contains("SEEN IN THIS REPLAY", coverage);
+        // The figure's label is in sentence case in the 3.10 theme (the reference's KPI card); the words are the same.
+        Assert.Contains("Seen in this replay", coverage, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("seen in this replay", coverage);
         Assert.Contains("Binding IsReplay", coverage);
     }
@@ -176,8 +178,10 @@ public class GuiFirstRunTests
         int banner = xaml.IndexOf("Binding HasConfigProblem", StringComparison.Ordinal);
         Assert.True(banner > 0);
         Assert.Contains("Save is off", xaml);
-        // The banner sits above the first field.
-        Assert.True(banner < xaml.IndexOf("SaveCommand", StringComparison.Ordinal));
+        // The banner sits above the first field (Save is in the page header now, above the banner, as in the 3.10 design).
+        Assert.True(banner < xaml.IndexOf("IsChecked=\"{Binding Enforce}\"", StringComparison.Ordinal));
+        Assert.True(banner < xaml.IndexOf("Binding WarnThreshold", StringComparison.Ordinal));
+        Assert.Contains("Command=\"{Binding SaveCommand}\"", xaml);
     }
 
     // ------------------------------------------------------------ X1: a failed start names the log
@@ -262,7 +266,7 @@ public class GuiFirstRunTests
     {
         string settings = Gui("Views", "SettingsView.xaml");
         Assert.Contains("Text=\"Ctrl+,\"", settings);
-        Assert.Contains("open Settings", settings);
+        Assert.Contains("open Settings", settings, StringComparison.OrdinalIgnoreCase);   // the shortcut table says "Open Settings"
 
         string events = Gui("Views", "EventsView.xaml");
         Assert.Contains("Local time. Export writes UTC.", events);

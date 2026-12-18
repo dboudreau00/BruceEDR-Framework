@@ -1,0 +1,90 @@
+{
+  "id": "a3-ransomware-timing-recovery-inhibit-rto-and-rpo",
+  "module": "advanced",
+  "order": 3,
+  "title": "Ransomware: timing, recovery inhibit, RTO and RPO",
+  "minutes": 8,
+  "summary": "Use the warning signs before encryption, and explain RTO and RPO using a real backup age.",
+  "sections": [
+    {
+      "heading": "Preparation first, encryption second",
+      "text": "Ransomware encrypts a person's files and demands payment to restore them. Before encrypting, operators usually remove whatever could stop them or undo the damage. In incident 10 an unknown program, svcupd.exe, starts a hidden PowerShell that asks Defender to stop scanning its own folder, and then runs vssadmin delete shadows, which removes the shadow copies that Windows keeps for undoing changes. Other ways of preventing recovery, deleting the backup catalogue or switching off boot repair, are scored by the shipped rules as well.\n\nThat preparation is the warning. The Defender exclusion scores 65 points on the PowerShell and the shadow copy deletion scores 50 on vssadmin.exe, so both are warnings. The engine also remembers that svcupd.exe started vssadmin."
+    },
+    {
+      "heading": "The minute that decides how much is lost",
+      "text": "In incident 10 about a minute passes between the shadow copy deletion and the first rename. Then documents are renamed to .locked, two a second. The mass-rename check fires when the tenth document in five seconds gets the new extension, and with the shadow copies that its child deleted, svcupd.exe reaches the contain verdict. That is a real detection, and ten documents are already lost.\n\nSo the alert that you can act on in time is the one on the preparation, and the target is the parent, not the PowerShell child that has already finished. Isolate the host, or end svcupd.exe, before the renames start."
+    },
+    {
+      "heading": "RTO and RPO",
+      "text": "Two numbers describe how much the business can bear. The recovery time objective, RTO, is the longest the business can be without this machine. The recovery point objective, RPO, is the most data, measured in time, that it accepts to lose.\n\nIn incident 10 the RTO is 8 hours. Stopped before the renames, the PC needs only a clean-up of about an hour. Once files are encrypted, the PC is reimaged and the documents restored from backup, which takes about six hours. The RPO is 4 hours, because the documents change all day."
+    },
+    {
+      "heading": "What was actually lost",
+      "text": "The RPO is a target. What you lose is decided by the last good backup. Last night's backup in this incident failed, so the last good one is 26 hours old. If encryption starts, the loss is everything written since then, which is 26 hours, and the 4 hour target is missed. If you contain before the first rename, nothing is lost.\n\nThat is the real lesson about backups. A backup that has not been checked is a hope. The questions afterwards are how the program got onto the PC, and why last night's backup failed."
+    },
+    {
+      "heading": "A limit worth knowing",
+      "text": "A live monitor does not always see what a file was renamed to. BruceEDR's mass-rename check works around that by learning the new extension when the program opens a renamed file, or by counting the same note left in each folder. A program that encrypts a document in place and keeps its name is not seen at all. The warning signs before the encryption matter even more for that reason."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 10 and note the time on the exercise clock when the first warning arrives and when the first rename happens. That gap is your window. Then play it again and choose differently, for example by acting only after the renames, and compare the RTO and RPO lines of the two reports."
+    }
+  ],
+  "keyPoints": [
+    "Ransomware prepares first: it blinds the antivirus and deletes the shadow copies. That is your warning.",
+    "Act on the parent before the first rename. The mass-rename detection comes after files are lost.",
+    "RTO is how long the machine may be out of service. RPO is how much data, in time, may be lost.",
+    "What you lose is everything since the last good backup, so check that backups work."
+  ],
+  "check": [
+    {
+      "question": "In incident 10, which alert can you act on in time to keep the data?",
+      "options": [
+        "The contain verdict from the mass-rename check, because it is the most certain.",
+        "The ransom note that lands in the Startup folder, because it names the attacker.",
+        "The warning on the Defender exclusion, which is the preparation before the damage."
+      ],
+      "answer": 2,
+      "why": "The rename verdict is accurate, but ten documents are already lost when it fires. The note comes later still. The Defender exclusion and the shadow copy deletion arrive about a minute before the first rename, and that is your window."
+    },
+    {
+      "question": "The RPO is 4 hours and the last good backup is 26 hours old. Encryption starts. How much work is lost?",
+      "options": [
+        "Four hours, because the RPO says that is the most the business can lose.",
+        "Only the ten documents that were renamed first, because the rest were not touched.",
+        "Eight hours, one working day, because the documents change during the day.",
+        "Everything written since the last good backup, 26 hours, so the target is missed."
+      ],
+      "answer": 3,
+      "why": "The RPO is a target the business set, not a limit the system enforces. The loss is whatever was written after the last good backup. With a failed backup that is 26 hours. Contained before the first rename, nothing is lost, so the timing of your action decides the number."
+    },
+    {
+      "question": "What does RTO mean?",
+      "options": [
+        "How much data, measured in time, the business accepts to lose.",
+        "How long the business can be without the machine.",
+        "How long the attacker was active before it was contained."
+      ],
+      "answer": 1,
+      "why": "RTO is about time to be back in service. The amount of data you may lose is RPO, and the attacker's active time is the dwell time. They are easy to mix up, and the report lists each one separately."
+    }
+  ],
+  "tryIncidents": [
+    10
+  ],
+  "terms": [
+    {
+      "term": "RTO",
+      "meaning": "Recovery time objective: the longest the business can be without the machine."
+    },
+    {
+      "term": "RPO",
+      "meaning": "Recovery point objective: the most data, measured in time, that the business accepts to lose."
+    },
+    {
+      "term": "Shadow copies",
+      "meaning": "Earlier versions of files that Windows keeps so changes can be undone."
+    }
+  ]
+}

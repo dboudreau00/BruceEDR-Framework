@@ -11,6 +11,9 @@ namespace BruceEDR.Gui.ViewModels;
 /// <summary>One editable watchlist row.</summary>
 public sealed class WatchRow : ViewModelBase
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Match} {Value}, {Action}";
+
     private string _value = "";
     private string _match = "name";
     private string _action = "quarantine";

@@ -1,0 +1,17 @@
+{"#":"SYNTHESISED for the BruceEDR rule-writing challenge rc-01 (Education/challenges/rc-01-shadow-storage.json). Invented names, no real malware. Not a self-test scenario on purpose: it carries no expectations, because the challenge is that no shipped rule scores the attack. EducationRuleChallengeTests asserts that gap instead."}
+{"meta":{"name":"rc-01-shadow-storage","description":"One afternoon on a workstation. Someone at a command prompt looks at the shadow copies three times, and later shrinks the space they may use to almost nothing. Nothing here is scored by a shipped rule: the job is to write the rule that is.","start":"2026-11-02T13:00:00Z"}}
+{"at":0,"kind":"ProcessStart","pid":1044,"parentPid":1004,"processName":"explorer.exe","imagePath":"C:\\Windows\\explorer.exe","commandLine":"C:\\Windows\\explorer.exe","user":"EXAMPLE\\student"}
+{"at":2000,"kind":"ProcessStart","pid":4100,"parentPid":1044,"processName":"cmd.exe","imagePath":"C:\\Windows\\System32\\cmd.exe","commandLine":"cmd.exe","user":"EXAMPLE\\student"}
+{"at":6200,"kind":"ProcessStart","pid":4101,"parentPid":4100,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe list volumes","user":"EXAMPLE\\student"}
+{"at":6900,"kind":"ProcessStop","pid":4101,"processName":"vssadmin.exe"}
+{"at":14800,"kind":"ProcessStart","pid":4102,"parentPid":4100,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe list shadowstorage","user":"EXAMPLE\\student"}
+{"at":15500,"kind":"ProcessStop","pid":4102,"processName":"vssadmin.exe"}
+{"at":23100,"kind":"ProcessStart","pid":4103,"parentPid":4100,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe list shadows /for=C:","user":"EXAMPLE\\student"}
+{"at":23900,"kind":"ProcessStop","pid":4103,"processName":"vssadmin.exe"}
+{"at":31000,"kind":"ProcessStart","pid":4104,"parentPid":4100,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe list writers","user":"EXAMPLE\\student"}
+{"at":31800,"kind":"ProcessStop","pid":4104,"processName":"vssadmin.exe"}
+{"at":52000,"kind":"ProcessStart","pid":4150,"parentPid":1044,"processName":"cmd.exe","imagePath":"C:\\Windows\\System32\\cmd.exe","commandLine":"cmd.exe","user":"EXAMPLE\\student"}
+{"at":57400,"kind":"ProcessStart","pid":4151,"parentPid":4150,"processName":"vssadmin.exe","imagePath":"C:\\Windows\\System32\\vssadmin.exe","commandLine":"vssadmin.exe Resize ShadowStorage /For=C: /On=C: /MaxSize=401MB","user":"EXAMPLE\\student"}
+{"at":59100,"kind":"ProcessStop","pid":4151,"processName":"vssadmin.exe"}
+{"at":61000,"kind":"ProcessStart","pid":4152,"parentPid":4150,"processName":"ipconfig.exe","imagePath":"C:\\Windows\\System32\\ipconfig.exe","commandLine":"ipconfig.exe /all","user":"EXAMPLE\\student"}
+{"at":61600,"kind":"ProcessStop","pid":4152,"processName":"ipconfig.exe"}

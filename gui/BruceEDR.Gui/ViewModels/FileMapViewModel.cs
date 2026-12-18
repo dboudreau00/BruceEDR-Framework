@@ -29,6 +29,9 @@ public sealed class FileDetail
 /// <summary>One of the filter chips above the file map: its count, and whether it is on.</summary>
 public sealed class FateChip : ViewModelBase
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Title}: {Count}";
+
     private int _count;
     private bool _on;
     public FateChip(FileFate fate, FileFilter flag) { Fate = fate; Flag = flag; Title = FileMapBuilder.Title(fate); Level = FileMapBuilder.LevelOf(fate); }

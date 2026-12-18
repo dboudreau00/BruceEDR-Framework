@@ -2,6 +2,31 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.10.0] - 2026-12-17
+
+### Added
+
+- **Education in four modules: Beginner, Intermediate, Advanced and Mastery.** Each has short lessons with check questions, timed incident exercises, a grade and a module certificate. `BruceEDR.exe --exercise --module <name>` plays a module's incidents as one graded exercise; the report and the PDF certificate carry the module's name, and `--verify-certificate` checks module certificates and the starter set's. `--exercise` with no module still plays the ten incidents it always did.
+- **13 new incidents, 23 in all.** Beginner: a fake installer from a search ad (11) and a scheduled inventory job on a management server, the second false-positive control (12). Intermediate: persistence hidden inside WMI (13) and DLL side-loading by a signed program (14). Advanced: a UAC bypass then a service that runs as SYSTEM (15), code injected into a trusted program (16) and a trusted updater that drops a second stage (17), each with an obvious answer that fails and a report that says why. Mastery: the whole kill chain on one timeline (18), the needle in a noisy day (19), living off the land only (20), evasion by renamed and masquerading tools (21), two incidents at once (22) and the authorised tester (23).
+- **18 lessons.** Five each for Beginner and Intermediate, four each for Advanced and Mastery, about one idea each, written for someone who has never worked in a SOC. Each has three check questions whose explanations say why the other answers mislead, a short glossary and the incidents to try next. `--lessons` lists them, `--lessons <id>` prints one and `--lessons <id> --answers 1,0,2` grades your answers (a pass is 2 of 3). A lesson file with any problem is not loaded and every problem is reported with its file and field.
+- **Progress on this PC.** `education-progress.json` in BruceEDR's local app data folder keeps lessons read and passed, the best grade of each incident, module results and rule challenge results. It holds no name, account, host name or path. `--progress` prints it in plain words and says what to do next; `--progress --reset` forgets it.
+- **Mastery rule-writing challenges.** Five replayed attacks that no shipped rule scores (`rc-01` to `rc-05`, easiest first). Write a detection rule in the rule JSON format and `--rule-challenge rc-01 --rule my-rule.json` grades it out of 100: it must load through the engine's own validator, flag the attacker's process, leave the harmless look-alikes and a normal developer day alone, not rest on a program name or path alone, say what it detects and carry a sensible score. Three hints help more each time, and `--reveal` shows the reference rule. Nothing you write is executed.
+- **Detection rules** for the new incidents, each one a warning on its own: `system-dll-loaded-from-user-writable-folder` (DLL side-loading), `uac-bypass-auto-elevate-hijack`, `wmic-remote-xsl-script`, `certutil-arguments-on-a-renamed-program` and `system-process-name-masquerade`. The local ATT&CK table knows T1574, T1574.002, T1548.002, T1036.003 and T1220.
+
+- **A new desktop look.** A new palette and controls, a 219 DIP sidebar in five groups (Monitor, Investigate, Network, Learn, Configure) with a header that shows where you are and the real monitoring state, a compact icon sidebar below 1080 DIP, one page frame (title and sentence, cards, tags, notices) on every page, a page finder that lists the new Learn pages, and focus rings that stay visible at 200% scaling. Tab positions and shortcuts are unchanged (the saved window state from 3.9.3 opens on the same page); Learn is a new tab on Ctrl+Shift+H. Incident triage keeps its layout and takes the new theme. Every screen was ported to the new design keeping every setting, command, confirmation and safeguard it had.
+- **The new BruceEDR logo** in the app icon (taskbar, title bar, tray, Explorer), the sidebar, the installer panel and banner, and the README, with two new page illustrations (Exercises and Set up).
+- **A Learn page in the app.** Four module cards with progress, a module page (lessons, incidents, the module exercise and certificate, and for Mastery the rule challenges), a lesson reader with graded check questions and explanations, and a rule challenge page (brief, hints, a rule box, graded parts, confirm-gated reveal). Exercises can play a whole module and earns its certificate; practising one incident never does. Ctrl+K finds modules, lessons, challenges and incidents.
+
+### Fixed
+
+- Microsoft Defender removed education incident 19 as a trojan the first time BruceEDR read it, because one line of its recorded script was a download decoded from base64 and loaded in memory. The line now shows the download-and-run shape the rules need without that text, and a test keeps it out of every shipped replay. A lesson that names an incident that is not installed now only loses its "Try incident" link instead of the whole set of lessons failing to load.
+- The desktop app did not start: the rail's icon style was defined after the template that uses it. A test now checks every resource used inside a theme template is defined above it.
+
+### Changed
+
+- The installer and the release ship `Education\lessons` and `Education\challenges` and replace each file by name on an upgrade, as they do for the incidents.
+- `--selftest` also replays the five challenge replays.
+
 ## [3.9.3] - 2026-12-16
 
 ### Added

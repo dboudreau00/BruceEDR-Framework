@@ -1,0 +1,41 @@
+{
+  "id": "rc-05",
+  "order": 5,
+  "title": "Same command, different parent",
+  "techniques": ["T1219", "T1059.001"],
+  "brief": "A remote management agent keeps this machine patched and inventoried. Twice in this replay it starts a script of its own, which is routine, and an administrator at the keyboard runs one PowerShell line the ordinary way. Later the agent is used to start a command shell that starts PowerShell with exactly the same line the administrator ran. The line is not what is wrong. Where it came from is. Write a rule that flags what the agent was used to start, and leaves its routine scripts and the administrator alone. You will have to decide what the rule must exclude, and why that exclusion is safe.",
+  "scenario": "rc-05-remote-management-shell.jsonl",
+  "attackPids": [3030, 3031],
+  "benignPids": [3010, 3011, 3020, 3021, 3100],
+  "hints": [
+    "Compare the two PowerShell runs that have the same command line (--events). They differ in who started them, and who started that. Notice that the attacker's PowerShell is not started by the agent directly: a command shell sits between them.",
+    "The rule format has a field called ancestry: every program above the process in the tree, nearest first. A rule that says 'the agent is somewhere above this shell' catches the shell the agent started and the PowerShell that shell started. The agent's own routine scripts are also below it, so look at where their script files live and decide what to leave out, and why that is safe.",
+    "Match processName in [cmd.exe, powershell.exe, pwsh.exe] where ancestry contains exrmm-agent.exe, and put in 'none' a commandLine that contains \\Example RMM\\scripts\\ (double the backslashes in JSON). Score it about 45."
+  ],
+  "solution": {
+    "id": "rmm-agent-started-shell",
+    "title": "A shell started through the remote management agent",
+    "description": "A command shell or PowerShell was started somewhere below the remote management agent, and not to run one of the agent's own scripts. A management console that is used by the wrong person is a remote shell with the agent's authority. Check who was signed in to the console at that time, what the shell ran, and what else the agent started around then.",
+    "severity": "high",
+    "score": 45,
+    "techniques": ["T1219", "T1059.001"],
+    "references": ["https://attack.mitre.org/techniques/T1219/"],
+    "kinds": ["ProcessStart"],
+    "detection": [
+      {
+        "all": [
+          { "field": "ancestry", "op": "in", "values": ["exrmm-agent.exe"] },
+          { "field": "processName", "op": "in", "values": ["cmd.exe", "powershell.exe", "pwsh.exe"] }
+        ],
+        "none": [
+          { "field": "commandLine", "op": "contains", "value": "\\Example RMM\\scripts\\" }
+        ]
+      }
+    ],
+    "falsePositives": [
+      "A technician who runs a one-off command from the management console on purpose.",
+      "A new routine script that the agent runs from a folder this rule does not know about yet."
+    ]
+  },
+  "solutionNote": "The command line cannot be the rule: the administrator ran the same line. What differs is lineage, so the rule uses ancestry, which also reaches the PowerShell below the command shell. The exclusion is the tuning decision. The agent's routine scripts must not alert every hour, so the rule leaves out its own script folder. That is safe only because the folder is under Program Files, which only administrators can write to; excluding by process name (all of powershell.exe) or by a folder a user can write would hide this very attack. What it misses: an attacker who can write a script into the excluded folder, a shell with another name, and a technician's legitimate one-off command, which looks the same as the attack. Keep the score below contain: a person, not the engine, decides which console session was wrong."
+}

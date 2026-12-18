@@ -68,6 +68,9 @@ public sealed record LineageStep(string Name, bool IsSubject);
 /// <summary>A single process in the threat table. Severity drives the row signal colour.</summary>
 public sealed class ThreatRow : ViewModelBase
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}, process id {Pid}, {State}, score {Score}";
+
     public int Pid { get; }
     /// <summary>
     /// Which process this row is about. A pid names a process only while it runs, and Windows gives it to the next
@@ -89,7 +92,7 @@ public sealed class ThreatRow : ViewModelBase
     /// <summary>Why the state is "Would not contain" (what enforce mode would do instead), or "".</summary>
     public string StateNote { get; private set; } = "";
     public bool HasStateNote => StateNote.Length > 0;
-    public string Severity { get; private set; } = "watch";   // safe | watch | threat | ended
+    public string Severity { get; private set; } = "watch";   // neutral | watch | threat | ended
     public bool Trusted { get; private set; }
     /// <summary>Who signed the image ("signed by Mozilla Corporation", "unsigned"), or "" when it was not looked at.</summary>
     public string Signature { get; private set; } = "";
@@ -267,6 +270,9 @@ public sealed class EventRow
     public string LevelLabel { get; }
     public string Category { get; }
     public string Text { get; }
+
+    /// <summary>What a screen reader says for the row: its time, level, process and the line, not the type name.</summary>
+    public override string ToString() => $"{Time}, {LevelLabel}, {(Process.Length > 0 ? Process + ", " : "")}{Text}";
 
     public bool HasProcess { get; }
     public string Process { get; }

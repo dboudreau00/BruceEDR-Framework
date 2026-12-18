@@ -1,0 +1,19 @@
+{"#":"SYNTHESISED for the BruceEDR rule-writing challenge rc-05 (Education/challenges/rc-05-remote-management-shell.json). Invented names (Example RMM is not a real product), no real malware. Carries no expectations on purpose: the challenge is that no shipped rule scores the attack. EducationRuleChallengeTests asserts that gap instead."}
+{"meta":{"name":"rc-05-remote-management-shell","description":"A remote management agent runs its two routine jobs, and an administrator at the keyboard runs one PowerShell line. Later the agent starts a command shell that starts PowerShell, pushed from the management console by someone who should not have it. Nothing here is scored by a shipped rule: the job is to write the rule that is, and to decide what it must leave alone.","start":"2026-11-06T22:00:00Z"}}
+{"at":0,"kind":"ProcessStart","pid":700,"parentPid":560,"processName":"services.exe","imagePath":"C:\\Windows\\System32\\services.exe","commandLine":"C:\\Windows\\system32\\services.exe","user":"NT AUTHORITY\\SYSTEM"}
+{"at":1000,"kind":"ProcessStart","pid":3000,"parentPid":700,"processName":"exrmm-agent.exe","imagePath":"C:\\Program Files\\Example RMM\\agent\\exrmm-agent.exe","commandLine":"\"C:\\Program Files\\Example RMM\\agent\\exrmm-agent.exe\" --service","user":"NT AUTHORITY\\SYSTEM"}
+{"at":60000,"kind":"ProcessStart","pid":3010,"parentPid":3000,"processName":"powershell.exe","imagePath":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe","commandLine":"powershell.exe -File \"C:\\Program Files\\Example RMM\\scripts\\inventory.ps1\"","user":"NT AUTHORITY\\SYSTEM"}
+{"at":61500,"kind":"ProcessStart","pid":3011,"parentPid":3010,"processName":"ipconfig.exe","imagePath":"C:\\Windows\\System32\\ipconfig.exe","commandLine":"ipconfig.exe /all","user":"NT AUTHORITY\\SYSTEM"}
+{"at":62100,"kind":"ProcessStop","pid":3011,"processName":"ipconfig.exe"}
+{"at":64000,"kind":"ProcessStop","pid":3010,"processName":"powershell.exe"}
+{"at":120000,"kind":"ProcessStart","pid":3020,"parentPid":3000,"processName":"cmd.exe","imagePath":"C:\\Windows\\System32\\cmd.exe","commandLine":"cmd.exe /c \"C:\\Program Files\\Example RMM\\scripts\\disk-check.cmd\"","user":"NT AUTHORITY\\SYSTEM"}
+{"at":121200,"kind":"ProcessStart","pid":3021,"parentPid":3020,"processName":"fsutil.exe","imagePath":"C:\\Windows\\System32\\fsutil.exe","commandLine":"fsutil.exe volume diskfree C:","user":"NT AUTHORITY\\SYSTEM"}
+{"at":121800,"kind":"ProcessStop","pid":3021,"processName":"fsutil.exe"}
+{"at":122500,"kind":"ProcessStop","pid":3020,"processName":"cmd.exe"}
+{"at":150000,"kind":"ProcessStart","pid":2104,"parentPid":1004,"processName":"explorer.exe","imagePath":"C:\\Windows\\explorer.exe","commandLine":"C:\\Windows\\explorer.exe","user":"EXAMPLE\\admin01"}
+{"at":171000,"kind":"ProcessStart","pid":3100,"parentPid":2104,"processName":"powershell.exe","imagePath":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe","commandLine":"powershell.exe -Command \"& ([scriptblock]::Create([IO.File]::ReadAllText('C:\\Windows\\Temp\\q.txt')))\"","user":"EXAMPLE\\admin01"}
+{"at":176000,"kind":"ProcessStop","pid":3100,"processName":"powershell.exe"}
+{"at":410000,"kind":"ProcessStart","pid":3030,"parentPid":3000,"processName":"cmd.exe","imagePath":"C:\\Windows\\System32\\cmd.exe","commandLine":"cmd.exe /c powershell.exe -Command \"& ([scriptblock]::Create([IO.File]::ReadAllText('C:\\Windows\\Temp\\q.txt')))\"","user":"NT AUTHORITY\\SYSTEM"}
+{"at":411500,"kind":"ProcessStart","pid":3031,"parentPid":3030,"processName":"powershell.exe","imagePath":"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe","commandLine":"powershell.exe -Command \"& ([scriptblock]::Create([IO.File]::ReadAllText('C:\\Windows\\Temp\\q.txt')))\"","user":"NT AUTHORITY\\SYSTEM"}
+{"at":430000,"kind":"ProcessStop","pid":3031,"processName":"powershell.exe"}
+{"at":430400,"kind":"ProcessStop","pid":3030,"processName":"cmd.exe"}

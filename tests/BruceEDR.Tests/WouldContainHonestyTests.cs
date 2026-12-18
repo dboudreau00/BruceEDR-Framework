@@ -262,7 +262,8 @@ public sealed class WouldContainHonestyTests : IDisposable
         Assert.True(snap.Score >= 70, $"raw score {snap.Score} should be at or over the contain score");
         Assert.Equal(snap.Score - 30, VerdictDisplay.Score(snap, 30));
         Assert.True(VerdictDisplay.Score(snap, 30) < 70);
-        Assert.Equal("safe", VerdictDisplay.Severity(snap, 70, 30));
+        // A flagged row is never "safe": a trusted program is grey, so green stays the colour of what is healthy.
+        Assert.Equal("neutral", VerdictDisplay.Severity(snap, 70, 30));
         // The reasons the row lists add up to the number it shows.
         Assert.Equal(VerdictDisplay.Score(snap, 30), snap.ReasonLog.Sum(r => r.Points));
     }

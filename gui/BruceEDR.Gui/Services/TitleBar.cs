@@ -12,10 +12,10 @@ namespace BruceEDR.Gui.Services;
 /// </summary>
 public static class TitleBar
 {
-    // The palette's InkRaised (sidebar and status bar), Paper (text) and Line (borders).
-    private static readonly int Caption = ColorRef(0x0B, 0x0E, 0x18);
-    private static readonly int Text = ColorRef(0xE8, 0xEC, 0xF5);
-    private static readonly int Border = ColorRef(0x23, 0x29, 0x38);
+    // The palette's InkRaised (rail, header and status bar), Paper (text) and Line (borders): Themes/Palette.xaml.
+    private static readonly int Caption = ColorRef(0x10, 0x12, 0x1C);
+    private static readonly int Text = ColorRef(0xF1, 0xF2, 0xFB);
+    private static readonly int Border = ColorRef(0x29, 0x2D, 0x3B);
 
     public static void UseAppColours(Window window)
     {

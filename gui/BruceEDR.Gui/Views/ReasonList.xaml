@@ -8,13 +8,13 @@
         <Style x:Key="ReasonButton" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="Padding" Value="0,2"/>
+            <Setter Property="Padding" Value="0,3"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource Radius.Chip}" Padding="{TemplateBinding Padding}">
                             <ContentPresenter/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -44,27 +44,27 @@
                             </Grid.ColumnDefinitions>
                             <Border Width="6" Height="6" CornerRadius="3" Margin="1,5,8,0" VerticalAlignment="Top"
                                     Background="{StaticResource Brush.Watch}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding Points}" FontFamily="{StaticResource Font.Data}" FontSize="10.5"
+                            <TextBlock Grid.Column="1" Text="{Binding Points}" FontFamily="{StaticResource Font.Data}" FontSize="11"
                                        Foreground="{StaticResource Brush.Watch}" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Grid.Column="2" Text="{Binding Text}" TextWrapping="Wrap" FontSize="11.5"
+                            <TextBlock Grid.Column="2" Text="{Binding Text}" TextWrapping="Wrap" FontSize="12"
                                        Foreground="{StaticResource Brush.Mist}"/>
                             <TextBlock Grid.Column="3" Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="9" Margin="8,3,0,0"
                                        VerticalAlignment="Top" Foreground="{StaticResource Brush.Faint}"/>
                         </Grid>
                     </Button>
 
-                    <Border Margin="46,4,0,2" Padding="10,8" CornerRadius="4" BorderThickness="1"
+                    <Border Margin="46,4,0,2" Padding="12,10" CornerRadius="{StaticResource Radius.Control}" BorderThickness="1"
                             Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.LineSoft}"
                             Visibility="{Binding IsOpen, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="{Binding Origin}" FontFamily="{StaticResource Font.Data}" FontSize="10"
+                            <TextBlock Text="{Binding Origin}" FontFamily="{StaticResource Font.Data}" FontSize="10.5"
                                        Foreground="{StaticResource Brush.Faint}" TextWrapping="Wrap"/>
                             <TextBlock Text="WHY IT IS SUSPICIOUS" Style="{StaticResource Text.Label}" Margin="0,8,0,3"/>
-                            <TextBlock Text="{Binding Description}" TextWrapping="Wrap" FontSize="11.5"
+                            <TextBlock Text="{Binding Description}" TextWrapping="Wrap" FontSize="12"
                                        Foreground="{StaticResource Brush.Mist}"/>
                             <StackPanel Visibility="{Binding HasFalsePositives, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="WHAT A FALSE POSITIVE LOOKS LIKE" Style="{StaticResource Text.Label}" Margin="0,8,0,3"/>
-                                <TextBlock Text="{Binding FalsePositives}" TextWrapping="Wrap" FontSize="11.5"
+                                <TextBlock Text="{Binding FalsePositives}" TextWrapping="Wrap" FontSize="12"
                                            Foreground="{StaticResource Brush.Mist}"/>
                             </StackPanel>
                         </StackPanel>

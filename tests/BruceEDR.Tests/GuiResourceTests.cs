@@ -131,8 +131,12 @@ public class GuiResourceTests
         Assert.Contains("<v:CoverageView", xaml, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The first TabItem is Incident triage, tab 0, as it has been since the first release: a saved tab and Ctrl+1 name it by that
+    /// number. The rail no longer lists it first (Monitor leads, RailLayout), so this guards the tab identity, not the rail order.
+    /// </summary>
     [Fact]
-    public void Incident_Triage_Leads_The_Sidebar()
+    public void Incident_Triage_Is_Still_Tab_Zero()
     {
         var gui = GuiDirectory();
         if (gui is null) return;
@@ -145,24 +149,38 @@ public class GuiResourceTests
         Assert.Contains("<v:TriageView", xaml[first.Index..(next < 0 ? xaml.Length : next)], StringComparison.Ordinal);
     }
 
-    /// <summary>The owner wants the key out of the way: last in Settings, folded shut.</summary>
+    /// <summary>
+    /// The owner wants the key out of the way: the last group of Settings, shown only when its menu row is chosen. (It used to be
+    /// a fold at the bottom of one long page; the secondary menu of the 3.10 design replaces the fold, the idea is the same.)
+    /// </summary>
     [Fact]
-    public void The_Assistant_Key_Is_The_Last_Thing_In_Settings_And_Starts_Folded()
+    public void The_Assistant_Key_Is_In_The_Last_Settings_Group_And_Shows_Only_When_That_Group_Is_Chosen()
     {
         var gui = GuiDirectory();
         if (gui is null) return;
 
         string xaml = File.ReadAllText(Path.Combine(gui, "Views", "SettingsView.xaml"));
-        int fold = xaml.IndexOf("AutomationProperties.Name=\"Assistant settings\"", StringComparison.Ordinal);
-        int end = xaml.IndexOf("</ScrollViewer>", StringComparison.Ordinal);
-        Assert.True(fold > 0 && end > fold, "the Assistant section is missing or outside the scrolled settings");
+        var menu = Regex.Matches(xaml, @"<ListBoxItem AutomationProperties\.Name=""([^""]+)""").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(new[] { "Response", "Detection", "Trusted publishers", "Alert forwarding", "Kernel enforcement", "Interface", "Assistant" }, menu);
 
-        string tail = xaml[fold..end];
-        Assert.Single(Regex.Matches(tail, @"Style=""\{StaticResource SectionCard\}"""));
-        Assert.Contains("Visibility=\"{Binding AssistantOpen", tail, StringComparison.Ordinal);
+        // One host per menu row, numbered in the same order; the host of the last row is the last in the file.
+        var hosts = Regex.Matches(xaml, @"Style=""\{StaticResource Group\.Host\}"" Tag=""(\d)""").Select(m => (Number: int.Parse(m.Groups[1].Value), At: m.Index)).ToList();
+        Assert.Equal(Enumerable.Range(0, menu.Count), hosts.Select(h => h.Number));
+        int assistant = hosts[^1].At;
+        Assert.True(assistant > hosts[^2].At);
+
         // The page has a second password box, for the webhook's secret under Alert forwarding; this is about the assistant's.
         int key = xaml.IndexOf("<PasswordBox x:Name=\"AssistantKey\"", StringComparison.Ordinal);
-        Assert.True(key > fold && key < end, "the API key field must sit inside the folded Assistant section");
+        Assert.True(key > assistant, "the API key field must sit inside the Assistant group");
+        Assert.True(xaml.IndexOf("<PasswordBox x:Name=\"WebhookSecretBox\"", StringComparison.Ordinal) < assistant);
+
+        // The group is hidden unless it is the chosen one, so the key is not on screen until it is asked for.
+        string host = xaml[xaml.IndexOf("<Style x:Key=\"Group.Host\"", StringComparison.Ordinal)..];
+        host = host[..host.IndexOf("</Style>", StringComparison.Ordinal)];
+        Assert.Contains("<Setter Property=\"Visibility\" Value=\"Collapsed\"/>", host);
+        Assert.Contains("ChipSelected", host);
+        string code = File.ReadAllText(Path.Combine(gui, "Views", "SettingsView.xaml.cs"));
+        Assert.Contains("FrameworkPropertyMetadata(Response,", code);   // the first group shows first
     }
 
     /// <summary>

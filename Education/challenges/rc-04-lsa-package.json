@@ -1,0 +1,38 @@
+{
+  "id": "rc-04",
+  "order": 4,
+  "title": "A new package for the Local Security Authority",
+  "techniques": ["T1547.002"],
+  "brief": "The Local Security Authority is the part of Windows that checks who you are, and it loads lists of helper libraries from the registry every time Windows starts. A library added to one of those lists runs inside the most trusted process on the machine and sees every password that is typed. In this replay an administrator runs a PowerShell script that applies a security baseline and changes two settings under the same registry key, which is ordinary. Later a PowerShell script from a temporary folder changes a setting that is not ordinary. Both are the same program, so its name will not help you. This challenge is about a registry write, not a command line: the rule looks at the key and the value name. Flag the attacker's write and leave the baseline alone.",
+  "scenario": "rc-04-lsa-package.jsonl",
+  "attackPids": [3150],
+  "benignPids": [3110],
+  "hints": [
+    "Open the events (--events) and read the three registry writes. Each shows a registry key and a value name. All three are under the same key, so the key alone cannot tell them apart. Two of the value names hold a number (a level, a switch); one holds a list.",
+    "A rule about a registry write uses kinds [\"RegistryWrite\"] and the fields registryKey and registryValue. The harmless writes change settings. The attack changes a list of packages to load. Windows has three such lists whose names end in 'Packages'.",
+    "Match kind RegistryWrite with a registryKey that contains \\Control\\Lsa, and a registryValue that is one of Authentication Packages, Security Packages or Notification Packages (use the 'in' operator with a values list). Score it about 55."
+  ],
+  "solution": {
+    "id": "lsa-package-list-changed",
+    "title": "A list of packages the Local Security Authority loads was changed",
+    "description": "A program wrote one of the three lists of packages that the Local Security Authority loads at every start (Authentication, Security or Notification Packages). A library on one of those lists runs inside the most trusted process on the machine and can read every password typed. Check the library the new entry names, where the file is, who signed it, and what wrote it.",
+    "severity": "high",
+    "score": 55,
+    "techniques": ["T1547.002"],
+    "references": ["https://attack.mitre.org/techniques/T1547/002/"],
+    "kinds": ["RegistryWrite"],
+    "detection": [
+      {
+        "all": [
+          { "field": "registryKey", "op": "contains", "value": "\\Control\\Lsa" },
+          { "field": "registryValue", "op": "in", "values": ["Authentication Packages", "Security Packages", "Notification Packages"] }
+        ]
+      }
+    ],
+    "falsePositives": [
+      "Installing a smart card, single sign-on or password filter product that registers its own package.",
+      "A Windows feature or update that rewrites the default list."
+    ]
+  },
+  "solutionNote": "Both conditions matter. The key alone flags the security baseline, which only changes numbers. The value names alone are close to enough on a real machine, but the key keeps the rule from firing on an application that happens to use the same words. Two limits to know. The monitor reports that the value was written, not what was written, so the rule cannot tell a good package from a bad one: every legitimate product that registers a package will trip it, which is why it scores 55 and its description tells the analyst to check the library named. And in a live trace the key already ends with the value name, so the reference reads the key with 'contains' instead of matching its end."
+}

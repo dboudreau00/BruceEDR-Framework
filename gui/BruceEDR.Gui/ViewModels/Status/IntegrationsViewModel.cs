@@ -64,6 +64,9 @@ public interface IIntegrationsSource
 
 public sealed class SecurityProductRow
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}: {State}";
+
     public SecurityProductRow(SecurityProductInfo p)
     {
         Name = p.Name;
@@ -100,6 +103,9 @@ public sealed class SecurityProductRow
 
 public sealed class ScannerRow
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}: {State}";
+
     public ScannerRow(ScannerInfo s)
     {
         Name = s.Name;
@@ -151,6 +157,9 @@ public sealed class ScanAnswerRow
 /// <summary>One output as the config has it: where it points and whether it is on. Never a secret, never a webhook's path or query.</summary>
 public sealed class OutputStateRow
 {
+    /// <summary>What a screen reader says for this item: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}: {Destination}";
+
     public OutputStateRow(string name, string destination, bool on, string detail)
     {
         Name = name;

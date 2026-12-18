@@ -1,0 +1,1382 @@
+<UserControl x:Class="BruceEDR.Gui.Views.LearnView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BruceEDR.Gui.Views"
+             Style="{StaticResource View.Root}"
+             AutomationProperties.Name="Learn">
+    <UserControl.RenderTransform>
+        <TranslateTransform/>
+    </UserControl.RenderTransform>
+
+    <!-- The Learn pages, in the page frame (notes/ui-shell-keys.md). One control, four levels, chosen by LearnViewModel.Page:
+         Home (the four modules), Module, Lesson and Challenge. Each level is a DataTemplate (Learn.Page.*) that the
+         ContentControl at the foot of this file picks with a trigger on Page. The DataContext is MainViewModel.Learn (a
+         LearnViewModel), set where MainWindow.xaml places this view; nothing here runs on the UI thread but drawing.
+         Looks that depend on a view-model "level" word (plain, watch, safe, threat) read it from Tag: Learn.Tag, Learn.Notice,
+         Learn.NoticeIcon and Learn.Say. The words are always beside the colour. -->
+    <UserControl.Resources>
+        <v:HomeSentenceConverter x:Key="Learn.HomeSentence"/>
+        <v:GradeLevelConverter x:Key="Learn.GradeLevel"/>
+        <v:EarnedLevelConverter x:Key="Learn.EarnedLevel"/>
+
+        <!-- ============================ levels: tags and notices ============================ -->
+        <!-- A squared tag drawn by the level word in its Tag: <Border Style="{StaticResource Learn.Tag}" Tag="{Binding StateLevel}"> -->
+        <Style x:Key="Learn.Tag" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="safe">
+                    <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="watch">
+                    <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="threat">
+                    <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="accent">
+                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.AccentHover}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- The inline notice drawn by the same word (accent is the violet "what next" bar) -->
+        <Style x:Key="Learn.Notice" TargetType="Border" BasedOn="{StaticResource Notice.Neutral}">
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="safe">
+                    <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="watch">
+                    <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="threat">
+                    <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="accent">
+                    <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.AccentHover}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- The notice's glyph by level: a check, a warning, an error, otherwise an information mark -->
+        <Style x:Key="Learn.NoticeIcon" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="Text" Value="&#xE946;"/>
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="Margin" Value="0,1,12,0"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="safe"><Setter Property="Text" Value="&#xE73E;"/></Trigger>
+                <Trigger Property="Tag" Value="watch"><Setter Property="Text" Value="&#xE7BA;"/></Trigger>
+                <Trigger Property="Tag" Value="threat"><Setter Property="Text" Value="&#xE783;"/></Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- One sentence in a notice: Header is the sentence, Tag the level word. It takes no room when the sentence is empty, and
+             a screen reader hears it when it changes.
+               <HeaderedContentControl Style="{StaticResource Learn.Say}" Header="{Binding FileLine}" Tag="{Binding FileLevel}"/> -->
+        <Style x:Key="Learn.Say" TargetType="HeaderedContentControl">
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="HeaderedContentControl">
+                        <Border Style="{StaticResource Learn.Notice}" Tag="{TemplateBinding Tag}" Padding="14,11">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource Learn.NoticeIcon}" Tag="{TemplateBinding Tag}"/>
+                                <TextBlock Grid.Column="1" Text="{TemplateBinding Header}" Style="{StaticResource Notice.Text}" Margin="0"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="Header" Value="">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </Trigger>
+                <Trigger Property="Header" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- ============================ text ============================ -->
+        <!-- Reading text: about 70 characters a line at 14 DIP, with room between the lines -->
+        <Style x:Key="Learn.Para" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="MaxWidth" Value="490"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="LineHeight" Value="22"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="Learn.Small" TargetType="TextBlock" BasedOn="{StaticResource Text.Muted}">
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+        </Style>
+        <Style x:Key="Learn.RowTitle" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Learn.Eyebrow" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+            <Setter Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Learn.Mono" TargetType="TextBlock" BasedOn="{StaticResource Text.Data}">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+        </Style>
+
+        <!-- ============================ surfaces ============================ -->
+        <!-- A row of a list inside a card: a hairline under it, no hover wash (the row's own button is the action) -->
+        <Style x:Key="Learn.Row" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="Padding" Value="0,14"/>
+        </Style>
+
+        <!-- A well inside a card: a question, a hint -->
+        <Style x:Key="Learn.Well" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
+            <Setter Property="Padding" Value="16,14"/>
+        </Style>
+
+        <!-- A box for code (the rule, the reference rule): the shared field look, monospace, scrolling inside itself. Its inner space is a
+             Border of its own, so it does not depend on how a TextBox hands its Padding to the text. -->
+        <Style x:Key="Learn.CodeBox" TargetType="TextBox" BasedOn="{StaticResource Input}">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Data}"/>
+            <Setter Property="TextWrapping" Value="NoWrap"/>
+            <Setter Property="AcceptsReturn" Value="True"/>
+            <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="VerticalContentAlignment" Value="Top"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Grid>
+                            <Border x:Name="ring" Margin="-3" BorderThickness="2" BorderBrush="Transparent"
+                                    CornerRadius="{StaticResource Radius.Ring}" IsHitTestVisible="False"/>
+                            <Border x:Name="bd" Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.FieldLine}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{StaticResource Radius.Control}" Padding="12,10">
+                                <ScrollViewer x:Name="PART_ContentHost"/>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.LineStrong}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.AccentHover}"/>
+                                <Setter TargetName="ring" Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- The violet glow behind the hero card's picture -->
+        <RadialGradientBrush x:Key="Learn.Glow" Center="0.93,0.1" GradientOrigin="0.93,0.1" RadiusX="0.8" RadiusY="1.4">
+            <GradientStop Offset="0" Color="{StaticResource AccentLine}"/>
+            <GradientStop Offset="0.45" Color="{StaticResource AccentDim}"/>
+            <GradientStop Offset="1" Color="Transparent"/>
+        </RadialGradientBrush>
+        <Style x:Key="Learn.Hero" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinHeight" Value="150"/>
+            <Setter Property="Margin" Value="{StaticResource Layout.SectionBelow}"/>
+        </Style>
+        <!-- The picture sits behind the text at the card's right edge, and fades under 820 DIP so the text stays readable -->
+        <Style x:Key="Learn.HeroArt" TargetType="Image">
+            <Setter Property="Height" Value="170"/>
+            <Setter Property="Margin" Value="0,0,20,0"/>
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="AutomationProperties.Name" Value=""/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsStacked, RelativeSource={RelativeSource AncestorType={x:Type v:LearnView}}}" Value="True">
+                    <Setter Property="Opacity" Value="0.55"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- A module card of the four-module page: the one "what next" points at is drawn as a chosen card -->
+        <Style x:Key="Learn.ModuleBox" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Margin" Value="0,0,18,18"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.LineStrong}"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding IsRecommended}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Unavailable">
+                    <Setter Property="Opacity" Value="0.7"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- The progress meter turns green when the module is complete -->
+        <Style x:Key="Learn.ModuleMeter" TargetType="ProgressBar" BasedOn="{StaticResource Meter}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Completed">
+                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- The certificate line on a module card: green once earned -->
+        <Style x:Key="Learn.CertificateText" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CertificateEarned}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- "Read again" shows only when nothing could be read at all (a partial problem has its own button in the problem card) -->
+        <Style x:Key="Learn.ReadAgain" TargetType="Button" BasedOn="{StaticResource Btn.Secondary}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsLoaded}" Value="False"/>
+                        <Condition Binding="{Binding IsLoading}" Value="False"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Learn.LoadNotice" TargetType="Border" BasedOn="{StaticResource Learn.Notice}">
+            <Setter Property="Margin" Value="{StaticResource Layout.SectionBelow}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding LoadLevel}" Value="safe">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Nothing is installed for the module: only when it has no lessons, no incidents and no rule challenges -->
+        <Style x:Key="Learn.EmptyModule" TargetType="HeaderedContentControl" BasedOn="{StaticResource Empty.State}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding HasLessons}" Value="False"/>
+                        <Condition Binding="{Binding HasIncidents}" Value="False"/>
+                        <Condition Binding="{Binding HasChallenges}" Value="False"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- The reveal button goes away once the reference rule is shown -->
+        <Style x:Key="Learn.RevealButton" TargetType="Button" BasedOn="{StaticResource Btn.Secondary}">
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding SolutionRevealed}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- The size line goes red (and a tag says so) when the rule is over the limit -->
+        <Style x:Key="Learn.SizeText" TargetType="TextBlock" BasedOn="{StaticResource Learn.Mono}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding RuleTooBig}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Learn.StopButton" TargetType="Button" BasedOn="{StaticResource Btn.Subtle}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsChecking}" Value="True">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Learn.TotalMeter" TargetType="ProgressBar" BasedOn="{StaticResource Meter}">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Passed}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- ============================ two columns that stack ============================ -->
+        <!-- The page body is a main column and an aside (the inspector's place: 335 DIP, 280 in compact mode). Under 820 DIP of
+             page width (LearnView.IsStacked) the aside goes under the main column and every card takes the full width. -->
+        <Style x:Key="Learn.Main" TargetType="StackPanel">
+            <Setter Property="Grid.Column" Value="0"/>
+            <Setter Property="Grid.Row" Value="0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsStacked, RelativeSource={RelativeSource AncestorType={x:Type v:LearnView}}}" Value="True">
+                    <Setter Property="Grid.ColumnSpan" Value="3"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Learn.Aside" TargetType="StackPanel">
+            <Setter Property="Grid.Column" Value="2"/>
+            <Setter Property="Grid.Row" Value="0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsStacked, RelativeSource={RelativeSource AncestorType={x:Type v:LearnView}}}" Value="True">
+                    <Setter Property="Grid.Column" Value="0"/>
+                    <Setter Property="Grid.ColumnSpan" Value="3"/>
+                    <Setter Property="Grid.Row" Value="1"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Learn.Side" TargetType="Border" BasedOn="{StaticResource Inspector.Panel}">
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Margin" Value="{StaticResource Layout.SectionBelow}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsStacked, RelativeSource={RelativeSource AncestorType={x:Type v:LearnView}}}" Value="True">
+                    <Setter Property="Width" Value="NaN"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- ============================ a choice of a check question ============================ -->
+        <!-- A radio button drawn as a row: ring, letter, the answer, and after grading a tag that says whether it was right.
+             IsChecked is bound two ways to the choice (the view model ignores a false write: the group unchecks the old one). -->
+        <Style x:Key="Learn.ChoiceRadio" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+            <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="box" Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.FieldLine}"
+                                BorderThickness="1" CornerRadius="{StaticResource Radius.Control}" Padding="14,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid Width="18" Height="18" VerticalAlignment="Top" Margin="0,1,12,0">
+                                    <Ellipse x:Name="ring" Stroke="{StaticResource Brush.Mist}" StrokeThickness="1.5"/>
+                                    <Ellipse x:Name="dot" Width="8" Height="8" Fill="{StaticResource Brush.AccentHover}" Visibility="Collapsed"/>
+                                </Grid>
+                                <TextBlock Grid.Column="1" Text="{Binding Letter}" Style="{StaticResource Learn.Mono}" Foreground="{StaticResource Brush.Faint}"
+                                           VerticalAlignment="Top" Margin="0,1,10,0"/>
+                                <TextBlock Grid.Column="2" Text="{Binding Text}" TextWrapping="Wrap" Foreground="{StaticResource Brush.Paper}"/>
+                                <Border Grid.Column="3" Style="{StaticResource Learn.Tag}" Tag="{Binding Level}" Margin="12,0,0,0" VerticalAlignment="Top"
+                                        Visibility="{Binding Mark, Converter={StaticResource NonEmptyToVis}}">
+                                    <TextBlock Text="{Binding Mark}" Style="{StaticResource Tag.Text}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Brush.LineStrong}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="box" Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
+                                <Setter TargetName="ring" Property="Stroke" Value="{StaticResource Brush.AccentHover}"/>
+                                <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <DataTrigger Binding="{Binding Level}" Value="safe">
+                                <Setter TargetName="box" Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Level}" Value="threat">
+                                <Setter TargetName="box" Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                            </DataTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ============================ the way back: breadcrumb steps ============================ -->
+        <!-- A step that goes somewhere: Mist words that turn Paper and get a line under them on hover and on the keyboard -->
+        <Style x:Key="Learn.Crumb" TargetType="Button">
+            <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="line" BorderThickness="0,0,0,1" BorderBrush="Transparent" TextElement.Foreground="{TemplateBinding Foreground}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="line" Property="BorderBrush" Value="{StaticResource Brush.Mist}"/>
+                                <Setter TargetName="line" Property="TextElement.Foreground" Value="{StaticResource Brush.Paper}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="line" Property="BorderBrush" Value="{StaticResource Brush.Mist}"/>
+                                <Setter TargetName="line" Property="TextElement.Foreground" Value="{StaticResource Brush.Paper}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Learn.CrumbSeparator" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="Text" Value="&#xE76C;"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Faint}"/>
+            <Setter Property="Margin" Value="9,1,9,0"/>
+        </Style>
+        <!-- The module's own step shows only below the module page: on a lesson, or on a rule challenge (Mastery) -->
+        <Style x:Key="Learn.LessonCrumb" TargetType="Button" BasedOn="{StaticResource Learn.Crumb}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsLesson}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Learn.ChallengeCrumb" TargetType="Button" BasedOn="{StaticResource Learn.Crumb}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsChallenge}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Learn.DeepSeparator" TargetType="TextBlock" BasedOn="{StaticResource Learn.CrumbSeparator}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsLesson}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                <DataTrigger Binding="{Binding IsChallenge}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- ============================ rows ============================ -->
+        <DataTemplate x:Key="Learn.LessonRow">
+            <Border Style="{StaticResource Learn.Row}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource IconWell}" Width="30" Height="30" Margin="0,0,14,0">
+                        <TextBlock Text="{Binding Number}" Style="{StaticResource Learn.Mono}" Foreground="{StaticResource Brush.AccentHover}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="{Binding Title}" Style="{StaticResource Learn.RowTitle}"/>
+                        <TextBlock Text="{Binding Summary}" Style="{StaticResource Text.Caption}" Margin="0,3,0,0"/>
+                        <WrapPanel Margin="0,6,0,0">
+                            <TextBlock Text="{Binding MinutesLine}" Style="{StaticResource Text.Caption}" Margin="0,0,14,0"/>
+                            <TextBlock Text="{Binding ScoreLine}" Style="{StaticResource Text.Caption}"
+                                       Visibility="{Binding ScoreLine, Converter={StaticResource NonEmptyToVis}}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                        <Border Style="{StaticResource Learn.Tag}" Tag="{Binding StateLevel}" Margin="0,0,10,0">
+                            <TextBlock Text="{Binding StateText}" Style="{StaticResource Tag.Text}"/>
+                        </Border>
+                        <Button Content="{Binding ActionLabel}" Style="{StaticResource Btn.Secondary}" Command="{Binding OpenCommand}" MinWidth="92"
+                                AutomationProperties.Name="{Binding AutomationName}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Learn.IncidentRow">
+            <Border Style="{StaticResource Learn.Row}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Heading}" Style="{StaticResource Learn.RowTitle}"/>
+                        <TextBlock Text="{Binding BestLine}" Style="{StaticResource Text.Caption}" Margin="0,3,0,0"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                        <Border Style="{StaticResource Learn.Tag}" Tag="{Binding StateLevel}" Margin="0,0,10,0">
+                            <TextBlock Text="{Binding StateText}" Style="{StaticResource Tag.Text}"/>
+                        </Border>
+                        <Button Content="{Binding PlayLabel}" Style="{StaticResource Btn.Secondary}" Command="{Binding PlayCommand}" MinWidth="92"
+                                AutomationProperties.Name="{Binding AutomationName}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Learn.ChallengeRow">
+            <Border Style="{StaticResource Learn.Row}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource IconWell}" Width="30" Height="30" Margin="0,0,14,0">
+                        <TextBlock Text="{Binding Number}" Style="{StaticResource Learn.Mono}" Foreground="{StaticResource Brush.AccentHover}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" Style="{StaticResource Learn.RowTitle}"/>
+                        <WrapPanel Margin="0,6,0,0">
+                            <Border Style="{StaticResource Tag.Info}" Margin="0,0,8,0">
+                                <TextBlock Text="{Binding Techniques}" Style="{StaticResource Tag.Text}"/>
+                            </Border>
+                            <Border Style="{StaticResource Learn.Tag}" Tag="{Binding StateLevel}">
+                                <TextBlock Text="{Binding StateText}" Style="{StaticResource Tag.Text}"/>
+                            </Border>
+                        </WrapPanel>
+                    </StackPanel>
+                    <Button Grid.Column="2" Content="{Binding ActionLabel}" Style="{StaticResource Btn.Secondary}" Command="{Binding OpenCommand}" MinWidth="92"
+                            VerticalAlignment="Center" Margin="14,0,0,0" AutomationProperties.Name="{Binding AutomationName}"/>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <!-- ============================ the four-module page: a module card ============================ -->
+        <DataTemplate x:Key="Learn.ModuleCard">
+            <Border Style="{StaticResource Learn.ModuleBox}">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,18,0,0">
+                        <!-- One primary button on the page: the card that is up next. The others are secondary. -->
+                        <Button Content="{Binding PrimaryLabel}" Style="{StaticResource Btn.Primary}" Command="{Binding OpenCommand}" Tag="{Binding Id}"
+                                MinWidth="112" AutomationProperties.Name="{Binding AutomationName}"
+                                Visibility="{Binding IsRecommended, Converter={StaticResource BoolToVis}}"/>
+                        <Button Content="{Binding PrimaryLabel}" Style="{StaticResource Btn.Secondary}" Command="{Binding OpenCommand}" Tag="{Binding Id}"
+                                MinWidth="112" AutomationProperties.Name="{Binding AutomationName}"
+                                Visibility="{Binding IsRecommended, Converter={StaticResource NotToVis}}"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal">
+                                <Border Style="{StaticResource IconWell}" Width="36" Height="36" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding Number, StringFormat={}{0:00}}" Style="{StaticResource Learn.Mono}"
+                                               Foreground="{StaticResource Brush.AccentHover}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <Border Style="{StaticResource Learn.Tag}" Tag="{Binding StateLevel}" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding StateText}" Style="{StaticResource Tag.Text}"/>
+                                </Border>
+                            </StackPanel>
+                            <Border Grid.Column="1" Style="{StaticResource Tag.Accent}" VerticalAlignment="Center"
+                                    Visibility="{Binding IsRecommended, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Up next" Style="{StaticResource Tag.Text}"/>
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Title}" FontSize="18" Margin="0,16,0,0"
+                                   AutomationProperties.HeadingLevel="Level2"/>
+                        <TextBlock Text="{Binding Audience}" Style="{StaticResource Learn.Small}" Margin="0,6,0,0"/>
+                        <TextBlock Text="{Binding CountsLine}" Style="{StaticResource Text.Caption}" Margin="0,10,0,0"/>
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ProgressBar Style="{StaticResource Learn.ModuleMeter}" Value="{Binding ProgressPercent, Mode=OneWay}" VerticalAlignment="Center"
+                                         AutomationProperties.Name="Module progress" AutomationProperties.HelpText="{Binding ProgressLine}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding ProgressLine}" Style="{StaticResource Text.Caption}" Margin="12,0,0,0"/>
+                        </Grid>
+                        <WrapPanel Margin="0,14,0,0">
+                            <Border Style="{StaticResource Learn.Tag}" Tag="{Binding BestGrade, Converter={StaticResource Learn.GradeLevel}}">
+                                <TextBlock Text="{Binding BestGradeLine}" Style="{StaticResource Tag.Text}"/>
+                            </Border>
+                        </WrapPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0" Visibility="{Binding CertificateLine, Converter={StaticResource NonEmptyToVis}}">
+                            <!-- The tick pairs the colour with a shape, so "earned" is not told by green alone -->
+                            <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="13" Margin="0,2,6,0" VerticalAlignment="Top"
+                                       Visibility="{Binding CertificateEarned, Converter={StaticResource BoolToVis}}" Foreground="{StaticResource Brush.Safe}"/>
+                            <TextBlock Text="{Binding CertificateLine}" Style="{StaticResource Learn.CertificateText}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- ============================ a check question ============================ -->
+        <DataTemplate x:Key="Learn.Choice">
+            <RadioButton Style="{StaticResource Learn.ChoiceRadio}" GroupName="{Binding GroupName}" IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                         AutomationProperties.Name="{Binding AutomationName}"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Learn.Question">
+            <Border Style="{StaticResource Learn.Well}" Margin="0,0,0,14">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Heading}" Style="{StaticResource Learn.Eyebrow}" VerticalAlignment="Center"
+                                   AutomationProperties.HeadingLevel="Level3"/>
+                        <Border Grid.Column="1" Style="{StaticResource Learn.Tag}" Tag="{Binding ResultLevel}"
+                                Visibility="{Binding IsGraded, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding ResultText}" Style="{StaticResource Tag.Text}"/>
+                        </Border>
+                    </Grid>
+                    <TextBlock Text="{Binding Text}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="640"
+                               HorizontalAlignment="Left" Margin="0,8,0,12"/>
+                    <ItemsControl ItemsSource="{Binding Choices}" ItemTemplate="{StaticResource Learn.Choice}" IsEnabled="{Binding CanChange}"
+                                  IsTabStop="False" AutomationProperties.Name="{Binding Heading}"/>
+                    <Border Style="{StaticResource Learn.Notice}" Tag="{Binding ResultLevel}" Margin="0,4,0,0"
+                            Visibility="{Binding Why, Converter={StaticResource NonEmptyToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Why" Style="{StaticResource Notice.Title}"/>
+                            <TextBlock Text="{Binding Why}" Style="{StaticResource Notice.Text}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- ============================ a rule challenge: hints, graded parts, replay events ============================ -->
+        <DataTemplate x:Key="Learn.Hint">
+            <Border Style="{StaticResource Learn.Well}" Margin="0,0,0,10">
+                <StackPanel>
+                    <TextBlock Text="{Binding Label}" Style="{StaticResource Learn.Eyebrow}" AutomationProperties.HeadingLevel="Level3"/>
+                    <TextBlock Text="{Binding Text}" Style="{StaticResource Learn.Small}" Foreground="{StaticResource Brush.Paper}" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Learn.PartRow">
+            <Border Style="{StaticResource Table.Row}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="190"/>
+                        <ColumnDefinition Width="84"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="110"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Name}" Style="{StaticResource Table.Cell}" FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="None"
+                               VerticalAlignment="Top" Margin="0,0,12,0"/>
+                    <TextBlock Grid.Column="1" Text="{Binding ScoreText}" Style="{StaticResource Table.Cell}" FontFamily="{StaticResource Font.Data}"
+                               TextTrimming="None" VerticalAlignment="Top"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Message}" Style="{StaticResource Table.Cell}" Foreground="{StaticResource Brush.Mist}"
+                               TextWrapping="Wrap" TextTrimming="None" VerticalAlignment="Top" Margin="0,0,16,0"/>
+                    <Border Grid.Column="3" Style="{StaticResource Learn.Tag}" Tag="{Binding Level}" VerticalAlignment="Top">
+                        <TextBlock Text="{Binding Mark}" Style="{StaticResource Tag.Text}"/>
+                    </Border>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Learn.Field">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="104"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Faint}"/>
+                <TextBlock Grid.Column="1" Text="{Binding Value}" Style="{StaticResource Text.Data}" TextWrapping="Wrap"/>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Learn.EventRow">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="76"/>
+                    <ColumnDefinition Width="124"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Time}" Style="{StaticResource Learn.Mono}" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                <Border Grid.Column="1" Style="{StaticResource Tag.Neutral}" VerticalAlignment="Top">
+                    <TextBlock Text="{Binding Kind}" Style="{StaticResource Tag.Text}"/>
+                </Border>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="{Binding Who}" Style="{StaticResource Text.Body}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <ItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource Learn.Field}" IsTabStop="False" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <Style x:Key="Learn.EventItem" TargetType="ListBoxItem" BasedOn="{StaticResource List.Item}">
+            <Setter Property="Padding" Value="12,10"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding Who}"/>
+        </Style>
+
+        <!-- ================================================================================================================ -->
+        <!-- LEVEL 1: the four modules                                                                                        -->
+        <!-- ================================================================================================================ -->
+        <DataTemplate x:Key="Learn.Page.Home">
+            <StackPanel>
+                <!-- Reading, or why nothing could be read -->
+                <Border Style="{StaticResource Learn.LoadNotice}" Tag="{Binding LoadLevel}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource Learn.NoticeIcon}" Tag="{Binding LoadLevel}"/>
+                        <TextBlock Grid.Column="1" Text="{Binding LoadLine}" Style="{StaticResource Notice.Text}" Margin="0"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                        <Button Grid.Column="2" Content="Read again" Style="{StaticResource Learn.ReadAgain}" Command="{Binding ReloadCommand}"
+                                Margin="14,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Read the lessons and incidents again"/>
+                    </Grid>
+                </Border>
+
+                <!-- The folders that did not load: the install is damaged -->
+                <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Some lessons or incidents did not load"
+                                        Visibility="{Binding HasProblems, Converter={StaticResource BoolToVis}}">
+                    <HeaderedContentControl.Tag>
+                        <Button Content="Read again" Style="{StaticResource Btn.Secondary}" Command="{Binding ReloadCommand}"
+                                AutomationProperties.Name="Read again after fixing the files"/>
+                    </HeaderedContentControl.Tag>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Learn.Small}"
+                                   Text="The install may be damaged. A folder with a broken file shows none of its content. Fix the files named below or reinstall BruceEDR, then read again."/>
+                        <ItemsControl ItemsSource="{Binding ProblemGroups}" IsTabStop="False" Margin="0,14,0,0" AutomationProperties.Name="Problems found">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,14">
+                                        <TextBlock Text="{Binding Heading}" Style="{StaticResource Learn.RowTitle}" FontSize="13"/>
+                                        <ItemsControl ItemsSource="{Binding Lines}" IsTabStop="False" Margin="0,6,0,0">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}" Style="{StaticResource Learn.Mono}" TextWrapping="Wrap" Margin="0,0,0,3"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Text="{Binding More}" Style="{StaticResource Text.Caption}" Margin="0,3,0,0"
+                                                   Visibility="{Binding HasMore, Converter={StaticResource BoolToVis}}"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </HeaderedContentControl>
+
+                <!-- Where the learner stands -->
+                <Border Style="{StaticResource Learn.Hero}" Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <!-- The art has its own column, so the words never run under it -->
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="58*"/>
+                            <ColumnDefinition Width="42*"/>
+                        </Grid.ColumnDefinitions>
+                        <Rectangle Grid.ColumnSpan="2" Fill="{StaticResource Learn.Glow}" RadiusX="13" RadiusY="13" IsHitTestVisible="False"/>
+                        <Image Grid.Column="1" Source="{StaticResource Art.Exercises}" Style="{StaticResource Learn.HeroArt}"/>
+                        <StackPanel Margin="28,24" MaxWidth="560" HorizontalAlignment="Left" VerticalAlignment="Center">
+                            <TextBlock Text="YOUR PROGRESS" Style="{StaticResource Learn.Eyebrow}"/>
+                            <TextBlock Text="{Binding Home.OverallLine}" Style="{StaticResource Text.Title}" FontSize="19" TextWrapping="Wrap" LineHeight="27"
+                                       Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock Text="{Binding Home.ProgressNote}" Style="{StaticResource Text.Caption}" Margin="0,12,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Everything that was read, in one sentence (the notice above shows only when something went wrong) -->
+                <TextBlock Text="{Binding ReadyLine}" Style="{StaticResource Text.Caption}" Margin="2,-6,0,14"
+                           Visibility="{Binding ReadyLine, Converter={StaticResource NonEmptyToVis}}"/>
+
+                <!-- What next -->
+                <Border Style="{StaticResource Learn.Notice}" Tag="accent" Margin="{StaticResource Layout.SectionBelow}"
+                        Visibility="{Binding Home.NextLine, Converter={StaticResource NonEmptyToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE7BE;" Style="{StaticResource Learn.NoticeIcon}" Tag="accent"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="What to do next" Style="{StaticResource Notice.Title}"/>
+                            <TextBlock Text="{Binding Home.NextLine}" Style="{StaticResource Notice.Text}"/>
+                        </StackPanel>
+                        <Button Grid.Column="2" Content="{Binding Home.NextLabel}" Style="{StaticResource Btn.Primary}" Command="{Binding Home.NextCommand}"
+                                Margin="16,0,0,0" VerticalAlignment="Center" AutomationProperties.HelpText="{Binding Home.NextLine}"
+                                Visibility="{Binding Home.CanGoNext, Converter={StaticResource BoolToVis}}"/>
+                    </Grid>
+                </Border>
+
+                <!-- The four modules: two columns, one when the page is narrow. Each card keeps 18 DIP below and to its right, and the
+                     list takes that 18 DIP back at its right edge, so the cards end where the cards above them end. -->
+                <ItemsControl ItemsSource="{Binding Home.Cards}" ItemTemplate="{StaticResource Learn.ModuleCard}" IsTabStop="False" Margin="0,0,-18,0"
+                              AutomationProperties.Name="The four modules" Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="{Binding CardColumns, RelativeSource={RelativeSource AncestorType={x:Type v:LearnView}}}"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+
+                <!-- The quiet action: forget everything on this PC, after asking -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <HeaderedContentControl Style="{StaticResource Learn.Say}" Header="{Binding Home.ResetLine}" Tag="{Binding Home.ResetLevel}"
+                                            Margin="0,0,16,0"/>
+                    <Button Grid.Column="1" Content="Reset my progress" Style="{StaticResource Btn.Subtle}" Command="{Binding Home.ResetProgressCommand}"
+                            VerticalAlignment="Top" AutomationProperties.Name="Reset my progress: forget the lessons, grades and results saved on this PC"/>
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- ================================================================================================================ -->
+        <!-- LEVEL 2: one module                                                                                              -->
+        <!-- ================================================================================================================ -->
+        <DataTemplate x:Key="Learn.Page.Module">
+            <Grid DataContext="{Binding Module}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="18"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Style="{StaticResource Learn.Main}">
+                    <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="{Binding LessonsHeading}"
+                                            Visibility="{Binding HasLessons, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding Lessons}" ItemTemplate="{StaticResource Learn.LessonRow}" IsTabStop="False"
+                                      AutomationProperties.Name="Lessons"/>
+                    </HeaderedContentControl>
+
+                    <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="{Binding IncidentsHeading}"
+                                            Visibility="{Binding HasIncidents, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource Text.Caption}" Margin="0,0,0,4"
+                                       Text="Play opens the Exercises page with the incident chosen. Nothing starts until you press Start there."/>
+                            <ItemsControl ItemsSource="{Binding Incidents}" ItemTemplate="{StaticResource Learn.IncidentRow}" IsTabStop="False"
+                                          AutomationProperties.Name="Incidents"/>
+                        </StackPanel>
+                    </HeaderedContentControl>
+
+                    <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="{Binding ChallengesHeading}"
+                                            Visibility="{Binding HasChallenges, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource Text.Caption}" Margin="0,0,0,4"
+                                       Text="Write a detection rule for a replayed attack. BruceEDR reads your rule as data and grades it in seven parts."/>
+                            <ItemsControl ItemsSource="{Binding Challenges}" ItemTemplate="{StaticResource Learn.ChallengeRow}" IsTabStop="False"
+                                          AutomationProperties.Name="Rule challenges"/>
+                        </StackPanel>
+                    </HeaderedContentControl>
+
+                    <HeaderedContentControl Style="{StaticResource Learn.EmptyModule}" Header="Nothing is installed for this module" Tag="&#xE7BC;">
+                        <TextBlock Text="Its lessons and incidents are not on this PC. Reinstall BruceEDR to bring them back."/>
+                    </HeaderedContentControl>
+                </StackPanel>
+
+                <StackPanel Style="{StaticResource Learn.Aside}">
+                    <Border Style="{StaticResource Learn.Side}">
+                        <StackPanel>
+                            <TextBlock Text="This module" Style="{StaticResource Section.Title}"/>
+                            <StackPanel DataContext="{Binding Card}" Margin="0,12,0,0">
+                                <WrapPanel>
+                                    <Border Style="{StaticResource Learn.Tag}" Tag="{Binding StateLevel}" Margin="0,0,8,6">
+                                        <TextBlock Text="{Binding StateText}" Style="{StaticResource Tag.Text}"/>
+                                    </Border>
+                                    <Border Style="{StaticResource Learn.Tag}" Tag="{Binding BestGrade, Converter={StaticResource Learn.GradeLevel}}" Margin="0,0,8,6">
+                                        <TextBlock Text="{Binding BestGradeLine}" Style="{StaticResource Tag.Text}"/>
+                                    </Border>
+                                </WrapPanel>
+                                <TextBlock Text="{Binding CountsLine}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0"/>
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ProgressBar Style="{StaticResource Learn.ModuleMeter}" Value="{Binding ProgressPercent, Mode=OneWay}" VerticalAlignment="Center"
+                                                 AutomationProperties.Name="Progress in this module" AutomationProperties.HelpText="{Binding ProgressLine}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding ProgressLine}" Style="{StaticResource Text.Caption}" Margin="12,0,0,0"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <Border Height="1" Background="{StaticResource Brush.LineSoft}" Margin="0,18"/>
+
+                            <TextBlock Text="Module exercise" Style="{StaticResource Section.Title}"/>
+                            <TextBlock Text="{Binding ExerciseLine}" Style="{StaticResource Learn.Small}" Margin="0,8,0,14"/>
+                            <Button Style="{StaticResource Btn.Primary}" Command="{Binding PlayExerciseCommand}" HorizontalAlignment="Left">
+                                <TextBlock Text="{Binding ExerciseLabel}" TextWrapping="Wrap"/>
+                            </Button>
+                            <TextBlock Text="{Binding CertificateRule}" Style="{StaticResource Text.Caption}" Margin="0,14,0,0"/>
+                            <Border Style="{StaticResource Learn.Notice}" Tag="{Binding CertificateEarned, Converter={StaticResource Learn.EarnedLevel}}"
+                                    Margin="0,12,0,0" Padding="14,11" Visibility="{Binding CertificateLine, Converter={StaticResource NonEmptyToVis}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource Learn.NoticeIcon}" Tag="{Binding CertificateEarned, Converter={StaticResource Learn.EarnedLevel}}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding CertificateLine}" Style="{StaticResource Notice.Text}" Margin="0"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <!-- ================================================================================================================ -->
+        <!-- LEVEL 3: one lesson                                                                                              -->
+        <!-- ================================================================================================================ -->
+        <DataTemplate x:Key="Learn.Page.Lesson">
+            <Grid DataContext="{Binding Lesson}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="18"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Style="{StaticResource Learn.Main}">
+                    <WrapPanel Margin="0,0,0,18">
+                        <Border Style="{StaticResource Tag.Accent}" Margin="0,0,8,6">
+                            <TextBlock Text="{Binding ModuleName, StringFormat={}{0} module}" Style="{StaticResource Tag.Text}"/>
+                        </Border>
+                        <Border Style="{StaticResource Tag.Neutral}" Margin="0,0,12,6">
+                            <TextBlock Text="{Binding MinutesLine}" Style="{StaticResource Tag.Text}"/>
+                        </Border>
+                        <TextBlock Text="{Binding PreviousLine}" Style="{StaticResource Text.Caption}" VerticalAlignment="Top" Margin="0,3,0,0"
+                                   Visibility="{Binding PreviousLine, Converter={StaticResource NonEmptyToVis}}"/>
+                    </WrapPanel>
+
+                    <!-- The reading -->
+                    <Border Style="{StaticResource Section.Card}">
+                        <ItemsControl ItemsSource="{Binding Sections}" IsTabStop="False" AutomationProperties.Name="Lesson text">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,10">
+                                        <TextBlock Text="{Binding Heading}" Style="{StaticResource Section.Title}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+                                        <ItemsControl ItemsSource="{Binding Paragraphs}" IsTabStop="False">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}" Style="{StaticResource Learn.Para}"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+
+                    <!-- The three questions -->
+                    <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Check your understanding">
+                        <HeaderedContentControl.Tag>
+                            <TextBlock Text="{Binding PassMarkLine}" Style="{StaticResource Text.Caption}"/>
+                        </HeaderedContentControl.Tag>
+                        <StackPanel>
+                            <ItemsControl ItemsSource="{Binding Questions}" ItemTemplate="{StaticResource Learn.Question}" IsTabStop="False"
+                                          AutomationProperties.Name="Check questions"/>
+                            <WrapPanel Margin="0,2,0,0">
+                                <Button Content="Check my answers" Style="{StaticResource Btn.Primary}" Command="{Binding SubmitCommand}" Margin="0,0,10,8"/>
+                                <Button Content="Try again" Style="{StaticResource Btn.Secondary}" Command="{Binding RetryCommand}" Margin="0,0,14,8"
+                                        Visibility="{Binding IsGraded, Converter={StaticResource BoolToVis}}"/>
+                                <TextBlock Text="{Binding SubmitHint}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" Margin="0,0,0,8"
+                                           Visibility="{Binding SubmitHint, Converter={StaticResource NonEmptyToVis}}"/>
+                            </WrapPanel>
+                            <Border Style="{StaticResource Learn.Notice}" Tag="{Binding ResultLevel}" Margin="0,6,0,0"
+                                    Visibility="{Binding IsGraded, Converter={StaticResource BoolToVis}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource Learn.NoticeIcon}" Tag="{Binding ResultLevel}"/>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding ResultHeadline}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite"/>
+                                        <Border Style="{StaticResource Learn.Tag}" Tag="{Binding SaveLevel}" Margin="0,10,0,0"
+                                                Visibility="{Binding SaveLine, Converter={StaticResource NonEmptyToVis}}">
+                                            <TextBlock Text="{Binding SaveLine}" Style="{StaticResource Tag.Text}" TextWrapping="Wrap"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                </StackPanel>
+
+                <StackPanel Style="{StaticResource Learn.Aside}">
+                    <Border Style="{StaticResource Learn.Side}">
+                        <StackPanel>
+                            <TextBlock Text="Key points" Style="{StaticResource Section.Title}"/>
+                            <ItemsControl ItemsSource="{Binding KeyPoints}" IsTabStop="False" Margin="0,12,0,0" AutomationProperties.Name="Key points">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" Foreground="{StaticResource Brush.AccentHover}" VerticalAlignment="Top"
+                                                       Margin="0,3,10,0"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding}" Style="{StaticResource Learn.Small}" Foreground="{StaticResource Brush.Paper}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Learn.Side}" Visibility="{Binding HasTerms, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Words in this lesson" Style="{StaticResource Section.Title}"/>
+                            <ItemsControl ItemsSource="{Binding Terms}" IsTabStop="False" Margin="0,12,0,0" AutomationProperties.Name="Words in this lesson">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,0,0,12">
+                                            <TextBlock Text="{Binding Term}" Style="{StaticResource Learn.RowTitle}" FontSize="13"/>
+                                            <TextBlock Text="{Binding Meaning}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Learn.Side}" Visibility="{Binding HasTryIncidents, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Try it on an incident" Style="{StaticResource Section.Title}"/>
+                            <TextBlock Style="{StaticResource Text.Caption}" Margin="0,8,0,12"
+                                       Text="Opens the Exercises page with the incident chosen. Nothing starts until you press Start there."/>
+                            <ItemsControl ItemsSource="{Binding TryIncidents}" IsTabStop="False" AutomationProperties.Name="Incidents to try">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,0,0,10">
+                                            <Button Content="{Binding Label}" Style="{StaticResource Btn.Secondary}" Command="{Binding Command}" HorizontalAlignment="Left"
+                                                    AutomationProperties.Name="{Binding AutomationName}"/>
+                                            <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Caption}" Margin="2,5,0,0"
+                                                       Visibility="{Binding Title, Converter={StaticResource NonEmptyToVis}}"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Learn.Side}" Visibility="{Binding HasNextLesson, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Keep going" Style="{StaticResource Section.Title}"/>
+                            <Button Style="{StaticResource Btn.Secondary}" Command="{Binding NextLessonCommand}" HorizontalAlignment="Left" Margin="0,12,0,0">
+                                <TextBlock Text="{Binding NextLessonLabel}" TextWrapping="Wrap" TextAlignment="Left"/>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <!-- ================================================================================================================ -->
+        <!-- LEVEL 3: one rule challenge                                                                                      -->
+        <!-- ================================================================================================================ -->
+        <DataTemplate x:Key="Learn.Page.Challenge">
+            <StackPanel DataContext="{Binding Challenge}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="18"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Style="{StaticResource Learn.Main}">
+                        <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="The challenge">
+                            <StackPanel>
+                                <WrapPanel Margin="0,0,0,14">
+                                    <ItemsControl ItemsSource="{Binding TechniqueNames}" IsTabStop="False" AutomationProperties.Name="Techniques">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource Tag.Info}" Margin="0,0,8,6">
+                                                    <TextBlock Text="{Binding}" Style="{StaticResource Tag.Text}"/>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Border Style="{StaticResource Learn.Tag}" Tag="{Binding StateLevel}" Margin="0,0,0,6">
+                                        <TextBlock Text="{Binding StateLine}" Style="{StaticResource Tag.Text}"/>
+                                    </Border>
+                                </WrapPanel>
+                                <TextBlock Text="{Binding Brief}" Style="{StaticResource Learn.Para}" MaxWidth="760"/>
+                                <TextBlock Text="{Binding HowItIsChecked}" Style="{StaticResource Text.Caption}" MaxWidth="760" HorizontalAlignment="Left"/>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+
+                    <StackPanel Style="{StaticResource Learn.Aside}">
+                        <Border Style="{StaticResource Learn.Side}">
+                            <StackPanel>
+                                <TextBlock Text="Hints" Style="{StaticResource Section.Title}"/>
+                                <TextBlock Text="{Binding HintsLine}" Style="{StaticResource Text.Caption}" Margin="0,8,0,12"/>
+                                <ItemsControl ItemsSource="{Binding Hints}" ItemTemplate="{StaticResource Learn.Hint}" IsTabStop="False" AutomationProperties.Name="Hints you asked for"/>
+                                <Button Content="{Binding RevealHintLabel}" Style="{StaticResource Btn.Secondary}" Command="{Binding RevealHintCommand}" HorizontalAlignment="Left"
+                                        Visibility="{Binding CanRevealHint, Converter={StaticResource BoolToVis}}"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <!-- The rule -->
+                <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Your rule">
+                    <StackPanel>
+                        <WrapPanel Margin="0,0,0,12">
+                            <Button Content="Choose file" Style="{StaticResource Btn.Secondary}" Command="{Binding ChooseFileCommand}" Margin="0,0,8,0"
+                                    AutomationProperties.Name="Choose a rule file (.json)"/>
+                            <Button Content="Use a starter rule" Style="{StaticResource Btn.Secondary}" Command="{Binding InsertStarterCommand}"/>
+                        </WrapPanel>
+                        <HeaderedContentControl Style="{StaticResource Learn.Say}" Header="{Binding FileLine}" Tag="{Binding FileLevel}"/>
+                        <TextBox Style="{StaticResource Learn.CodeBox}" Text="{Binding RuleText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True" AcceptsTab="True" MinHeight="240" MaxHeight="480" MaxLength="262144" SpellCheck.IsEnabled="False"
+                                 FontFamily="{StaticResource Font.Data}" PreviewMouseWheel="PassWheelOn"
+                                 AutomationProperties.Name="Your detection rule, written as JSON"/>
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <WrapPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding RuleSizeLine}" Style="{StaticResource Learn.SizeText}" Margin="0,0,10,0"/>
+                                <Border Style="{StaticResource Tag.Threat}" Visibility="{Binding RuleTooBig, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="Over the limit" Style="{StaticResource Tag.Text}"/>
+                                </Border>
+                            </WrapPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="14,0,0,0">
+                                <Button Content="Stop checking" Style="{StaticResource Learn.StopButton}" Command="{Binding CancelCheckCommand}" Margin="0,0,8,0"/>
+                                <Button Content="Check my rule" Style="{StaticResource Btn.Primary}" Command="{Binding CheckCommand}"/>
+                            </StackPanel>
+                        </Grid>
+                        <HeaderedContentControl Style="{StaticResource Learn.Say}" Header="{Binding CheckLine}" Tag="{Binding CheckLevel}" Margin="0,12,0,0"/>
+                    </StackPanel>
+                </HeaderedContentControl>
+
+                <!-- The grade -->
+                <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Result" Visibility="{Binding HasResult, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <HeaderedContentControl Style="{StaticResource Learn.Say}" Header="{Binding StaleLine}" Tag="watch"/>
+                        <Grid Margin="0,0,0,18">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Total}" Style="{StaticResource Kpi.Value}" Margin="0"/>
+                                <TextBlock Text="/ 100" Style="{StaticResource Text.Muted}" VerticalAlignment="Bottom" Margin="6,0,0,5"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="22,0,0,0" VerticalAlignment="Center">
+                                <WrapPanel>
+                                    <Border Style="{StaticResource Learn.Tag}" Tag="{Binding VerdictLevel}" Margin="0,0,12,4">
+                                        <TextBlock Text="{Binding Verdict}" Style="{StaticResource Tag.Text}"/>
+                                    </Border>
+                                    <TextBlock Text="{Binding TotalLine}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" Margin="0,0,0,4"
+                                               AutomationProperties.LiveSetting="Polite"/>
+                                </WrapPanel>
+                                <ProgressBar Style="{StaticResource Learn.TotalMeter}" Value="{Binding Total, Mode=OneWay}" Margin="0,6,0,0"
+                                             AutomationProperties.Name="Score out of 100"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- The seven parts: a table with its columns named, edge to edge in the card -->
+                        <StackPanel Margin="-20,0,-20,0">
+                            <Border Style="{StaticResource Table.Header}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="190"/>
+                                        <ColumnDefinition Width="84"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="110"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="PART" Style="{StaticResource Table.HeaderText}"/>
+                                    <TextBlock Grid.Column="1" Text="POINTS" Style="{StaticResource Table.HeaderText}"/>
+                                    <TextBlock Grid.Column="2" Text="WHAT IT MEANS" Style="{StaticResource Table.HeaderText}"/>
+                                    <TextBlock Grid.Column="3" Text="RESULT" Style="{StaticResource Table.HeaderText}"/>
+                                </Grid>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding Parts}" ItemTemplate="{StaticResource Learn.PartRow}" IsTabStop="False" AutomationProperties.Name="Graded parts"/>
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding ProcessesLine}" Style="{StaticResource Learn.Small}" Margin="0,16,0,0"/>
+                        <TextBlock Text="{Binding RulesLine}" Style="{StaticResource Learn.Small}" Margin="0,4,0,0"/>
+
+                        <Border Style="{StaticResource Learn.Notice}" Tag="watch" Margin="0,16,0,0" Visibility="{Binding HasProblems, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="What is wrong with the rule file" Style="{StaticResource Notice.Title}"/>
+                                <ItemsControl ItemsSource="{Binding Problems}" IsTabStop="False" AutomationProperties.Name="Problems in the rule file">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" Style="{StaticResource Notice.Text}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Learn.Notice}" Tag="plain" Margin="0,12,0,0" Visibility="{Binding HasNotes, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="Advice" Style="{StaticResource Notice.Title}" Foreground="{StaticResource Brush.Paper}"/>
+                                <ItemsControl ItemsSource="{Binding Notes}" IsTabStop="False" AutomationProperties.Name="Advice about the rule file">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" Style="{StaticResource Notice.Text}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="{Binding NextStepLine}" Style="{StaticResource Text.Body}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left" Margin="0,16,0,0"/>
+                        <Border Style="{StaticResource Learn.Tag}" Tag="{Binding SaveLevel}" Margin="0,12,0,0" HorizontalAlignment="Left"
+                                Visibility="{Binding SaveLine, Converter={StaticResource NonEmptyToVis}}">
+                            <TextBlock Text="{Binding SaveLine}" Style="{StaticResource Tag.Text}" TextWrapping="Wrap"/>
+                        </Border>
+                    </StackPanel>
+                </HeaderedContentControl>
+
+                <!-- What a rule can match on -->
+                <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="The replay's events">
+                    <HeaderedContentControl.Tag>
+                        <Button Content="Read the replay events" Style="{StaticResource Btn.Secondary}" Command="{Binding ReadEventsCommand}"/>
+                    </HeaderedContentControl.Tag>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Learn.Small}" Margin="0,0,0,12"
+                                   Text="Read the replay to see every event and the fields a rule can match on. Every program in it is made up."/>
+                        <HeaderedContentControl Style="{StaticResource Learn.Say}" Header="{Binding EventsLine}" Tag="{Binding EventsLevel}"/>
+                        <ListBox ItemsSource="{Binding Events}" ItemTemplate="{StaticResource Learn.EventRow}" ItemContainerStyle="{StaticResource Learn.EventItem}"
+                                 Style="{StaticResource List.Plain}" MaxHeight="380" Visibility="{Binding HasEvents, Converter={StaticResource BoolToVis}}"
+                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 PreviewMouseWheel="PassWheelOn" AutomationProperties.Name="Replay events"/>
+                    </StackPanel>
+                </HeaderedContentControl>
+
+                <!-- The answer, after asking -->
+                <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Reference rule">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Learn.Small}"
+                                   Text="Stuck? The hints and the replay's events help without giving the answer. The reference rule is the answer, so you are asked to confirm before it shows."/>
+                        <Button Content="Reveal the solution" Style="{StaticResource Learn.RevealButton}" Command="{Binding RevealSolutionCommand}" Margin="0,12,0,0"/>
+                        <TextBlock Text="{Binding RevealLine}" Style="{StaticResource Text.Caption}" Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+                        <StackPanel Visibility="{Binding SolutionRevealed, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
+                            <TextBlock Text="{Binding SolutionNote}" Style="{StaticResource Learn.Small}" Margin="0,0,0,12"/>
+                            <TextBox Style="{StaticResource Learn.CodeBox}" Text="{Binding SolutionRule, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="True"
+                                     MinHeight="160" MaxHeight="420" FontFamily="{StaticResource Font.Data}" PreviewMouseWheel="PassWheelOn"
+                                     AutomationProperties.Name="The reference rule, read only"/>
+                        </StackPanel>
+                    </StackPanel>
+                </HeaderedContentControl>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- The level the page is on picks its template -->
+        <Style x:Key="Learn.Pages" TargetType="ContentControl">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="ContentTemplate" Value="{StaticResource Learn.Page.Home}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Page}" Value="Home">
+                    <Setter Property="ContentTemplate" Value="{StaticResource Learn.Page.Home}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Page}" Value="Module">
+                    <Setter Property="ContentTemplate" Value="{StaticResource Learn.Page.Module}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Page}" Value="Lesson">
+                    <Setter Property="ContentTemplate" Value="{StaticResource Learn.Page.Lesson}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Page}" Value="Challenge">
+                    <Setter Property="ContentTemplate" Value="{StaticResource Learn.Page.Challenge}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="PageScroller" Style="{StaticResource Page.Scroll}">
+        <StackPanel x:Name="PageContent" Style="{StaticResource Page.Content}">
+
+            <!-- The way back, and where you are: Learn, then the module, then the lesson or challenge. Learn and the module go back to those
+                 pages. The button sits here, not beside the title, so the title (the shared header trims one line to the width it has) gets it all. -->
+            <Grid Margin="0,0,0,18" Visibility="{Binding IsHome, Converter={StaticResource NotToVis}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="BackButton" Style="{StaticResource Btn.Secondary}" Command="{Binding BackCommand}" AutomationProperties.Name="{Binding BackLabel}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE72B;" Style="{StaticResource Icon}" Margin="0,0,8,0"/>
+                        <TextBlock Text="{Binding BackLabel}"/>
+                    </StackPanel>
+                </Button>
+                <DockPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Center">
+                    <Button DockPanel.Dock="Left" Content="Learn" Style="{StaticResource Learn.Crumb}" Command="{Binding HomeCommand}"
+                            AutomationProperties.Name="Go to the four modules"/>
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Learn.CrumbSeparator}"/>
+                    <Button DockPanel.Dock="Left" Style="{StaticResource Learn.LessonCrumb}" Command="{Binding BackCommand}"
+                            AutomationProperties.Name="{Binding BackLabel}">
+                        <TextBlock Text="{Binding Lesson.ModuleName, StringFormat={}{0} module}"/>
+                    </Button>
+                    <Button DockPanel.Dock="Left" Style="{StaticResource Learn.ChallengeCrumb}" Command="{Binding BackCommand}"
+                            AutomationProperties.Name="{Binding BackLabel}">
+                        <TextBlock Text="{Binding Home.Cards[3].Name, StringFormat={}{0} module}"/>
+                    </Button>
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Learn.DeepSeparator}"/>
+                    <TextBlock Text="{Binding PageTitle}" Style="{StaticResource Text.Body}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </Grid>
+
+            <!-- The title (a level 1 heading) and the one sentence under it -->
+            <HeaderedContentControl Style="{StaticResource Page.Header}" Header="{Binding PageTitle}">
+                <HeaderedContentControl.Tag>
+                    <MultiBinding Converter="{StaticResource Learn.HomeSentence}">
+                        <Binding Path="Page"/>
+                        <Binding Path="PageSummary"/>
+                    </MultiBinding>
+                </HeaderedContentControl.Tag>
+            </HeaderedContentControl>
+
+            <!-- The last thing asked for that could not be done (an unknown lesson, a page that is not there), on every level -->
+            <HeaderedContentControl Style="{StaticResource Learn.Say}" Header="{Binding NoticeLine}" Tag="{Binding NoticeLevel}" Margin="0,0,0,18"/>
+
+            <ContentControl Style="{StaticResource Learn.Pages}" Content="{Binding}"/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

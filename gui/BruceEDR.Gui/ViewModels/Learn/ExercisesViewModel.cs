@@ -26,12 +26,32 @@ public interface IExerciseSource
     /// <summary>Writes a file; returns why it could not, or null when it was written.</summary>
     string? WriteText(string path, string text);
     string? WriteBytes(string path, byte[] bytes);
+    /// <summary>
+    /// Where a finished exercise is remembered (the learner's progress file, as the command line writes it). A source that keeps
+    /// no progress returns null and the page remembers nothing.
+    /// </summary>
+    IEducationProgress? Progress => null;
 }
 
 public enum ExerciseStage { Choosing, Running, Report }
 
 public sealed record ExerciseChoice(string Label, int? Incident, string Detail)
 {
+    public override string ToString() => Label;
+}
+
+/// <summary>
+/// One thing to play as a whole: the starter set (<see cref="Module"/> is null) or one of the four modules. A whole module played
+/// to its end earns that module's certificate.
+/// </summary>
+/// <param name="CardText">"4 incidents": what the choice holds, counted from the catalog.</param>
+public sealed record ModuleChoice(EducationModule? Module, string Label, string CardText, string Detail, int IncidentCount)
+{
+    /// <summary>The module id (beginner...), or empty for the starter set.</summary>
+    public string Id => Module?.Id ?? "";
+    public bool IsStarterSet => Module is null;
+    /// <summary>At least one incident of it is installed, so it can be played.</summary>
+    public bool Available => IncidentCount > 0;
     public override string ToString() => Label;
 }
 
@@ -309,10 +329,38 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         get => SelectedChoice?.Incident is not null;
         set { if (value && Choices.Count > 1) SelectedChoice = _lastSingle ?? Choices[1]; }
     }
-    public string StartLabel => SingleSession ? $"Start incident {SelectedChoice!.Incident}" : "Start full exercise";
+    public string StartLabel => SingleSession ? $"Start incident {SelectedChoice!.Incident}"
+        : _selectedModuleChoice is { IsStarterSet: false } m ? $"Start the {m.Label} module" : "Start full exercise";
     public string SessionSummary => _library is { } lib ? $"{lib.Incidents.Count} incidents" : "Loading";
 
-    public string ChoiceDetail => _selectedChoice?.Detail ?? "";
+    public string ChoiceDetail => FullSession && _selectedModuleChoice is { IsStarterSet: false } m ? m.Detail : _selectedChoice?.Detail ?? "";
+
+    /// <summary>
+    /// The starter set and the four modules, in that order, each with "N incidents" counted from the catalog. Shown beside the single
+    /// incident list while <see cref="FullSession"/> is true (a module or the starter set); filled when the page has loaded.
+    /// </summary>
+    public ObservableCollection<ModuleChoice> ModuleChoices { get; } = new();
+
+    private ModuleChoice? _selectedModuleChoice;
+    /// <summary>The starter set or module that Start plays while <see cref="FullSession"/> is true. A module with no incident installed cannot start.</summary>
+    public ModuleChoice? SelectedModuleChoice
+    {
+        get => _selectedModuleChoice;
+        set
+        {
+            if (value is null || !Set(ref _selectedModuleChoice, value)) return;
+            OnPropertyChanged(nameof(ChoiceDetail));
+            OnPropertyChanged(nameof(StartLabel));
+            RaiseCommands();
+        }
+    }
+
+    private string _choiceNote = "";
+    /// <summary>Says what the Learn page chose for the learner ("Incident 3 is chosen. Press Start when you are ready.") or why it could not.</summary>
+    public string ChoiceNote { get => _choiceNote; private set => Set(ref _choiceNote, value); }
+
+    private string _choiceNoteLevel = "plain";
+    public string ChoiceNoteLevel { get => _choiceNoteLevel; private set => Set(ref _choiceNoteLevel, value); }
 
     public IReadOnlyList<LabOption<int>> Speeds { get; }
 
@@ -332,7 +380,12 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
     public string SpeedHint => _selectedSpeed.Value == 1 ? "Real time. You can pause or change speed during the exercise."
         : $"1 second advances the clock by {_selectedSpeed.Value} seconds. Your response time is graded at this speed.";
 
-    public bool CanStart => _stage == ExerciseStage.Choosing && _library is { Incidents.Count: > 0, Rules: not null } && _selectedChoice is not null;
+    public bool CanStart => _stage == ExerciseStage.Choosing && _library is { Incidents.Count: > 0, Rules: not null } && _selectedChoice is not null
+                            && (SingleSession || _selectedModuleChoice is not { Available: false });
+
+    /// <summary>"The whole set" is the starter set (incidents 1 to 10), which earns the certificate; the other incidents are played singly or by module.</summary>
+    private static IReadOnlyList<ExerciseIncident> WholeSet(ExerciseLibrary lib)
+        => ExerciseCatalog.StarterSet(lib.Incidents) is { Count: > 0 } starter ? starter : lib.Incidents;
 
     /// <summary>Reads the incidents and the rule packs off the UI thread, the first time the page opens.</summary>
     public async Task EnsureLoadedAsync()
@@ -345,18 +398,35 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
             _lastSingle = null;
             OnPropertyChanged(nameof(SessionSummary));
             Choices.Clear();
+            ModuleChoices.Clear();
             LoadProblems.Clear();
             foreach (var p in lib.Problems.Take(20)) LoadProblems.Add(p);
             if (lib.Incidents.Count > 0)
             {
-                int attacks = lib.Incidents.Count(i => !i.Info.FalsePositive);
-                int benign = lib.Incidents.Count - attacks;
-                Choices.Add(new ExerciseChoice($"The whole set: {lib.Incidents.Count} incidents", null,
+                var whole = WholeSet(lib);
+                int attacks = whole.Count(i => !i.Info.FalsePositive);
+                int benign = whole.Count - attacks;
+                Choices.Add(new ExerciseChoice($"The whole set: {whole.Count} incidents", null,
                     $"Investigate {attacks} attacks and {benign} false {(benign == 1 ? "alarm" : "alarms")}. Completing the full set earns the PDF certificate."));
                 foreach (var i in lib.Incidents)
                     Choices.Add(new ExerciseChoice($"Incident {i.Number}: {i.Info.Title}", i.Number,
                         $"{i.Info.Difficulty} difficulty. Includes a grade and an incident report."));
                 SelectedChoice = Choices[0];
+
+                // The starter set and the four modules, each counted from the catalog.
+                ModuleChoices.Add(new ModuleChoice(null, "Starter set", LabViewModel.Count(whole.Count, "incident"), Choices[0].Detail, whole.Count));
+                foreach (var m in Modules.All)
+                {
+                    var mine = Modules.IncidentsOf(m, lib.Incidents);
+                    int mineAttacks = mine.Count(i => !i.Info.FalsePositive);
+                    int mineBenign = mine.Count - mineAttacks;
+                    ModuleChoices.Add(new ModuleChoice(m, m.Name, LabViewModel.Count(mine.Count, "incident"),
+                        mine.Count == 0
+                            ? $"No incident of the {m.Name} module is installed, so it cannot be played."
+                            : $"Investigate {mineAttacks} attacks and {mineBenign} false {(mineBenign == 1 ? "alarm" : "alarms")}. Playing the whole module to its end earns the {m.Name} module certificate.",
+                        mine.Count));
+                }
+                SelectedModuleChoice = ModuleChoices[0];
             }
             if (lib.Incidents.Count == 0)
             {
@@ -383,6 +453,84 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         {
             Interlocked.Exchange(ref _loading, 0);
             RaiseCommands();
+            ApplyPending();
+        }
+    }
+
+    // ================================================================== what the Learn page asks for
+
+    private int? _pendingIncident;
+    private string? _pendingModule;
+
+    /// <summary>
+    /// The Learn page hands an incident over: it is chosen here, as a single incident, and the learner presses Start. Nothing starts.
+    /// Before the page has loaded the choice waits for it; while a report is open it waits for New exercise; while an exercise runs
+    /// it is refused. True when the incident was chosen or is waiting to be.
+    /// </summary>
+    public bool ChooseIncident(int number)
+    {
+        if (!CanChooseNow()) return false;
+        _pendingIncident = number;
+        _pendingModule = null;
+        ApplyPending();
+        return true;
+    }
+
+    /// <summary>The Learn page hands a whole module over (its id): it is chosen here and the learner presses Start. Same rules as <see cref="ChooseIncident"/>.</summary>
+    public bool ChooseModule(string moduleId)
+    {
+        if (!CanChooseNow()) return false;
+        _pendingModule = moduleId;
+        _pendingIncident = null;
+        ApplyPending();
+        return true;
+    }
+
+    private bool CanChooseNow()
+    {
+        if (_stage != ExerciseStage.Running) return true;
+        ChoiceNote = "An exercise is running. Finish it first, then choose again.";
+        ChoiceNoteLevel = "watch";
+        ActionLine = ChoiceNote;
+        ActionLevel = "watch";
+        return false;
+    }
+
+    private void ApplyPending()
+    {
+        if (_pendingIncident is null && _pendingModule is null) return;
+        if (_library is null) return;                 // chosen as soon as the incidents are read
+        if (_stage == ExerciseStage.Report)
+        {
+            ActionLine = "Save your report and certificate if you want them, then choose New exercise: the choice from the Learn page is waiting.";
+            ActionLevel = "watch";
+            return;                                    // a report that was not saved is not thrown away
+        }
+        int? incident = _pendingIncident;
+        string? module = _pendingModule;
+        _pendingIncident = null;
+        _pendingModule = null;
+        if (incident is { } n)
+        {
+            if (Choices.FirstOrDefault(c => c.Incident == n) is { } choice)
+            {
+                SelectedChoice = choice;
+                (ChoiceNote, ChoiceNoteLevel) = ($"Incident {n} is chosen. Press Start when you are ready.", "safe");
+            }
+            else (ChoiceNote, ChoiceNoteLevel) = ($"There is no incident {n} to choose.", "watch");
+        }
+        else if (module is not null)
+        {
+            if (ModuleChoices.FirstOrDefault(m => string.Equals(m.Id, module, StringComparison.OrdinalIgnoreCase)) is not { } found)
+                (ChoiceNote, ChoiceNoteLevel) = ($"There is no module '{module}' to choose.", "watch");
+            else if (!found.Available)
+                (ChoiceNote, ChoiceNoteLevel) = ($"The {found.Label} module has no incident installed, so it cannot be played.", "watch");
+            else
+            {
+                SelectedModuleChoice = found;
+                FullSession = true;
+                (ChoiceNote, ChoiceNoteLevel) = ($"The {found.Label} module is chosen: {found.CardText}. Press Start when you are ready.", "safe");
+            }
         }
     }
 
@@ -414,11 +562,20 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
     {
         if (!CanStart || _library is null || _selectedChoice is null) return;
         var lib = _library;
-        var chosen = _selectedChoice.Incident is { } n ? lib.Incidents.Where(i => i.Number == n).ToList() : lib.Incidents.ToList();
+        // A module is played only as the whole module: ExerciseSession.ForModule, which earns the module certificate. One incident
+        // is practice and never does; the starter set is played as it always was.
+        var module = _selectedChoice.Incident is null ? _selectedModuleChoice?.Module : null;
+        var chosen = _selectedChoice.Incident is { } n ? lib.Incidents.Where(i => i.Number == n).ToList()
+            : module is not null ? Modules.IncidentsOf(module, lib.Incidents).ToList()
+            : WholeSet(lib).ToList();
         if (chosen.Count == 0) return;
 
-        var session = new ExerciseSession(chosen, lib.Rules, ExerciseCatalog.StarterSetName, fullSet: _selectedChoice.Incident is null);
+        var session = module is not null ? ExerciseSession.ForModule(module, lib.Incidents, lib.Rules)
+            : _selectedChoice.Incident is null && ExerciseCatalog.StarterSet(lib.Incidents).Count > 0 ? ExerciseSession.ForStarterSet(lib.Incidents, lib.Rules)
+            : new ExerciseSession(chosen, lib.Rules, ExerciseCatalog.StarterSetName, fullSet: _selectedChoice.Incident is null);
         _session = session;
+        ChoiceNote = "";
+        ProgressLine = "";
         _report = null;
         _machine = null;
         while (_seen.TryDequeue(out _)) { }
@@ -433,7 +590,7 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         foreach (var i in chosen) Incidents.Add(new ExerciseIncidentRow(this, i.Number));
         ActionLine = "";
         Paused = false;
-        Feed.Restart($"Exercise: {(_selectedChoice.Incident is null ? "the whole set" : _selectedChoice.Label)}, {_selectedSpeed.Label.ToLowerInvariant()}. " +
+        Feed.Restart($"Exercise: {(_selectedChoice.Incident is null ? module is null ? "the whole set" : $"the {module.Name} module" : _selectedChoice.Label)}, {_selectedSpeed.Label.ToLowerInvariant()}. " +
                      "A replay: no monitor runs and nothing on this PC is touched.");
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
@@ -584,6 +741,7 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
             ShowReport(report, machine);
             Stage = ExerciseStage.Report;
             ActionLine = "";
+            await RecordProgressAsync(session, report);
         }
         catch (Exception ex)
         {
@@ -591,6 +749,49 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
             ActionLevel = "threat";
         }
         RaiseCommands();
+    }
+
+    // ================================================================== remembering the result
+
+    private string _progressLine = "";
+    /// <summary>Whether the result of this exercise was remembered on this PC, and why not when it was not.</summary>
+    public string ProgressLine { get => _progressLine; private set => Set(ref _progressLine, value); }
+
+    private string _progressLevel = "plain";
+    public string ProgressLevel { get => _progressLevel; private set => Set(ref _progressLevel, value); }
+
+    /// <summary>The result of an exercise was written to the progress file (or could not be): the Learn page reads it again.</summary>
+    public event EventHandler? ProgressRecorded;
+
+    /// <summary>
+    /// Remembers each incident's grade, and the module's when the whole module was played, once per finished exercise and off the UI
+    /// thread, through the call the command line makes. One incident on its own is practice: it is remembered as that incident's
+    /// grade and never as a module result.
+    /// </summary>
+    private async Task RecordProgressAsync(ExerciseSession session, ExerciseReport report)
+    {
+        var store = _source.Progress;
+        if (store is null) return;
+        var module = report.FullSet ? session.Module : null;
+        ProgressLine = "Saving your result on this PC...";
+        ProgressLevel = "plain";
+        try
+        {
+            var (saved, error) = await Task.Run(() =>
+            {
+                bool ok = store.RecordReport(report, module);
+                return (ok, ok ? "" : store.LastError);
+            });
+            (ProgressLine, ProgressLevel) = saved
+                ? (module is not null ? $"Your {module.Name} module result is saved on this PC." : "Your result is saved on this PC.", "safe")
+                : ($"Your progress could not be saved: {error}", "watch");
+        }
+        catch (Exception ex)
+        {
+            (ProgressLine, ProgressLevel) = ($"Your progress could not be saved: {ex.Message}", "watch");
+        }
+        try { ProgressRecorded?.Invoke(this, EventArgs.Empty); }
+        catch (Exception) { /* a listener that fails must not undo the report */ }
     }
 
     private void ShowReport(ExerciseReport r, MachineIdentity machine)
@@ -633,8 +834,8 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
                       "No name, user name, computer name or hardware detail is on the report or the certificate." +
                       (machine.IsRandom ? " This PC's own ID could not be read, so a random ID kept in your app data folder stands in, and the certificate says so." : "");
         CertificateLine = r.FullSet
-            ? "You played the whole set: save your one-page PDF certificate. BruceEDR.exe --verify-certificate <file> checks it on any copy of BruceEDR."
-            : "A certificate is for the whole set. Choose \"The whole set\" to earn one; this report and grade are yours to keep.";
+            ? $"You played the whole {(Modules.TryParse(r.ModuleId, out var played) ? played.Name + " module" : "set")}: save your one-page PDF certificate. BruceEDR.exe --verify-certificate <file> checks it on any copy of BruceEDR."
+            : "A certificate is for the whole set or a whole module. Choose \"The whole set\" or a module to earn one; this report and grade are yours to keep.";
         SaveLine = "";
     }
 
@@ -715,7 +916,9 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         Incidents.Clear();
         ActionLine = "";
         SaveLine = "";
+        ProgressLine = "";
         Stage = ExerciseStage.Choosing;
+        ApplyPending();
     }
 
     public void Dispose()

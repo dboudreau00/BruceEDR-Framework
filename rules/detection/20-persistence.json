@@ -314,6 +314,32 @@
     },
 
     {
+      "id": "system-dll-loaded-from-user-writable-folder",
+      "title": "A Windows library name loaded from a folder a user can write to",
+      "description": "Windows looks in the folder of the program first for some libraries (version.dll, winhttp.dll, wtsapi32.dll and a few more) before it looks in System32. A program placed beside a DLL of the same name loads that copy instead, and the code in it runs inside a program that may be genuine and signed: DLL side-loading. The real copies live in System32 and WinSxS. Look at which program loaded it, where the folder came from (a download, an extracted archive) and whether anyone signed the DLL.",
+      "author": "BruceEDR",
+      "severity": "medium",
+      "score": 40,
+      "techniques": ["T1574.002", "T1574"],
+      "references": ["https://attack.mitre.org/techniques/T1574/002/"],
+      "enabled": true,
+      "oncePerProcess": true,
+      "kinds": ["ImageLoad"],
+      "detection": [
+        {
+          "all": [
+            { "field": "fileName", "op": "in", "values": ["version.dll", "winhttp.dll", "wininet.dll", "urlmon.dll", "wtsapi32.dll", "cryptsp.dll", "cryptbase.dll", "dwmapi.dll", "userenv.dll", "profapi.dll", "shfolder.dll", "mpr.dll"] },
+            { "field": "filePath", "op": "regex", "value": "(?i)\\\\(?:users\\\\[^\\\\]+\\\\(?:appdata|downloads|desktop|documents)|users\\\\public|programdata|windows\\\\temp)\\\\" }
+          ]
+        }
+      ],
+      "falsePositives": [
+        "Portable programs, older games and repackaged tools sometimes ship their own copy of one of these libraries in the folder they run from. The rule scores once per program and only for the names a program should never need to carry, so it warns and does not contain on its own.",
+        "Installers that unpack a library into Temp or ProgramData and load it from there for a moment. Check whether the same folder also holds an executable that was started a second before."
+      ]
+    },
+
+    {
       "id": "wmi-event-subscription-persistence",
       "title": "Permanent WMI event subscription created",
       "description": "An __EventFilter bound to a CommandLineEventConsumer runs code on a trigger such as boot or logon, with no file on disk outside the WMI repository and no registry autostart. It is the quietest common persistence mechanism on Windows.",

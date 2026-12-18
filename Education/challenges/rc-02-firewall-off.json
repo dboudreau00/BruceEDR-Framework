@@ -1,0 +1,38 @@
+{
+  "id": "rc-02",
+  "order": 2,
+  "title": "The firewall goes off",
+  "techniques": ["T1562.004"],
+  "brief": "A support technician uses netsh, the Windows network settings tool, several times: reading the firewall settings, adding an allow rule for an office printer, switching the firewall back on, reading an interface. Later, in another command prompt, the same tool is used to do what an attacker does before bringing in their own tools. Flag that one run. Every netsh run in this replay is the same program, so the program name will not help you, and the technician's runs share most of their words with the attack.",
+  "scenario": "rc-02-firewall-off.jsonl",
+  "attackPids": [5201],
+  "benignPids": [5001, 5002, 5003, 5004],
+  "hints": [
+    "Compare the five netsh command lines in the events (--events). Four read or add something. One changes the state of the firewall to the opposite of what protects the machine. Read the end of each line.",
+    "You need two facts together: the command is about the firewall, and it sets the state to the unsafe value. The technician's own 'state on' run contains most of the same words, so a word that also appears in a harmless run cannot be what you match on alone.",
+    "Match processName netsh.exe, and a commandLine regular expression where 'advfirewall' appears and, later, 'state' is followed by 'off', for example (?i)advfirewall\\s.*\\sstate\\s+off (double the backslashes in JSON). Score it about 50."
+  ],
+  "solution": {
+    "id": "firewall-turned-off",
+    "title": "Windows firewall switched off with netsh",
+    "description": "netsh was told to set the state of a Windows Firewall profile to off. Attackers do this before they bring in tools, or to let a remote shell in. Check who is logged in, what started the command prompt, and whether the firewall is still off now.",
+    "severity": "high",
+    "score": 50,
+    "techniques": ["T1562.004"],
+    "references": ["https://attack.mitre.org/techniques/T1562/004/"],
+    "kinds": ["ProcessStart"],
+    "detection": [
+      {
+        "all": [
+          { "field": "processName", "op": "in", "values": ["netsh.exe"] },
+          { "field": "commandLine", "op": "regex", "value": "(?i)advfirewall\\s.*\\sstate\\s+off\\b" }
+        ]
+      }
+    ],
+    "falsePositives": [
+      "An administrator turning the firewall off for a few minutes to test a connection.",
+      "A set-up script that turns one profile off on a machine that sits behind another firewall."
+    ]
+  },
+  "solutionNote": "Two conditions: the program is netsh.exe, and its command line says advfirewall and then 'state off'. Taking either away fails the replay: netsh alone flags the technician's four runs, and the word 'advfirewall' alone flags the show and add runs. What it misses: the older command 'netsh firewall set opmode disable', the PowerShell command Set-NetFirewallProfile, and a change made directly in the registry. A real rule set would add a clause for each. It scores 50 because administrators do turn the firewall off for a test, so it asks an analyst to look; it does not contain anything by itself."
+}

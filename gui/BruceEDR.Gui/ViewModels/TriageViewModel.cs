@@ -113,6 +113,9 @@ public sealed class IncidentItem : ViewModelBase
 /// <summary>One log step of the selected incident, and one node of the scene.</summary>
 public sealed class StepItem : ViewModelBase
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"Step {Number}, {Stage}, {Points} points: {Title}";
+
     public IncidentStep Step { get; }
 
     public StepItem(IncidentStep s)

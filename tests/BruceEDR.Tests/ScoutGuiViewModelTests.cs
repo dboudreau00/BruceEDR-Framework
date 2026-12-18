@@ -1110,6 +1110,31 @@ public class ScoutGuiViewModelTests
     }
 
     [Fact]
+    public void A_Lockdown_Whose_State_Could_Not_Be_Read_Says_Only_What_Is_Known()
+    {
+        // A state file that cannot be read gives a lockdown with no rule name and the default date (ScoutSupport.LockdownOf).
+        using var env = new Env();
+        env.Service.StatusValue = new ScoutStatus
+        {
+            Watching = true, Mode = ScoutModes.Armed,
+            Lockdown = new ScoutLockdown { Changes = new[] { "the lockdown state file is unreadable; follow the manual recovery in docs/SCOUT.md" } },
+        };
+        env.Vm.RefreshStatus();
+        string title = env.Vm.LockdownTitle;
+
+        Assert.StartsWith("LOCKDOWN: Scout locked this PC down.", title);
+        Assert.DoesNotContain("0001", title);
+        Assert.DoesNotContain("rule  ", title);
+        Assert.DoesNotContain(" at ", title);
+
+        env.Service.StatusValue = new ScoutStatus { Watching = true, Lockdown = new ScoutLockdown { RuleId = "dumpers" } };
+        env.Vm.RefreshStatus();
+        Assert.DoesNotContain("0001", env.Vm.LockdownTitle);
+        Assert.Contains("Scout rule dumpers locked this PC down.", env.Vm.LockdownTitle);
+        Assert.Contains("No changes are listed", env.Vm.LockdownTitle);
+    }
+
+    [Fact]
     public void Drift_Is_Shown_As_Partly_Undone_And_A_Stopped_Reapplication_Is_Marked()
     {
         using var env = new Env();

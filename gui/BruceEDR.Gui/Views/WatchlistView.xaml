@@ -1,14 +1,15 @@
 <UserControl x:Class="BruceEDR.Gui.Views.WatchlistView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BruceEDR.Gui.Views"
              Style="{StaticResource View.Root}">
     <UserControl.RenderTransform>
         <TranslateTransform/>
     </UserControl.RenderTransform>
     <UserControl.Resources>
+        <!-- The colour bar at the left of a row says what the entry does; the Action field beside it says it in words. -->
         <Style x:Key="ActionRail" TargetType="Border">
             <Setter Property="Width" Value="3"/>
-            <Setter Property="CornerRadius" Value="1.5"/>
             <Setter Property="Background" Value="{StaticResource Brush.Accent}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Action}" Value="quarantine">
@@ -22,119 +23,200 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="HeaderLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
-            <Setter Property="FontWeight" Value="Medium"/>
+
+        <!-- The table keeps its columns while a row fits on one line (width of the list 770 DIP or more). Narrower, the header band
+             goes, each field wears its own label, and the cells wrap into a form. -->
+        <Style x:Key="TableBand" TargetType="Border" BasedOn="{StaticResource Table.Header}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ActualWidth, RelativeSource={RelativeSource Self}, Converter={StaticResource LessThan}, ConverterParameter=770}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
-        <Style x:Key="TileValue" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
-            <Setter Property="FontSize" Value="25"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
-            <Setter Property="Margin" Value="0,4,0,0"/>
+        <Style x:Key="CellCaption" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}, Converter={StaticResource LessThan}, ConverterParameter=770}" Value="True">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <!-- The points cell keeps its place while the row is a table row (so the columns line up) and gives it up in the form. -->
+        <Style x:Key="PointsCell" TargetType="StackPanel">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsScoreAction}" Value="False">
+                    <Setter Property="Visibility" Value="Hidden"/>
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsScoreAction}" Value="False"/>
+                        <Condition Binding="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}, Converter={StaticResource LessThan}, ConverterParameter=770}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="CellInput" TargetType="TextBox" BasedOn="{StaticResource Input}">
+            <Setter Property="Height" Value="37"/>
+            <!-- Input hands its Padding to the content host and also uses it as the host's Margin, so the vertical padding counts twice: 6 + 6 + 6 + 6 left an 11 DIP window for a 17 DIP line and the glyphs were cut. 3 leaves 23. -->
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="CellPicker" TargetType="ComboBox" BasedOn="{StaticResource Picker}">
+            <Setter Property="Height" Value="37"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource PickerItem}"/>
+        </Style>
+        <Style x:Key="KpiGlyph" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+        <Style x:Key="KpiCaption" TargetType="TextBlock" BasedOn="{StaticResource Kpi.Caption}">
+            <Setter Property="TextTrimming" Value="None"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="KpiLabel" TargetType="TextBlock" BasedOn="{StaticResource Kpi.Label}">
+            <Setter Property="TextTrimming" Value="None"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,0,28,0"/>
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="22,20,22,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-
-        <Grid Grid.Row="0" Margin="0,0,0,14">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Label Content="Watchlist" Tag="&#xE7B3;" Style="{StaticResource Page.Heading}"/>
-                <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="13" Margin="10,4,0,0" Cursor="Help"
-                           Foreground="{StaticResource Brush.Faint}"
-                           ToolTip="Your own detections. A contain-on-sight entry overrides a trusted signature."/>
-            </StackPanel>
-            <Border HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="8" Padding="12,7"
-                    Background="{StaticResource Brush.Panel}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="1">
+    <ScrollViewer Style="{StaticResource Page.Scroll}">
+        <StackPanel Style="{StaticResource Page.Content}">
+            <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Watchlist"
+                                    Tag="Your own detections. A contain-on-sight entry overrides a trusted signature.">
                 <StackPanel Orientation="Horizontal">
-                    <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding Enabled}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="Watchlist armed"/>
-                    <TextBlock Text="Armed" Style="{StaticResource Text.Body}" FontWeight="Medium" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <Border Width="1" Height="16" Background="{StaticResource Brush.Line}" Margin="14,0"/>
-                    <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding AlertOnEveryHit}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="Alert on every hit"/>
-                    <TextBlock Text="Alert on every hit" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}"
-                               Margin="9,0,0,0" VerticalAlignment="Center"
-                               ToolTip="Report a match even when the entry only adds points and the process never crosses a threshold."/>
+                    <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,10,0" Command="{Binding ReloadCommand}"
+                            AutomationProperties.Name="Reload from disk" ToolTip="Throw away the edits on this page and read the saved entries again.">
+                        <TextBlock Text="Reload"/>
+                    </Button>
+                    <Button Style="{StaticResource Btn.Primary}" Command="{Binding SaveCommand}"
+                            AutomationProperties.Name="Save and arm the watchlist">
+                        <TextBlock Text="Save &amp; arm"/>
+                    </Button>
                 </StackPanel>
-            </Border>
-        </Grid>
+            </HeaderedContentControl>
 
-        <Grid Grid.Row="1" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="16,13" Margin="0,0,7,0">
+            <!-- What the last Save or Reload did, said once and announced -->
+            <Border Margin="{StaticResource Layout.SectionBelow}">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource Notice.Safe}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Message}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding MessageIsError}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                                <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                                <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Grid>
-                    <StackPanel>
-                        <TextBlock Text="ENTRIES" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Rows.Count}" Style="{StaticResource TileValue}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}">
-                        <TextBlock Text="&#xE7B3;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Accent}"/>
-                    </Border>
-                </Grid>
-            </Border>
-            <Border Grid.Column="1" Style="{StaticResource Card}" Padding="16,13" Margin="7,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="CONTAIN ON SIGHT" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding ContainCount}" Style="{StaticResource TileValue}"
-                                   Foreground="{StaticResource Brush.Threat}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.ThreatDim}" BorderBrush="#4DF2555A">
-                        <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Threat}"/>
-                    </Border>
-                </Grid>
-            </Border>
-            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16,13" Margin="7,0,0,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="ARMED NOW" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding ArmedCount}" Style="{StaticResource TileValue}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.SafeDim}" BorderBrush="#4D34D399">
-                        <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Safe}"/>
-                    </Border>
-                </Grid>
-            </Border>
-        </Grid>
-
-        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0">
-            <DockPanel>
-                <Grid DockPanel.Dock="Top" Margin="26,10,24,8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="44"/>
-                        <ColumnDefinition Width="112"/>
-                        <ColumnDefinition Width="2*" MinWidth="120"/>
-                        <ColumnDefinition Width="124"/>
-                        <ColumnDefinition Width="66"/>
-                        <ColumnDefinition Width="*" MinWidth="90"/>
-                        <ColumnDefinition Width="34"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="ON" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="1" Text="MATCH" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="2" Text="VALUE" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="3" Text="ACTION" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="4" Text="POINTS" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="5" Text="NOTE" Style="{StaticResource HeaderLabel}"/>
+                    <TextBlock FontSize="16" Margin="0,1,12,0" VerticalAlignment="Top">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                <Setter Property="Text" Value="&#xE73E;"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding MessageIsError}" Value="True">
+                                        <Setter Property="Text" Value="&#xE783;"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Grid.Column="1" Text="{Binding Message}" Style="{StaticResource Notice.Text}" Margin="0"
+                               AutomationProperties.LiveSetting="Polite"/>
                 </Grid>
-                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Brush.LineSoft}"/>
-                <Grid>
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="400">
+            </Border>
+
+            <!-- The figures -->
+            <v:FlowPanel DefaultBasis="240" DefaultGrow="1" Margin="{StaticResource Layout.SectionBelow}">
+                <Border Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Entries" Style="{StaticResource KpiLabel}"/>
+                            <TextBlock Text="{Binding Rows.Count}" Style="{StaticResource Kpi.Value}"/>
+                            <TextBlock Text="Custom matches in this list" Style="{StaticResource KpiCaption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE7B3;" Style="{StaticResource KpiGlyph}" Foreground="{StaticResource Brush.AccentHover}"/>
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Contain on sight" Style="{StaticResource KpiLabel}"/>
+                            <TextBlock Text="{Binding ContainCount}">
+                                <!-- Red only when there is something to be red about: a zero is plain, like the other cards. -->
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Kpi.Value}">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ContainCount}" Value="0">
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="Switched-on entries that contain a match" Style="{StaticResource KpiCaption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE72E;" Style="{StaticResource KpiGlyph}" Foreground="{StaticResource Brush.Threat}"/>
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Armed now" Style="{StaticResource KpiLabel}"/>
+                            <TextBlock Text="{Binding ArmedCount}" Style="{StaticResource Kpi.Value}"/>
+                            <TextBlock Text="In the last saved file" Style="{StaticResource KpiCaption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE73E;" Style="{StaticResource KpiGlyph}" Foreground="{StaticResource Brush.Safe}"/>
+                    </Grid>
+                </Border>
+            </v:FlowPanel>
+
+            <!-- The entries -->
+            <Border Style="{StaticResource Section.Card}" Padding="0">
+                <StackPanel>
+                    <Grid Margin="20,18,20,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Custom detections" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Style="{StaticResource Btn.Secondary}" Margin="14,0,0,0" Command="{Binding AddCommand}"
+                                AutomationProperties.Name="Add entry">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                                <TextBlock Text="Add entry"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Column labels -->
+                    <Border Style="{StaticResource TableBand}" BorderThickness="0,1,0,1">
+                        <v:FlowPanel Gap="10">
+                            <TextBlock Text="ENABLED" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="60"/>
+                            <TextBlock Text="MATCH" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="118"/>
+                            <TextBlock Text="VALUE" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="130" v:FlowPanel.Grow="2"/>
+                            <TextBlock Text="ACTION" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="118"/>
+                            <TextBlock Text="POINTS" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="72"/>
+                            <TextBlock Text="NOTE" Style="{StaticResource Table.HeaderText}" v:FlowPanel.Basis="130" v:FlowPanel.Grow="3"/>
+                            <Border v:FlowPanel.Basis="36"/>
+                        </v:FlowPanel>
+                    </Border>
+
+                    <!-- Nothing yet -->
+                    <StackPanel HorizontalAlignment="Center" MaxWidth="420" Margin="20,36">
                         <StackPanel.Style>
                             <Style TargetType="StackPanel">
                                 <Setter Property="Visibility" Value="Collapsed"/>
@@ -145,151 +227,128 @@
                                 </Style.Triggers>
                             </Style>
                         </StackPanel.Style>
-                        <Border Style="{StaticResource IconWell}" Width="40" Height="40" HorizontalAlignment="Center">
-                            <TextBlock Text="&#xE7B3;" Style="{StaticResource Icon}" FontSize="15"
-                                       HorizontalAlignment="Center" Foreground="{StaticResource Brush.Faint}"/>
+                        <Border Style="{StaticResource IconWell}" Width="44" Height="44" HorizontalAlignment="Center">
+                            <TextBlock Text="&#xE7B3;" Style="{StaticResource Icon}" FontSize="20" HorizontalAlignment="Center"
+                                       Foreground="{StaticResource Brush.AccentHover}"/>
                         </Border>
-                        <TextBlock Text="No custom detections yet" Style="{StaticResource Text.Body}" FontWeight="Medium"
-                                   HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                        <Button Style="{StaticResource Btn.Primary}" Margin="0,14,0,0"
-                                HorizontalAlignment="Center" Command="{Binding AddCommand}">
+                        <TextBlock Text="No custom detections yet" Style="{StaticResource Section.Title}" HorizontalAlignment="Center"
+                                   TextAlignment="Center" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                        <TextBlock Text="Add a program name, a path, a file hash or a command line to look for." Style="{StaticResource Text.Muted}"
+                                   FontSize="{StaticResource Size.Control}" TextAlignment="Center" Margin="0,6,0,0"/>
+                        <Button AutomationProperties.Name="Add an entry to the empty list" Style="{StaticResource Btn.Primary}" Margin="0,16,0,0" HorizontalAlignment="Center" Command="{Binding AddCommand}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                                 <TextBlock Text="Add an entry"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
 
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4">
-                        <ItemsControl ItemsSource="{Binding Rows}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Padding="8,7" Margin="2,1" CornerRadius="6">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Background" Value="Transparent"/>
-                                                <Style.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter Property="Background" Value="{StaticResource Brush.PanelHover}"/>
-                                                    </Trigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Border Grid.Column="0" Style="{StaticResource ActionRail}" Margin="0,2,9,2"/>
-                                            <StackPanel Grid.Column="1">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="44"/>
-                                                        <ColumnDefinition Width="112"/>
-                                                        <ColumnDefinition Width="2*" MinWidth="120"/>
-                                                        <ColumnDefinition Width="124"/>
-                                                        <ColumnDefinition Width="66"/>
-                                                        <ColumnDefinition Width="*" MinWidth="90"/>
-                                                        <ColumnDefinition Width="34"/>
-                                                    </Grid.ColumnDefinitions>
-
-                                                    <ToggleButton Grid.Column="0" Style="{StaticResource Switch}"
-                                                                  Width="28" Height="16" VerticalAlignment="Center" HorizontalAlignment="Left"
+                    <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Table.Row}" Padding="0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" Style="{StaticResource ActionRail}"/>
+                                        <StackPanel Grid.Column="1" Margin="17,13,20,13">
+                                            <v:FlowPanel Gap="10" RowGap="12">
+                                                <StackPanel v:FlowPanel.Basis="60" v:FlowPanel.Grow="0">
+                                                    <TextBlock Text="ENABLED" Style="{StaticResource CellCaption}"/>
+                                                    <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Left" Margin="0,8,0,0"
                                                                   IsChecked="{Binding Enabled}" AutomationProperties.Name="Entry enabled"/>
-
-                                                    <ComboBox Grid.Column="1" Margin="0,0,8,0" Style="{StaticResource Picker}"
-                                                              ItemContainerStyle="{StaticResource PickerItem}"
-                                                              AutomationProperties.Name="Match kind"
+                                                </StackPanel>
+                                                <StackPanel v:FlowPanel.Basis="118" v:FlowPanel.Grow="0">
+                                                    <TextBlock Text="MATCH" Style="{StaticResource CellCaption}"/>
+                                                    <ComboBox Style="{StaticResource CellPicker}" AutomationProperties.Name="Match kind"
                                                               ItemsSource="{Binding DataContext.MatchKinds, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                               SelectedItem="{Binding Match, Mode=TwoWay}"/>
-
-                                                    <TextBox Grid.Column="2" Margin="0,0,8,0" Style="{StaticResource Input}"
-                                                             FontFamily="{StaticResource Font.Data}" FontSize="11.5"
-                                                             AutomationProperties.Name="Value"
+                                                </StackPanel>
+                                                <StackPanel v:FlowPanel.Basis="130" v:FlowPanel.Grow="2">
+                                                    <TextBlock Text="VALUE" Style="{StaticResource CellCaption}"/>
+                                                    <TextBox Style="{StaticResource CellInput}" FontFamily="{StaticResource Font.Data}"
+                                                             FontSize="{StaticResource Size.Data}" AutomationProperties.Name="Value"
                                                              Text="{Binding Value, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"/>
-
-                                                    <ComboBox Grid.Column="3" Margin="0,0,8,0" Style="{StaticResource Picker}"
-                                                              ItemContainerStyle="{StaticResource PickerItem}"
-                                                              AutomationProperties.Name="Action"
+                                                </StackPanel>
+                                                <StackPanel v:FlowPanel.Basis="118" v:FlowPanel.Grow="0">
+                                                    <TextBlock Text="ACTION" Style="{StaticResource CellCaption}"/>
+                                                    <ComboBox Style="{StaticResource CellPicker}" AutomationProperties.Name="Action"
                                                               ItemsSource="{Binding DataContext.Actions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                               SelectedItem="{Binding Action, Mode=TwoWay}"/>
-
-                                                    <TextBox Grid.Column="4" Margin="0,0,8,0" Style="{StaticResource Input}"
-                                                             FontFamily="{StaticResource Font.Data}"
-                                                             AutomationProperties.Name="Points"
-                                                             Visibility="{Binding IsScoreAction, Converter={StaticResource BoolToVis}}"
-                                                             Text="{Binding Score, Mode=TwoWay}"/>
-
-                                                    <TextBox Grid.Column="5" Margin="0,0,8,0" Style="{StaticResource Input}"
-                                                             FontSize="11.5" AutomationProperties.Name="Note"
+                                                </StackPanel>
+                                                <StackPanel Style="{StaticResource PointsCell}" v:FlowPanel.Basis="72" v:FlowPanel.Grow="0">
+                                                    <TextBlock Text="POINTS" Style="{StaticResource CellCaption}"/>
+                                                    <TextBox Style="{StaticResource CellInput}" FontFamily="{StaticResource Font.Data}"
+                                                             AutomationProperties.Name="Points" Text="{Binding Score, Mode=TwoWay}"/>
+                                                </StackPanel>
+                                                <StackPanel v:FlowPanel.Basis="130" v:FlowPanel.Grow="3">
+                                                    <TextBlock Text="NOTE" Style="{StaticResource CellCaption}"/>
+                                                    <TextBox Style="{StaticResource CellInput}" AutomationProperties.Name="Note"
                                                              Text="{Binding Note, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"/>
-
-                                                    <Button Grid.Column="6" Content="&#xE74D;" Style="{StaticResource Btn.Icon}"
-                                                            Width="28" Height="28" FontSize="11" ToolTip="Remove this entry"
-                                                            AutomationProperties.Name="Remove entry"
-                                                            Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                            CommandParameter="{Binding}"/>
-                                                </Grid>
-
-                                                <StackPanel Orientation="Horizontal" Margin="44,6,0,0"
-                                                            Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="11"
-                                                               Foreground="{StaticResource Brush.Threat}" Margin="0,0,6,0"/>
-                                                    <TextBlock Text="{Binding Problem}" FontSize="11"
-                                                               Foreground="{StaticResource Brush.Threat}" TextWrapping="Wrap"/>
                                                 </StackPanel>
-                                                <StackPanel Orientation="Horizontal" Margin="44,6,0,0"
-                                                            Visibility="{Binding HasWarning, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="11"
-                                                               Foreground="{StaticResource Brush.Watch}" Margin="0,0,6,0"/>
-                                                    <TextBlock Text="{Binding Warning}" FontSize="11"
-                                                               Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap"/>
-                                                </StackPanel>
+                                                <Button Content="&#xE74D;" Style="{StaticResource Btn.Icon}" Width="36" Height="36" FontSize="12"
+                                                        VerticalAlignment="Top" HorizontalAlignment="Left" v:FlowPanel.Basis="36" v:FlowPanel.Grow="0"
+                                                        ToolTip="Remove this entry" AutomationProperties.Name="Remove entry"
+                                                        Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"/>
+                                            </v:FlowPanel>
+
+                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0"
+                                                        Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="12"
+                                                           Foreground="{StaticResource Brush.Threat}" Margin="0,2,8,0" VerticalAlignment="Top"/>
+                                                <TextBlock Text="{Binding Problem}" Style="{StaticResource Text.Caption}"
+                                                           Foreground="{StaticResource Brush.Threat}"/>
                                             </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </Grid>
-            </DockPanel>
-        </Border>
+                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0"
+                                                        Visibility="{Binding HasWarning, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12"
+                                                           Foreground="{StaticResource Brush.Watch}" Margin="0,2,8,0" VerticalAlignment="Top"/>
+                                                <TextBlock Text="{Binding Warning}" Style="{StaticResource Text.Caption}"
+                                                           Foreground="{StaticResource Brush.Watch}"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
-        <Grid Grid.Row="3" Margin="0,12,0,0">
-            <StackPanel Orientation="Horizontal">
-                <Button Style="{StaticResource Btn.Subtle}" Command="{Binding AddCommand}">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                        <TextBlock Text="Add entry"/>
+                    <!-- The two switches of the whole list, and what saving does -->
+                    <v:FlowPanel Gap="24" RowGap="12" Margin="20,16">
+                        <TextBlock Text="Edits stay on this page until you press Save &amp; arm. Reload throws them away." Style="{StaticResource Text.Caption}"
+                                   VerticalAlignment="Center" v:FlowPanel.Basis="260" v:FlowPanel.Grow="1"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" v:FlowPanel.Basis="120">
+                            <TextBlock Text="Armed" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Paper}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding Enabled}" VerticalAlignment="Center"
+                                          AutomationProperties.Name="Watchlist armed"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" v:FlowPanel.Basis="190"
+                                    ToolTip="Report a match even when the entry only adds points and the process never crosses a threshold.">
+                            <TextBlock Text="Alert on every hit" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Paper}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding AlertOnEveryHit}" VerticalAlignment="Center"
+                                          AutomationProperties.Name="Alert on every hit"/>
+                        </StackPanel>
+                    </v:FlowPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Notice.Watch}" Margin="{StaticResource Layout.SectionBelow}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="Review before arming" Style="{StaticResource Notice.Title}"/>
+                        <TextBlock Style="{StaticResource Notice.Text}"
+                                   Text="A contain-on-sight entry can suspend a program even when a trusted publisher signed it. Saving asks you to confirm every one."/>
                     </StackPanel>
-                </Button>
-                <Button Style="{StaticResource Btn.Primary}" Margin="10,0,0,0" Command="{Binding SaveCommand}">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                        <TextBlock Text="Save &amp; arm"/>
-                    </StackPanel>
-                </Button>
-                <Button Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Command="{Binding ReloadCommand}">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                        <TextBlock Text="Reload from disk"/>
-                    </StackPanel>
-                </Button>
-            </StackPanel>
-            <TextBlock Text="{Binding Message}" HorizontalAlignment="Right" VerticalAlignment="Center"
-                       TextWrapping="Wrap" MaxWidth="460" TextAlignment="Right">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                        <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding MessageIsError}" Value="True">
-                                <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-            </TextBlock>
-        </Grid>
-    </Grid>
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

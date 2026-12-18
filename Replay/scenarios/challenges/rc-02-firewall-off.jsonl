@@ -1,0 +1,17 @@
+{"#":"SYNTHESISED for the BruceEDR rule-writing challenge rc-02 (Education/challenges/rc-02-firewall-off.json). Invented names, no real malware. Carries no expectations on purpose: the challenge is that no shipped rule scores the attack. EducationRuleChallengeTests asserts that gap instead."}
+{"meta":{"name":"rc-02-firewall-off","description":"A support technician looks at the firewall settings, adds a rule for a printer, and puts the firewall back on. Later, in another window, the firewall is switched off for every profile. Nothing here is scored by a shipped rule: the job is to write the rule that is.","start":"2026-11-03T08:30:00Z"}}
+{"at":0,"kind":"ProcessStart","pid":1210,"parentPid":1004,"processName":"explorer.exe","imagePath":"C:\\Windows\\explorer.exe","commandLine":"C:\\Windows\\explorer.exe","user":"EXAMPLE\\helpdesk"}
+{"at":3000,"kind":"ProcessStart","pid":5000,"parentPid":1210,"processName":"cmd.exe","imagePath":"C:\\Windows\\System32\\cmd.exe","commandLine":"cmd.exe","user":"EXAMPLE\\helpdesk"}
+{"at":7100,"kind":"ProcessStart","pid":5001,"parentPid":5000,"processName":"netsh.exe","imagePath":"C:\\Windows\\System32\\netsh.exe","commandLine":"netsh.exe advfirewall show allprofiles","user":"EXAMPLE\\helpdesk"}
+{"at":7900,"kind":"ProcessStop","pid":5001,"processName":"netsh.exe"}
+{"at":19400,"kind":"ProcessStart","pid":5002,"parentPid":5000,"processName":"netsh.exe","imagePath":"C:\\Windows\\System32\\netsh.exe","commandLine":"netsh.exe advfirewall firewall add rule name=\"Office printer\" dir=out action=allow protocol=TCP remoteport=9100","user":"EXAMPLE\\helpdesk"}
+{"at":20300,"kind":"ProcessStop","pid":5002,"processName":"netsh.exe"}
+{"at":33800,"kind":"ProcessStart","pid":5003,"parentPid":5000,"processName":"netsh.exe","imagePath":"C:\\Windows\\System32\\netsh.exe","commandLine":"netsh.exe advfirewall set allprofiles state on","user":"EXAMPLE\\helpdesk"}
+{"at":34600,"kind":"ProcessStop","pid":5003,"processName":"netsh.exe"}
+{"at":41200,"kind":"ProcessStart","pid":5004,"parentPid":5000,"processName":"netsh.exe","imagePath":"C:\\Windows\\System32\\netsh.exe","commandLine":"netsh.exe interface ip show config","user":"EXAMPLE\\helpdesk"}
+{"at":42000,"kind":"ProcessStop","pid":5004,"processName":"netsh.exe"}
+{"at":95000,"kind":"ProcessStart","pid":5200,"parentPid":1210,"processName":"cmd.exe","imagePath":"C:\\Windows\\System32\\cmd.exe","commandLine":"cmd.exe","user":"EXAMPLE\\helpdesk"}
+{"at":99800,"kind":"ProcessStart","pid":5201,"parentPid":5200,"processName":"netsh.exe","imagePath":"C:\\Windows\\System32\\netsh.exe","commandLine":"netsh.exe advfirewall set allprofiles state off","user":"EXAMPLE\\helpdesk"}
+{"at":100700,"kind":"ProcessStop","pid":5201,"processName":"netsh.exe"}
+{"at":103000,"kind":"ProcessStart","pid":5202,"parentPid":5200,"processName":"whoami.exe","imagePath":"C:\\Windows\\System32\\whoami.exe","commandLine":"whoami.exe","user":"EXAMPLE\\helpdesk"}
+{"at":103500,"kind":"ProcessStop","pid":5202,"processName":"whoami.exe"}
