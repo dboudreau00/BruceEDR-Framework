@@ -1204,8 +1204,10 @@ public sealed class DetectionEngine
             // is how hollowing starts, and still scores.
             if (IsOwnHelper(p, s.TargetPid)) return;
             // Security, monitoring and overlay software opens other processes for a living. Signed and
-            // installed where only administrators write, or run protected: not scored for it.
-            if (StandingOf(p).Installed) return;
+            // installed where only administrators write, or run protected: not scored for it. Not a shell,
+            // script engine or proxy program: PowerShell and rundll32 sit in System32 too, and injecting
+            // from one scored nothing.
+            if (InstalledProgram(p)) return;
             // Once per target and for a few targets. Per event, an antivirus or a network monitor
             // that opens every process with full rights reached thousands of points in minutes.
             if (p.ChangedTargets.Count >= MaxChangedTargets || p.ChangedTargets.Contains(s.TargetPid)) return;
@@ -1966,7 +1968,9 @@ public sealed class DetectionEngine
         var distinct = hits.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         int common = distinct.Count(h => IocDatabase.CommonMemoryStrings.Contains(h, StringComparer.OrdinalIgnoreCase));
         if (common == distinct.Count && common < 3) return results;
-        if (StandingOf(p).Installed) return results;
+        // A signed program installed where only administrators write is not scored for what its memory holds; a shell,
+        // script engine or proxy program is: its memory holds whatever script it is running.
+        if (InstalledProgram(p)) return results;
         Score(p, 20 + 5 * Math.Min(hits.Count, 6), "Memory IOC(s): " + string.Join(", ", hits.Select(DefangMemoryHit)),
               "builtin-memory-ioc", Tech("T1055", "T1005"), now);
         var r = Decide(p, "MemoryScan", now);
