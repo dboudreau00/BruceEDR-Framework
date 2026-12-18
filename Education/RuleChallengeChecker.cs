@@ -469,7 +469,9 @@ public static class RuleChallengeChecker
     private static bool IsIdentity(string field)
         => RuleFields.TryResolve(field, out var f) && f is RuleField.ProcessName or RuleField.ImagePath or RuleField.FileName
             or RuleField.ParentName or RuleField.Ancestry or RuleField.User or RuleField.Pid or RuleField.ParentPid or RuleField.TargetPid
-            or RuleField.Kind or RuleField.Platform or RuleField.Trusted;
+            or RuleField.Kind or RuleField.Platform or RuleField.Trusted
+            // Who signed the program and where it is installed say who it is, not what it did.
+            or RuleField.Browser or RuleField.SignedProgram or RuleField.InstalledProgram;
 
     /// <summary>
     /// Specific means: take away everything a rule says except names (the program, its path, its parents, who ran it), and it

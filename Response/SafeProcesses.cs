@@ -18,16 +18,11 @@ public sealed class SafeProcesses
 {
     public static SafeProcesses Empty { get; } = new(Array.Empty<string>());
 
-    /// <summary>Programs that run whatever they are given inside their own process.</summary>
-    private static readonly HashSet<string> ScriptHosts = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "powershell.exe", "powershell_ise.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe",
-        "rundll32.exe", "regsvr32.exe", "dllhost.exe", "msbuild.exe", "installutil.exe", "regasm.exe",
-        "regsvcs.exe", "wmic.exe", "python.exe", "pythonw.exe", "node.exe", "java.exe", "javaw.exe",
-    };
-
-    /// <summary>True for a file name on the script-host list: such a program is never exempt from containment.</summary>
-    internal static bool IsScriptHost(string fileName) => ScriptHosts.Contains(fileName);
+    /// <summary>
+    /// True for a program that runs whatever it is given inside its own process (<see cref="Security.ProgramHosts"/>, the one
+    /// list every exemption shares): such a program is never exempt from containment.
+    /// </summary>
+    internal static bool IsScriptHost(string fileName) => Security.ProgramHosts.IsHost(fileName);
 
     private readonly HashSet<string> _images;
 
@@ -104,7 +99,7 @@ public sealed class SafeProcesses
                     note($"{source}: an entry is not a full image path ({image ?? "none"}); ignored");
                     continue;
                 }
-                if (ScriptHosts.Contains(Path.GetFileName(path)))
+                if (IsScriptHost(Path.GetFileName(path)))
                 {
                     note($"{source}: {path} runs whatever it is given, so it can never be safe; ignored");
                     continue;

@@ -8,7 +8,7 @@
   "sections": [
     {
       "heading": "Four words that get mixed up",
-      "text": "Signed means that a program's file carries a signature that verifies. Any publisher counts. Trusted means that it is signed by a publisher on your trusted-publisher list and the signature verifies. Allowed means that this exact file is never scored at all, which is a blind spot you chose. Safe process means that containment never touches the program, though it is still scored. They are different things, and the set-up screen's Trusted button actually marks one program as allowed."
+      "text": "Signed means that a program's file carries a signature that verifies. Any publisher counts. Trusted means that it is signed by a publisher on your trusted-publisher list and the signature verifies. Allowed means that this exact file is never scored at all, which is a blind spot you chose. Safe process means that containment never touches the program, though it is still scored. They are different things. The set-up screen's per-program button says so in its name: Allowed (never scored) marks one program as allowed, and it is never offered for a script host such as PowerShell."
     },
     {
       "heading": "What the discount does",
@@ -52,7 +52,7 @@
         "Allowed: a file you chose to leave out of scoring, which is a blind spot."
       ],
       "answer": 2,
-      "why": "Allowed is the only one that switches scoring off. Signed and trusted change what a score earns, and a safe process is still scored. The set-up screen's Trusted button marks one program allowed, not its publisher trusted, which is easy to mistake."
+      "why": "Allowed is the only one that switches scoring off. Signed and trusted change what a score earns, and a safe process is still scored. The set-up screen's Allowed (never scored) button marks one program allowed, not its publisher trusted."
     },
     {
       "question": "What does thumbprint pinning protect against?",

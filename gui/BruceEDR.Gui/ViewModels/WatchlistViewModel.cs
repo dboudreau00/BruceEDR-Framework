@@ -28,6 +28,13 @@ public sealed class WatchRow : ViewModelBase
     /// </summary>
     public string[] Techniques { get; set; } = Array.Empty<string>();
 
+    /// <summary>
+    /// The publisher a path entry's file must be signed by (an Allow from the Dashboard for a per-user install). The editor has no
+    /// field for it, so it is carried through like <see cref="Techniques"/>: a Save that dropped it would turn "this path, signed by
+    /// this publisher" into "any file at this path".
+    /// </summary>
+    public string Signer { get; set; } = "";
+
     /// <summary>The name / path / hash / command-line fragment to look for.</summary>
     public string Value { get => _value; set { if (Set(ref _value, value)) Revalidate(); } }
     public string Match { get => _match; set { if (Set(ref _match, value)) Revalidate(); } }
@@ -66,6 +73,7 @@ public sealed class WatchRow : ViewModelBase
         _note = c.Note ?? "";
         _enabled = c.Enabled;
         Techniques = c.Techniques ?? Array.Empty<string>();
+        Signer = (c.Signer ?? "").Trim();
         Revalidate();
     }
 
@@ -77,6 +85,7 @@ public sealed class WatchRow : ViewModelBase
         Score = Score,
         Note = Note.Trim(),
         Techniques = Techniques,
+        Signer = Signer,
         Enabled = Enabled,
     };
 
@@ -114,6 +123,7 @@ public sealed class WatchRow : ViewModelBase
             Warning = "Protected Windows process. BruceEDR will report it but refuse to contain it.";
         else if (string.Equals(Action, "allow", StringComparison.OrdinalIgnoreCase)
                  && string.Equals(Match, "path", StringComparison.OrdinalIgnoreCase)
+                 && Signer.Length == 0
                  && Driver.KernelPolicy.WriteRisk(Value.Trim()) is not null)
             Warning = "A standard user could put another file at this path and it would be allowed too. Allow it by hash instead.";
     }
@@ -137,6 +147,13 @@ public sealed class WatchlistViewModel : ViewModelBase
     public WatchlistViewModel(string configPath)
     {
         _configPath = configPath;
+        Exceptions = new ExceptionList(configPath)
+        {
+            Confirm = row => MessageBox.Show(
+                $"Count {row.Rule} for {row.Program} again?\n\nThe exception is removed from bruce.config.json now, and the engine scores " +
+                "this rule for the program again within a couple of seconds.",
+                "Remove exception", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes,
+        };
         AddCommand = new RelayCommand(Add);
         RemoveCommand = new RelayCommandP(p => Remove(p as WatchRow));
         SaveCommand = new RelayCommand(Save);
@@ -157,12 +174,23 @@ public sealed class WatchlistViewModel : ViewModelBase
     public ICommand SaveCommand { get; }
     public ICommand ReloadCommand { get; }
 
+    /// <summary>The rules stopped for one program (detection.exceptions), listed under the watchlist with Remove.</summary>
+    public ExceptionList Exceptions { get; }
+
+    /// <summary>Reads the exceptions again, after the Dashboard added one.</summary>
+    public void ReloadExceptions()
+    {
+        try { Exceptions.Reload(); }
+        catch (Exception ex) { AppLog.Error("exceptions reload", ex); }
+    }
+
     public void LoadFrom(BruceConfig c)
     {
         _config = c;
         Rows.Clear();
         foreach (var e in c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>())
             Rows.Add(new WatchRow(e));
+        Exceptions.Load(c.Detection.Exceptions);
 
         Enabled = c.Watchlist.Enabled;
         AlertOnEveryHit = c.Watchlist.AlertOnEveryHit;
@@ -265,63 +293,33 @@ public sealed class WatchlistViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Adds an allow entry for one program and saves it at once: the dashboard's Allow button. A program
-    /// in a folder only administrators can write to is allowed by its path, which survives its updates.
-    /// Anything else is allowed by the SHA-256 of the file as it is now, because a standard user could put
-    /// another file at that path and it must not inherit the allowance. Other rows being edited here are
-    /// left as they are; the new entry is written to the file directly.
+    /// Adds an allow entry for one program and saves it at once: the Allow action of the Dashboard and Live events
+    /// (<see cref="ProgramAllow"/> says how the program is named, and refuses a shell or script host). Other rows being edited
+    /// here are left as they are; the new entry is written to the file directly.
     /// </summary>
     public (bool Ok, string Message) AllowProgram(string imagePath, string name)
+        => AllowProgram(ProgramAllow.Plan(imagePath, name, DiskProgramFacts.Instance, DateTime.Now), name);
+
+    /// <summary>Writes an entry <see cref="ProgramAllow.Plan"/> made (the caller showed its words first).</summary>
+    public (bool Ok, string Message) AllowProgram(AllowPlan plan, string name)
     {
         try
         {
-            if (!Path.IsPathFullyQualified(imagePath) || !File.Exists(imagePath))
-                return (false, $"Not allowed: {name}'s file could not be found, so there is nothing exact to allow.");
-
-            bool adminOnly = Driver.KernelPolicy.WriteRisk(imagePath) is null;
-            string match = adminOnly ? "path" : "hash";
-            string value = adminOnly ? imagePath : Sha256(imagePath);
-
-            var onDisk = ConfigLoader.Load(_configPath);
-            var entries = (onDisk.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>()).ToList();
-            if (entries.Any(e => e.Enabled
-                                 && string.Equals(e.Action, "allow", StringComparison.OrdinalIgnoreCase)
-                                 && string.Equals(e.Match, match, StringComparison.OrdinalIgnoreCase)
-                                 && string.Equals(e.Value, value, StringComparison.OrdinalIgnoreCase)))
-                return (true, $"{name} is already allowed.");
-
-            var entry = new WatchlistEntryConfig
+            var (ok, message, added, saved) = ProgramAllow.Write(_configPath, name, plan);
+            if (added is not null && saved is not null)
             {
-                Match = match, Value = value, Action = "allow", Score = 0, Enabled = true,
-                Note = adminOnly
-                    ? $"Allowed from the dashboard on {DateTime.Now:yyyy-MM-dd}"
-                    : $"{imagePath}, allowed from the dashboard on {DateTime.Now:yyyy-MM-dd}",
-            };
-            entries.Add(entry);
-            onDisk.Watchlist.Entries = entries.ToArray();
-            ConfigLoader.Save(onDisk, _configPath);
-            _config = onDisk;
-
-            Rows.Add(new WatchRow(entry));
-            ArmedCount = onDisk.Watchlist.Enabled ? onDisk.Watchlist.Entries.Count(e => e.Enabled) : 0;
-            OnPropertyChanged(nameof(IsEmpty));
-
-            string how = adminOnly ? "by its path" : "by the file's SHA-256, so it needs allowing again after an update";
-            return (true, onDisk.Watchlist.Enabled
-                ? $"{name} is allowed {how}. Undo it on the Watchlist tab."
-                : $"{name} is allowed {how}, but the watchlist is turned off, so the entry is not in force yet. Turn it on in the Watchlist tab.");
+                _config = saved;
+                Rows.Add(new WatchRow(added));
+                ArmedCount = saved.Watchlist.Enabled ? saved.Watchlist.Entries.Count(e => e.Enabled) : 0;
+                OnPropertyChanged(nameof(IsEmpty));
+            }
+            return (ok, message);
         }
         catch (Exception ex)
         {
             AppLog.Error("allow program", ex);
             return (false, "Not allowed: " + ex.Message);
         }
-    }
-
-    private static string Sha256(string path)
-    {
-        using var stream = File.OpenRead(path);
-        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
     }
 
     private bool _enabled = true;

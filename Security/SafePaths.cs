@@ -97,7 +97,19 @@ public static class SafePaths
             if (FindLink(full) is { } link) return $"{link} is a link (junction or symbolic link)";
 
             string? parent = Path.GetDirectoryName(full);
-            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
+            {
+                // A folder shared with standard users (ProgramData) that this call has to create on the way is BruceEDR's own,
+                // so it is created private, in one step. Created plain, it inherits ProgramData's "Users: create files", and
+                // the doctor then calls BruceEDR's data folder not private on a PC where a companion's folder was the first
+                // thing to touch it (the installer now starts the antivirus bridge on every fresh install).
+                if (requireAdministrativeOwner && OperatingSystem.IsWindows())
+                {
+                    try { new DirectoryInfo(parent).Create(SecretFiles.PrivateDirectorySecurity()); }
+                    catch (IOException) when (Directory.Exists(parent)) { /* lost a creation race: the owner check below judges whoever won */ }
+                }
+                else Directory.CreateDirectory(parent);
+            }
 
             if (!OperatingSystem.IsWindows())
             {

@@ -108,6 +108,29 @@ public sealed class PrivateFolderTests : IDisposable
     }
 
     [Fact]
+    public void A_missing_parent_of_a_shared_folder_is_created_private_and_not_left_inheriting()
+    {
+        // ProgramData\BruceEDR\companions on a PC where a companion's folder is the first thing to touch BruceEDR's data
+        // folder: the data folder must not be left with the parent's inherited "Users: create files".
+        string root = Dir();
+        string data = Path.Combine(root, "BruceEDR");
+        string child = Path.Combine(data, "companions");
+        Assert.Null(SafePaths.EnsurePrivateDirectory(child, requireAdministrativeOwner: true, allowCurrentUserOwner: true));
+        Assert.True(Directory.Exists(child));
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.True(new DirectoryInfo(data).GetAccessControl().AreAccessRulesProtected, "the folder created on the way inherits its parent's rights");
+        Assert.True(new DirectoryInfo(child).GetAccessControl().AreAccessRulesProtected);
+    }
+
+    [Fact]
+    public void A_missing_parent_of_a_private_folder_that_is_not_shared_is_still_created()
+    {
+        string dir = Path.Combine(Dir(), "a", "b");
+        Assert.Null(SafePaths.EnsurePrivateDirectory(dir, requireAdministrativeOwner: false));
+        Assert.True(Directory.Exists(dir));
+    }
+
+    [Fact]
     public void A_folder_that_is_a_link_is_refused_not_followed()
     {
         string root = Dir();

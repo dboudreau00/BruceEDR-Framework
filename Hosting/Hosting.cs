@@ -95,6 +95,8 @@ public sealed partial class Composition : IDisposable
     private readonly IocFeedHolder _intelHolder;
     private readonly WatchlistHolder _watchHolder;
     private readonly ProfileHolder _profileHolder;
+    /// <summary>detection.exceptions as the engine reads them; a reload swaps the list.</summary>
+    private ExceptionsHolder _exceptionsHolder = new();
     private FileSystemWatcher? _configWatcher;
     private KernelSupervisor<MinifilterClient>? _kernel;
     /// <summary>Serialises the kernel part of a reload with a reconnect, so neither pushes a stale policy over the other.</summary>
@@ -209,18 +211,26 @@ public sealed partial class Composition : IDisposable
     /// <summary>
     /// The refusal for a config a standard user can change. It used to say "move the config under
     /// Program Files and reinstall", which did nothing for a file already there (the installer
-    /// never rewrites the config's permissions). The fix is to take the write permission away.
+    /// never rewrites the config's permissions). When the file itself is the problem, the fix is to
+    /// take the write permission away. When a folder above it is (a zip copy in Downloads) or a link
+    /// is on the way, the doctor's fix comes first, copy the folder to Program Files or use the MSI,
+    /// and the icacls line after it (U22): the desktop app cannot take a --config.
     /// </summary>
     internal static string ConfigTrustRefusal(string configPath, string problem)
     {
         string full;
         try { full = Path.GetFullPath(configPath); } catch { full = configPath; }
-        return $"BruceEDR did not start: {problem}. Whoever can change that file can switch this agent off or " +
-               "drive it, so it only runs on a config that only administrators can change. To fix it, from an " +
-               $"administrator prompt run:  icacls \"{full}\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:R  " +
-               "(SYSTEM and Administrators keep full control, users can only read it). If the problem named is the " +
-               "folder, not the file, move bruce.config.json into a folder only administrators can change, such as " +
-               "the BruceEDR folder under Program Files, and point --config at it.";
+        string icacls = $"icacls \"{full}\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:R";
+        // The check names what a standard user can change: the file itself, a folder above it, or a link on the way.
+        if (problem.Contains($"is not admin-only: {full} ", StringComparison.OrdinalIgnoreCase))
+            return $"BruceEDR did not start: {problem}. Whoever can change that file can switch this agent off or " +
+                   "drive it, so it only runs on a config that only administrators can change. To fix it, from an " +
+                   $"administrator prompt run:  {icacls}  (SYSTEM and Administrators keep full control, users can only read it).";
+        return $"BruceEDR did not start: {problem}. A standard user can change the folder BruceEDR runs from, and with it the config, " +
+               "which would let them switch this agent off or drive it. " +
+               @"Copy the whole BruceEDR folder to C:\Program Files\BruceEDR from an administrator prompt (copy, not move) and run it from there, " +
+               "or install BruceEDR with the MSI, which puts it there. To keep it where it is instead, take the write permission away from " +
+               "that folder for everyone but SYSTEM and Administrators, and from the config file, from an administrator prompt:  " + icacls;
     }
 
     public static Composition Build(string configPath, IEventSink? extraSink = null)
@@ -260,13 +270,8 @@ public sealed partial class Composition : IDisposable
         foreach (var line in early) log.Warn(line);
         ForwarderNotice.Log(cfg.Telemetry, log.Info);
 
+        // allowlist.checkRevocation is a choice made once, so --doctor reports it (ConfigCheck), not every start (U14).
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
-        if (!cfg.Allowlist.CheckRevocation)
-        {
-            log.Info("allowlist.checkRevocation is false: Authenticode trust will accept a " +
-                     "cryptographically valid chain even if the signer cert is revoked. " +
-                     "Set checkRevocation:true for production, or pin thumbprints and set allowSubjectMatch:false.");
-        }
         log.Info(cfg.Response.IsEnforcing
             ? "response mode: ENFORCE (playbook actions run automatically)"
             : "response mode: monitor (detections are logged; nothing is suspended, blocked, quarantined or killed automatically)");
@@ -285,6 +290,8 @@ public sealed partial class Composition : IDisposable
         var watchHolder = new WatchlistHolder();
         var watchlist = LoadWatchlist(cfg.Watchlist, log);
         watchHolder.Set(watchlist);
+        var exceptionsHolder = new ExceptionsHolder();
+        exceptionsHolder.Set(LoadExceptions(cfg.Detection, log));
         var profileHolder = new ProfileHolder { OwnStores = MonitoringProfiles.ExemptsOwnStores(cfg.Detection.Profile) };
 
         var tree = new ProcessTree(clock);
@@ -310,6 +317,7 @@ public sealed partial class Composition : IDisposable
             // holder alone carries the on/off state across a reload.
             IntelProvider = () => intelHolder.Feed,
             WatchlistProvider = () => watchHolder.List,
+            ExceptionsProvider = () => exceptionsHolder.List,
             OwnStoreExemption = () => profileHolder.OwnStores,
             Surface = cfg.Api.EnableSurfaceInventory ? surface : null,
             // Wired unconditionally. This hasher serves BOTH indicator feeds and watchlist
@@ -325,6 +333,16 @@ public sealed partial class Composition : IDisposable
             ProcessCreated = ContainmentGuard.CreatedUtc,
             // The verifier's list is the one a config reload replaces, so the engine reads it live.
             TrustedPublisher = verifier.IsAllowlistedPublisher,
+            // Says when a process cannot be read (exited, access denied), so its file is judged by path instead.
+            ProcessTrust = verifier.TrustOfProcess,
+            // An allow entry that names a signer reads the file's signature itself, never from the standing cache.
+            FileSignature = path =>
+            {
+                var (state, publisher) = AuthenticodeVerifier.Inspect(path);
+                return (state == SignatureState.Signed, publisher ?? "");
+            },
+            // A reload that changes who is trusted is applied to the processes already scored.
+            TrustVersion = () => verifier.AllowlistVersion,
             SelfPid = Environment.ProcessId
         };
 
@@ -403,6 +421,7 @@ public sealed partial class Composition : IDisposable
         };
 
         compRef = comp;
+        comp._exceptionsHolder = exceptionsHolder;
         comp.CompanionHub = companionHub;
         comp.HostActuators = scoutActions;
         comp.SecurityProducts = securityProducts;
@@ -623,6 +642,18 @@ public sealed partial class Composition : IDisposable
             log.Info($"watchlist: {list.Count} entr{(list.Count == 1 ? "y" : "ies")} armed" +
                      (contain > 0 ? $", {contain} set to contain on sight" : ""));
         }
+        return list;
+    }
+
+    /// <summary>
+    /// Compiles detection.exceptions. Each entry that names too little is skipped and named in a warning, as a refused
+    /// watchlist entry is: an exception that did not load is a false positive the operator believes is gone.
+    /// </summary>
+    internal static DetectionExceptionList LoadExceptions(DetectionConfig d, Logger log)
+    {
+        var list = DetectionExceptionList.Compile(d.Exceptions, DetectionExceptionList.AdminOnly, m => log.Warn("exceptions: " + m));
+        if (list.Count > 0)
+            log.Info($"exceptions: {list.Count} in force, each stopping one rule for one program");
         return list;
     }
 
@@ -1021,13 +1052,15 @@ public sealed partial class Composition : IDisposable
         // own directory, the way the vault, triage and heartbeat paths already are.
         var jsonlPath = ResolvePath(t.JsonlPath);
         var auditPath = ResolvePath(t.AuditPath);
+        // Both files roll over at telemetry.maxFileMegabytes, keeping telemetry.keepFiles older ones (U21).
+        var rotation = LogRotation.From(t);
 
         var sinks = new List<IEventSink>();
         try
         {
             // A path that cannot be written is found now, not after the first incident has been lost to it.
             JsonlSink.CheckWritable(jsonlPath);
-            sinks.Add(native ? new JsonlSink(jsonlPath) : new FormattingSink(jsonlPath, formatter));
+            sinks.Add(native ? new JsonlSink(jsonlPath, rotation) : new FormattingSink(jsonlPath, formatter, rotation));
         }
         catch (Exception ex) { log.Error("incident log unavailable; incidents are NOT being written to a file (check telemetry.jsonlPath)", ex); }
 
@@ -1038,7 +1071,7 @@ public sealed partial class Composition : IDisposable
         {
             // The integrity warning goes through the logger so it reaches every sink and
             // the console, not just stderr.
-            var a = new AuditLogSink(auditPath, m => log.Info("AUDIT WARNING: " + m));
+            var a = new AuditLogSink(auditPath, m => log.Info("AUDIT WARNING: " + m), rotation);
             sinks.Add(a);
             audit = a;
         }
@@ -1132,10 +1165,10 @@ public sealed partial class Composition : IDisposable
 
             _verifier.UpdateAllowlist(next.Allowlist);
             _profileHolder.OwnStores = MonitoringProfiles.ExemptsOwnStores(next.Detection.Profile);
-            Host.ApplyDetectionConfig(
-                next.Detection.WarnThreshold, next.Detection.QuarantineThreshold,
-                next.Detection.CorrelationWindowSeconds, next.Detection.TrustDiscount,
-                next.Detection.AutoKill);
+            ApplyDetectionPosture(next);
+
+            // The loaders' Info lines are kept for the one line this reload ends with; their warnings go out at once (U14).
+            var reloadLog = new ReloadLog(Log);
 
             // Rules and indicator feeds reload live. The holders are what the engine holds
             // a reference to, so swapping their contents takes effect on the next signal
@@ -1143,25 +1176,24 @@ public sealed partial class Composition : IDisposable
             // The swap is unconditional: setting enableRuleEngine:false must actually DISARM
             // the loaded packs. Keeping the previous set when the new one is empty would make
             // "turn the rule engine off" a silent no-op with the old rules still firing.
-            var rules = LoadRules(next.Detection, Log, out var packs);
+            int rulesBefore = Rules.Rules.Count;
+            var rules = LoadRules(next.Detection, reloadLog.Logger, out var packs);
             _ruleHolder.BudgetExhaustedAlert = msg => Log.Info("WARNING: " + msg);
             _ruleHolder.Set(rules);
             Rules = rules;
-            Log.Info(next.Detection.EnableRuleEngine
-                ? $"rules reloaded: {DescribeRules(packs)}"
-                : "rules disarmed: enableRuleEngine is off, builtin detections only");
 
-            var feed = LoadIntel(next.Intel, Log);
+            var feed = LoadIntel(next.Intel, reloadLog.Logger);
             _intelHolder.Set(feed);
             Intel = feed;
 
             // Same unconditional swap as the rule packs: disabling the watchlist, or
             // deleting an entry, has to actually disarm it.
-            var watch = LoadWatchlist(next.Watchlist, Log);
+            var watch = LoadWatchlist(next.Watchlist, reloadLog.Logger);
             _watchHolder.Set(watch);
             Watchlist = watch;
-            if (watch.Count == 0)
-                Log.Info(next.Watchlist.Enabled ? "watchlist: empty" : "watchlist: disabled");
+            // The same for the exceptions: the engine applies a new list to the processes it follows. Refused entries are
+            // warnings at once; the count joins the one line this reload ends with.
+            _exceptionsHolder.Set(LoadExceptions(next.Detection, reloadLog.Logger));
 
             ApiPolicy = BuildApiPolicy(next.Api.Studio);
 
@@ -1172,10 +1204,10 @@ public sealed partial class Composition : IDisposable
             // control server, the scanner, the vault, the playbook, monitor selection and the
             // immutable half of EngineOptions. Warning about only a few of those taught
             // operators to trust a reload that had quietly ignored their edit, so name every
-            // changed restart-only setting in one line.
+            // changed restart-only setting, in the one line that says what the reload changed.
             var pending = RestartRequiredChanges(Config, next);
-            if (pending.Count > 0)
-                Log.Info("note: change takes effect after restart: " + string.Join(", ", pending));
+            Log.Info(ConfigReloadSummary.Describe(ConfigReloadSummary.Changed(Config, next), pending, next, packs, rulesBefore,
+                rules.Rules.Count, watch, feed));
             // The syslog and webhook outputs are the Forwarder's; say so again if the new config wants one and none runs.
             ForwarderNotice.Log(next.Telemetry, Log.Info);
 
@@ -1262,6 +1294,8 @@ public sealed partial class Composition : IDisposable
         Text("telemetry.format", ot.Format, nt.Format);
         Text("telemetry.jsonlPath", ot.JsonlPath, nt.JsonlPath);
         Text("telemetry.auditPath", ot.AuditPath, nt.AuditPath);
+        Number("telemetry.maxFileMegabytes", ot.MaxFileMegabytes, nt.MaxFileMegabytes);
+        Number("telemetry.keepFiles", ot.KeepFiles, nt.KeepFiles);
         // telemetry.syslog and telemetry.webhook are the Forwarder's: it reads them itself and applies a change without a restart.
 
         var oi = old.Intel; var ni = next.Intel;
@@ -1407,6 +1441,7 @@ public sealed partial class Composition : IDisposable
 
     public void Dispose()
     {
+        try { _avBridgeNotice?.Dispose(); } catch { }
         SaveSession();
         try { _configWatcher?.Dispose(); } catch { }
         try { _control?.Dispose(); } catch { }
@@ -1476,6 +1511,17 @@ internal sealed class WatchlistHolder
     private volatile Watchlist _list = Watchlist.Empty;
     public Watchlist List => _list;
     public void Set(Watchlist list) => _list = list;
+}
+
+/// <summary>
+/// Same atomic-swap treatment for detection.exceptions. The engine reads the list on its own thread and applies a new
+/// one to the processes it follows (it takes back what an excepted rule already gave them).
+/// </summary>
+internal sealed class ExceptionsHolder
+{
+    private volatile DetectionExceptionList _list = DetectionExceptionList.Empty;
+    public DetectionExceptionList List => _list;
+    public void Set(DetectionExceptionList list) => _list = list;
 }
 
 /// <summary>

@@ -429,10 +429,29 @@ public sealed class BruceHost : IDisposable
         _log.Info(monitorOnly
             ? "response mode: monitor (automatic response OFF)"
             : "response mode: ENFORCE (playbook actions now run automatically)");
+        if (monitorOnly) return;
+        // The operator chose to leave what monitor mode reported as reported: only new detections are contained.
+        if (Environment.TickCount64 < Interlocked.Exchange(ref _keepReportedUntil, 0))
+        {
+            _log.Info("enforce mode: processes flagged in monitor mode stay reported; only new detections are contained");
+            return;
+        }
         // Processes monitor mode only reported are still marked Contained, which would turn
         // every later verdict into an incident update: re-arm them on the owner thread.
-        if (!monitorOnly) TryPost(new RearmSkippedCommand());
+        TryPost(new RearmSkippedCommand());
     }
+
+    // Until when (Environment.TickCount64) the next switch to enforce leaves the reported processes alone; 0 for not at all.
+    private long _keepReportedUntil;
+
+    /// <summary>
+    /// The desktop app's "leave them as reported" when enforce mode is turned on: the next switch from monitor to enforce, within a
+    /// minute, does not re-arm the processes monitor mode reported (<see cref="DetectionEngine.RearmSkippedContainment"/>), so enforce
+    /// applies to new detections only. One switch only; it lapses after the minute, so a save that never happened cannot carry the
+    /// choice to a later switch. <paramref name="keep"/> false withdraws it.
+    /// </summary>
+    public void KeepReportedOnNextEnforce(bool keep = true)
+        => Interlocked.Exchange(ref _keepReportedUntil, keep ? Environment.TickCount64 + 60_000 : 0);
 
     /// <summary>Quarantine verdicts held back by the failed-containment pause, since start.</summary>
     public long VerdictsInBackoff => Interlocked.Read(ref _verdictsInBackoff);
@@ -933,8 +952,8 @@ public sealed class BruceHost : IDisposable
     public ActionResult Kill(int pid, long generation = 0) => PostAction(ActionKind.Kill, pid, generation);
     public ActionResult Info(int pid) => PostAction(ActionKind.Info, pid, 0);
 
-    /// <summary>Apply a hot-reloaded detection posture on the owner thread.</summary>
-    public void ApplyDetectionConfig(int warn, int quarantine, int windowSeconds, int trustDiscount, bool autoKill)
+    /// <summary>Apply a hot-reloaded detection posture on the owner thread. False when it could not be handed over (said as an error).</summary>
+    public bool ApplyDetectionConfig(int warn, int quarantine, int windowSeconds, int trustDiscount, bool autoKill)
     {
         bool posted = TryPost(new ConfigCommand
         {
@@ -950,6 +969,7 @@ public sealed class BruceHost : IDisposable
         if (!posted)
             _log.Error("detection config reload not applied",
                 new InvalidOperationException("control queue full or agent shutting down"));
+        return posted;
     }
 
     /// <summary>

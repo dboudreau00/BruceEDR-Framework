@@ -71,6 +71,12 @@ public sealed record IncidentCase
     public IReadOnlyList<string> StagedArchives { get; init; } = Array.Empty<string>();
     public IReadOnlyList<IncidentStep> Steps { get; init; } = Array.Empty<IncidentStep>();
 
+    /// <summary>What the analyst concluded: <see cref="FalsePositive"/> once the verdict was marked reviewed on the Dashboard, else "".</summary>
+    public string Disposition { get; init; } = "";
+
+    /// <summary>The disposition of a verdict marked reviewed as a false positive.</summary>
+    public const string FalsePositive = "false positive";
+
     /// <summary>Keys are used as file names; this is the only shape the store accepts.</summary>
     public static bool IsValidKey(string? key) => key is { Length: > 0 and <= 80 } && key.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 

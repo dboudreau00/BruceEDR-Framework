@@ -115,6 +115,8 @@ public sealed class ThreatRow : ViewModelBase
     /// </summary>
     public string Started { get; private set; } = "";
     public bool HasStarted => Started.Length > 0;
+    /// <summary>When the process started (or was first seen, for one that ran before monitoring): the vault lists only its files from then on.</summary>
+    public DateTime StartUtc { get; private set; }
     public IReadOnlyList<string> Reasons { get; private set; } = Array.Empty<string>();
     public IReadOnlyList<string> StagedArchives { get; private set; } = Array.Empty<string>();
     /// <summary>MITRE ATT&amp;CK technique ids observed for this process.</summary>
@@ -192,6 +194,7 @@ public sealed class ThreatRow : ViewModelBase
         FirstSeen = s.FirstSeenUtc.ToLocalTime().ToString("HH:mm:ss");
         Parent = s.Ancestry.Count > 0 ? s.Ancestry[0] : s.ParentPid > 0 ? $"pid {s.ParentPid}" : "";
         Started = s.StartSeen ? StartedText(s.StartedUtc) : "before monitoring";
+        StartUtc = s.StartSeen ? s.StartedUtc : s.FirstSeenUtc;
         Ended = s.Terminated || s.Exited;
         Reasons = s.Reasons;
         SyncReasonRows(s, explainer);
@@ -290,6 +293,13 @@ public sealed class EventRow
     public bool HasScore => Raw.Score > 0;
     /// <summary>"Would contain" or "Would not contain" on the line the engine writes in monitor mode after a contain verdict; "" otherwise.</summary>
     public string StateWord { get; }
+
+    /// <summary>The line names its program by the full path, so Allow can name exactly that file.</summary>
+    public bool CanAllow => HasProcess && System.IO.Path.IsPathFullyQualified(Raw.Image ?? "");
+    /// <summary>The tooltip of the Allow item on this line: what it does, or why it is off.</summary>
+    public string AllowHint => HasProcess
+        ? ProgramAllow.Hint(true, false, Raw.Image ?? "", Process)
+        : "This line is about BruceEDR itself, not about a program.";
 
     private readonly DateTime _arrivedUtc = DateTime.UtcNow;
     /// <summary>True for a couple of seconds after arrival, so only new rows flash, not a re-filtered list.</summary>

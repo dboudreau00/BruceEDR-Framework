@@ -37,7 +37,26 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
         : SignatureUnverified ? "signature could not be verified"
         : "unsigned";
 
-    private static readonly ConcurrentDictionary<string, (string? Publisher, bool AdminOnly, bool Unverified, long Tick)> Cache =
+    /// <summary>
+    /// What identifies the file's contents without reading them: its size and its write and creation times. The cache below
+    /// is keyed by path, and a path can be given another file (a standard user can write a per-user program's folder), so an
+    /// answer is reused only while the file is the one it was read from. Overwriting a file changes its write time; setting
+    /// the time back by hand is the one thing this does not see, which is why an allow entry that names a signer reads the
+    /// signature itself and never asks this cache.
+    /// </summary>
+    private readonly record struct FileStamp(long Length, long LastWriteTicks, long CreatedTicks);
+
+    private static FileStamp StampOf(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks) : new FileStamp(-1, 0, 0);
+        }
+        catch { return new FileStamp(-2, 0, 0); }
+    }
+
+    private static readonly ConcurrentDictionary<string, (string? Publisher, bool AdminOnly, bool Unverified, long Tick, FileStamp Stamp)> Cache =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly long CacheTtlMs = (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
     private const int CacheLimit = 1024;
@@ -83,12 +102,15 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
     private static (string? Publisher, bool AdminOnly, bool Unverified) FileStanding(string path)
     {
         long now = Environment.TickCount64;
-        if (Cache.TryGetValue(path, out var hit) && now - hit.Tick < CacheTtlMs) return (hit.Publisher, hit.AdminOnly, hit.Unverified);
+        // Taken before the file is read, so a file swapped while it is verified does not match the stamp at the next look.
+        var stamp = StampOf(path);
+        if (Cache.TryGetValue(path, out var hit) && now - hit.Tick < CacheTtlMs && hit.Stamp == stamp)
+            return (hit.Publisher, hit.AdminOnly, hit.Unverified);
         var (state, publisher) = AuthenticodeVerifier.Inspect(path);
         bool unverified = state == SignatureState.Unverified;
         bool adminOnly = KernelPolicy.WriteRisk(path) is null;
         if (Cache.Count >= CacheLimit) Cache.Clear();
-        Cache[path] = (publisher, adminOnly, unverified, now);
+        Cache[path] = (publisher, adminOnly, unverified, now, stamp);
         return (publisher, adminOnly, unverified);
     }
 }

@@ -7,6 +7,13 @@
   and it does not start monitoring: the app opens on its set-up screen, in monitor mode, and
   nothing is watched until someone presses Start.
 
+  Of the companions, only the antivirus bridge (feature AvBridge) is selected on a fresh install,
+  and its own service is installed and started: the shipped config switches on Microsoft
+  Defender's detections and the antivirus second opinion, which are its work. It scans and reads
+  only and hands what it finds to the core once monitoring runs. Scout and the Forwarder are left
+  out. An upgrade keeps each companion feature as the installed version had it (MajorUpgrade
+  migrates the feature states), and Apps, BruceEDR, Modify adds or removes any of them.
+
   The folder is fixed on purpose: the uninstall clean-up runs BruceEDR.exe as SYSTEM, so it
   must live where only administrators can write. Hence no folder page, and a private
   directory property that a command line cannot override.
@@ -109,8 +116,8 @@
           <ComponentRef Id="Forwarder_deps_json" />
           <ComponentRef Id="Forwarder_runtimeconfig_json" />
         </Feature>
-        <Feature Id="AvBridge" Title="AvBridge" Level="2" Description="Check files with antivirus and receive Defender detections.">
-          <Level Value="1" Condition="WIX_UPGRADE_DETECTED" />
+        <!-- Level 1: selected on a fresh install too (see the top). An upgrade keeps the state the installed version had. -->
+        <Feature Id="AvBridge" Title="AvBridge" Level="1" Description="Check files with antivirus and receive Defender detections.">
           <ComponentGroupRef Id="SharedRuntime" />
           <ComponentRef Id="AvBridge_exe" />
           <ComponentRef Id="AvBridge_dll" />

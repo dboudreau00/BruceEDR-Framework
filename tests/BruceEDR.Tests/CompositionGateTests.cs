@@ -117,13 +117,13 @@ public sealed class CompositionGateTests : IDisposable
     }
 
     [Fact]
-    public void Startup_Notes_That_Revocation_Checking_Is_Off()
+    public void Startup_Leaves_The_Revocation_Advice_To_The_Doctor()
     {
+        // U14: it is a choice made once, not a line at every start that a new user cannot act on; --doctor reports it.
         var sink = new CaptureSink();
         using var comp = Build(sink, checkRevocation: false);
 
-        Assert.Contains(sink.Snapshot(),
-            e => e.Level == "INFO" && e.Message.Contains("allowlist.checkRevocation is false"));
+        Assert.DoesNotContain(sink.Snapshot(), e => e.Message.Contains("allowlist.checkRevocation"));
     }
 
     [Fact]

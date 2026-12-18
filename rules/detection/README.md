@@ -119,9 +119,19 @@ may be true).
 | `trusted` | `true` when the image is Authenticode-signed by a publisher on your trusted-publisher list |
 | `platform` | The Windows component the process verifiably is (`wmiprvse.exe`, `msmpeng.exe`, `svchost.exe`, `system`, ...), or empty. Set only when the image sits at that component's own location in a folder no standard user can write, so unlike `processName` it cannot be had by renaming a file. Use it in a `none` list instead of a process name. |
 | `ownStore` | `true` when the monitoring profile is **neutral** and the file is under an AppData or ProgramData folder named after the process itself (or after the folder it is installed in), such as `Example Bot.exe` reading `AppData\Roaming\Example Bot\Network\Cookies`; otherwise `false`, and always `false` under the aggressive profile. By name, so it is not proof of identity: use it in a `none` list on rules about browser and chat-app stores, where the owner reading its own data is the false positive. |
+| `browser` | `true` when the process is a web browser at work: a known browser program (Chrome, Edge, Firefox, Brave, Opera, Vivaldi and a few more) that is signed and installed where only administrators write, or whose valid signature names that browser's own vendor (a per-user Chrome signed by Google). A program that only has a browser's name is not one. Use it in a `none` list on rules about domains a person visits on purpose, where a script or a downloader fetching from them is the signal and a browser visiting them is not. |
+| `signedProgram` | `true` when a valid Authenticode signature covers the image, from any publisher, and the program is not a shell, script engine, interpreter or proxy program (PowerShell, cmd, the Windows script hosts, rundll32, msiexec, Python and the rest of the shared host list). Those are signed too, but they run whatever they are given, so this is never `true` for them. |
+| `installedProgram` | `true` when the program is signed and installed where only administrators can write (Program Files, System32), or Windows runs it protected, and it is not a shell, script engine, interpreter or proxy program. This is what security, backup, monitoring and overlay software is. |
 
 `primaryTarget` is whichever path-like field the signal actually carries, so one rule can
 cover files, registry keys, pipes and domains at once.
+
+> **`imagePath` on a live process start is read from the process.** The kernel's start event names only the file
+> (`svchost.exe`), not its folder. When a rule asks for `imagePath` and the signal carries a bare name, the engine reads
+> the full path from the process itself, once, while the process exists. A process that had already exited has no path,
+> so a rule that judges a folder (a `none` list of paths, or a negative match such as "not under C:\Windows\System32")
+> must also require a full path (`^[a-z]:\\`), or it reads a bare name as "the wrong folder". Replays and recordings
+> carry full paths, so only a live run shows the difference.
 
 > **`NamedPipe` has no live producer.** No shipped monitor emits it; it exists for replay
 > traces and tests, and the builtin named-pipe C2 heuristic is dead on a running agent.

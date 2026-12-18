@@ -102,6 +102,15 @@ public sealed class EngineDependencies
     public Func<Watchlist?>? WatchlistProvider { get; init; }
 
     /// <summary>
+    /// The operator's exceptions (<c>detection.exceptions</c>): one rule stops counting for one program. Static binding; a
+    /// host that reloads its config supplies <see cref="ExceptionsProvider"/>. Null or empty excepts nothing.
+    /// </summary>
+    public DetectionExceptionList? Exceptions { get; init; }
+
+    /// <summary>Late-bound exceptions, so an edited list takes effect without a restart, and is applied to running processes.</summary>
+    public Func<DetectionExceptionList?>? ExceptionsProvider { get; init; }
+
+    /// <summary>
     /// Resolves a pid to an image name when the process tree has never seen it (anything
     /// that started before the agent did -- lsass, for one). Defaults to a live OS lookup;
     /// tests supply a table. Null disables resolution and ProcessAccess events keep only
@@ -146,6 +155,30 @@ public sealed class EngineDependencies
     public Func<string, bool>? TrustedPublisher { get; init; }
 
     /// <summary>
+    /// Whether a publisher the operator trusts signed the image of the process running as a pid now, or null when that
+    /// process cannot be read (it has exited, or access is denied). Asked instead of the constructor's trust check when set.
+    /// On null the engine judges the file the process's own events named, by path, and only where no standard user could
+    /// have put it (<see cref="Standing"/> and <see cref="TrustedPublisher"/>). Null, the default, keeps the constructor's
+    /// check, which never says "cannot read".
+    /// </summary>
+    public Func<int, bool?>? ProcessTrust { get; init; }
+
+    /// <summary>
+    /// Reads who signed the file at a path, now, from the file itself: (a valid signature covers it, the publisher). Never
+    /// answered from a cache. An allow entry that names a signer asks this once for each new process, because a standard
+    /// user can put another file at a per-user program's path and the entry must not match it. Null, the default, falls back
+    /// to <see cref="Standing"/>, which tests fake.
+    /// </summary>
+    public Func<string, (bool Signed, string Publisher)>? FileSignature { get; init; }
+
+    /// <summary>
+    /// Changes when a config reload changes who is trusted (the trusted-publisher list, pinned thumbprints). The engine then
+    /// drops every process's signature verdict, discount line included, and judges the flagged ones again at once. Null,
+    /// the default, never changes.
+    /// </summary>
+    public Func<long>? TrustVersion { get; init; }
+
+    /// <summary>
     /// True under the neutral monitoring profile: a program reading a folder named after itself is not scored for it. Read on
     /// every signal, so a profile change applies live. Null, the default, is the aggressive profile.
     /// </summary>
@@ -176,6 +209,8 @@ public sealed class EngineDependencies
     internal IocFeed? CurrentIntel() => IntelProvider is null ? Intel : IntelProvider();
     /// <summary>Resolves the watchlist in force right now.</summary>
     internal Watchlist? CurrentWatchlist() => WatchlistProvider is null ? Watchlist : WatchlistProvider();
+    /// <summary>Resolves the exceptions in force right now.</summary>
+    internal DetectionExceptionList? CurrentExceptions() => ExceptionsProvider is null ? Exceptions : ExceptionsProvider();
     /// <summary>Observed endpoint inventory, fed from network and DNS signals.</summary>
     public ApiSurfaceInventory? Surface { get; init; }
     /// <summary>
@@ -302,6 +337,7 @@ public sealed class DetectionEngine
         _bursts = new FileBurstAnalyzer(opt.MassRenameMinFiles, opt.MassRenameWindow, opt.RansomNoteMinFolders, opt.RecoveryInhibitedWindow);
         Apply(opt.WarnThreshold, opt.QuarantineThreshold,
               (int)opt.CorrelationWindow.TotalSeconds, opt.TrustDiscount);
+        _trustVersion = ReadTrustVersion();
     }
 
     /// <summary>Number of processes currently tracked. Exposed for metrics and tests.</summary>
@@ -325,6 +361,8 @@ public sealed class DetectionEngine
         var results = new List<DetectionResult>();
         _sideResults.Clear();
         MaybePrune();
+        ApplyExceptionsChange(_clock.UtcNow);
+        ApplyTrustChange(_clock.UtcNow);
 
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
             return results;
@@ -599,6 +637,8 @@ public sealed class DetectionEngine
     public IReadOnlyList<ProfileSnapshot> Snapshot(bool onlyContained)
     {
         ApplyWatchlistChange();
+        ApplyExceptionsChange(_clock.UtcNow);
+        ApplyTrustChange(_clock.UtcNow);
         var list = new List<ProfileSnapshot>();
         foreach (var p in _profiles.Values)
         {
@@ -652,6 +692,174 @@ public sealed class DetectionEngine
         _listedWatchlistVersion = list.Version;
         var now = _clock.UtcNow;
         foreach (var p in _profiles.Values) EvaluateWatchlist(p, now);
+    }
+
+    private long _appliedExceptions;
+
+    /// <summary>
+    /// A reloaded exception list otherwise reaches a running process only for what it does next: what an excepted rule had
+    /// already given it stayed, and so did its row. Each new list is applied once to every profile: the points the rule
+    /// gave a process it now names are taken back with a reason line, once per rule and process, and a warning or a
+    /// monitor-mode "would contain" that no longer holds is withdrawn, so the row drops at once. A process that was
+    /// actually frozen stays so until someone releases it. Owner thread only.
+    /// </summary>
+    private void ApplyExceptionsChange(DateTime now)
+    {
+        var list = _deps.CurrentExceptions();
+        long version = list?.Version ?? 0;
+        if (version == _appliedExceptions) return;
+        _appliedExceptions = version;
+        if (list is null || list.Count == 0) return;
+        foreach (var p in _profiles.Values) TakeBackExcepted(p, list, now);
+    }
+
+    private void TakeBackExcepted(ThreatProfile p, DetectionExceptionList list, DateTime now)
+    {
+        Dictionary<string, (int Points, bool Recovery)>? given = null;
+        foreach (var r in p.ReasonLog)
+        {
+            if (r.RuleId.Length == 0 || !list.Names(r.RuleId)) continue;
+            given ??= new Dictionary<string, (int, bool)>(StringComparer.OrdinalIgnoreCase);
+            given.TryGetValue(r.RuleId, out var sum);
+            given[r.RuleId] = (sum.Points + r.Points, sum.Recovery || r.Techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase));
+        }
+        if (given is null) return;
+
+        ExceptionSubject? subject = null;
+        bool taken = false;
+        foreach (var (rule, (points, recovery)) in given)
+        {
+            if (points <= 0 || p.FiredOnce.Contains(TakenBackKey + rule)) continue;
+            subject ??= SubjectOf(p);
+            if (list.Find(rule, subject) is not { } exception) continue;
+            p.FiredOnce.Add(TakenBackKey + rule);
+            p.FiredOnce.Add(ExceptedKey + rule);   // this line says it; later hits of the rule add nothing more
+            // Never below zero: points decay took off already are not taken twice, and no credit is banked.
+            int back = Math.Min(points, p.Score);
+            if (back <= 0) continue;
+            p.Add(-back, $"Taken back: your exception for {rule} on this program{NoteOf(exception)}", rule, Array.Empty<string>(), now);
+            if (recovery) p.UndiscountedPoints = Math.Max(0, p.UndiscountedPoints - back);
+            taken = true;
+        }
+        if (!taken) return;
+
+        int verdictScore = VerdictScoreOf(p);
+        // A monitor-mode "would contain" froze nothing: when the score no longer reaches contain, the verdict goes with it.
+        if (p.Contained && p.ContainmentSkipped && !p.Terminated && verdictScore < _quarantine && p.ForcedVerdict != Verdict.Quarantine)
+        {
+            p.Contained = false;
+            p.ContainmentSkipped = false;
+            p.WouldNotContain = "";
+            p.ReportedTechniques = 0;
+        }
+        // Below the warn score again: a later climb is told, as a new warning.
+        if (verdictScore < _warn && p.ForcedVerdict is null && !p.Contained) p.WarnRaised = false;
+    }
+
+    private const string ExceptedKey = "exception:";
+    private const string TakenBackKey = "exception-taken-back:";
+
+    private long _trustVersion;
+
+    private long ReadTrustVersion()
+    {
+        try { return _deps.TrustVersion?.Invoke() ?? 0; }
+        catch { return _trustVersion; }
+    }
+
+    /// <summary>
+    /// A reload changed who is trusted. The signature verdict was taken once per process, so a publisher trusted while its
+    /// program ran (Settings says the change applies live) changed nothing for that program, and one taken off the list
+    /// kept its discount. Every profile's verdict is dropped, discount line included, and the flagged ones are judged again
+    /// at once, so their rows change now; the others are judged when they next reach the warn score. Owner thread only.
+    /// </summary>
+    private void ApplyTrustChange(DateTime now)
+    {
+        if (_deps.TrustVersion is null) return;
+        long version = ReadTrustVersion();
+        if (version == _trustVersion) return;
+        _trustVersion = version;
+        foreach (var p in _profiles.Values)
+        {
+            if (!p.SignatureChecked && !p.Trusted) continue;
+            p.SignatureChecked = false;
+            p.SignatureAttempts = 0;
+            if (p.Trusted)
+            {
+                p.Trusted = false;
+                // The discount line goes with the verdict; Reasons and ReasonLog are kept in step, one line each.
+                for (int i = p.ReasonLog.Count - 1; i >= 0; i--)
+                {
+                    if (!string.Equals(p.ReasonLog[i].RuleId, "builtin-trust-discount", StringComparison.Ordinal)) continue;
+                    p.ReasonLog.RemoveAt(i);
+                    if (i < p.Reasons.Count) p.Reasons.RemoveAt(i);
+                }
+            }
+            if (p.Score >= _warn) CheckTrust(p, now);
+        }
+    }
+
+    private static string NoteOf(DetectionException e) => e.Note.Length > 0 ? $" ({e.Note})" : "";
+
+    /// <summary>
+    /// The exception in force that stops <paramref name="ruleId"/> for this process, or null. Cheap when no exception names
+    /// the rule; otherwise it describes the process as the exception sees it (<see cref="SubjectOf"/>).
+    /// </summary>
+    private DetectionException? ExceptionFor(ThreatProfile p, string ruleId)
+    {
+        if (ruleId.Length == 0 || _deps.CurrentExceptions() is not { Count: > 0 } list || !list.Names(ruleId)) return null;
+        return list.Find(ruleId, SubjectOf(p));
+    }
+
+    /// <summary>One 0-point line per rule and process: the rule was not counted, and whose exception stopped it.</summary>
+    private static void NoteExcepted(ThreatProfile p, DetectionException e, DateTime nowUtc)
+    {
+        if (!p.FiredOnce.Add(ExceptedKey + e.RuleId)) return;
+        p.Add(0, $"Not counted: your exception for {e.RuleId} on this program{NoteOf(e)}", e.RuleId, Array.Empty<string>(), nowUtc);
+    }
+
+    /// <summary>
+    /// The process as an exception sees it: the image only by its full path, the program that started it from the tree, its
+    /// hash and signature read only if an exception names them.
+    /// </summary>
+    private ExceptionSubject SubjectOf(ThreatProfile p)
+    {
+        if (!Path.IsPathFullyQualified(p.ImagePath)) StandingOf(p);   // a live lookup can name the file
+        return new ExceptionSubject
+        {
+            ProcessName = p.ProcessName,
+            ImagePath = Path.IsPathFullyQualified(p.ImagePath) ? p.ImagePath : "",
+            ParentImagePath = ParentImageOf(p),
+            CommandLine = p.CommandLine,
+            Sha256 = () => ImageSha256(p),
+            Signature = () =>
+            {
+                var standing = StandingOf(p);
+                return (standing.Signed, standing.Publisher);
+            },
+        };
+    }
+
+    /// <summary>The full path of the program that started this one, as the process tree knows it, or "".</summary>
+    private string ParentImageOf(ThreatProfile p)
+    {
+        if (p.ParentPid <= 0 || _deps.Tree is not { } tree || !OwnsPid(p) || tree.Get(p.Pid) is null) return "";
+        var parent = tree.Ancestors(p.Pid, 1).FirstOrDefault();
+        return parent is null ? "" : FullImageOf(parent);
+    }
+
+    /// <summary>The image's SHA-256 through the host's cached hasher, or null when it cannot be read.</summary>
+    private string? ImageSha256(ThreatProfile p)
+    {
+        if (p.Sha256.Length > 0) return p.Sha256;
+        if (_deps.ImageHash is not { } hasher || !Path.IsPathFullyQualified(p.ImagePath)) return null;
+        try
+        {
+            string? sha = hasher(p.ImagePath);
+            if (!string.IsNullOrEmpty(sha)) p.Sha256 = sha;
+            return sha;
+        }
+        catch { return null; }
     }
 
     // Keep the verdict latch so the next signal does not immediately contain the process again.
@@ -799,9 +1007,15 @@ public sealed class DetectionEngine
         string file = (s.FilePath ?? "").ToLowerInvariant();
         // Once per fragment: a program loading its own vnc*.dll five times is one remote-control module, not five.
         foreach (var frag in IocDatabase.SuspiciousModuleFragments)
-            if (file.Contains(frag) && Repeats(p, "builtin-rat-module", frag))
+        {
+            if (!file.Contains(frag)) continue;
+            // A VNC server or viewer IT installed loads modules named after itself. A product name does not score in a
+            // signed program installed where only administrators write; a malware family's name always does.
+            if (Array.IndexOf(IocDatabase.RemoteControlProductFragments, frag) >= 0 && InstalledProgram(p)) continue;
+            if (Repeats(p, "builtin-rat-module", frag))
                 Observe(p, 50, $"Loaded remote-control/injection module '{frag}'", "builtin-rat-module",
                         Tech("T1219", "T1055"), s.TimestampUtc);
+        }
     }
 
     private void RuleFileCreate(ThreatProfile p, Signal s)
@@ -829,15 +1043,23 @@ public sealed class DetectionEngine
         // SAME archive (e.g. two overlapping FileSystemWatchers, or ETW + watcher) can't
         // score the process twice. Read-only opens (ETW Detail == "open") of an existing
         // archive in Temp are not archive creation/staging. Every staged archive is recorded,
-        // so containment can still vault them all, but only the first few score: an installer
-        // unpacking six cabinets is staging once, not six times.
+        // so containment can still vault them all, but only the first scores: an installer
+        // unpacking six cabinets is staging once, not six times. A signed program that is not a
+        // shell, script engine or proxy program scores half: installers and updaters unpack
+        // into Temp and ProgramData all day.
         if (isArchive && inStaging && !string.Equals(s.Detail, "open", StringComparison.Ordinal)
             && p.StagedArchives.Add(file))
         {
             p.ArchiveStagedUtc = s.TimestampUtc;
-            if (Repeats(p, "builtin-archive-staged", file))
-                Observe(p, 30, "Created archive in a staging directory", "builtin-archive-staged",
-                        Tech("T1560", "T1074.001"), s.TimestampUtc);
+            if (p.FiredOnce.Add("builtin-archive-staged"))
+            {
+                if (SignedProgram(p))
+                    Observe(p, 15, "A signed program created an archive in a staging directory (counted once per process)",
+                            "builtin-archive-staged", Tech("T1560", "T1074.001"), s.TimestampUtc);
+                else
+                    Observe(p, 30, "Created archive in a staging directory", "builtin-archive-staged",
+                            Tech("T1560", "T1074.001"), s.TimestampUtc);
+            }
 
             if (p.CredentialAccessUtc is { } c && s.TimestampUtc - c <= _window
                 && Repeats(p, "builtin-collect-then-stage", file))
@@ -1007,9 +1229,11 @@ public sealed class DetectionEngine
 
         if (p.ArchiveStagedUtc is { } t && s.TimestampUtc - t <= _window)
         {
+            // Collect, stage, send: only a process that collected something first. Every installer, package manager and
+            // curl -o writes an archive into Temp and then connects, and each of them scored 45 for it.
             // Once per address and for a few addresses: every connection in the window used to add 45.
-            if (Repeats(p, "builtin-exfil-chain", s.RemoteAddress ?? ""))
-                Score(p, 45, $"Outbound to {endpoint} shortly after staging an archive (collect->exfil)",
+            if (Collected(p) && Repeats(p, "builtin-exfil-chain", s.RemoteAddress ?? ""))
+                Score(p, 45, $"Outbound to {endpoint} shortly after staging an archive of what it collected (collect, stage, send)",
                       "builtin-exfil-chain", Tech("T1041", "T1567"), s.TimestampUtc);
         }
         // Once per address and for a few addresses only. Scored per connection, a browser that one false
@@ -1028,6 +1252,35 @@ public sealed class DetectionEngine
         AnalyzeBeacon(p, endpoint, s.TimestampUtc);
     }
 
+    /// <summary>
+    /// The process collected something before it staged an archive and connected: it read a credential or secret store, or
+    /// a reason that counted for it names a collection technique (data from the local system, automated collection,
+    /// archiving with a utility, credentials from stores, files or memory, web session cookies).
+    /// </summary>
+    private static bool Collected(ThreatProfile p)
+    {
+        if (p.CredentialAccessUtc is not null) return true;
+        foreach (var r in p.ReasonLog)
+            if (r.Points > 0 && r.Techniques.Any(IsCollectionTechnique)) return true;
+        return false;
+    }
+
+    private static bool IsCollectionTechnique(string t)
+        => t.Equals("T1005", StringComparison.OrdinalIgnoreCase) || t.Equals("T1119", StringComparison.OrdinalIgnoreCase) ||
+           t.Equals("T1560.001", StringComparison.OrdinalIgnoreCase) || t.Equals("T1539", StringComparison.OrdinalIgnoreCase) ||
+           InFamily(t, "T1555") || InFamily(t, "T1552") || InFamily(t, "T1003");
+
+    /// <summary>Credentials from password stores, web session cookies, unsecured credentials in files and the registry.</summary>
+    private static bool IsCredentialStoreTechnique(string t)
+        => InFamily(t, "T1555") || t.Equals("T1539", StringComparison.OrdinalIgnoreCase) || InFamily(t, "T1552");
+
+    private const string CredentialStoresCountedKey = "credential-stores-counted";
+
+    /// <summary>The technique, or one of its sub-techniques: "T1555" and "T1555.003" are both in the T1555 family.</summary>
+    private static bool InFamily(string technique, string family)
+        => technique.Equals(family, StringComparison.OrdinalIgnoreCase) ||
+           technique.StartsWith(family + ".", StringComparison.OrdinalIgnoreCase);
+
     // ------------------------------------------------------- builtin rules (v2)
 
     private void RuleRegistry(ThreatProfile p, Signal s)
@@ -1042,9 +1295,11 @@ public sealed class DetectionEngine
         string target = key + "|" + (s.RegistryValue ?? "").ToLowerInvariant();
         if (Monitoring.MonitorSupport.IsRunKeyPath(key) || key.Contains(@"\explorer\shell folders\startup"))
         {
-            // Opening or deleting the key is not persistence; a value written into it is.
+            // Opening or deleting the key is not persistence; a value written into it is. Every per-user app that starts
+            // with Windows writes its own Run value, so a signed program that is not a shell, script engine or proxy program
+            // scores as the pack rule does (25); a shell or reg.exe doing it is the pack's run-key-write-from-lolbin (50).
             if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail) && Repeats(p, "builtin-run-key", target))
-                Observe(p, 40, $"Wrote an autostart registry key: {Trim(s.RegistryKey)}",
+                Observe(p, SignedProgram(p) ? 25 : 40, $"Wrote an autostart registry key: {Trim(s.RegistryKey)}",
                         "builtin-run-key", Tech("T1547.001"), s.TimestampUtc);
         }
         else if (key.Contains(@"\image file execution options\"))
@@ -1075,8 +1330,48 @@ public sealed class DetectionEngine
         "iexplore.exe", "msedgewebview2.exe"
     };
 
-    private bool IsInstalledBrowser(ThreatProfile p)
-        => BrowserProcessNames.Contains(p.ProcessName) && StandingOf(p).Installed;
+    /// <summary>
+    /// A web browser at work (the <c>browser</c> rule field): a known browser program that is an installed program, or
+    /// whose valid signature names that browser's vendor, as a per-user Chrome's does. A program that only has the name is
+    /// not one.
+    /// </summary>
+    /// <summary>
+    /// The program's full path for a rule that judges where it runs from. A live process start names only the file
+    /// ("svchost.exe"), so the path is read from the process itself the first time a rule asks (the live lookup that names the
+    /// file promotes it onto the profile). A process that has exited, or whose pid passed to another, has none: "" then, and a
+    /// rule must not read a bare name as a wrong folder.
+    /// </summary>
+    private string FullImagePathOf(ThreatProfile p)
+    {
+        if (Path.IsPathFullyQualified(p.ImagePath)) return p.ImagePath;
+        if (p.Exited || !OwnsPid(p)) return "";
+        StandingOf(p);
+        return Path.IsPathFullyQualified(p.ImagePath) ? p.ImagePath : "";
+    }
+
+    /// <summary>
+    /// Who signed the file at the profile's path, read now. The cached standing answers by path for ten minutes, and the
+    /// folder of a per-user program is one a standard user can write: an allow entry that names a signer would match whatever
+    /// file had been put there since. A signature that cannot be read is no signature (fail closed).
+    /// </summary>
+    private (bool Signed, string Publisher) FreshSignatureOf(ThreatProfile p)
+    {
+        if (_deps.FileSignature is { } read && Path.IsPathFullyQualified(p.ImagePath))
+        {
+            try { return read(p.ImagePath); }
+            catch { return (false, ""); }
+        }
+        var standing = StandingOf(p);
+        return (standing.Signed, standing.Publisher);
+    }
+
+    private bool IsBrowser(ThreatProfile p)
+    {
+        string name = p.ProcessName.Length > 0 ? p.ProcessName : Path.GetFileName(p.ImagePath);
+        if (!BrowserProcessNames.Contains(name)) return false;
+        var standing = StandingOf(p);
+        return standing.Installed || (standing.Signed && OwnStores.IsBrowserVendor(name, standing.Publisher));
+    }
 
     private void RuleDns(ThreatProfile p, Signal s)
     {
@@ -1086,12 +1381,13 @@ public sealed class DetectionEngine
 
         if (!_opt.EnableDomainAnalysis) return;
 
-        // A genuine, Authenticode-signed browser installed in an admin-only directory resolves
-        // whatever third-party CDNs, ad networks and developer links appear on ordinary web pages.
-        // Recording p.Domains above preserves full surface inventory, timeline and IOC feed matching
-        // (MatchIndicators runs separately), while avoiding heuristic DGA/tunnel convictions on
-        // everyday browsing. Unsigned or user-writable look-alike "firefox.exe" copies still score.
-        if (IsInstalledBrowser(p)) return;
+        // A genuine browser (installed where only administrators write, or signed by its own vendor, as a
+        // per-user Chrome is) resolves whatever third-party CDNs, ad networks and developer links appear on
+        // ordinary web pages. Recording p.Domains above preserves full surface inventory, timeline and IOC
+        // feed matching (MatchIndicators runs separately), while avoiding heuristic DGA/tunnel convictions on
+        // everyday browsing. Unsigned or otherwise-signed look-alike "firefox.exe" copies still score. The
+        // rule packs' DNS branches ask the same question through the browser field.
+        if (IsBrowser(p)) return;
 
         var verdict = DomainAnalysis.Analyze(domain);
 
@@ -1152,8 +1448,10 @@ public sealed class DetectionEngine
             // is how hollowing starts, and still scores.
             if (IsOwnHelper(p, s.TargetPid)) return;
             // Security, monitoring and overlay software opens other processes for a living. Signed and
-            // installed where only administrators write, or run protected: not scored for it.
-            if (StandingOf(p).Installed) return;
+            // installed where only administrators write, or run protected: not scored for it. Not a shell,
+            // script engine or proxy program: PowerShell and rundll32 sit in System32 too, and injecting
+            // from one scored nothing.
+            if (InstalledProgram(p)) return;
             // Once per target and for a few targets. Per event, an antivirus or a network monitor
             // that opens every process with full rights reached thousands of points in minutes.
             if (p.ChangedTargets.Count >= MaxChangedTargets || p.ChangedTargets.Contains(s.TargetPid)) return;
@@ -1188,7 +1486,7 @@ public sealed class DetectionEngine
         var target = tree.Get(targetPid);
         if (target is null) return false;
         if (ChangedByAnother(target, p.Pid)) return false;
-        if (!SameImage(p, target)) return IsOwnSignedChild(p, target);
+        if (!SameImage(p, target)) return IsOwnSignedChild(p, target) || IsLaunchedProgram(p, target);
         var chain = new List<ProcessNode>(8) { target };
         chain.AddRange(tree.Ancestors(targetPid, maxDepth: 8));
         foreach (var node in chain)
@@ -1214,6 +1512,41 @@ public sealed class DetectionEngine
         return mine.Signed && its.Signed && mine.Publisher.Length > 0 &&
                string.Equals(mine.Publisher, its.Publisher, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The owner's decision D1: a signed launcher (Steam, a game launcher) opening a program it started itself, for its
+    /// overlay or to watch it, is its own business. The opener is a signed program that is not a shell, script engine or
+    /// proxy program; the child is its own (the tree's parent, started after it, still running) and not a Windows program:
+    /// not under the Windows folder, not one of the Windows apps installed under WindowsApps, not a host and not a Windows
+    /// component. Writing into svchost, Notepad, RegAsm or any host it started still scores, and so does a child whose
+    /// file is not known by its full path.
+    /// </summary>
+    private bool IsLaunchedProgram(ThreatProfile p, ProcessNode child)
+    {
+        if (child.ParentPid != p.Pid || child.Exited) return false;
+        if (p.StartSeen && p.StartedUtc > child.StartUtc) return false;
+        if (!SignedProgram(p)) return false;
+        if (NodeProfile(child) is not { } c || IsHost(c)) return false;
+        string image = FullImageOf(child);
+        if (image.Length == 0 || IsWindowsProgramPath(image) || Security.ProgramHosts.IsHost(image)) return false;
+        return PlatformOf(c).Length == 0;
+    }
+
+    /// <summary>The Windows folder, judged once: a program under it is a Windows program.</summary>
+    private static readonly string WindowsFolder = WindowsFolderOf();
+
+    private static string WindowsFolderOf()
+    {
+        string w = "";
+        try { w = Environment.GetFolderPath(Environment.SpecialFolder.Windows); } catch { }
+        if (string.IsNullOrEmpty(w)) w = Environment.GetEnvironmentVariable("SystemRoot") ?? "";
+        if (string.IsNullOrEmpty(w)) w = @"C:\Windows";
+        return w.TrimEnd('\\') + "\\";
+    }
+
+    /// <summary>A file under the Windows folder, or one of the Windows apps Microsoft installs under Program Files\WindowsApps.</summary>
+    private static bool IsWindowsProgramPath(string fullPath)
+        => fullPath.StartsWith(WindowsFolder, StringComparison.OrdinalIgnoreCase) || IsPackagedMicrosoftPath(fullPath);
 
     /// <summary>The live profile of the process a tree node describes, or null when the pid now holds another process.</summary>
     private ThreatProfile? NodeProfile(ProcessNode node)
@@ -1348,6 +1681,24 @@ public sealed class DetectionEngine
     }
 
     /// <summary>
+    /// A shell, script engine, interpreter or proxy program (Security/ProgramHosts), by the name it was started under or
+    /// its image's file name. It runs whatever it is handed, so the relief a signed or installed program gets never
+    /// covers it.
+    /// </summary>
+    private static bool IsHost(ThreatProfile p)
+        => Security.ProgramHosts.IsHost(p.ProcessName) || Security.ProgramHosts.IsHost(p.ImagePath);
+
+    /// <summary>A valid signature covers the image and it is not a host (the <c>signedProgram</c> rule field).</summary>
+    private bool SignedProgram(ThreatProfile p) => !IsHost(p) && StandingOf(p).Signed;
+
+    /// <summary>
+    /// Signed and installed where only administrators write, or run protected, and not a host (the <c>installedProgram</c>
+    /// rule field). Security, monitoring and overlay software is this; PowerShell and rundll32 are signed and sit in
+    /// System32 too, but they run whatever they are given, so they are never relieved as one.
+    /// </summary>
+    private bool InstalledProgram(ThreatProfile p) => !IsHost(p) && StandingOf(p).Installed;
+
+    /// <summary>
     /// The Windows component this process verifiably is, or "". Resolved once per process, the first
     /// time a rule would score it, because the check reads the image's permissions from disk. An exited
     /// process is never identified by its pid, which may belong to something else by now; one of the
@@ -1454,7 +1805,20 @@ public sealed class DetectionEngine
             int bp = b < h ? _held[b].Points : matches[b - h].Rule.Score;
             if (points > bp || (points == bp && k >= h && b < h)) best[g] = k;
         }
-        foreach (var (g, k) in best) if (!spent.Contains(g)) keep[k] = true;
+        foreach (var (g, k) in best)
+        {
+            if (spent.Contains(g)) continue;
+            // The operator excepted the rule that would count for this observation, for this program: the observation is
+            // not counted at all, rather than by the next-heaviest rule that describes it.
+            string id = k < h ? _held[k].RuleId : matches[k - h].Rule.Id;
+            int points = k < h ? _held[k].Points : matches[k - h].Rule.Score;
+            if (points > 0 && ExceptionFor(p, id) is { } exception)
+            {
+                NoteExcepted(p, exception, s.TimestampUtc);
+                continue;
+            }
+            keep[k] = true;
+        }
 
         for (int i = 0; i < h; i++)
         {
@@ -1522,7 +1886,11 @@ public sealed class DetectionEngine
             Trusted = p.Trusted,
             OwnStoreExemption = _deps.OwnStoreExemption?.Invoke() == true,
             OwnStoreLookup = path => OwnsStore(p, path),
-            PlatformLookup = () => PlatformOf(p)
+            PlatformLookup = () => PlatformOf(p),
+            BrowserLookup = () => IsBrowser(p),
+            ImagePathLookup = () => FullImagePathOf(p),
+            SignedProgramLookup = () => SignedProgram(p),
+            InstalledProgramLookup = () => InstalledProgram(p)
         };
 
         try { return engine.Evaluate(s, ctx); }
@@ -1610,12 +1978,29 @@ public sealed class DetectionEngine
         beacons.Observe(p.Pid, endpoint, whenUtc);
         var verdict = beacons.AnalyzeEndpoint(p.Pid, endpoint);
         if (verdict is null || !verdict.IsBeaconing) return;
-        if (!Repeats(p, "builtin-beacon", endpoint)) return;
-
+        // Every address polled on a schedule is marked on the network map, once.
+        if (!p.FiredOnce.Add("beacon-marked:" + endpoint)) return;
         _deps.Surface?.MarkBeaconing(p.Pid, endpoint, verdict.Confidence);
-        Score(p, _opt.BeaconScore, verdict.Explanation, "builtin-beacon",
-              Tech("T1071", "T1008"), whenUtc);
+
+        // One process polling on a schedule is one finding, scored for the first address. Ordinary pollers talk to several
+        // (a DNS-over-HTTPS primary and secondary, a CDN pool), so counting each address scored Firefox, sync clients and
+        // Windows services into "would contain" while an implant calling one address stayed at 35. Who runs the poller
+        // decides the points: nothing for a Windows component or a signed program installed where only administrators
+        // write, 15 for a signed program in a folder users can write, the full score for anything else. A shell, script
+        // engine or proxy program always gets the full score: it polls for whatever script it is running.
+        if (!p.FiredOnce.Add("builtin-beacon")) return;
+        if (!IsHost(p) && (PlatformOf(p).Length > 0 || StandingOf(p).Installed))
+            Score(p, 0, "Not counted: a Windows component or a signed program installed where only administrators write, " +
+                        "polling on a schedule: " + verdict.Explanation, "builtin-beacon", Tech(), whenUtc);
+        else if (SignedProgram(p))
+            Score(p, SignedBeaconScore, "A signed program polling on a schedule: " + verdict.Explanation, "builtin-beacon",
+                  Tech("T1071", "T1008"), whenUtc);
+        else
+            Score(p, _opt.BeaconScore, verdict.Explanation, "builtin-beacon", Tech("T1071", "T1008"), whenUtc);
     }
+
+    /// <summary>What a signed program in a folder users can write scores for polling on a schedule.</summary>
+    private const int SignedBeaconScore = 15;
 
     private static readonly int OwnPid = Environment.ProcessId;
 
@@ -1876,7 +2261,9 @@ public sealed class DetectionEngine
         var distinct = hits.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         int common = distinct.Count(h => IocDatabase.CommonMemoryStrings.Contains(h, StringComparer.OrdinalIgnoreCase));
         if (common == distinct.Count && common < 3) return results;
-        if (StandingOf(p).Installed) return results;
+        // A signed program installed where only administrators write is not scored for what its memory holds; a shell,
+        // script engine or proxy program is: its memory holds whatever script it is running.
+        if (InstalledProgram(p)) return results;
         Score(p, 20 + 5 * Math.Min(hits.Count, 6), "Memory IOC(s): " + string.Join(", ", hits.Select(DefangMemoryHit)),
               "builtin-memory-ioc", Tech("T1055", "T1005"), now);
         var r = Decide(p, "MemoryScan", now);
@@ -1918,6 +2305,23 @@ public sealed class DetectionEngine
         // only Windows and signed security software can be one, and an antivirus writing into other
         // processes and its own scheduled tasks is its job. Containment refused them already.
         if (points > 0 && (p.Allowed || StandingOf(p).Protected)) return;
+        // The operator's exception for this rule and this program: not counted, and said once.
+        if (points > 0 && ExceptionFor(p, ruleId) is { } exception)
+        {
+            NoteExcepted(p, exception, nowUtc);
+            return;
+        }
+        // The owner's decision D2: a signed program installed where only administrators write that reads credential stores
+        // (a backup agent, a scanner not on the security-vendor list) is counted for it once per process, so it can warn
+        // and cannot reach contain on that alone. A stealer is not installed there, and a shell or script engine never gets
+        // this: they are counted in full.
+        if (points > 0 && techniques.Any(IsCredentialStoreTechnique) && InstalledProgram(p) &&
+            !p.FiredOnce.Add(CredentialStoresCountedKey))
+        {
+            p.Add(0, "Counted once for a signed program installed where only administrators write, not again: " + reason,
+                  ruleId, Array.Empty<string>(), nowUtc);
+            return;
+        }
         p.Add(points, reason, ruleId, techniques, nowUtc);
         // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check. Its
         // points are not taken away again for a trusted signer: vssadmin, wbadmin and bcdedit are all signed by Microsoft.
@@ -1948,6 +2352,8 @@ public sealed class DetectionEngine
         // the bare name and failed) before the real path was known; let them run once on the real path.
         p.ImageAnalyzed = false;
         p.HashChecked = false;
+        // So may the signature and location, when they were judged with no file to read: look once more.
+        if (p.Standing is { ImagePath.Length: 0 }) p.Standing = null;
     }
 
     /// <summary>
@@ -2037,7 +2443,8 @@ public sealed class DetectionEngine
         if (string.Equals(fingerprint, p.WatchlistFingerprint, StringComparison.Ordinal)) return;
         p.WatchlistFingerprint = fingerprint;
 
-        var hit = list.Match(p.ProcessName, p.ImagePath, p.CommandLine, hash);
+        // Who signed the image is read only for an entry that names a signer (a per-user program allowed by path).
+        var hit = list.Match(p.ProcessName, p.ImagePath, p.CommandLine, hash, () => FreshSignatureOf(p));
         if (hit is null) return;
 
         // Quarantine is terminal; nothing weaker may overwrite it.
@@ -2099,31 +2506,9 @@ public sealed class DetectionEngine
         // would let a trusted process be contained before its signature came back, which
         // trades a latency problem for a false positive.
         //
-        // Never for an exited process: the image is resolved by pid, and that pid may belong
-        // to another binary by now, whose signature must not discount this one.
-        if (!p.SignatureChecked && p.Score >= _warn && !p.Exited && !LiveIsThisProcess(p.Pid, p.StartedUtc))
-            p.SignatureChecked = true;   // the pid already runs a younger process: its signature says nothing about this one
-        if (!p.SignatureChecked && p.Score >= _warn && !p.Exited)
-        {
-            bool trusted;
-            // An exception here (image still locked, transient access denied) used to be
-            // recorded as "checked: untrusted" forever, so a signed process never got its
-            // discount. Leave it unchecked and try again on a later signal, a few times.
-            try { trusted = _isTrusted(p.Pid); p.SignatureChecked = true; }
-            catch { trusted = false; if (++p.SignatureAttempts >= 3) p.SignatureChecked = true; }
-            if (trusted)
-            {
-                p.Trusted = true;
-                p.Reasons.Add($"[-{_trustDiscount}] Signed by a trusted publisher");
-                p.ReasonLog.Add(new ReasonEntry
-                {
-                    Points = -_trustDiscount,
-                    Text = "Signed by a trusted publisher",
-                    RuleId = "builtin-trust-discount",
-                    TimeUtc = nowUtc
-                });
-            }
-        }
+        // Never by pid for an exited process: that pid may belong to another binary by now, whose
+        // signature must not discount this one. See CheckTrust.
+        if (!p.SignatureChecked && p.Score >= _warn) CheckTrust(p, nowUtc);
 
         // The trust discount is a PERSISTENT offset applied at verdict time, not a
         // one-shot subtraction from Score. Subtracting once (at the first Decide) burned
@@ -2193,6 +2578,61 @@ public sealed class DetectionEngine
         if (v == Verdict.Quarantine && p.Exited) p.ContainmentSkipped = true;
         p.ReportedTechniques = p.Techniques.Count;
         return new DetectionResult { Verdict = v, Trigger = trigger, Snapshot = ToSnapshot(p) };
+    }
+
+    /// <summary>The discount line for a process judged by its file; it starts as the live one does.</summary>
+    private const string TrustReasonByFile =
+        "Signed by a trusted publisher (judged by its file, which only administrators can change: the process could not be read)";
+
+    /// <summary>
+    /// Whether a publisher the operator trusts signed this process's image, decided once (Decide asks when the score first
+    /// reaches the warn threshold). A process that still holds its pid is asked live. One that cannot be read that way (it
+    /// exited, its pid passed to a younger process, or access was denied) is judged by the file its own events named, by
+    /// path, and only when that file sits where only administrators write: a short-lived schtasks or reg.exe was judged
+    /// untrusted for good because it had exited before its events were scored. Never by pid for such a process.
+    /// </summary>
+    private void CheckTrust(ThreatProfile p, DateTime nowUtc)
+    {
+        bool? trusted = null;
+        if (!p.Exited && LiveIsThisProcess(p.Pid, p.StartedUtc))
+        {
+            // An exception here (image still locked, transient access denied) used to be recorded as "checked:
+            // untrusted" forever, so a signed process never got its discount. Leave it unchecked and try again on a
+            // later signal, a few times.
+            try { trusted = _deps.ProcessTrust is { } live ? live(p.Pid) : _isTrusted(p.Pid); }
+            catch
+            {
+                if (++p.SignatureAttempts >= 3) p.SignatureChecked = true;
+                return;
+            }
+        }
+        bool byFile = trusted is null && Path.IsPathFullyQualified(p.ImagePath);
+        if (byFile)
+        {
+            var standing = StandingOf(p);
+            trusted = standing.Signed && standing.AdminOnly && SignedByTrustedPublisher(p);
+        }
+        if (trusted is not { } known)
+        {
+            // Nothing can be judged yet: the process cannot be read and only its name is known. The load of its main image
+            // can still name the file, so a later signal asks again, a few times.
+            if (++p.SignatureAttempts >= 3) p.SignatureChecked = true;
+            return;
+        }
+        p.SignatureChecked = true;
+        if (!known) return;
+        p.Trusted = true;
+        // The desktop app recognises the discount by this line's start, so the by-file wording keeps it.
+        string text = byFile ? TrustReasonByFile : "Signed by a trusted publisher";
+        if (byFile) p.Reasons.Add($"[-{_trustDiscount}] {TrustReasonByFile}");
+        else p.Reasons.Add($"[-{_trustDiscount}] Signed by a trusted publisher");
+        p.ReasonLog.Add(new ReasonEntry
+        {
+            Points = -_trustDiscount,
+            Text = text,
+            RuleId = "builtin-trust-discount",
+            TimeUtc = nowUtc
+        });
     }
 
     /// <summary>

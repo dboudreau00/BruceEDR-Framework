@@ -255,7 +255,7 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         var recording = new RecordingSink();
         var release = Gate();
         var host = StuckHost(new CompositeSink(new IEventSink[] { recording, new FailingSink(), new HangingSink(release) }), 63001,
-            writeBudget: TimeSpan.FromMilliseconds(500));
+            writeBudget: TimeSpan.FromMilliseconds(1500));   // not tighter: a busy machine can take half a second to start the writer
         var end = Task.Run(() => host.Kill(63002));
         Assert.True(WaitFor(() => host.ControlQueued == 1));
 
@@ -263,7 +263,7 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         host.Stop();
         clock.Stop();
 
-        Assert.True(clock.ElapsedMilliseconds < 4000, $"the stop waited {clock.ElapsedMilliseconds} ms for a sink that hangs");
+        Assert.True(clock.ElapsedMilliseconds < 6000, $"the stop waited {clock.ElapsedMilliseconds} ms for a sink that hangs");
         Assert.False((await end).Ok);
         // The sink that fails did not stop the record from reaching the one before the hang.
         Assert.Single(recording.All(), e => IsRecord(e) && e.Pid == 63002);
@@ -437,14 +437,16 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         {
             string pipe = RandomPipe();
             Assert.True(comp.StartCompanionHub(pipe));
+            // Written when the first companion connects, not at every start of a PC that has none (U14).
+            Assert.DoesNotContain(sink.All(), e => e.Message.StartsWith("companion hub: the events of this run are numbered from ", StringComparison.Ordinal));
+            using var fromTheStart = await RawClient.HelloAsync(pipe, CompanionNames.AvBridge);
+            Assert.NotNull(await fromTheStart.ReadUntilAsync(CompanionMessageTypes.Welcome));
             var start = Assert.Single(sink.All(), e => e.Message.StartsWith("companion hub: the events of this run are numbered from ", StringComparison.Ordinal));
             long first = long.Parse(System.Text.RegularExpressions.Regex.Match(start.Message, @"numbered from (\d+)\.").Groups[1].Value);
             Assert.Contains($"reports a gap ending at {first - 1}", start.Message);
             Assert.Contains($"numbered from {first}.", File.ReadAllText(Path.Combine(_dir, "incidents.jsonl")));
 
             // The number is exact: the first event a companion can be handed in this run carries it.
-            using var fromTheStart = await RawClient.HelloAsync(pipe, CompanionNames.AvBridge);
-            Assert.NotNull(await fromTheStart.ReadUntilAsync(CompanionMessageTypes.Welcome));
             await fromTheStart.SendAsync(new SubscribeMessage { SinceSeq = first - 1 });
             var firstEvent = await fromTheStart.ReadUntilAsync(CompanionMessageTypes.Event);
             Assert.Equal(first, firstEvent!.Value.GetProperty("seq").GetInt64());

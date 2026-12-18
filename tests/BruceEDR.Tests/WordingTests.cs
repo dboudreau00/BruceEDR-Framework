@@ -118,7 +118,7 @@ public class WordingTests
         Assert.Contains("moves a file to the vault", setup);
         Assert.Contains("no file is moved to the vault", settings);
 
-        string confirm = Gui("ViewModels", "SetupViewModel.cs");
+        string confirm = Gui("ViewModels", "Exceptions", "EnforcePrompt.cs");   // the confirmation's words (3.11; SetupViewModel shows them)
         Assert.DoesNotContain("quarantine files", confirm);
         Assert.Contains("virtual machine with a snapshot", confirm);
     }

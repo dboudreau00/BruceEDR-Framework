@@ -75,20 +75,43 @@ public static class OwnStores
         }
     }
 
+    private const string Google = "Google LLC", Microsoft = "Microsoft Corporation", Mozilla = "Mozilla Corporation";
+
     /// <summary>
     /// Stores a browser or chat vendor's own programs keep, and the publisher whose signature alone may claim them. A
     /// program signed by anyone else, wherever it is installed, is never the owner of these.
     /// </summary>
     private static readonly (string Fragment, string Publisher)[] PinnedStores =
     {
-        (@"\google\chrome\", "Google LLC"),
-        (@"\microsoft\edge\", "Microsoft Corporation"),
-        (@"\mozilla\", "Mozilla Corporation"),
-        (@"\thunderbird\", "Mozilla Corporation"),
+        (@"\google\chrome\", Google),
+        (@"\microsoft\edge\", Microsoft),
+        (@"\mozilla\", Mozilla),
+        (@"\thunderbird\", Mozilla),
         (@"\discord\", "Discord Inc."),
         (@"\discordptb\", "Discord Inc."),
         (@"\discordcanary\", "Discord Inc."),
     };
+
+    /// <summary>
+    /// The browsers that install per user as well as for the machine, and the publisher whose valid signature makes a
+    /// program of that name the browser wherever it sits. Installed where only administrators write, any of the browser
+    /// names counts without this table.
+    /// </summary>
+    private static readonly Dictionary<string, string> BrowserVendors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["chrome.exe"] = Google,
+        ["msedge.exe"] = Microsoft,
+        ["msedgewebview2.exe"] = Microsoft,
+        ["firefox.exe"] = Mozilla,
+        ["brave.exe"] = "Brave Software, Inc.",
+        ["opera.exe"] = "Opera Norway AS",
+        ["vivaldi.exe"] = "Vivaldi Technologies AS",
+    };
+
+    /// <summary>True when <paramref name="publisher"/>, the name a valid signature carries, is the vendor of the browser <paramref name="exeName"/>.</summary>
+    public static bool IsBrowserVendor(string? exeName, string? publisher)
+        => !string.IsNullOrEmpty(exeName) && BrowserVendors.TryGetValue(exeName, out var vendor) &&
+           string.Equals(vendor, (publisher ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// True when <paramref name="filePath"/> is the own store of the program whose verified image is

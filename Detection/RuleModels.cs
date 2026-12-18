@@ -257,6 +257,32 @@ public sealed record RuleContext
     /// </summary>
     public Func<string?, bool>? OwnStoreLookup { get; init; }
 
+    /// <summary>
+    /// The engine's answer to "is this a web browser at work": a known browser program that is an installed program, or
+    /// whose valid signature names that browser's vendor (a per-user Chrome). Read only when a rule names the
+    /// <c>browser</c> field, because it reads the image's signature. Unset, the field is "false".
+    /// </summary>
+    public Func<bool>? BrowserLookup { get; init; }
+
+    /// <summary>
+    /// Late-bound full image path. The kernel's process start event names the image without its folder, so a rule that judges
+    /// where a program runs from reads the path from the process itself, once per process, and only while it still exists.
+    /// Empty when it cannot be read.
+    /// </summary>
+    public Func<string>? ImagePathLookup { get; init; }
+
+    /// <summary>
+    /// The engine's answer to "does a valid signature cover the image, and is it not a shell, script engine, interpreter or
+    /// proxy program" (the <c>signedProgram</c> field). Unset, the field is "false".
+    /// </summary>
+    public Func<bool>? SignedProgramLookup { get; init; }
+
+    /// <summary>
+    /// The engine's answer to "is it signed and installed where only administrators write, or run protected, and not a
+    /// shell, script engine, interpreter or proxy program" (the <c>installedProgram</c> field). Unset, the field is "false".
+    /// </summary>
+    public Func<bool>? InstalledProgramLookup { get; init; }
+
     /// <summary>Context for a signal with no known process history.</summary>
     public static readonly RuleContext Empty = new();
 }
@@ -267,7 +293,7 @@ internal enum RuleField
     Kind, Pid, ParentPid, TargetPid, ProcessName, ImagePath, CommandLine, FilePath,
     FileName, FileExtension, RemoteAddress, RemotePort, Domain, RegistryKey, RegistryValue,
     PipeName, ScriptText, User, Detail, PrimaryTarget, ParentName, Ancestry, Score,
-    DesiredAccess, Trusted, Platform, OwnStore
+    DesiredAccess, Trusted, Platform, OwnStore, Browser, SignedProgram, InstalledProgram
 }
 
 /// <summary>
@@ -361,7 +387,10 @@ internal static class RuleFields
         ["desiredAccess"] = RuleField.DesiredAccess,
         ["trusted"] = RuleField.Trusted,
         ["platform"] = RuleField.Platform,
-        ["ownStore"] = RuleField.OwnStore
+        ["ownStore"] = RuleField.OwnStore,
+        ["browser"] = RuleField.Browser,
+        ["signedProgram"] = RuleField.SignedProgram,
+        ["installedProgram"] = RuleField.InstalledProgram
     };
 
     private static readonly string[] Canonical = BuildCanonical();
@@ -401,7 +430,12 @@ internal static class RuleFields
             case RuleField.ProcessName:
                 return FieldValues.One(string.IsNullOrEmpty(s.ProcessName) ? ctx.ProcessName : s.ProcessName);
             case RuleField.ImagePath:
-                return FieldValues.One(string.IsNullOrEmpty(s.ImagePath) ? ctx.ImagePath : s.ImagePath);
+            {
+                string image = string.IsNullOrEmpty(s.ImagePath) ? ctx.ImagePath : s.ImagePath;
+                if (image.Length > 0 && !Path.IsPathFullyQualified(image) && ctx.ImagePathLookup?.Invoke() is { Length: > 0 } full)
+                    image = full;
+                return FieldValues.One(image);
+            }
             case RuleField.CommandLine:
                 return FieldValues.One(string.IsNullOrEmpty(s.CommandLine) ? ctx.CommandLine : s.CommandLine);
             case RuleField.FilePath: return FieldValues.One(s.FilePath);
@@ -429,6 +463,9 @@ internal static class RuleFields
                     ? lookup(s.FilePath)
                     : ctx.OwnStoreExemption && OwnStores.IsOwn(ctx.ProcessName, ctx.ImagePath, s.FilePath);
                 return FieldValues.One(own ? "true" : "false");
+            case RuleField.Browser: return FieldValues.One(ctx.BrowserLookup?.Invoke() == true ? "true" : "false");
+            case RuleField.SignedProgram: return FieldValues.One(ctx.SignedProgramLookup?.Invoke() == true ? "true" : "false");
+            case RuleField.InstalledProgram: return FieldValues.One(ctx.InstalledProgramLookup?.Invoke() == true ? "true" : "false");
             default: return FieldValues.None;
         }
     }

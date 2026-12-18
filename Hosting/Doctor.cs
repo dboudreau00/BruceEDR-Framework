@@ -4,6 +4,7 @@ using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Monitoring;
 using BruceEDR.Security;
+using BruceEDR.Telemetry;
 
 namespace BruceEDR.Hosting;
 
@@ -125,6 +126,13 @@ public interface IDoctorSystem
     /// <summary>The record of processes BruceEDR suspended: (records, waiting for a manual check), or null when it cannot be read from here.</summary>
     (int Records, int PendingReview)? SuspensionRecords();
 
+    /// <summary>The size of a file in bytes; null when it is not there or cannot be read. Reads its length only.</summary>
+    long? FileSize(string path)
+    {
+        try { var file = new FileInfo(path); return file.Exists ? file.Length : null; }
+        catch { return null; }
+    }
+
     /// <summary>
     /// The Sigma rules in <paramref name="folder"/> as the agent would load them, its check that only administrators can
     /// change a file included: loaded, left out and why, refused, unreadable. Reads the files; runs no rule.
@@ -181,6 +189,7 @@ public static class Doctor
         new SecurityVendorsCheck(),
         new AvBridgeCheck(),
         new OutputsCheck(),
+        new LogFilesCheck(),
         new WebhookSecretCheck(),
         new ControlApiCheck(),
         new ScoutCheck(),
@@ -370,6 +379,15 @@ internal sealed class ConfigCheck : IDoctorCheck
         yield return c.Config.Response.IsEnforcing
             ? DoctorFinding.Info("Response mode is ENFORCE: the playbook suspends, blocks and quarantines by itself. Use it in a virtual machine until you trust your tuning.")
             : DoctorFinding.Ok("Response mode is monitor: detections are reported and nothing is suspended, blocked or ended automatically.");
+
+        // Said here once rather than at every start of the engine, where a new user could not act on it (U14).
+        if (!c.Config.Allowlist.CheckRevocation)
+            yield return DoctorFinding.Info(
+                "Signatures are checked without asking whether the signer's certificate was revoked (allowlist.checkRevocation is false). " +
+                "That needs no network, which suits a lab or an offline PC, and a program signed with a revoked certificate still counts as signed.",
+                "On a PC that can reach the internet, set allowlist.checkRevocation to true: each signature check then asks the certificate " +
+                "authority over the network, and where it cannot be reached the check is slow or fails. Stricter still: list the publishers' " +
+                "thumbprints in allowlist.thumbprints and set allowlist.allowSubjectMatch to false.");
     }
 
     /// <summary>The multi-line message of <see cref="ConfigPreflight"/> folded into one line: where and why.</summary>
@@ -543,7 +561,8 @@ internal sealed class ServiceCheck : IDoctorCheck
             case DoctorServiceState.NotInstalled:
                 yield return DoctorFinding.Info(
                     $"The service '{name}' is not installed. That is fine for trying BruceEDR in the desktop app or with --console.",
-                    "For monitoring that starts with Windows and survives a sign-out: BruceEDR.exe --install, as administrator.");
+                    "For monitoring that starts with Windows and survives a sign-out: BruceEDR.exe --install, as administrator. The service " +
+                    "then does the monitoring instead of the app: the app shows what the service finds, and its own Start stays off while the service runs.");
                 break;
             case DoctorServiceState.Running:
             {
@@ -728,23 +747,32 @@ internal sealed class OutputsCheck : IDoctorCheck
         }
         // Since 3.9 the core sends nothing to a SIEM itself: the Forwarder companion does (BruceEDR.Forwarder.exe --doctor checks its side).
         if (any)
-            foreach (var finding in ForwarderFindings(c.System.CompanionStatus(CompanionNames.Forwarder)))
+            foreach (var finding in ForwarderFindings(c.System.CompanionStatus(CompanionNames.Forwarder), c.System.EngineRunning))
                 yield return finding;
+        // Verdicts never reach the Windows event log: only a start or a clean-up that failed is written there (U16).
         if (!any)
-            yield return DoctorFinding.Info("No SIEM output is on (syslog and webhook are off): events stay on this PC, in the incident log and the Windows event log.",
+            yield return DoctorFinding.Info($"No SIEM output is on (syslog and webhook are off): events stay on this PC, in the incident log ({Path.GetFileName(log)}) " +
+                                            $"and the audit log ({Path.GetFileName(c.Resolve(t.AuditPath))}).",
                 "To send them to a SIEM, see telemetry.syslog and telemetry.webhook in bruce.config.json.");
     }
 
-    internal static IEnumerable<DoctorFinding> ForwarderFindings(CompanionStatusReading forwarder)
+    /// <param name="engineRunning">Whether an engine monitors now: until one does, a companion waiting for the core is what it should do.</param>
+    internal static IEnumerable<DoctorFinding> ForwarderFindings(CompanionStatusReading forwarder, bool engineRunning)
     {
         if (forwarder.Running && forwarder.Status is { } s)
         {
-            if (s.State == CompanionStates.Degraded || !string.IsNullOrWhiteSpace(s.LastProblem))
+            if (s.State == CompanionStates.Degraded)
                 yield return DoctorFinding.Warning($"The Forwarder is running but reports a problem: {s.LastProblem}",
                     "BruceEDR.Forwarder.exe --doctor says what to fix; BruceEDR.exe --test-outputs sends a test event.");
+            else if (s.Hub != "connected" && !engineRunning)
+                yield return DoctorFinding.Ok($"The Forwarder (version {s.Version}) is running and waits for the core: it connects by itself within 30 seconds after monitoring starts.");
             else if (s.Hub != "connected")
-                yield return DoctorFinding.Warning("The Forwarder is running but is not connected to the core, so it receives no events to send.",
-                    "Start BruceEDR (the core): the Forwarder connects by itself within 30 seconds.");
+                yield return DoctorFinding.Warning("The Forwarder is running but is not connected to the core, so it receives no events to send" +
+                                                   (string.IsNullOrWhiteSpace(s.LastProblem) ? "." : $" ({s.LastProblem})."),
+                    "BruceEDR.Forwarder.exe --doctor says why. It connects by itself within 30 seconds of the core answering.");
+            else if (!string.IsNullOrWhiteSpace(s.LastProblem))
+                yield return DoctorFinding.Warning($"The Forwarder is running but reports a problem: {s.LastProblem}",
+                    "BruceEDR.Forwarder.exe --doctor says what to fix; BruceEDR.exe --test-outputs sends a test event.");
             else
                 yield return DoctorFinding.Ok($"The Forwarder (version {s.Version}) is running and connected to the core: it sends the events to the outputs above.");
             yield break;
@@ -760,6 +788,55 @@ internal sealed class OutputsCheck : IDoctorCheck
             ? DoctorFinding.Info($"The Forwarder {state}.", "Run BruceEDR.exe --doctor from an administrator prompt.")
             : DoctorFinding.Warning($"A SIEM output is on, but the Forwarder companion {state}. Since 3.9 the core does not send to syslog or a webhook itself, so nothing is being sent.",
                 "Add the Forwarder feature with the BruceEDR installer, or run BruceEDR.Forwarder.exe --install from an administrator prompt (docs/COMPANIONS.md).");
+    }
+}
+
+/// <summary>
+/// The size of the incident log and the audit log (U21). They roll over at telemetry.maxFileMegabytes into numbered files; with that
+/// off they grow without limit in the install folder. Reads two file lengths.
+/// </summary>
+internal sealed class LogFilesCheck : IDoctorCheck
+{
+    /// <summary>With rolling over off, a log larger than this is a warning.</summary>
+    internal const long LargeWithoutRotation = 512L << 20;
+
+    public string Title => "Incident and audit logs";
+
+    public IEnumerable<DoctorFinding> Run(DoctorContext c)
+    {
+        var t = c.Config.Telemetry;
+        var rotation = LogRotation.From(t);
+        bool said = false;
+        foreach (var (what, path) in new[] { ("incident log", c.Resolve(t.JsonlPath)), ("audit log", c.Resolve(t.AuditPath)) })
+        {
+            if (c.System.FileSize(path) is not { } size) continue;
+            if (!rotation.Enabled)
+            {
+                if (size <= LargeWithoutRotation) continue;
+                said = true;
+                yield return DoctorFinding.Warning(
+                    $"The {what} {path} is {Doctor.Size(size)} and never rolls over (telemetry.maxFileMegabytes is 0), so it keeps growing in the install folder.",
+                    "Set telemetry.maxFileMegabytes in bruce.config.json (64 is the default) and restart BruceEDR: the file then rolls over and telemetry.keepFiles older ones are kept.");
+            }
+            else if (size > 2 * rotation.MaxBytes)
+            {
+                said = true;
+                yield return DoctorFinding.Warning(
+                    $"The {what} {path} is {Doctor.Size(size)}, more than twice the {t.MaxFileMegabytes} MB it rolls over at: another program holds it open without letting it be renamed, so it could not roll over.",
+                    $"Find that program (Resource Monitor, CPU tab, Associated Handles, search for {Path.GetFileName(path)}) and close it. BruceEDR tries again every minute.");
+            }
+            else if (size > rotation.MaxBytes / 2)
+            {
+                said = true;
+                yield return DoctorFinding.Info(
+                    $"The {what} {path} is {Doctor.Size(size)}. At {t.MaxFileMegabytes} MB (telemetry.maxFileMegabytes) it rolls over into {Path.GetFileName(LogRotation.Numbered(path, 1))}, and {rotation.Keep} older file(s) are kept.");
+            }
+        }
+        if (said) yield break;
+        yield return rotation.Enabled
+            ? DoctorFinding.Ok($"The incident log and the audit log roll over at {t.MaxFileMegabytes} MB, keeping {rotation.Keep} older file(s) of each.")
+            : DoctorFinding.Info("Rolling over is off (telemetry.maxFileMegabytes is 0): the incident log and the audit log grow without limit.",
+                "Set telemetry.maxFileMegabytes in bruce.config.json (64 is the default) to cap them.");
     }
 }
 
@@ -1010,12 +1087,20 @@ internal sealed class AvBridgeCheck : IDoctorCheck
 
         if (bridge.Running && bridge.Status is { } s)
         {
-            if (s.State == CompanionStates.Degraded || !string.IsNullOrWhiteSpace(s.LastProblem))
+            // The installer selects the bridge (D6) and it starts with Windows, so until monitoring starts it waits for the core:
+            // that is fine while nothing monitors, and a fault once something does.
+            if (s.State == CompanionStates.Degraded)
                 yield return DoctorFinding.Warning($"The antivirus bridge is running but reports a problem: {s.LastProblem}",
                     "BruceEDR.AvBridge.exe --doctor says what to fix.");
+            else if (s.Hub != "connected" && !c.System.EngineRunning)
+                yield return DoctorFinding.Ok($"The antivirus bridge (version {s.Version}) is running and waits for the core: it connects by itself within 30 seconds after monitoring starts.");
             else if (s.Hub != "connected")
-                yield return DoctorFinding.Warning("The antivirus bridge is running but is not connected to the core, so it receives no verdicts to ask about.",
-                    "Start BruceEDR (the core): the bridge connects by itself within 30 seconds.");
+                yield return DoctorFinding.Warning("The antivirus bridge is running but is not connected to the core, so it receives no verdicts to ask about" +
+                                                   (string.IsNullOrWhiteSpace(s.LastProblem) ? "." : $" ({s.LastProblem})."),
+                    "BruceEDR.AvBridge.exe --doctor says why. It connects by itself within 30 seconds of the core answering.");
+            else if (!string.IsNullOrWhiteSpace(s.LastProblem))
+                yield return DoctorFinding.Warning($"The antivirus bridge is running but reports a problem: {s.LastProblem}",
+                    "BruceEDR.AvBridge.exe --doctor says what to fix.");
             else
                 yield return DoctorFinding.Ok($"The antivirus bridge (version {s.Version}) is running and connected to the core. {Describe(s)}");
             yield break;
@@ -1040,7 +1125,8 @@ internal sealed class AvBridgeCheck : IDoctorCheck
         else if (bridge.Freshness == CompanionFreshness.Missing && !virusTotal)
             yield return DoctorFinding.Info(text, AvBridgeNotice.Fix);
         else
-            yield return DoctorFinding.Warning(text, AvBridgeNotice.Fix);
+            // Installed and stopped is started, not installed again.
+            yield return DoctorFinding.Warning(text, bridge.Freshness == CompanionFreshness.Stale ? AvBridgeNotice.StartFix : AvBridgeNotice.Fix);
     }
 
     private static string Describe(CompanionStatus s)

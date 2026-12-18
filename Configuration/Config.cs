@@ -40,6 +40,10 @@ public static class ConfigLimits
     public static readonly (int Min, int Max) MassRenameWindowSeconds = (5, 3600);
     public static readonly (int Min, int Max) RansomNoteMinFolders = (2, 64);
     public static readonly (int Min, int Max) RecoveryInhibitedWindowSeconds = (60, 86400);
+
+    /// <summary><c>telemetry.maxFileMegabytes</c> (0 is off) and <c>telemetry.keepFiles</c>: when the incident and audit logs roll over, and how many old files stay.</summary>
+    public static readonly (int Min, int Max) MaxFileMegabytes = (0, 4096);
+    public static readonly (int Min, int Max) KeepFiles = (1, LogRotation.MaxKeep);
 }
 
 public sealed class BruceConfig
@@ -175,6 +179,8 @@ public sealed class BruceConfig
         Detection.RansomNoteMinFolders = Within(Detection.RansomNoteMinFolders, ConfigLimits.RansomNoteMinFolders, "detection.ransomNoteMinFolders");
         Detection.RecoveryInhibitedWindowSeconds = Within(Detection.RecoveryInhibitedWindowSeconds, ConfigLimits.RecoveryInhibitedWindowSeconds, "detection.recoveryInhibitedWindowSeconds");
         Intel.HitScore = Within(Intel.HitScore, ConfigLimits.Score, "intel.hitScore");
+        Telemetry.MaxFileMegabytes = Within(Telemetry.MaxFileMegabytes, ConfigLimits.MaxFileMegabytes, "telemetry.maxFileMegabytes");
+        Telemetry.KeepFiles = Within(Telemetry.KeepFiles, ConfigLimits.KeepFiles, "telemetry.keepFiles");
         // "null" in the file would otherwise reach the policy builder as a null array.
         Detection.KernelExemptStores ??= Array.Empty<string>();
         Detection.KernelTrustedImages = (Detection.KernelTrustedImages ?? Array.Empty<KernelTrustedImageConfig>())
@@ -381,6 +387,14 @@ public sealed class DetectionConfig
     public string SigmaRulesPath { get; set; } = "rules/sigma";
     /// <summary>Load the JSON rule packs at all. Off means builtin C# rules only.</summary>
     public bool EnableRuleEngine { get; set; } = true;
+
+    /// <summary>
+    /// Exceptions: one rule (a pack rule, a Sigma rule or a built-in check, by its id) stops counting for one program,
+    /// and every other rule keeps watching it. Narrower than allowing the program, which stops all scoring. Kept in this
+    /// file, so an upgrade does not undo them, and reloaded with it. See <see cref="Detection.DetectionExceptionList"/>
+    /// for what an entry must name.
+    /// </summary>
+    public DetectionExceptionConfig[] Exceptions { get; set; } = Array.Empty<DetectionExceptionConfig>();
     /// <summary>
     /// Points shed per decay interval from a process that has gone quiet. Without decay a
     /// long-lived process accumulates score forever and eventually trips on noise alone.
@@ -479,6 +493,32 @@ public sealed class WatchlistEntryConfig
     public string Note { get; set; } = "";
     /// <summary>Optional ATT&amp;CK technique ids to attribute to a hit.</summary>
     public string[] Techniques { get; set; } = Array.Empty<string>();
+    public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// Optional, for a <c>path</c> entry: the publisher whose valid signature the file must carry for the entry to match.
+    /// Lets an allow entry name a program in a folder a standard user can write (a per-user install) and still survive the
+    /// program's updates, which a SHA-256 does not, while a different or unsigned file put at that path does not match.
+    /// </summary>
+    public string Signer { get; set; } = "";
+}
+
+/// <summary>One exception: <see cref="Rule"/> stops counting for the program the other fields name.</summary>
+public sealed class DetectionExceptionConfig
+{
+    /// <summary>The id of the rule or built-in check, as a reason shows it (for example <c>builtin-beacon</c>).</summary>
+    public string Rule { get; set; } = "";
+    /// <summary>The program's full image path. Environment variables expand. Required unless <see cref="Sha256"/> is given.</summary>
+    public string Path { get; set; } = "";
+    /// <summary>The publisher whose valid signature the program must carry. Required with a path a standard user can write, unless <see cref="Sha256"/> is given.</summary>
+    public string Signer { get; set; } = "";
+    /// <summary>The SHA-256 of the program's file. Matches only that build: an update needs a new exception.</summary>
+    public string Sha256 { get; set; } = "";
+    /// <summary>Optional: the full image path of the program that must have started it.</summary>
+    public string Parent { get; set; } = "";
+    /// <summary>Optional: text its command line must contain (case is ignored).</summary>
+    public string CommandLineContains { get; set; } = "";
+    /// <summary>Why the exception exists. Shown on the Watchlist page and in the reason the engine records.</summary>
+    public string Note { get; set; } = "";
     public bool Enabled { get; set; } = true;
 }
 
@@ -626,6 +666,16 @@ public sealed class TelemetryConfig
 
     /// <summary>How many sessions to keep; older ones are deleted on each save.</summary>
     public int SessionsKept { get; set; } = 30;
+
+    /// <summary>
+    /// The size, in megabytes, at which the incident log and the audit log roll over: the file is renamed with a number
+    /// (<c>incidents.1.jsonl</c>, <c>audit.1.log</c>; older ones move up one) and a new one starts. 0 turns this off, and the files
+    /// then grow without limit. Read when monitoring starts.
+    /// </summary>
+    public int MaxFileMegabytes { get; set; } = 64;
+
+    /// <summary>How many rolled-over files of each log are kept (1 to 100); the oldest is deleted when another rolls over.</summary>
+    public int KeepFiles { get; set; } = 5;
 }
 
 public sealed class SyslogConfig

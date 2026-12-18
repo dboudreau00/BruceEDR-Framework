@@ -67,6 +67,10 @@ public sealed class FirstInstallScoreTests
         public readonly Dictionary<int, string> Names = new();
         public readonly Dictionary<int, string> Images = new();
         public readonly HashSet<int> ServiceAccount = new();
+        /// <summary>Processes already gone when the engine asks Windows about them: the live trust check cannot read them.</summary>
+        public readonly HashSet<int> Gone = new();
+        /// <summary>The operator's exceptions (detection.exceptions), read live like a reloaded config.</summary>
+        public DetectionExceptionList Exceptions = DetectionExceptionList.Empty;
         /// <summary>The trusted-publisher box: the shipped config's two, as on a first install.</summary>
         public readonly HashSet<string> TrustedPublishers = new(StringComparer.OrdinalIgnoreCase) { "Microsoft Windows", "Microsoft Corporation" };
         public readonly List<DetectionResult> Verdicts = new();
@@ -90,14 +94,27 @@ public sealed class FirstInstallScoreTests
                     Beacons = new BeaconAnalyzer(_clock, 6),
                     Rules = ShippedRules(),
                     ResolveProcessName = pid => Names.TryGetValue(pid, out var n) ? n : null,
-                    Standing = (pid, known) => Standings.TryGetValue(pid, out var s)
+                    // Pid 0 is how the engine asks about a process that has exited: the live lookup judges the file at the
+                    // path its own events named, so this does too.
+                    Standing = (pid, known) => pid == 0 ? ByPath(known)
+                        : Standings.TryGetValue(pid, out var s)
                         ? s with { ImagePath = s.ImagePath.Length > 0 ? s.ImagePath : known }
                         : ImageStanding.Unknown,
                     IdentifyPlatform = IdentifyPlatform,
                     IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
                     OwnStoreExemption = () => p.OwnStores,
                     TrustedPublisher = pub => TrustedPublishers.Contains(pub),
+                    ProcessTrust = pid => Gone.Contains(pid) ? null : Trusted.Contains(pid),
+                    ExceptionsProvider = () => Exceptions,
                 });
+        }
+
+        private ImageStanding ByPath(string path)
+        {
+            if (!Path.IsPathFullyQualified(path ?? "")) return ImageStanding.Unknown;
+            foreach (var st in Standings.Values)
+                if (string.Equals(st.ImagePath, path, StringComparison.OrdinalIgnoreCase)) return st;
+            return ImageStanding.Unknown;
         }
 
         /// <summary>What PlatformImages.Identify answers live: the System process by pid, a component by its location and instance.</summary>
@@ -134,6 +151,8 @@ public sealed class FirstInstallScoreTests
             Tick();
         }
 
+        public void Stop(int pid)
+        { Feed(new Signal { Kind = SignalKind.ProcessStop, Pid = pid, ProcessName = Names.TryGetValue(pid, out var n) ? n : "" }); Tick(); }
         public void File(int pid, string path, string detail = "open")
         { Feed(new Signal { Kind = SignalKind.FileCreate, Pid = pid, FilePath = path, Detail = detail }); Tick(); }
         public void Reg(int pid, string key, string? value, string detail = "set-value")
@@ -404,8 +423,12 @@ public sealed class FirstInstallScoreTests
             }, 1000);
 
         const string steam = @"C:\Program Files (x86)\Steam\steam.exe";
-        const string eac = @"D:\SteamLibrary\steamapps\common\SomeGame\EasyAntiCheat\EasyAntiCheat_EOS.exe";
-        Add("Steam (user-writable) + overlay + EasyAntiCheat in a game library (probe 6)", s =>
+        // EasyAntiCheat's service sits where its installer puts it, a folder only administrators write (it was modelled inside
+        // the game library). Steam starts start_protected_game.exe for a game that uses it (the probe opened a pid that never
+        // started, which a live trace cannot hold: starts reach the engine ahead of other events).
+        const string eac = @"C:\Program Files (x86)\EasyAntiCheat_EOS\EasyAntiCheat_EOS.exe";
+        const string bootstrap = @"D:\SteamLibrary\steamapps\common\SomeGame\start_protected_game.exe";
+        Add("Steam (user-writable) + overlay + the EasyAntiCheat service (probe 6)", s =>
         {
             var st = SignedUser("Valve Corp.", steam);
             s.Start(1000, 900, "steam.exe", steam, st);
@@ -414,11 +437,12 @@ public sealed class FirstInstallScoreTests
             s.File(1001, Alex + @"\AppData\Local\Steam\htmlcache\Network\Cookies");
             s.File(1001, Alex + @"\AppData\Local\Steam\htmlcache\Local State");
             s.Start(1100, 1000, "SomeGame.exe", @"D:\SteamLibrary\steamapps\common\SomeGame\SomeGame.exe", Unsigned(false, @"D:\SteamLibrary\steamapps\common\SomeGame\SomeGame.exe"));
+            s.Start(1101, 1000, "start_protected_game.exe", bootstrap, SignedUser("Epic Games, Inc.", bootstrap));
             s.Open(1000, 1100, 0x1FFFFF);
             s.Open(1000, 1001, 0x1FFFFF);
             s.Open(1000, 1101, FullAccess);
             for (int i = 0; i < 8; i++) s.Net(1000, PublicIps[i]);
-            s.Start(1200, 4, "EasyAntiCheat_EOS.exe", eac, SignedUser("Epic Games, Inc.", eac));
+            s.Start(1200, 700, "EasyAntiCheat_EOS.exe", eac, SignedAdmin("Epic Games, Inc.", eac), serviceAccount: true);
             for (int t = 2000; t < 2040; t++) s.Open(1200, t, 0x1FFFFF);
         }, 1000, 1001, 1200);
 
@@ -540,6 +564,272 @@ public sealed class FirstInstallScoreTests
         return rows;
     }
 
+    /// <summary>
+    /// The out-of-the-box audit of 2026-12-18: fresh-machine activity under the default profile a new install gets. The
+    /// Firefox and OpenConsole rows replay the 2026-12-07 VM log; the others are modelled as above. Rows named SHOULD COUNT
+    /// are checks that used to score nothing for a script or proxy host (their verdict depends on the trust discount).
+    /// </summary>
+    internal static IReadOnlyList<Row> AuditRows()
+    {
+        var rows = new List<Row>();
+        void Add(string program, string source, Action<Sim> script, params int[] pids) => rows.Add(new Row(program, source, script, pids));
+        const string explorer = @"C:\Windows\explorer.exe";
+        const string ps = @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+        const string cmd = @"C:\Windows\System32\cmd.exe";
+        void Shell(Sim s) => s.Start(900, 4, "explorer.exe", explorer, SignedAdmin("Microsoft Windows", explorer), trusted: true);
+
+        Add("Firefox (Mozilla, Program Files): DNS over HTTPS to two Quad9 resolvers every 64 s for 12 min, plus 8 sites (VM log)", "evidence", s =>
+        {
+            Shell(s);
+            const string ff = @"C:\Program Files\Mozilla Firefox\firefox.exe";
+            s.Start(1000, 900, "firefox.exe", ff, SignedAdmin("Mozilla Corporation", ff), "\"" + ff + "\" -os-autostart");
+            foreach (var ip in PublicIps) s.Net(1000, ip);
+            for (int i = 0; i < 12; i++)
+            {
+                s.At(20 + i * 64.07); s.Net(1000, "149.112.122.10");
+                s.At(25 + i * 64.10); s.Net(1000, "149.112.121.10");
+            }
+        }, 1000);
+
+        Add("Windows Terminal OpenConsole seen by name only, opening its two shells with MAXIMUM_ALLOWED (VM log, #111)", "evidence", s =>
+        {
+            Shell(s);
+            s.Start(2000, 1990, "OpenConsole.exe", "OpenConsole.exe", ImageStanding.Unknown);
+            s.Start(2001, 1990, "powershell.exe", ps, SignedAdmin("Microsoft Windows", ps), trusted: true);
+            s.Start(2002, 1990, "cmd.exe", cmd, SignedAdmin("Microsoft Windows", cmd), trusted: true);
+            s.Open(2000, 2001, 0x0200_0000); s.Open(2000, 2002, 0x0200_0000);
+        }, 2000);
+
+        Add("OneDrive per-user (Microsoft, trusted): Run value at sign-in, 2 endpoints every 120 s for 30 min", "modelled", s =>
+        {
+            Shell(s);
+            string od = Alex + @"\AppData\Local\Microsoft\OneDrive\OneDrive.exe";
+            s.Start(1000, 900, "OneDrive.exe", od, SignedUser("Microsoft Corporation", od), "\"" + od + "\" /background", trusted: true);
+            s.Reg(1000, @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "OneDrive");
+            for (int i = 0; i < 15; i++) { s.At(30 + i * 120.4); s.Net(1000, "13.107.42.12"); s.At(33 + i * 119.8); s.Net(1000, "52.109.8.20"); }
+        }, 1000);
+
+        Add("Spotify per-user (Spotify AB): Run value, one endpoint every 60 s for 15 min", "modelled", s =>
+        {
+            Shell(s);
+            string sp = Alex + @"\AppData\Roaming\Spotify\Spotify.exe";
+            s.Start(1000, 900, "Spotify.exe", sp, SignedUser("Spotify AB", sp), "\"" + sp + "\" --autostart --minimized");
+            s.Reg(1000, @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "Spotify");
+            for (int i = 0; i < 15; i++) { s.At(10 + i * 60.2); s.Net(1000, "35.186.224.25"); }
+        }, 1000);
+
+        Add("Windows service host (trusted) polling 3 endpoints every 5 min for 1 h", "modelled", s =>
+        {
+            const string sv = @"C:\Windows\System32\svchost.exe";
+            const string services = @"C:\Windows\System32\services.exe";
+            s.Start(700, 600, "services.exe", services, SignedAdmin("Microsoft Windows", services), trusted: true, serviceAccount: true);
+            s.Start(1000, 700, "svchost.exe", sv, SignedAdmin("Microsoft Windows", sv), "svchost.exe -k netsvcs -p -s Schedule", trusted: true, serviceAccount: true);
+            for (int i = 0; i < 12; i++)
+                foreach (var (ip, off) in new[] { ("20.190.159.64", 0.0), ("13.107.4.50", 3.0), ("52.168.117.170", 7.0) })
+                { s.At(60 + i * 300 + off); s.Net(1000, ip); }
+        }, 1000);
+
+        Add("InstallShield setup.exe from Downloads (Vendor Ltd): Data1.cab and ISSetup.dll in Temp, downloads a prerequisite", "modelled", s =>
+        {
+            Shell(s);
+            string setup = Alex + @"\Downloads\VendorApp_Setup.exe";
+            s.Start(1000, 900, "VendorApp_Setup.exe", setup, SignedUser("Vendor Ltd", setup));
+            string tmp = Alex + @"\AppData\Local\Temp\{8A1B2C3D-0000-1111-2222-333344445555}";
+            s.File(1000, tmp + @"\Data1.cab", "create");
+            s.File(1000, tmp + @"\ISSetup.dll", "create");
+            s.Net(1000, "93.184.216.34");
+        }, 1000);
+
+        Add(".NET runtime installer (Burn, Microsoft, trusted): 3 cabs cached in ProgramData, one download", "modelled", s =>
+        {
+            Shell(s);
+            string b = Alex + @"\Downloads\windowsdesktop-runtime-8.0.11-win-x64.exe";
+            s.Start(1000, 900, "windowsdesktop-runtime-8.0.11-win-x64.exe", b, SignedUser("Microsoft Corporation", b), trusted: true);
+            for (int i = 0; i < 3; i++) s.File(1000, $@"C:\ProgramData\Package Cache\{{GUID{i}}}v8.0.11\cab{i}.cab", "create");
+            s.Net(1000, "152.199.19.161");
+        }, 1000);
+
+        Add("pip install of two source packages (python.org per-user): tar.gz in Temp, PyPI connects", "modelled", s =>
+        {
+            Shell(s);
+            string py = Alex + @"\AppData\Local\Programs\Python\Python312\python.exe";
+            s.Start(1000, 900, "python.exe", py, SignedUser("Python Software Foundation", py), "python.exe -m pip install somepkg otherpkg");
+            s.Dns(1000, "pypi.org"); s.Dns(1000, "files.pythonhosted.org");
+            s.Net(1000, "151.101.0.223");
+            s.File(1000, Alex + @"\AppData\Local\Temp\pip-unpack-k2j3h4\somepkg-1.4.2.tar.gz", "create");
+            s.Net(1000, "151.101.64.223");
+            s.File(1000, Alex + @"\AppData\Local\Temp\pip-unpack-p9q8r7\otherpkg-0.9.tar.gz", "create");
+            s.Net(1000, "151.101.128.223");
+        }, 1000);
+
+        foreach (var (name, image, pub, trusted) in new[]
+        {
+            ("Chrome (Google, Program Files)", @"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC", false),
+            ("Edge (Microsoft, trusted)", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "Microsoft Corporation", true),
+            ("Chrome per-user (Google, AppData)", Alex + @"\AppData\Local\Google\Chrome\Application\chrome.exe", "Google LLC", false),
+        })
+            Add(name + ": a day of browsing that touches pastebin, gofile, an ngrok demo and a duckdns home server", "modelled", s =>
+            {
+                Shell(s);
+                var st = image.StartsWith(Alex, StringComparison.OrdinalIgnoreCase) ? SignedUser(pub, image) : SignedAdmin(pub, image);
+                s.Start(1000, 900, Path.GetFileName(image), image, st, trusted: trusted);
+                foreach (var d in new[] { "pastebin.com", "gofile.io", "demo-app.ngrok-free.app", "myhome.duckdns.org" }) { s.Tick(300); s.Dns(1000, d); }
+            }, 1000);
+
+        Add("7z.exe x of a downloaded archive into Downloads (unsigned, Program Files)", "modelled", s =>
+        {
+            Shell(s);
+            const string z = @"C:\Program Files\7-Zip\7z.exe";
+            s.Start(1000, 900, "7z.exe", z, Unsigned(true, z), "\"C:\\Program Files\\7-Zip\\7z.exe\" x C:\\Users\\alex\\Downloads\\photos.zip -oC:\\Users\\alex\\Downloads\\photos");
+        }, 1000);
+
+        Add("UltraVNC server installed by IT (signed, Program Files) loading its own DLLs", "modelled", s =>
+        {
+            Shell(s);
+            const string v = @"C:\Program Files\uvnc bvba\UltraVNC\winvnc.exe";
+            s.Start(1000, 700, "winvnc.exe", v, SignedAdmin("uvnc bvba", v), "winvnc.exe -service");
+            s.Load(1000, v);
+            s.Load(1000, @"C:\Program Files\uvnc bvba\UltraVNC\vnchooks.dll");
+        }, 1000);
+
+        Add("VS Code user setup (Inno, Microsoft, trusted): Run value, 2 zips in Temp, a download", "modelled", s =>
+        {
+            Shell(s);
+            string vs = Alex + @"\Downloads\VSCodeUserSetup-x64-1.96.0.exe";
+            s.Start(1000, 900, "VSCodeUserSetup-x64-1.96.0.exe", vs, SignedUser("Microsoft Corporation", vs), trusted: true);
+            s.File(1000, Alex + @"\AppData\Local\Temp\is-QW12E.tmp\payload1.zip", "create");
+            s.File(1000, Alex + @"\AppData\Local\Temp\is-QW12E.tmp\payload2.zip", "create");
+            s.Net(1000, "13.107.246.40");
+            s.Reg(1000, @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "VSCodeUpdater");
+        }, 1000);
+
+        Add("Game launcher (Epic, admin-installed) starting a game and opening it for its overlay", "modelled", s =>
+        {
+            Shell(s);
+            const string ep = @"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe";
+            const string g = @"C:\Program Files\Epic Games\SomeGame\SomeGame.exe";
+            s.Start(1000, 900, "EpicGamesLauncher.exe", ep, SignedAdmin("Epic Games, Inc.", ep));
+            s.Start(1100, 1000, "SomeGame.exe", g, Unsigned(true, g));
+            s.Open(1000, 1100, 0x1FFFFF);
+        }, 1000);
+
+        Add("Game launcher (Steam, user-writable) starting two games and opening them for its overlay", "modelled", s =>
+        {
+            Shell(s);
+            const string st = @"C:\Program Files (x86)\Steam\steam.exe";
+            s.Start(1000, 900, "steam.exe", st, SignedUser("Valve Corp.", st), "steam.exe -silent");
+            s.Reg(1000, @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "Steam");
+            foreach (var (pid, g) in new[] { (1100, @"C:\Program Files (x86)\Steam\steamapps\common\GameA\GameA.exe"), (1200, @"C:\Program Files (x86)\Steam\steamapps\common\GameB\GameB.exe") })
+            {
+                s.Start(pid, 1000, Path.GetFileName(g), g, Unsigned(false, g));
+                s.Open(1000, pid, 0x1FFFFF);
+            }
+        }, 1000);
+
+        Add("Developer: curl -o a release zip into Temp (curl.exe, Microsoft, trusted)", "modelled", s =>
+        {
+            Shell(s);
+            const string curl = @"C:\Windows\System32\curl.exe";
+            s.Start(1000, 900, "curl.exe", curl, SignedAdmin("Microsoft Windows", curl), "curl.exe -L -o C:\\Users\\alex\\AppData\\Local\\Temp\\tool.zip https://github.com/org/tool/releases/download/v1/tool.zip", trusted: true);
+            s.Net(1000, "140.82.112.4");
+            s.File(1000, Alex + @"\AppData\Local\Temp\tool.zip", "create");
+            s.Net(1000, "185.199.108.133");
+        }, 1000);
+
+        Add("Intune Management Extension running a PowerShell script (Bypass, NoProfile)", "modelled", s =>
+        {
+            const string ime = @"C:\Program Files (x86)\Microsoft Intune Management Extension\AgentExecutor.exe";
+            s.Start(1000, 700, "AgentExecutor.exe", ime, SignedAdmin("Microsoft Corporation", ime), trusted: true, serviceAccount: true);
+            s.Start(1001, 1000, "powershell.exe", ps, SignedAdmin("Microsoft Windows", ps),
+                "powershell.exe -NoProfile -executionPolicy bypass -file \"C:\\Program Files (x86)\\Microsoft Intune Management Extension\\Policies\\Scripts\\00000000-0000_1.ps1\"", trusted: true, serviceAccount: true);
+        }, 1001);
+
+        Add("Chocolatey's official install line (download and IEX, Bypass), unpacking chocolatey.zip in Temp", "modelled", s =>
+        {
+            Shell(s);
+            s.Start(1000, 900, "powershell.exe", ps, SignedAdmin("Microsoft Windows", ps),
+                "powershell.exe -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command \"[System.Net.ServicePointManager]::SecurityProtocol = 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))\"", trusted: true);
+            s.Net(1000, "104.20.74.230");
+            s.File(1000, Alex + @"\AppData\Local\Temp\chocolatey\chocoInstall\chocolatey.zip", "create");
+            s.Net(1000, "104.20.75.230");
+        }, 1000);
+
+        Add("Word opening a hyperlink, which starts Edge with the address", "modelled", s =>
+        {
+            Shell(s);
+            const string w = @"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE";
+            const string e = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+            s.Start(1000, 900, "winword.exe", w, SignedAdmin("Microsoft Corporation", w), trusted: true);
+            s.Start(1001, 1000, "msedge.exe", e, SignedAdmin("Microsoft Corporation", e), "msedge.exe --single-argument https://contoso.sharepoint.com/x", trusted: true);
+        }, 1001);
+
+        Add("Backup agent (signed, Program Files, not protected) copying the profile including the browser stores", "modelled", s =>
+        {
+            const string ba = @"C:\Program Files\Macrium\Reflect\ReflectBin.exe";
+            s.Start(1000, 700, "ReflectBin.exe", ba, SignedAdmin("Paramount Software UK Ltd", ba), serviceAccount: true);
+            s.File(1000, Alex + @"\AppData\Local\Google\Chrome\User Data\Default\Login Data");
+            s.File(1000, Alex + @"\AppData\Local\Google\Chrome\User Data\Default\Network\Cookies");
+            s.File(1000, Alex + @"\AppData\Local\Google\Chrome\User Data\Local State");
+            s.File(1000, Alex + @"\AppData\Roaming\Mozilla\Firefox\Profiles\x1y2z3.default-release\logins.json");
+        }, 1000);
+
+        Add("reg.exe (Microsoft) adding a Run value for a setup script, already stopped when its write is scored", "modelled", s =>
+        {
+            Shell(s);
+            const string reg = @"C:\Windows\System32\reg.exe";
+            s.Start(1000, 900, "powershell.exe", ps, SignedAdmin("Microsoft Windows", ps), "powershell.exe -File C:\\ProgramData\\Vendor\\setup.ps1", trusted: true);
+            s.Start(1001, 1000, "reg.exe", reg, SignedAdmin("Microsoft Windows", reg),
+                "reg.exe add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v VendorTray /d \"C:\\Program Files\\Vendor\\tray.exe\" /f", trusted: true);
+            // Starts and stops reach the engine ahead of other telemetry, so the stop is applied before the write it made.
+            s.At(2.0); s.Stop(1001);
+            s.At(1.0); s.Reg(1001, @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "VendorTray");
+        }, 1001);
+
+        Add("SHOULD SCORE: rundll32 (Microsoft, trusted) with no arguments beaconing every 60 s to one address", "modelled", s =>
+        {
+            Shell(s);
+            const string r = @"C:\Windows\System32\rundll32.exe";
+            s.Start(1000, 900, "rundll32.exe", r, SignedAdmin("Microsoft Windows", r), "rundll32.exe", trusted: true);
+            for (int i = 0; i < 12; i++) { s.At(10 + i * 60 + (i % 3)); s.Net(1000, "203.0.113.77"); }
+        }, 1000);
+
+        Add("KNOWN MISS (decision D4): unsigned implant in AppData beaconing every 60 s to one address stays at 35", "modelled", s =>
+        {
+            Shell(s);
+            string imp = Alex + @"\AppData\Roaming\Updater\svc.exe";
+            s.Start(1000, 900, "svc.exe", imp, Unsigned(false, imp));
+            for (int i = 0; i < 12; i++) { s.At(10 + i * 60 + (i % 3)); s.Net(1000, "203.0.113.77"); }
+        }, 1000);
+
+        Add("SHOULD COUNT: PowerShell (Microsoft, System32) opening explorer.exe and notepad.exe with write and thread rights", "modelled", s =>
+        {
+            Shell(s);
+            const string np = @"C:\Windows\System32\notepad.exe";
+            s.Start(1000, 900, "powershell.exe", ps, SignedAdmin("Microsoft Windows", ps), "powershell.exe -nop", trusted: true);
+            s.Start(1500, 900, "notepad.exe", np, SignedAdmin("Microsoft Windows", np), trusted: true);
+            s.Open(1000, 900, 0x0000_0028 | 0x0000_0002);
+            s.Open(1000, 1500, FullAccess);
+        }, 1000);
+
+        Add("SHOULD COUNT: rundll32 (Microsoft, System32) running a DLL from AppData and writing into explorer.exe", "modelled", s =>
+        {
+            Shell(s);
+            const string r = @"C:\Windows\System32\rundll32.exe";
+            s.Start(1000, 900, "rundll32.exe", r, SignedAdmin("Microsoft Windows", r), "rundll32.exe C:\\Users\\alex\\AppData\\Roaming\\x\\lib.dll,Start", trusted: true);
+            s.Load(1000, Alex + @"\AppData\Roaming\x\lib.dll");
+            s.Open(1000, 900, FullAccess);
+        }, 1000);
+
+        Add("SHOULD COUNT: PowerShell (Microsoft, System32) holding stealer strings in memory", "modelled", s =>
+        {
+            Shell(s);
+            s.Start(1000, 900, "powershell.exe", ps, SignedAdmin("Microsoft Windows", ps), "powershell.exe -nop", trusted: true);
+            foreach (var r in s.Engine.ApplyMemoryHits(1000, new[] { "select * from logins", "encrypted_key", @"chrome\user data" })) s.Verdicts.Add(r);
+        }, 1000);
+
+        return rows;
+    }
+
     internal sealed record Outcome(string Program, string Source, string Profile, int Raw, int Eff, string Verdict, string Detail);
 
     internal static Outcome Run(Row row, Prof profile)
@@ -565,7 +855,7 @@ public sealed class FirstInstallScoreTests
         var sb = new StringBuilder();
         sb.AppendLine("| Program | Source | Aggressive 40/70 raw (eff) verdict | Neutral 50/80 raw (eff) verdict | per process (aggressive) |");
         sb.AppendLine("|---|---|---|---|---|");
-        foreach (var row in EvidenceRows().Concat(ModelledRows()))
+        foreach (var row in EvidenceRows().Concat(ModelledRows()).Concat(AuditRows()))
         {
             var a = Run(row, Aggressive);
             var n = Run(row, Neutral);
@@ -600,6 +890,63 @@ public sealed class FirstInstallScoreTests
         var miss = ModelledRows().Single(r => r.Program.StartsWith("SHOULD SCORE", StringComparison.Ordinal));
         Assert.Equal("Q", Run(miss, Aggressive).Verdict);
         Assert.Equal("Q", Run(miss, Neutral).Verdict);
+    }
+
+    /// <summary>
+    /// Rows whose outcome is a decision, not a false positive left in: the verdict each keeps under neutral, and why.
+    /// </summary>
+    internal static readonly Dictionary<string, (string Verdict, string Why)> Documented = new(StringComparer.Ordinal)
+    {
+        ["7z.exe a -p on Documents (probe 12)"] =
+            ("Q", "decision D3: archiving the user's documents under a password stays at contain"),
+        ["Windows Terminal OpenConsole seen by name only, opening its two shells with MAXIMUM_ALLOWED (VM log, #111)"] =
+            ("W", "decision D5: #111 stays open until it is reproduced in the lab"),
+        ["Chocolatey's official install line (download and IEX, Bypass), unpacking chocolatey.zip in Temp"] =
+            ("W", "a download-and-execute cradle that unpacks an archive is what a loader does: it warns, it does not contain"),
+    };
+
+    /// <summary>
+    /// 3.11, quiet out of the box. Under the neutral profile a new install starts on, every ordinary row, evidence and
+    /// modelled alike, is quiet, except the short <see cref="Documented"/> list; under aggressive none reaches contain. Every
+    /// SHOULD SCORE row still warns or contains under both profiles, the lone unsigned implant stays at 35 (decision D4), and
+    /// the checks that used to score nothing for a script or proxy host count (SHOULD COUNT).
+    /// </summary>
+    [Fact]
+    public void Quiet_out_of_the_box_ordinary_software_is_quiet_and_what_should_score_still_does()
+    {
+        var problems = new List<string>();
+        foreach (var row in EvidenceRows().Concat(ModelledRows()).Concat(AuditRows()))
+        {
+            var n = Run(row, Neutral);
+            var a = Run(row, Aggressive);
+            string name = row.Program;
+            if (name.StartsWith("SHOULD SCORE", StringComparison.Ordinal))
+            {
+                if (n.Verdict == "A" || a.Verdict == "A") problems.Add($"{name}: no longer warns ({n.Raw} / {a.Raw})");
+            }
+            else if (name.StartsWith("KNOWN MISS", StringComparison.Ordinal))
+            {
+                if (n.Raw != 35 || n.Verdict != "A" || a.Verdict != "A") problems.Add($"{name}: {n.Raw} {n.Verdict} / {a.Verdict}, documented as 35");
+            }
+            else if (name.StartsWith("SHOULD COUNT", StringComparison.Ordinal))
+            {
+                var sim = new Sim(Neutral);
+                row.Script(sim);
+                int counted = row.Pids.Sum(pid => sim.Engine.SnapshotOne(pid)?.ReasonLog
+                    .Where(r => r.RuleId is "builtin-cross-process-access" or "builtin-memory-ioc").Sum(r => r.Points) ?? 0);
+                if (counted <= 0) problems.Add($"{name}: the check scored nothing");
+            }
+            else if (Documented.TryGetValue(name, out var doc))
+            {
+                if (n.Verdict != doc.Verdict) problems.Add($"{name}: {n.Verdict} at {n.Raw}, documented as {doc.Verdict}: {doc.Why}");
+            }
+            else
+            {
+                if (n.Verdict != "A") problems.Add($"{name}: listed under neutral at {n.Raw} ({n.Detail})");
+                if (a.Verdict == "Q") problems.Add($"{name}: reaches contain under aggressive at {a.Raw} ({a.Detail})");
+            }
+        }
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
     [Fact]

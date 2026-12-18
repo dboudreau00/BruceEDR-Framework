@@ -35,6 +35,13 @@ public sealed record IntegrationsFacts
     public string AuditLogPath { get; init; } = "";
     /// <summary>Sample lookup and submission (integrations.samples), one entry per service. Never a key.</summary>
     public IReadOnlyList<SampleServiceFacts> Samples { get; init; } = Array.Empty<SampleServiceFacts>();
+    /// <summary>
+    /// Whether the antivirus bridge and the Forwarder companions are installed beside BruceEDR. Since 3.9 the second opinion and
+    /// Defender's detections are the bridge's, and syslog and the webhook the Forwarder's: a switch that is on without its companion
+    /// does nothing, and the page says so instead of "switched off".
+    /// </summary>
+    public bool BridgeInstalled { get; init; } = true;
+    public bool ForwarderInstalled { get; init; } = true;
 }
 
 /// <summary>One sample service as the page shows it. <paramref name="UsedToday"/> is null when no engine runs in this app to count.</summary>
@@ -160,12 +167,13 @@ public sealed class OutputStateRow
     /// <summary>What a screen reader says for this item: its content, not the type name.</summary>
     public override string ToString() => $"{Name}: {Destination}";
 
-    public OutputStateRow(string name, string destination, bool on, string detail)
+    /// <param name="sent">False for an output that is switched on but has nothing to send it (its companion is not installed).</param>
+    public OutputStateRow(string name, string destination, bool on, string detail, bool sent = true)
     {
         Name = name;
         Destination = destination;
-        State = on ? "On" : "Off";
-        Level = on ? "safe" : "info";
+        State = !on ? "Off" : sent ? "On" : "Not sent";
+        Level = !on ? "info" : sent ? "safe" : "watch";
         Detail = detail;
     }
 
@@ -252,6 +260,7 @@ public sealed class IntegrationsViewModel : ScoutObservable
         OnPropertyChanged(nameof(CanSendTestEvent));
         OnPropertyChanged(nameof(CanScanFile));
         OnPropertyChanged(nameof(ScanFileHint));
+        OnPropertyChanged(nameof(SendTestHint));
     }
 
     // -------------------------------------------------------------- reading
@@ -299,8 +308,13 @@ public sealed class IntegrationsViewModel : ScoutObservable
     public Task RefreshIfStaleAsync(TimeSpan maxAge)
         => _now() - _readUtc >= maxAge ? RefreshAsync() : Task.CompletedTask;
 
+    private bool _bridgeInstalled = true;
+    private bool _forwarderInstalled = true;
+
     private void Apply(IntegrationsFacts f)
     {
+        _bridgeInstalled = f.BridgeInstalled;
+        _forwarderInstalled = f.ForwarderInstalled;
         ConfigProblem = f.ConfigProblem;
         ApplyProducts(f);
         ApplyScanners(f);
@@ -377,6 +391,8 @@ public sealed class IntegrationsViewModel : ScoutObservable
         string live = f.DefenderEventsLive.Trim();
         if (!d.Enabled)
             (DefenderEvents, DefenderEventsLevel) = ("Not read: integrations.defenderEvents.enabled is false in the config.", "info");
+        else if (!f.BridgeInstalled)
+            (DefenderEvents, DefenderEventsLevel) = ("Switched on, but not read: " + CompanionWords.BridgeMissing("reading Microsoft Defender's detections"), "watch");
         else if (!f.EngineRunning && live.Length == 0)
             (DefenderEvents, DefenderEventsLevel) = ("Switched on. The log is read while BruceEDR monitors, and no engine runs in this app right now. " +
                 $"A detection that names a running process then adds {d.Score} points to it.", "info");
@@ -501,8 +517,9 @@ public sealed class IntegrationsViewModel : ScoutObservable
     /// <summary>A scan can be started: none is running and at least one scanner is switched on.</summary>
     public bool CanScanFile => !_isScanning && Scanners.Any(s => !s.IsOff);
 
-    /// <summary>Beside the button: why it is greyed out, or what a scan does.</summary>
+    /// <summary>Beside the button: why it is greyed out, or what a scan does. A bridge that is not installed is not "every scanner is off".</summary>
     public string ScanFileHint => !HasRead ? ""
+        : !_bridgeInstalled ? CompanionWords.BridgeMissing("Scanning a file, like the second opinion on a verdict,") + " The switches above are kept until then."
         : Scanners.All(s => s.IsOff) ? "Every scanner is switched off, so there is nobody to ask. Switch one on above and save."
         : "Asks each scanner that is switched on about one file you pick. The file is read, never changed, moved or uploaded.";
 
@@ -578,8 +595,11 @@ public sealed class IntegrationsViewModel : ScoutObservable
             "tcp" => "Not encrypted (TCP).",
             _ => "Not encrypted (UDP), and nothing confirms that an event arrived.",
         };
+        // Since 3.9 syslog and the webhook are sent by the Forwarder companion: switched on without it, nothing leaves this PC.
+        bool sent = f.ForwarderInstalled;
+        string notSent = CompanionWords.ForwarderMissing + CompanionWords.AddIt("Forwarder") + ". ";
         Outputs.Add(new OutputStateRow("Syslog", $"{s.Protocol} {s.Host}:{s.Port}", s.Enabled,
-            s.Enabled ? syslog : "Switched off. Settings, Alert forwarding turns it on."));
+            s.Enabled ? (sent ? syslog : notSent + syslog) : "Switched off. Settings, Alert forwarding turns it on.", sent));
 
         var w = t.Webhook;
         string secret = w.SecretHeader.Length == 0 ? "No secret header."
@@ -588,7 +608,7 @@ public sealed class IntegrationsViewModel : ScoutObservable
             : $"The secret header {w.SecretHeader} has no source yet, so nothing is sent.";
         string envelope = w.Envelope == WebhookEnvelopes.SplunkHec ? "Wrapped for Splunk HEC. " : "";
         Outputs.Add(new OutputStateRow("Webhook", WebhookOrigin(w.Url), w.Enabled,
-            w.Enabled ? envelope + secret : "Switched off. Settings, Alert forwarding turns it on."));
+            w.Enabled ? (sent ? "" : notSent) + envelope + secret : "Switched off. Settings, Alert forwarding turns it on.", sent));
     }
 
     /// <summary>scheme://host:port of a webhook URL. The path and query are left out: a receiver's token can sit there.</summary>
@@ -603,7 +623,11 @@ public sealed class IntegrationsViewModel : ScoutObservable
     private bool _isTesting;
     public bool IsTesting { get => _isTesting; private set { if (Set(ref _isTesting, value)) RaiseCommands(); } }
 
-    public bool CanSendTestEvent => !_isTesting && HasRead && ConfigProblem.Length == 0;
+    public bool CanSendTestEvent => !_isTesting && HasRead && ConfigProblem.Length == 0 && _forwarderInstalled;
+
+    /// <summary>Under the button: why it is off when the Forwarder, which sends the test, is not installed; "" otherwise.</summary>
+    public string SendTestHint => !HasRead || _forwarderInstalled ? ""
+        : "Send test event needs the Forwarder companion, which is not installed: " + CompanionWords.AddIt("Forwarder") + ".";
 
     public ObservableCollection<OutputTestRow> TestResults { get; } = new();
 

@@ -635,6 +635,19 @@ public static class IocDatabase
         "grabber", "stealer", "exfil", "keylog", "setwindowshookex", "getasynckeystate", "keybd_event"
     };
 
+    /// <summary>
+    /// Module names of remote-control products IT installs (VNC servers and viewers). One scores, except in a signed
+    /// program installed where only administrators write, which is the product itself.
+    /// </summary>
+    public static readonly string[] RemoteControlProductFragments = { "vnc", "tightvnc" };
+
+    /// <summary>
+    /// Module names of malware families (hidden VNC, Remcos, Quasar, AsyncRAT, njRAT, Meterpreter). One scores whoever
+    /// loads it. "hvnc" contains "vnc": the family name is judged on its own, so the product relief never hides it.
+    /// </summary>
+    public static readonly string[] MalwareModuleFragments = { "hvnc", "remcos", "quasar", "asyncrat", "njrat", "meterpreter" };
+
+    /// <summary>Every module name the remote-control check looks for: the products, then the families.</summary>
     public static readonly string[] SuspiciousModuleFragments =
-    { "vnc", "tightvnc", "hvnc", "remcos", "quasar", "asyncrat", "njrat", "meterpreter" };
+        RemoteControlProductFragments.Concat(MalwareModuleFragments).ToArray();
 }

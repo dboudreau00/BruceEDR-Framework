@@ -15,6 +15,7 @@ Short version:
   enforce mode.
 - When Microsoft Defender detects something, BruceEDR reads that detection from Defender's event
   log, sends it to your SIEM with everything else, and adds it to the score of the process involved.
+  The AvBridge companion does the reading; the installer selects it.
 
 ## What BruceEDR never does to another product
 
@@ -166,7 +167,7 @@ in that folder is read, and upgrades leave yours alone.
 ## Microsoft Defender's detections in BruceEDR
 
 Defender writes each detection, and what it did about it, to its Operational event log. While
-BruceEDR monitors, it reads these events as they are written:
+BruceEDR monitors, the AvBridge companion reads these events as they are written:
 
 | Event id | Meaning | In BruceEDR |
 | --- | --- | --- |

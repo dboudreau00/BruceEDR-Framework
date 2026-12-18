@@ -226,6 +226,22 @@ public sealed class SettingsViewModel : ViewModelBase
         _ui = ui;
         _minimizeToTray = ui.MinimizeToTray;
         OnPropertyChanged(nameof(MinimizeToTray));
+        _showDetectionNotifications = ui.ShowDetectionNotifications;
+        OnPropertyChanged(nameof(ShowDetectionNotifications));
+    }
+
+    private bool _showDetectionNotifications = true;
+    /// <summary>Tray balloons for new detections (MainWindow's AlertThrottle reads it). Saved at once, like the tray switch.</summary>
+    public bool ShowDetectionNotifications
+    {
+        get => _showDetectionNotifications;
+        set
+        {
+            if (!Set(ref _showDetectionNotifications, value)) return;
+            if (_ui is null) return;
+            _ui.ShowDetectionNotifications = value;
+            _ui.Save();
+        }
     }
 
     /// <summary>Interface preference, saved immediately — no Save button round-trip.</summary>
@@ -357,8 +373,26 @@ public sealed class SettingsViewModel : ViewModelBase
             // config object loaded from the same path, so writing this editor's snapshot
             // wholesale would silently roll back entries it had already saved.
             var onDisk = ConfigLoader.Load(_configPath);
-            // Declining enforce keeps monitor mode; the rest of the edits are still saved.
-            bool declined = Enforce && !onDisk.Response.IsEnforcing && !SetupViewModel.ConfirmEnforceMode("Turn on enforce mode");
+            // Declining enforce keeps monitor mode; the rest of the edits are still saved. While monitoring, the question names the
+            // processes listed as "Would contain" and asks what switching should do to them (EnforcePrompt).
+            bool declined = false;
+            int leftReported = 0;
+            if (Enforce && !onDisk.Response.IsEnforcing)
+            {
+                var running = WouldContainNow?.Invoke() ?? Array.Empty<string>();
+                switch (SetupViewModel.ConfirmEnforceMode("Turn on enforce mode", running))
+                {
+                    case EnforceChoice.AllowFirst:
+                        SaveMessage = EnforcePrompt.NothingSaved;
+                        return;
+                    case EnforceChoice.Declined:
+                        declined = true;
+                        break;
+                    case EnforceChoice.LeaveReported:
+                        leftReported = running.Count;
+                        break;
+                }
+            }
             if (declined) Enforce = false;
             onDisk.Response.Mode = Enforce ? ResponseModes.Enforce : ResponseModes.Monitor;
             onDisk.Detection.WarnThreshold = WarnThreshold;
@@ -378,7 +412,14 @@ public sealed class SettingsViewModel : ViewModelBase
             // used to stand here and turned a tls setting into udp on every save: encrypted forwarding became plain text.
             Outputs.ApplyTo(onDisk.Telemetry);
 
-            ConfigLoader.Save(onDisk, _configPath);
+            // The engine re-reads the file a moment after it is written; tell it first, and take it back if the write fails.
+            if (leftReported > 0) KeepReportedOnEnforce?.Invoke(true);
+            try { ConfigLoader.Save(onDisk, _configPath); }
+            catch
+            {
+                if (leftReported > 0) KeepReportedOnEnforce?.Invoke(false);
+                throw;
+            }
             // reflect any clamping the save applied
             _config = onDisk;
             LoadFrom(_config);
@@ -387,6 +428,7 @@ public sealed class SettingsViewModel : ViewModelBase
             bool kernelLive = KernelConnected?.Invoke() == true;
             SaveMessage = declined
                 ? "Saved, still in monitor mode: enforce mode was not turned on."
+                : leftReported > 0 ? EnforcePrompt.LeftReported(leftReported)
                 : KernelBlocking && !kernelLive
                     ? "Saved. Response mode, thresholds and allowlist apply live; scan engine and telemetry take effect on restart. " +
                       "Kernel blocking is NOT active here: the BruceFilter driver is not connected to this engine (it only " +
@@ -415,6 +457,12 @@ public sealed class SettingsViewModel : ViewModelBase
 
     /// <summary>Whether the running engine has the BruceFilter driver; null while nothing runs. Set by the main view model.</summary>
     public Func<bool>? KernelConnected { get; set; }
+
+    /// <summary>The running processes the Dashboard lists as "Would contain" ("name (pid N)"); empty while nothing runs. Set by the main view model.</summary>
+    public Func<IReadOnlyList<string>>? WouldContainNow { get; set; }
+
+    /// <summary>Tells the running engine to leave the reported processes alone at the next switch to enforce (false withdraws it).</summary>
+    public Action<bool>? KeepReportedOnEnforce { get; set; }
 
     private string _publishers = ""; public string Publishers { get => _publishers; set => Set(ref _publishers, value); }
     private string _thumbprints = ""; public string Thumbprints { get => _thumbprints; set => Set(ref _thumbprints, value); }
