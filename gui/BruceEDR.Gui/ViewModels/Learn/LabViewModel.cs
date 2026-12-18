@@ -47,10 +47,23 @@ public interface ILabSource
     string? WriteScenario(string path, IReadOnlyList<string> lines);
 }
 
-public sealed record SigmaRuleRow(string File, string Title, bool Loaded, string State, string Reason);
-public sealed record LabRuleRow(string RuleId, string Source, string Process, string Times, string Points, string FirstAt);
-public sealed record LabStepRow(string Time, string Process, string Event, string Rules, string Score, string Verdict);
-public sealed record LabVerdictRow(string Time, string Process, string Verdict, string Score, string Techniques, string Level);
+// Each row says in words what a screen reader announces for it (the list item's automation name), never the record's type name.
+public sealed record SigmaRuleRow(string File, string Title, bool Loaded, string State, string Reason)
+{
+    public string AutomationName => (Title.Length > 0 ? Title : File) + ", " + State + (Reason.Length > 0 ? ": " + Reason : "");
+}
+public sealed record LabRuleRow(string RuleId, string Source, string Process, string Times, string Points, string FirstAt)
+{
+    public string AutomationName => $"{RuleId}, {Source}, fired on {Process} {Times}, {Points} points, first at {FirstAt}";
+}
+public sealed record LabStepRow(string Time, string Process, string Event, string Rules, string Score, string Verdict)
+{
+    public string AutomationName => $"{Time}, {Process}: {Event}" + (Rules.Length > 0 ? $", rules {Rules}" : "") + (Score.Length > 0 ? $", score {Score}" : "") + (Verdict.Length > 0 ? $", {Verdict}" : "");
+}
+public sealed record LabVerdictRow(string Time, string Process, string Verdict, string Score, string Techniques, string Level)
+{
+    public string AutomationName => $"{Time}, {Process}: {Verdict}, score {Score}" + (Techniques.Length > 0 ? $", {Techniques}" : "");
+}
 public sealed record LabExpectationRow(string Expectation, bool Met, string Result);
 
 /// <summary>
@@ -439,6 +452,9 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
     private string _resultLevel = "plain";
     public string ResultLevel { get => _resultLevel; private set => Set(ref _resultLevel, value); }
 
+    private string _resultTitle = "Replay result";
+    public string ResultTitle { get => _resultTitle; private set => Set(ref _resultTitle, value); }
+
     public ObservableCollection<LabRuleRow> RulesFired { get; } = new();
     private string _rulesFiredLine = "";
     public string RulesFiredLine { get => _rulesFiredLine; private set => Set(ref _rulesFiredLine, value); }
@@ -487,6 +503,7 @@ public sealed class LabViewModel : ScoutObservable, IDisposable
     {
         ResultHeadline = v.Headline;
         ResultLevel = v.Level;
+        ResultTitle = v.Title;
         Replace(RulesFired, v.Rules);
         RulesFiredLine = v.RulesLine;
         Replace(ScoredSteps, v.Steps);
@@ -613,6 +630,7 @@ public sealed record LabResultView
 {
     public string Headline { get; init; } = "";
     public string Level { get; init; } = "";
+    public string Title { get; init; } = "Replay result";
     public IReadOnlyList<LabRuleRow> Rules { get; init; } = Array.Empty<LabRuleRow>();
     public string RulesLine { get; init; } = "";
     public IReadOnlyList<LabStepRow> Steps { get; init; } = Array.Empty<LabStepRow>();
@@ -707,7 +725,10 @@ public sealed record LabResultView
         return new LabResultView
         {
             Headline = headline,
-            Level = contain > 0 ? "threat" : warn > 0 ? "watch" : unmet > 0 ? "watch" : "safe",
+            // The banner reports how the REPLAY went, not what the rules found in it: a replay that ran to the end and
+            // found threats is a success (safe). Findings are in the headline and the cards below.
+            Level = r.Stopped || unmet > 0 ? "watch" : "safe",
+            Title = r.Stopped ? "Replay stopped" : unmet > 0 ? "Replay complete, expectations missed" : "Replay complete",
             Rules = byRule.Take(max).ToList(),
             RulesLine = byRule.Count == 0 ? "No rule fired: nothing in this replay scored."
                 : $"{LabViewModel.Count(distinctRules, "rule")} fired on {LabViewModel.Count(processesScored, "process")}" +

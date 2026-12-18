@@ -52,6 +52,8 @@ public sealed class CompanionHubOptions
     public int MaxGapsPerClient { get; init; } = 5;
     /// <summary>The core's own pid: an <c>act</c> on it is refused.</summary>
     public int SelfPid { get; init; } = Environment.ProcessId;
+    /// <summary>How long a stopping hub spends handing a following companion the events it has not had before it says goodbye (the stop waits a little longer for the goodbyes). Tests lengthen it so a slow machine cannot decide a result.</summary>
+    public TimeSpan StopDrain { get; init; } = TimeSpan.FromMilliseconds(700);
     /// <summary>The number the first event gets, minus one. Null (the default) starts from the clock, so numbers keep rising across restarts.</summary>
     public long? FirstSeq { get; init; }
     /// <summary>Milliseconds for the rate limit; tests pass a fake.</summary>
@@ -216,7 +218,7 @@ public sealed class CompanionHub : IEventSink
         // Tell the companions that are connected, through their own writer so no frame is cut in two, and give them a moment.
         foreach (var c in _clients) SendBye(c, "the core is stopping");
         var deadline = Stopwatch.StartNew();
-        while (deadline.ElapsedMilliseconds < 1000 && _clients.Any(c => c.Disposed == 0)) Thread.Sleep(10);
+        while (deadline.ElapsedMilliseconds < _o.StopDrain.TotalMilliseconds + 300 && _clients.Any(c => c.Disposed == 0)) Thread.Sleep(10);
         try { _stop?.Cancel(); } catch { }
         foreach (var c in _active.Values) EndClient(c, "the core is stopping");
         try { _listening?.Dispose(); } catch { }
@@ -587,11 +589,11 @@ public sealed class CompanionHub : IEventSink
         }
     }
 
-    /// <summary>Sends the events a client has not had yet, for at most 700 ms (the stop waits one second for the goodbyes).</summary>
+    /// <summary>Sends the events a client has not had yet, for at most <see cref="CompanionHubOptions.StopDrain"/> (700 ms by default; the stop waits 300 ms longer for the goodbyes).</summary>
     private async Task DrainEventsBeforeBye(Client c)
     {
         var limit = Stopwatch.StartNew();
-        while (limit.ElapsedMilliseconds < 700 && NextEvent(c, out var frame, out var gapFrame, out long sentSeq))
+        while (limit.ElapsedMilliseconds < _o.StopDrain.TotalMilliseconds && NextEvent(c, out var frame, out var gapFrame, out long sentSeq))
         {
             if (gapFrame is not null) await WriteAsync(c, gapFrame).ConfigureAwait(false);
             if (frame is null) continue;

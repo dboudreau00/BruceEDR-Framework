@@ -11,6 +11,9 @@ namespace BruceEDR.Gui.ViewModels;
 /// </summary>
 public sealed class SurfaceRow : ViewModelBase
 {
+    /// <summary>What a screen reader says for this item: its content, not the type name.</summary>
+    public override string ToString() => $"{Process}, {(Host.Length > 0 ? Host : Address)}:{Port}";
+
     public string Key { get; }
     public int Pid { get; private set; }
     public string Process { get; private set; } = "";
@@ -156,6 +159,9 @@ public sealed class TechniqueRow
 /// <summary>One technique cell in the ATT&amp;CK coverage matrix.</summary>
 public sealed class MatrixCell
 {
+    /// <summary>What a screen reader says for this item: its content, not the type name.</summary>
+    public override string ToString() => $"{Id} {Name}";
+
     public string Id { get; }
     public string Name { get; }
     public string ShortName { get; }
@@ -188,6 +194,9 @@ public sealed class MatrixCell
 /// <summary>One tactic column of the coverage matrix.</summary>
 public sealed class TacticColumn
 {
+    /// <summary>What a screen reader says for this item: its content, not the type name.</summary>
+    public override string ToString() => Name;
+
     public string Name { get; }
     public IReadOnlyList<MatrixCell> Cells { get; }
     public int Covered => Cells.Count(c => c.Rules > 0);

@@ -1,4 +1,5 @@
 using System.Windows.Controls;
+using System.Windows.Input;
 using BruceEDR.Gui.ViewModels;
 
 namespace BruceEDR.Gui.Views;
@@ -14,4 +15,7 @@ public partial class InsightsView : UserControl
         Unloaded += (_, _) => { if (DataContext is InsightsViewModel vm) vm.IsViewActive = false; };
         Loaded += (_, _) => { if (DataContext is InsightsViewModel vm) vm.IsViewActive = IsVisible; };
     }
+
+    /// <summary>The ranked lists scroll inside the page: at their end the wheel goes on to the page.</summary>
+    private void Inner_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => WheelForward.Handle(sender, e, PageScroll);
 }

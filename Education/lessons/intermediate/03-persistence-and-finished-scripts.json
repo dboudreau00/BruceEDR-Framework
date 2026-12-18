@@ -1,0 +1,89 @@
+{
+  "id": "i3-persistence-and-finished-scripts",
+  "module": "intermediate",
+  "order": 3,
+  "title": "Persistence, and why killing a finished script does nothing",
+  "minutes": 6,
+  "summary": "List the common ways an attacker makes a program start again, and remove them all instead of chasing the process.",
+  "sections": [
+    {
+      "heading": "Coming back after a restart",
+      "text": "Persistence is anything that makes a program start again after a restart or a sign-in. It is how an attacker keeps access after the first program has ended. Careful attackers install more than one way back, so that a responder who removes one finds the program running again the next morning."
+    },
+    {
+      "heading": "The usual places",
+      "text": "A Run key is a registry value that starts a program at sign-in. A scheduled task starts a program at a time or at logon. The Startup folder starts whatever shortcut is placed in it. A service starts a program with the machine. A WMI event subscription runs a command when a chosen event happens, without any file in a folder that you would normally look at. The shipped rules know all of these and score each differently. A Run key written by a script host or shell scores 50 points, a file written into a Startup folder scores 45, a permanent WMI subscription scores 65."
+    },
+    {
+      "heading": "Incident 4 in detail",
+      "text": "A script file from Downloads, run by wscript.exe, saves a program as odsync.exe in the Temp folder and then sets up three ways back in under four seconds: a Run value called OneDriveSync, a logon task created with schtasks.exe, and a shortcut in the Startup folder. All three start the same odsync.exe. Then the script ends.\n\nNotice the names. A real OneDrive does not live in Temp, and a name that sounds right is not evidence. Where the program is and who wrote it are."
+    },
+    {
+      "heading": "Why killing the script does nothing",
+      "text": "By the time you read the alert, wscript.exe has finished. There is no process left to end, and the programs it wanted are not running yet. The danger is what it left behind, which will start at the next sign-in.\n\nSo contain the persistence, not the process. Remove the Run value, the task and the Startup shortcut, delete the dropped program, and then look for a fourth way back that you did not see."
+    },
+    {
+      "heading": "Where the evidence is",
+      "text": "In incident 4 the task file written under C:\\Windows\\System32\\Tasks is written by the Task Scheduler service, svchost.exe, not by the attacker's process, and it scores nothing, because that is Windows doing what it was asked. The evidence is the schtasks.exe command line and the script host that started it. Ask who asked for the thing, not who wrote the file."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 4 and list every autostart you can find in the stream: where it was written, by which process, and what it points to. Then compare your list with the report's. Did you find all three?\n\nWhen incident 13 is available, play it and notice how it is different. The autostart there is stored in WMI instead of a registry key, a task or a folder."
+    }
+  ],
+  "keyPoints": [
+    "Persistence is anything that starts a program again: Run keys, scheduled tasks, Startup folder, services, WMI subscriptions.",
+    "Attackers install more than one way back, so removing one is not enough.",
+    "A finished script cannot be ended. Remove what it left behind.",
+    "The evidence is who asked for the autostart and what it points to, not the name it was given."
+  ],
+  "check": [
+    {
+      "question": "You remove the Run value and delete odsync.exe. What do you do next?",
+      "options": [
+        "Nothing more. The program is gone, so the incident is over and the PC is clean.",
+        "Restart the machine and see whether anything comes back on its own.",
+        "Look for the other ways back, because attackers usually install more than one."
+      ],
+      "answer": 2,
+      "why": "Persistence is deliberately redundant. Checking for the others is how you find the one that would have brought it back. Restarting to see is a way to find out the hard way, after the program has had another chance to run."
+    },
+    {
+      "question": "The Task Scheduler service, svchost.exe, writes the task file for a task that a script asked for, and the write scores nothing. Where is the evidence?",
+      "options": [
+        "In the schtasks.exe command line and the script host that started it.",
+        "In the name of the task file that the Task Scheduler wrote to disk.",
+        "In the signature of svchost.exe, the service that wrote the task file."
+      ],
+      "answer": 0,
+      "why": "The service only does what it is asked, so its write is ordinary. The request is the evidence: a script host starting schtasks.exe to create a task that points at a program in Temp. A task name can be anything."
+    },
+    {
+      "question": "Which autostart is the most suspicious?",
+      "options": [
+        "A Run value for a vendor's updater in Program Files, written by the vendor's own installer.",
+        "A Run value called OneDriveSync pointing into the user's Temp folder, written by wscript.exe.",
+        "A Startup shortcut to a program that the user pinned there on purpose last month."
+      ],
+      "answer": 1,
+      "why": "A scripting host writing an autostart that points into a folder any user can write is the pattern the shipped rules score. An installer writing a Run value for software that lives in Program Files is routine. Neither the name nor the look of a name makes the OneDriveSync value acceptable."
+    }
+  ],
+  "tryIncidents": [
+    4
+  ],
+  "terms": [
+    {
+      "term": "Persistence",
+      "meaning": "Anything that makes a program start again after a restart or a sign-in."
+    },
+    {
+      "term": "Run key",
+      "meaning": "A registry entry that starts a program at sign-in."
+    },
+    {
+      "term": "WMI event subscription",
+      "meaning": "A rule that runs a command when a chosen event happens, stored in WMI instead of a file."
+    }
+  ]
+}

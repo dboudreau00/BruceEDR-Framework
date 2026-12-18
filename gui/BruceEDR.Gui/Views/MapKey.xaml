@@ -2,14 +2,27 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Name="Self">
-    <!-- The key under a map: what each colour means, and how to move around. Its own strip, so it never covers the map. -->
-    <Border Padding="16,8" Background="#F00B0E18" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0">
+    <!-- The key under a map: what each colour means, and how to move around. Its own strip (the foot of the map card), so it never covers the map. -->
+    <Border Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="Padding" Value="20,10"/>
+                <Style.Triggers>
+                    <!-- Compact: on a short page the strip gives up height to the map; the colours and the zoom readout stay -->
+                    <DataTrigger Binding="{Binding Compact, ElementName=Self}" Value="True">
+                        <Setter Property="Padding" Value="20,4"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <ItemsControl Focusable="False" ItemsSource="{Binding Items, ElementName=Self}" VerticalAlignment="Center">
+            <ItemsControl Focusable="False" ItemsSource="{Binding Items, ElementName=Self}" VerticalAlignment="Center"
+                          AutomationProperties.Name="Map key">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
@@ -17,12 +30,12 @@
                     <DataTemplate>
                         <StackPanel Orientation="Horizontal" Margin="0,2,18,2">
                             <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                            <TextBlock Text="{Binding Text}" Style="{StaticResource Text.Body}" Foreground="{StaticResource Brush.Mist}" FontSize="11"/>
+                            <TextBlock Text="{Binding Text}" Style="{StaticResource Text.Caption}" TextWrapping="NoWrap"/>
                         </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBlock Grid.Column="1" MaxWidth="160" Foreground="{StaticResource Brush.Faint}" FontSize="11"
+            <TextBlock Grid.Column="1" MaxWidth="190" Foreground="{StaticResource Brush.Faint}" FontSize="11"
                        TextAlignment="Right" VerticalAlignment="Center" Margin="18,0,0,0"
                        Text="Scroll to zoom, drag to move&#10;Double-click folds, F shows it all">
                 <TextBlock.Style>
@@ -31,10 +44,26 @@
                             <DataTrigger Binding="{Binding ActualWidth, ElementName=Self, Converter={StaticResource LessThan}, ConverterParameter=530}" Value="True">
                                 <Setter Property="Visibility" Value="Collapsed"/>
                             </DataTrigger>
+                            <DataTrigger Binding="{Binding Compact, ElementName=Self}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding HasHint, ElementName=Self}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
                         </Style.Triggers>
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <!-- Said while the map is drawn too small for its names, so a block is never left unexplained -->
+            <TextBlock Grid.Column="1" Text="{Binding Hint, ElementName=Self}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Watch}"
+                       TextAlignment="Right" VerticalAlignment="Center" Margin="18,0,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="190"
+                       AutomationProperties.Name="Map hint"
+                       Visibility="{Binding Hint, ElementName=Self, Converter={StaticResource NonEmptyToVis}}"/>
+            <!-- The camera's zoom, as in the reference's foot of the map: it follows the buttons, the wheel and the +/- keys -->
+            <TextBlock Grid.Column="2" Text="{Binding Zoom, ElementName=Self}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Mist}"
+                       VerticalAlignment="Center" Margin="16,0,0,0" MinWidth="44" TextAlignment="Right"
+                       AutomationProperties.Name="Zoom" ToolTip="Zoom. Scroll, or use the minus and plus buttons."
+                       Visibility="{Binding Zoom, ElementName=Self, Converter={StaticResource NonEmptyToVis}}"/>
         </Grid>
     </Border>
 </UserControl>

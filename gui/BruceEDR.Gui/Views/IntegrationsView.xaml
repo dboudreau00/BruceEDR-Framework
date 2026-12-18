@@ -1,465 +1,655 @@
 <UserControl x:Class="BruceEDR.Gui.Views.IntegrationsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BruceEDR.Gui.Views"
              Style="{StaticResource View.Root}">
     <UserControl.RenderTransform>
         <TranslateTransform/>
     </UserControl.RenderTransform>
     <UserControl.Resources>
-        <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-            <Setter Property="Foreground" Value="{StaticResource Brush.Faint}"/>
-            <Setter Property="FontSize" Value="11.5"/>
+        <v:StateGlyphConverter x:Key="StateGlyph"/>
+        <!-- An icon row is a tile with a glyph, two short lines and, at the right, a state tag or a switch. Colour is only ever
+             the state word's or its glyph's: a sentence is Paper or Mist, never painted green to say "healthy". -->
+        <Style x:Key="RowTile" TargetType="Border">
+            <Setter Property="Width" Value="36"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
+            <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Line}"/>
+        </Style>
+        <Style x:Key="RowGlyph" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+        </Style>
+        <Style x:Key="RowTitle" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Margin" Value="0,3,0,0"/>
-            <Setter Property="MaxWidth" Value="640"/>
+        </Style>
+        <!-- A key at the left, its value at the right (the reference's Definitions rows) -->
+        <Style x:Key="KvLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+        <Style x:Key="KvValue" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+        <!-- A sentence of the page: Mist for what explains, Paper for what states -->
+        <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+            <Setter Property="Margin" Value="0,4,0,0"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
         </Style>
         <Style x:Key="Para" TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="MaxWidth" Value="700"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
         </Style>
         <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
-            <Setter Property="Margin" Value="0,0,0,6"/>
-        </Style>
-        <Style x:Key="SectionCard" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Margin" Value="0,0,0,14"/>
-        </Style>
-        <Style x:Key="SectionIcon" TargetType="Border" BasedOn="{StaticResource IconWell}">
-            <Setter Property="Width" Value="28"/>
-            <Setter Property="Height" Value="28"/>
-            <Setter Property="Margin" Value="0,0,11,0"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Background" Value="{StaticResource Brush.AccentDim}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
-        </Style>
-        <Style x:Key="SectionGlyph" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
-            <Setter Property="HorizontalAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
+            <Setter Property="Margin" Value="0,0,0,7"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style x:Key="Divider" TargetType="Border">
             <Setter Property="Height" Value="1"/>
             <Setter Property="Background" Value="{StaticResource Brush.LineSoft}"/>
-            <Setter Property="Margin" Value="0,16"/>
+            <Setter Property="Margin" Value="0,18"/>
         </Style>
-        <!-- One item of a list on this page: a product, a scanner, an answer, an output. -->
+        <!-- One item of a list on this page: a product, a scanner, an answer, an output. A well inside the card. -->
         <Style x:Key="RowBox" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Brush.InkRaised}"/>
             <Setter Property="BorderBrush" Value="{StaticResource Brush.LineSoft}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="12,9"/>
-            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="CornerRadius" Value="{StaticResource Radius.Control}"/>
+            <Setter Property="Padding" Value="15,13"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <!-- The state of a row, in words, squared, in the colour its Level names -->
+        <Style x:Key="LevelTag" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+            <Setter Property="Margin" Value="10,0,0,0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Level}" Value="safe">
+                    <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="watch">
+                    <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="threat">
+                    <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Threat}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="info">
+                    <Setter Property="Background" Value="{StaticResource Brush.InfoDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.InfoLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Info}"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="NumberInput" TargetType="TextBox" BasedOn="{StaticResource Input}">
-            <Setter Property="Width" Value="110"/>
+            <Setter Property="Width" Value="130"/>
+            <Setter Property="Height" Value="37"/>
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
             <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
             <Setter Property="Validation.ErrorTemplate" Value="{StaticResource Validation.Inline}"/>
         </Style>
+        <Style x:Key="KeyInput" TargetType="PasswordBox" BasedOn="{StaticResource Input.Password}">
+            <Setter Property="Height" Value="37"/>
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <!-- The state word at the right end of a row -->
+        <Style x:Key="StateTag" TargetType="Border" BasedOn="{StaticResource LevelTag}">
+            <Setter Property="Margin" Value="12,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+        <!-- A switch with its words: the words at the left, the switch at the right -->
+        <Style x:Key="SwitchRow" TargetType="Grid">
+            <Setter Property="Margin" Value="0,0,0,16"/>
+        </Style>
     </UserControl.Resources>
 
-    <!-- DataContext is MainViewModel.Integrations (IntegrationsViewModel), set where MainWindow.xaml places this view. -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,20,22,16">
-        <StackPanel MaxWidth="820" HorizontalAlignment="Left">
-
-            <Grid Margin="0,0,0,6">
-                <Label Content="Integrations" Tag="&#xEA86;" Style="{StaticResource Page.Heading}"/>
-                <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center"
-                        Command="{Binding RefreshCommand}" ToolTip="Read the config and ask Windows again. Nothing is changed.">
+    <!-- DataContext is MainViewModel.Integrations (IntegrationsViewModel), set where MainWindow.xaml places this view.
+         Composition of reference 14: two columns of cards, every list an icon row (tile, a title, one short line, a state tag at the
+         right), keys at the left and values at the right where the page lists facts. -->
+    <ScrollViewer Style="{StaticResource Page.Scroll}">
+        <StackPanel Style="{StaticResource Page.Content}">
+            <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Integrations"
+                                    Tag="Check which antivirus products are active, how they contribute to scores and where BruceEDR sends events.">
+                <Button AutomationProperties.Name="Refresh" Style="{StaticResource Btn.Secondary}" Command="{Binding RefreshCommand}"
+                        ToolTip="Read the config and ask Windows again. Nothing is changed.">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
+                        <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                         <TextBlock Text="Refresh"/>
                     </StackPanel>
                 </Button>
-            </Grid>
-            <TextBlock Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}" Margin="0,0,0,4"
-                       Text="Check which antivirus products are active, how they contribute to scores and where BruceEDR sends events."/>
-            <TextBlock Text="{Binding ReadLine}" Style="{StaticResource Caption}" Margin="0,0,0,14"/>
+            </HeaderedContentControl>
+
+            <TextBlock Text="{Binding ReadLine}" Style="{StaticResource Text.Caption}" Margin="0,-10,0,18"
+                       Visibility="{Binding ReadLine, Converter={StaticResource NonEmptyToVis}}"/>
 
             <!-- The config file could not be read: what is shown is the defaults. -->
-            <Border Margin="0,0,0,16" CornerRadius="8" Padding="14,11" HorizontalAlignment="Left"
-                    Background="{StaticResource Brush.ThreatDim}" BorderBrush="#66F2555A" BorderThickness="1"
+            <Border Style="{StaticResource Notice.Threat}" Margin="{StaticResource Layout.SectionBelow}"
                     Visibility="{Binding ConfigProblem, Converter={StaticResource NonEmptyToVis}}">
-                <TextBlock Text="{Binding ConfigProblem}" Style="{StaticResource Para}"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="The config file could not be read" Style="{StaticResource Notice.Title}"/>
+                        <TextBlock Text="{Binding ConfigProblem}" Style="{StaticResource Notice.Text}"/>
+                    </StackPanel>
+                </Grid>
             </Border>
 
-            <!-- Security products -->
-            <Border Style="{StaticResource SectionCard}">
+            <v:FlowPanel DefaultBasis="410" DefaultGrow="1">
+                <!-- ============================ left: the second opinion, and what is on this PC ============================ -->
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                        <Border Style="{StaticResource SectionIcon}">
-                            <TextBlock Text="&#xEA18;" Style="{StaticResource SectionGlyph}"/>
-                        </Border>
-                        <TextBlock Text="Security products on this PC" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
-                    </StackPanel>
+                    <!-- Antivirus second opinion -->
+                    <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Antivirus second opinion">
+                        <StackPanel>
+                            <TextBlock Text="At the warning threshold, scanners check the program once in the background." Style="{StaticResource Text.Caption}" Margin="0,0,0,14"/>
 
-                    <TextBlock Text="{Binding ProductsHeadline}" Style="{StaticResource Para}" Margin="0,0,0,10"
-                               Foreground="{Binding ProductsLevel, Converter={StaticResource LevelBrush}}"
-                               Visibility="{Binding HasRead, Converter={StaticResource BoolToVis}}"/>
-
-                    <ItemsControl ItemsSource="{Binding Products}" Focusable="False">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Style="{StaticResource RowBox}">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                            <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="7,1"
-                                                    Background="{Binding Level, Converter={StaticResource LevelDim}}">
-                                                <TextBlock Text="{Binding State}" Style="{StaticResource Pill.Text}"
-                                                           Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                                            </Border>
-                                        </StackPanel>
-                                        <Grid Margin="0,8,0,0">
+                            <ItemsControl ItemsSource="{Binding Scanners}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,14">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="200"/>
-                                                <ColumnDefinition Width="200"/>
+                                                <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <TextBlock Text="REAL-TIME PROTECTION" Style="{StaticResource Text.Label}"/>
-                                                <TextBlock Text="{Binding RealTime}" Style="{StaticResource Text.Body}" Margin="0,3,0,0"/>
+                                            <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE9D9;" Style="{StaticResource RowGlyph}"/></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" Style="{StaticResource RowTitle}"/>
+                                                <TextBlock Text="{Binding Kind}" Style="{StaticResource Caption}"
+                                                           Visibility="{Binding Kind, Converter={StaticResource NonEmptyToVis}}"/>
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}"
+                                                           Visibility="{Binding Detail, Converter={StaticResource NonEmptyToVis}}"/>
                                             </StackPanel>
-                                            <StackPanel Grid.Column="1">
-                                                <TextBlock Text="DEFINITIONS UP TO DATE" Style="{StaticResource Text.Label}"/>
-                                                <TextBlock Text="{Binding UpToDate}" Style="{StaticResource Text.Body}" Margin="0,3,0,0"/>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2">
-                                                <TextBlock Text="REPORTED BY" Style="{StaticResource Text.Label}"/>
-                                                <TextBlock Text="{Binding Source}" Style="{StaticResource Text.Body}" Margin="0,3,0,0" TextWrapping="Wrap"/>
-                                            </StackPanel>
-                                        </Grid>
-                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,6,0,0"
-                                                   Visibility="{Binding Detail, Converter={StaticResource NonEmptyToVis}}"/>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Text="{Binding ProductsNote}" Style="{StaticResource Caption}"
-                               Visibility="{Binding ProductsNote, Converter={StaticResource NonEmptyToVis}}"/>
-
-                    <Border Style="{StaticResource Divider}"/>
-
-                    <TextBlock Text="MICROSOFT DEFENDER DETECTIONS (ITS EVENT LOG)" Style="{StaticResource FieldLabel}"/>
-                    <TextBlock Text="{Binding DefenderEvents}" Style="{StaticResource Para}"
-                               Foreground="{Binding DefenderEventsLevel, Converter={StaticResource LevelBrush}}"/>
-
-                    <TextBlock Text="PROGRAMS CONTAINMENT LEAVES ALONE (THE VENDOR LIST)" Style="{StaticResource FieldLabel}" Margin="0,14,0,6"/>
-                    <TextBlock Text="{Binding Vendors}" Style="{StaticResource Para}"
-                               Foreground="{Binding VendorsLevel, Converter={StaticResource LevelBrush}}"/>
-                    <ItemsControl ItemsSource="{Binding VendorProblems}" Focusable="False" Margin="0,6,0,0"
-                                  Visibility="{Binding HasVendorProblems, Converter={StaticResource BoolToVis}}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Watch}" Margin="0,0,0,4"/>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-
-                    <Border Style="{StaticResource Divider}"/>
-
-                    <TextBlock Text="WHAT BRUCEEDR NEVER DOES TO THEM" Style="{StaticResource FieldLabel}"/>
-                    <TextBlock Text="{Binding Never}" Style="{StaticResource Para}"/>
-                    <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Left" Margin="0,12,0,0"
-                            Click="OpenGuide_Click" Tag="docs/AV_COEXISTENCE.md"
-                            ToolTip="Shows docs/AV_COEXISTENCE.md in File Explorer: the exclusions you may want on each side, and how to add a vendor">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                            <TextBlock Text="Open the coexistence guide (docs/AV_COEXISTENCE.md)"/>
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </Border>
-
-            <!-- Antivirus second opinion -->
-            <Border Style="{StaticResource SectionCard}">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                        <Border Style="{StaticResource SectionIcon}">
-                            <TextBlock Text="&#xE9D9;" Style="{StaticResource SectionGlyph}"/>
-                        </Border>
-                        <TextBlock Text="Antivirus second opinion" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
-                    </StackPanel>
-
-                    <ItemsControl ItemsSource="{Binding Scanners}" Focusable="False">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Style="{StaticResource RowBox}">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                            <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="7,1"
-                                                    Background="{Binding Level, Converter={StaticResource LevelDim}}">
-                                                <TextBlock Text="{Binding State}" Style="{StaticResource Pill.Text}"
-                                                           Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                                            <Border Grid.Column="2" Style="{StaticResource StateTag}">
+                                                <TextBlock Text="{Binding State}" Style="{StaticResource Tag.Text}"/>
                                             </Border>
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding Kind}" Style="{StaticResource Caption}"
-                                                   Visibility="{Binding Kind, Converter={StaticResource NonEmptyToVis}}"/>
-                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Para}" Margin="0,5,0,0" Foreground="{StaticResource Brush.Mist}"
-                                                   Visibility="{Binding Detail, Converter={StaticResource NonEmptyToVis}}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <Border Style="{StaticResource Divider}" Margin="0,4,0,18"/>
+
+                            <Grid Style="{StaticResource SwitchRow}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xEA18;" Style="{StaticResource RowGlyph}"/></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Ask the antivirus when a verdict is raised" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Style="{StaticResource Caption}"
+                                               Text="Detections add points. Clean scans leave the score unchanged. Containment continues during the scan."/>
+                                </StackPanel>
+                                <ToggleButton Grid.Column="2" Style="{StaticResource Switch}" VerticalAlignment="Top" Margin="16,6,0,0"
+                                              IsChecked="{Binding OnVerdict}" AutomationProperties.Name="Ask the antivirus when a verdict is raised"/>
+                            </Grid>
+                            <Grid Style="{StaticResource SwitchRow}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE950;" Style="{StaticResource RowGlyph}"/></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Use Windows AMSI" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="Vendor neutral: whichever antivirus has registered with Windows answers." Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                                <ToggleButton Grid.Column="2" Style="{StaticResource Switch}" VerticalAlignment="Top" Margin="16,6,0,0"
+                                              IsChecked="{Binding UseAmsi}" AutomationProperties.Name="Use Windows AMSI"/>
+                            </Grid>
+                            <Grid Style="{StaticResource SwitchRow}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE72E;" Style="{StaticResource RowGlyph}"/></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Use Microsoft Defender's command line scanner" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="Runs MpCmdRun.exe from Defender's own folder with remediation disabled, so Defender reports and does not remove the file." Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                                <ToggleButton Grid.Column="2" Style="{StaticResource Switch}" VerticalAlignment="Top" Margin="16,6,0,0"
+                                              IsChecked="{Binding UseDefender}" AutomationProperties.Name="Use Microsoft Defender's command line scanner"/>
+                            </Grid>
+                            <StackPanel Margin="0,2,0,0">
+                                <TextBlock Text="POINTS ADDED WHEN A SCANNER DETECTS THE FILE" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Style="{StaticResource NumberInput}" AutomationProperties.Name="Points added when a scanner detects the file"
+                                         Text="{Binding DetectedScore, ValidatesOnExceptions=True}"/>
+                            </StackPanel>
+
+                            <Grid Margin="0,16,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Button AutomationProperties.Name="Scan a file..." Style="{StaticResource Btn.Secondary}" Click="ScanFile_Click" IsEnabled="{Binding CanScanFile}" HorizontalAlignment="Left"
+                                        ToolTip="Pick one file and ask each scanner that is switched on about it. The file is not changed."
+                                        ToolTipService.ShowOnDisabled="True">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                                        <TextBlock Text="Scan a file..."/>
                                     </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2" AutomationProperties.Name="Save these switches" Style="{StaticResource Btn.Primary}" Command="{Binding SaveScanCommand}" HorizontalAlignment="Right">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                                        <TextBlock Text="Save these switches"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <TextBlock Text="{Binding ScanSaveMessage}" Margin="0,10,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Para}">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ScanSaveFailed}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding ScanFileHint}" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                            <Button AutomationProperties.Name="Scanning guide" Style="{StaticResource Btn.Subtle}" Click="OpenGuide_Click" Tag="docs/AV_SCANNING.md" HorizontalAlignment="Left" Margin="0,10,0,0"
+                                    ToolTip="Shows docs/AV_SCANNING.md in File Explorer: what each scanner does and its limits">
+                                <TextBlock Text="Scanning guide"/>
+                            </Button>
+                            <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0"
+                                       Text="Other scanners, such as ClamAV, are added in the config file under integrations.scan.scanners. docs/AV_SCANNING.md has a complete example."/>
+
+                            <StackPanel Margin="0,14,0,0" Visibility="{Binding ScanSummary, Converter={StaticResource NonEmptyToVis}}">
+                                <TextBlock Text="{Binding ScanFile}" Style="{StaticResource Text.Data}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <ItemsControl ItemsSource="{Binding ScanAnswers}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource RowBox}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE9D9;" Style="{StaticResource RowGlyph}"/></Border>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Provider}" Style="{StaticResource RowTitle}"/>
+                                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}"/>
+                                                    </StackPanel>
+                                                    <Border Grid.Column="2" Style="{StaticResource StateTag}">
+                                                        <TextBlock Text="{Binding Answer}" Style="{StaticResource Tag.Text}"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding ScanSummary}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </HeaderedContentControl>
+
+                    <!-- Security products on this PC -->
+                    <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Security products on this PC">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,14" Visibility="{Binding HasRead, Converter={StaticResource BoolToVis}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}">
+                                    <TextBlock Text="{Binding ProductsLevel, Converter={StaticResource StateGlyph}}" Style="{StaticResource RowGlyph}"
+                                               Foreground="{Binding ProductsLevel, Converter={StaticResource LevelBrush}}"/>
                                 </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                                <TextBlock Grid.Column="1" Text="{Binding ProductsHeadline}" Style="{StaticResource Para}" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                            </Grid>
 
-                    <Border Style="{StaticResource Divider}"/>
+                            <ItemsControl ItemsSource="{Binding Products}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource RowBox}">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Style="{StaticResource RowTile}" Margin="0,0,12,0"><TextBlock Text="&#xEA18;" Style="{StaticResource RowGlyph}"/></Border>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Name}" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="2" Style="{StaticResource StateTag}" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding State}" Style="{StaticResource Tag.Text}"/>
+                                                    </Border>
+                                                </Grid>
+                                                <Grid Margin="0,12,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Real-time protection" Style="{StaticResource KvLabel}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding RealTime}" Style="{StaticResource KvValue}"/>
+                                                </Grid>
+                                                <Grid Margin="0,8,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Definitions up to date" Style="{StaticResource KvLabel}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding UpToDate}" Style="{StaticResource KvValue}"/>
+                                                </Grid>
+                                                <Grid Margin="0,8,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Reported by" Style="{StaticResource KvLabel}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Source}" Style="{StaticResource KvValue}"/>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,10,0,0"
+                                                           Visibility="{Binding Detail, Converter={StaticResource NonEmptyToVis}}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding ProductsNote}" Style="{StaticResource Caption}"
+                                       Visibility="{Binding ProductsNote, Converter={StaticResource NonEmptyToVis}}"/>
 
-                    <Grid>
-                        <StackPanel Margin="0,0,60,0">
-                            <TextBlock Text="Ask the antivirus when a verdict is raised" Style="{StaticResource Text.Body}"/>
+                            <Border Style="{StaticResource Divider}"/>
+
+                            <Grid Margin="0,0,0,16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}">
+                                    <TextBlock Text="{Binding DefenderEventsLevel, Converter={StaticResource StateGlyph}}" Style="{StaticResource RowGlyph}"
+                                               Foreground="{Binding DefenderEventsLevel, Converter={StaticResource LevelBrush}}"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Microsoft Defender detections (its event log)" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="{Binding DefenderEvents}" Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}">
+                                    <TextBlock Text="{Binding VendorsLevel, Converter={StaticResource StateGlyph}}" Style="{StaticResource RowGlyph}"
+                                               Foreground="{Binding VendorsLevel, Converter={StaticResource LevelBrush}}"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Programs containment leaves alone (the vendor list)" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="{Binding Vendors}" Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding VendorProblems}" Focusable="False" Margin="50,6,0,0"
+                                          Visibility="{Binding HasVendorProblems, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12" Foreground="{StaticResource Brush.Watch}" Margin="0,2,8,0" VerticalAlignment="Top"/>
+                                            <TextBlock Text="{Binding}" Style="{StaticResource Caption}" Margin="0"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <Border Style="{StaticResource Divider}"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE72E;" Style="{StaticResource RowGlyph}"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="What BruceEDR never does to them" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="{Binding Never}" Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                            </Grid>
+                            <Button AutomationProperties.Name="Coexistence guide" Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Left" Margin="0,14,0,0"
+                                    Click="OpenGuide_Click" Tag="docs/AV_COEXISTENCE.md"
+                                    ToolTip="Shows docs/AV_COEXISTENCE.md in File Explorer: the exclusions you may want on each side, and how to add a vendor">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Coexistence guide"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                </StackPanel>
+
+                <!-- ============================ right: samples, and where events go ============================ -->
+                <StackPanel>
+                    <!-- Sample lookup and submission (integrations.samples) -->
+                    <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Sample lookup and submission">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE7E8;" Style="{StaticResource RowGlyph}"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Off by default" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="Look up hash and Submit sample... are on a dashboard row's menu." Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE928;" Style="{StaticResource RowGlyph}"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="A hash lookup" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="Sends only a file's SHA-256: the service learns that someone has that file." Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,0,0,16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE898;" Style="{StaticResource RowGlyph}"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="An upload" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="Sends the file itself. Never automatic, and asked for one file at a time with a confirmation." Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding SampleServiceRows}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource RowBox}">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Style="{StaticResource RowTile}" Margin="0,0,12,0"><TextBlock Text="&#xE928;" Style="{StaticResource RowGlyph}"/></Border>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Name}" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="2" Style="{StaticResource StateTag}" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding State}" Style="{StaticResource Tag.Text}"/>
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+                                                <TextBlock Text="{Binding Usage}" Style="{StaticResource Caption}"
+                                                           Visibility="{Binding HasUsage, Converter={StaticResource BoolToVis}}"/>
+                                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                    <TextBlock Text="{Binding UploadsLevel, Converter={StaticResource StateGlyph}}" Style="{StaticResource Icon}" FontSize="12"
+                                                               Foreground="{Binding UploadsLevel, Converter={StaticResource LevelBrush}}" Margin="0,2,8,0" VerticalAlignment="Top"/>
+                                                    <TextBlock Text="{Binding Uploads}" Style="{StaticResource Caption}" Margin="0"/>
+                                                </StackPanel>
+                                                <v:FlowPanel Gap="10" RowGap="10" Margin="0,12,0,0">
+                                                    <PasswordBox Style="{StaticResource KeyInput}" v:FlowPanel.Basis="220" v:FlowPanel.Grow="1">
+                                                        <AutomationProperties.Name><Binding Path="Name" StringFormat="API key for {0}, not shown"/></AutomationProperties.Name>
+                                                    </PasswordBox>
+                                                    <Button Style="{StaticResource Btn.Secondary}" Click="SetSampleKey_Click" HorizontalAlignment="Left"
+                                                            ToolTip="Writes the key to a file only SYSTEM and Administrators can read. It never goes into bruce.config.json, a log or an event.">
+                                                        <AutomationProperties.Name><Binding Path="Name" StringFormat="Set the key for {0}"/></AutomationProperties.Name>
+                                                        <TextBlock Text="Set key"/>
+                                                    </Button>
+                                                </v:FlowPanel>
+                                                <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0">
+                                                    <Run Text="Or from an administrator prompt: BruceEDR.exe"/>
+                                                    <Run Text="{Binding KeyCommand, Mode=OneWay}"/>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding SampleKeyMessage}" Margin="0,0,0,6"
+                                       Visibility="{Binding SampleKeyMessage, Converter={StaticResource NonEmptyToVis}}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Para}">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SampleKeyFailed}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+
+                            <Border Style="{StaticResource Notice.Watch}" Margin="0,6,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="An upload cannot be taken back" Style="{StaticResource Notice.Title}"/>
+                                        <TextBlock Style="{StaticResource Notice.Text}"
+                                                   Text="Never upload documents, mail, or anything that may hold personal or company data. An uploaded file is shared under the service's terms and cannot be taken back."/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <TextBlock Style="{StaticResource Caption}" Margin="0,10,0,0"
+                                       Text="Turning a service on, lookups on a verdict and uploads are set in bruce.config.json under integrations.samples."/>
+                            <Button AutomationProperties.Name="Submission guide" Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Left" Margin="0,14,0,0"
+                                    Click="OpenGuide_Click" Tag="docs/SAMPLE_SUBMISSION.md"
+                                    ToolTip="Shows docs/SAMPLE_SUBMISSION.md in File Explorer: what each service is, the privacy warnings, the keys and the limits">
+                                <TextBlock Text="Submission guide"/>
+                            </Button>
+                        </StackPanel>
+                    </HeaderedContentControl>
+
+                    <!-- Outputs -->
+                    <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Event destinations">
+                        <StackPanel>
+                            <ItemsControl ItemsSource="{Binding Outputs}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,14">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE724;" Style="{StaticResource RowGlyph}"/></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" Style="{StaticResource RowTitle}"/>
+                                                <TextBlock Text="{Binding Destination}" Style="{StaticResource Text.Data}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}"/>
+                                            </StackPanel>
+                                            <Border Grid.Column="2" Style="{StaticResource StateTag}">
+                                                <TextBlock Text="{Binding State}" Style="{StaticResource Tag.Text}"/>
+                                            </Border>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding Format}" Style="{StaticResource Caption}"/>
                             <TextBlock Style="{StaticResource Caption}"
-                                       Text="At the warning threshold, scanners check the program once in the background. Detections add points. Clean scans leave the score unchanged. Containment continues during the scan."/>
-                        </StackPanel>
-                        <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                      IsChecked="{Binding OnVerdict}" AutomationProperties.Name="Ask the antivirus when a verdict is raised"/>
-                    </Grid>
-                    <Grid Margin="0,14,0,0">
-                        <StackPanel Margin="0,0,60,0">
-                            <TextBlock Text="Use Windows AMSI" Style="{StaticResource Text.Body}"/>
-                            <TextBlock Text="Vendor neutral: whichever antivirus has registered with Windows answers." Style="{StaticResource Caption}"/>
-                        </StackPanel>
-                        <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                      IsChecked="{Binding UseAmsi}" AutomationProperties.Name="Use Windows AMSI"/>
-                    </Grid>
-                    <Grid Margin="0,14,0,0">
-                        <StackPanel Margin="0,0,60,0">
-                            <TextBlock Text="Use Microsoft Defender's command line scanner" Style="{StaticResource Text.Body}"/>
-                            <TextBlock Text="Runs MpCmdRun.exe from Defender's own folder with remediation disabled, so Defender reports and does not remove the file." Style="{StaticResource Caption}"/>
-                        </StackPanel>
-                        <ToggleButton Style="{StaticResource Switch}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                      IsChecked="{Binding UseDefender}" AutomationProperties.Name="Use Microsoft Defender's command line scanner"/>
-                    </Grid>
-                    <StackPanel Margin="0,14,0,0">
-                        <TextBlock Text="POINTS ADDED WHEN A SCANNER DETECTS THE FILE" Style="{StaticResource FieldLabel}"/>
-                        <TextBox Style="{StaticResource NumberInput}" AutomationProperties.Name="Points added when a scanner detects the file"
-                                 Text="{Binding DetectedScore, ValidatesOnExceptions=True}"/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                        <Button Style="{StaticResource Btn.Primary}" Command="{Binding SaveScanCommand}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                                <TextBlock Text="Save these switches"/>
-                            </StackPanel>
-                        </Button>
-                        <TextBlock Text="{Binding ScanSaveMessage}" VerticalAlignment="Center" Margin="14,0,0,0" TextWrapping="Wrap" MaxWidth="520">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                                    <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ScanSaveFailed}" Value="True">
-                                            <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </StackPanel>
-                    <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0"
-                               Text="Other scanners, such as ClamAV, are added in the config file under integrations.scan.scanners. docs/AV_SCANNING.md has a complete example."/>
+                                       Text="Syslog and the webhook are set up in Settings under Alert forwarding. They take effect the next time monitoring starts."/>
 
-                    <Border Style="{StaticResource Divider}"/>
+                            <Border Style="{StaticResource Divider}"/>
 
-                    <StackPanel Orientation="Horizontal">
-                        <Button Style="{StaticResource Btn.Subtle}" Click="ScanFile_Click" IsEnabled="{Binding CanScanFile}"
-                                ToolTip="Pick one file and ask each scanner that is switched on about it. The file is not changed."
-                                ToolTipService.ShowOnDisabled="True">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                                <TextBlock Text="Scan a file..."/>
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Click="OpenGuide_Click" Tag="docs/AV_SCANNING.md"
-                                ToolTip="Shows docs/AV_SCANNING.md in File Explorer: what each scanner does and its limits">
-                            <TextBlock Text="Open the scanning guide"/>
-                        </Button>
-                    </StackPanel>
-                    <TextBlock Text="{Binding ScanFileHint}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
-
-                    <StackPanel Margin="0,12,0,0" Visibility="{Binding ScanSummary, Converter={StaticResource NonEmptyToVis}}">
-                        <TextBlock Text="{Binding ScanFile}" Style="{StaticResource Text.Data}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                        <ItemsControl ItemsSource="{Binding ScanAnswers}" Focusable="False">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Style="{StaticResource RowBox}">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="170"/>
-                                                <ColumnDefinition Width="110"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{Binding Provider}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding Answer}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"
-                                                       Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                                            <TextBlock Grid.Column="2" Text="{Binding Detail}" Style="{StaticResource Text.Body}" TextWrapping="Wrap"
-                                                       Foreground="{StaticResource Brush.Mist}"/>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Text="{Binding ScanSummary}" Style="{StaticResource Para}"
-                                   Foreground="{Binding ScanSummaryLevel, Converter={StaticResource LevelBrush}}"/>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <!-- Sample lookup and submission (integrations.samples) -->
-            <Border Style="{StaticResource SectionCard}">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                        <Border Style="{StaticResource SectionIcon}">
-                            <TextBlock Text="&#xE898;" Style="{StaticResource SectionGlyph}"/>
-                        </Border>
-                        <TextBlock Text="Sample lookup and submission" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                    <TextBlock Style="{StaticResource Para}" Margin="0,0,0,12"
-                               Text="Off by default. A hash lookup sends only a file's SHA-256: the service learns that someone has that file. An upload sends the file itself, is never automatic, and is asked for one file at a time with a confirmation. Look up hash and Submit sample... are on a dashboard row's menu."/>
-
-                    <ItemsControl ItemsSource="{Binding SampleServiceRows}" Focusable="False">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Style="{StaticResource RowBox}">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                            <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="7,1"
-                                                    Background="{Binding Level, Converter={StaticResource LevelDim}}">
-                                                <TextBlock Text="{Binding State}" Style="{StaticResource Pill.Text}"
-                                                           Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                                            </Border>
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Para}" Margin="0,5,0,0" Foreground="{StaticResource Brush.Mist}"/>
-                                        <TextBlock Text="{Binding Usage}" Style="{StaticResource Caption}"
-                                                   Visibility="{Binding HasUsage, Converter={StaticResource BoolToVis}}"/>
-                                        <TextBlock Text="{Binding Uploads}" Style="{StaticResource Caption}"
-                                                   Foreground="{Binding UploadsLevel, Converter={StaticResource LevelBrush}}"/>
-                                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                            <PasswordBox Width="300" Style="{StaticResource Input.Password}"
-                                                         AutomationProperties.Name="API key, not shown"/>
-                                            <Button Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Click="SetSampleKey_Click"
-                                                    ToolTip="Writes the key to a file only SYSTEM and Administrators can read. It never goes into bruce.config.json, a log or an event.">
-                                                <TextBlock Text="Set key"/>
-                                            </Button>
-                                        </StackPanel>
-                                        <TextBlock Style="{StaticResource Caption}">
-                                            <Run Text="Or from an administrator prompt: BruceEDR.exe"/>
-                                            <Run Text="{Binding KeyCommand, Mode=OneWay}"/>
-                                        </TextBlock>
+                            <v:FlowPanel Gap="10" RowGap="10">
+                                <Button AutomationProperties.Name="Send test event" Style="{StaticResource Btn.Secondary}" Command="{Binding SendTestEventCommand}" HorizontalAlignment="Left"
+                                        ToolTip="Sends one event, clearly marked as a test, to each output that is switched on in the saved config. Nothing goes to an output that is off."
+                                        ToolTipService.ShowOnDisabled="True">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE724;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                                        <TextBlock Text="Send test event"/>
                                     </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Text="{Binding SampleKeyMessage}" TextWrapping="Wrap" MaxWidth="700" HorizontalAlignment="Left"
-                               Visibility="{Binding SampleKeyMessage, Converter={StaticResource NonEmptyToVis}}">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
-                                <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SampleKeyFailed}" Value="True">
-                                        <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                    <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0"
-                               Text="Never upload documents, mail, or anything that may hold personal or company data. An uploaded file is shared under the service's terms and cannot be taken back. Turning a service on, lookups on a verdict and uploads are set in bruce.config.json under integrations.samples."/>
-                    <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Left" Margin="0,12,0,0"
-                            Click="OpenGuide_Click" Tag="docs/SAMPLE_SUBMISSION.md"
-                            ToolTip="Shows docs/SAMPLE_SUBMISSION.md in File Explorer: what each service is, the privacy warnings, the keys and the limits">
-                        <TextBlock Text="Open the sample submission guide"/>
-                    </Button>
-                </StackPanel>
-            </Border>
+                                </Button>
+                                <Button AutomationProperties.Name="SIEM guide" Style="{StaticResource Btn.Subtle}" Click="OpenGuide_Click" Tag="docs/SIEM.md" HorizontalAlignment="Left"
+                                        ToolTip="Shows docs/SIEM.md in File Explorer: one recipe per SIEM product, start to finish">
+                                    <TextBlock Text="SIEM guide"/>
+                                </Button>
+                            </v:FlowPanel>
+                            <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0"
+                                       Text="Sends one event, marked as a test and not a detection, to each output that is switched on in the saved config. It uses what is on disk: save your changes in Settings first. No monitoring is started, and no test line is written to the event log or the audit log."/>
 
-            <!-- Outputs -->
-            <Border Style="{StaticResource SectionCard}">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                        <Border Style="{StaticResource SectionIcon}">
-                            <TextBlock Text="&#xE724;" Style="{StaticResource SectionGlyph}"/>
-                        </Border>
-                        <TextBlock Text="Outputs: where events go" Style="{StaticResource Text.Title}" VerticalAlignment="Center"/>
-                    </StackPanel>
-
-                    <ItemsControl ItemsSource="{Binding Outputs}" Focusable="False">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Style="{StaticResource RowBox}">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                            <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="7,1"
-                                                    Background="{Binding Level, Converter={StaticResource LevelDim}}">
-                                                <TextBlock Text="{Binding State}" Style="{StaticResource Pill.Text}"
-                                                           Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
+                            <StackPanel Margin="0,14,0,0" Visibility="{Binding TestSummary, Converter={StaticResource NonEmptyToVis}}">
+                                <ItemsControl ItemsSource="{Binding TestResults}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource RowBox}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Style="{StaticResource RowTile}"><TextBlock Text="&#xE724;" Style="{StaticResource RowGlyph}"/></Border>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Output}" Style="{StaticResource RowTitle}"/>
+                                                        <TextBlock Text="{Binding Destination}" Style="{StaticResource Text.Data}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}"/>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding Advice, Converter={StaticResource NonEmptyToVis}}">
+                                                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12" Foreground="{StaticResource Brush.Watch}" Margin="0,2,8,0" VerticalAlignment="Top"/>
+                                                            <TextBlock Text="{Binding Advice}" Style="{StaticResource Caption}" Margin="0"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                    <Border Grid.Column="2" Style="{StaticResource StateTag}">
+                                                        <TextBlock Text="{Binding Answer}" Style="{StaticResource Tag.Text}"/>
+                                                    </Border>
+                                                </Grid>
                                             </Border>
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding Destination}" Style="{StaticResource Text.Data}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}"/>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Text="{Binding Format}" Style="{StaticResource Caption}"/>
-                    <TextBlock Style="{StaticResource Caption}"
-                               Text="Syslog and the webhook are set up in Settings under Alert forwarding. They take effect the next time monitoring starts."/>
-
-                    <Border Style="{StaticResource Divider}"/>
-
-                    <StackPanel Orientation="Horizontal">
-                        <Button Style="{StaticResource Btn.Primary}" Command="{Binding SendTestEventCommand}"
-                                ToolTip="Sends one event, clearly marked as a test, to each output that is switched on in the saved config. Nothing goes to an output that is off."
-                                ToolTipService.ShowOnDisabled="True">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE724;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                                <TextBlock Text="Send test event"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding TestSummary}" Style="{StaticResource Para}" Foreground="{StaticResource Brush.Mist}"/>
+                                <TextBlock Text="{Binding TestMarker}" Style="{StaticResource Caption}" Margin="0,6,0,0"
+                                           Visibility="{Binding TestMarker, Converter={StaticResource NonEmptyToVis}}"/>
                             </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource Btn.Subtle}" Margin="10,0,0,0" Click="OpenGuide_Click" Tag="docs/SIEM.md"
-                                ToolTip="Shows docs/SIEM.md in File Explorer: one recipe per SIEM product, start to finish">
-                            <TextBlock Text="Open the SIEM guide"/>
-                        </Button>
-                    </StackPanel>
-                    <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,0"
-                               Text="Sends one event, marked as a test and not a detection, to each output that is switched on in the saved config. It uses what is on disk: save your changes in Settings first. No monitoring is started, and no test line is written to the event log or the audit log."/>
-
-                    <StackPanel Margin="0,12,0,0" Visibility="{Binding TestSummary, Converter={StaticResource NonEmptyToVis}}">
-                        <ItemsControl ItemsSource="{Binding TestResults}" Focusable="False">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Style="{StaticResource RowBox}">
-                                        <StackPanel>
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Output}" Style="{StaticResource Text.Body}" FontWeight="SemiBold"/>
-                                                <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="7,1"
-                                                        Background="{Binding Level, Converter={StaticResource LevelDim}}">
-                                                    <TextBlock Text="{Binding Answer}" Style="{StaticResource Pill.Text}"
-                                                               Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"/>
-                                                </Border>
-                                            </StackPanel>
-                                            <TextBlock Text="{Binding Destination}" Style="{StaticResource Text.Data}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Para}" Margin="0,5,0,0" Foreground="{StaticResource Brush.Mist}"/>
-                                            <TextBlock Text="{Binding Advice}" Style="{StaticResource Para}" Margin="0,5,0,0" Foreground="{StaticResource Brush.Watch}"
-                                                       Visibility="{Binding Advice, Converter={StaticResource NonEmptyToVis}}"/>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Text="{Binding TestSummary}" Style="{StaticResource Para}"
-                                   Foreground="{Binding TestSummaryLevel, Converter={StaticResource LevelBrush}}"/>
-                        <TextBlock Text="{Binding TestMarker}" Style="{StaticResource Para}" Margin="0,6,0,0"
-                                   Visibility="{Binding TestMarker, Converter={StaticResource NonEmptyToVis}}"/>
-                    </StackPanel>
+                        </StackPanel>
+                    </HeaderedContentControl>
                 </StackPanel>
-            </Border>
+            </v:FlowPanel>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

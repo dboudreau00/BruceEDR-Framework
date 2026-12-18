@@ -3,9 +3,17 @@ using BruceEDR.Activity;
 
 namespace BruceEDR.Gui.ViewModels;
 
-public sealed record StatCard(string Label, string Value, string Sub, string Level);
+public sealed record StatCard(string Label, string Value, string Sub, string Level)
+{
+    /// <summary>What a screen reader says for a number card: its label and value, not the type and its fields.</summary>
+    public override string ToString() => $"{Label}: {Value}";
+}
 
-public sealed record ChartChoice(string Key, string Title, string Blurb);
+public sealed record ChartChoice(string Key, string Title, string Blurb)
+{
+    /// <summary>What a screen reader says for a chart tab: its title, not the type and its fields.</summary>
+    public override string ToString() => Title;
+}
 
 /// <summary>
 /// Insights: the same activity as the maps, as charts. One chart at a time, picked from a short list, each
@@ -58,9 +66,11 @@ public sealed class InsightsViewModel : ViewModelBase
     public ProcessMetric Measure
     {
         get => _measure;
-        set { if (Set(ref _measure, value)) { OnPropertyChanged(nameof(MeasureKey)); TopProcesses = InsightsData.TopProcesses(_snap, _measure, 15); } }
+        set { if (Set(ref _measure, value)) { OnPropertyChanged(nameof(MeasureKey)); OnPropertyChanged(nameof(MeasureTitle)); TopProcesses = InsightsData.TopProcesses(_snap, _measure, 15); } }
     }
     public string MeasureKey => _measure.ToString();
+    /// <summary>What the ranked list counts, in words ("Everything", "File changes"), for the tag on the Top processes card.</summary>
+    public string MeasureTitle => Measures.FirstOrDefault(m => m.Key == MeasureKey)?.Title ?? "";
 
     public bool IsEmpty => _snap.IsEmpty;
     public bool HasData => !IsEmpty;

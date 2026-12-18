@@ -26,7 +26,7 @@ public sealed class ScenarioInfo
     /// <summary>True for the education false-positive control, which is a benign trace though its name does not say so.</summary>
     public bool IsControl { get; init; }
     public bool IsBenign => IsControl || Name.Contains("benign", StringComparison.OrdinalIgnoreCase);
-    public string Kind => IsBenign ? "BENIGN" : "ATTACK";
+    public string Kind => IsBenign ? "Benign" : "Attack";
     public string Facts => $"{Signals} signals · {FormatDuration(Duration)} recorded · plays in about " +
                            $"{FormatDuration(TimeSpan.FromSeconds(Duration.TotalSeconds / Hosting.ReplaySession.SpeedFor(Duration)))}";
 

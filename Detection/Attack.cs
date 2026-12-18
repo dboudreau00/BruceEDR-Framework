@@ -86,7 +86,12 @@ public static class AttackCatalog
         T("T1546", "Event Triggered Execution", "Persistence");
         T("T1546.012", "Image File Execution Options Injection", "Persistence");
         T("T1546.015", "Component Object Model Hijacking", "Persistence");
+        T("T1574", "Hijack Execution Flow", "Persistence");
+        T("T1574.002", "Hijack Execution Flow: DLL Side-Loading", "Persistence");
         T("T1197", "BITS Jobs", "Persistence");
+
+        // Privilege Escalation
+        T("T1548.002", "Abuse Elevation Control Mechanism: Bypass User Account Control", "Privilege Escalation");
 
         // Defense Evasion
         T("T1218", "System Binary Proxy Execution", "Defense Evasion");
@@ -112,7 +117,9 @@ public static class AttackCatalog
         T("T1497", "Virtualization/Sandbox Evasion", "Defense Evasion");
         T("T1134", "Access Token Manipulation", "Defense Evasion");
         T("T1036", "Masquerading", "Defense Evasion");
+        T("T1036.003", "Masquerading: Rename System Utilities", "Defense Evasion");
         T("T1036.005", "Masquerading: Match Legitimate Name or Location", "Defense Evasion");
+        T("T1220", "XSL Script Processing", "Defense Evasion");
         T("T1564", "Hide Artifacts", "Defense Evasion");
         T("T1564.003", "Hide Artifacts: Hidden Window", "Defense Evasion");
         T("T1553", "Subvert Trust Controls", "Defense Evasion");

@@ -39,7 +39,7 @@ public sealed class TrayIcon : IDisposable
 
         _icon = new System.Windows.Forms.NotifyIcon
         {
-            Text = "BruceEDR: not monitoring",
+            Text = ViewModels.TrayTooltip.Starting,   // no claim until the window has read the state (MainWindow.UpdateTrayStatus)
             ContextMenuStrip = menu,
             Visible = true,
         };
@@ -55,7 +55,7 @@ public sealed class TrayIcon : IDisposable
         {
             var uri = new Uri("pack://application:,,,/BruceEDR.Gui;component/Assets/bruce.ico");
             using var stream = System.Windows.Application.GetResourceStream(uri)?.Stream;
-            if (stream is not null) _icon.Icon = new System.Drawing.Icon(stream);
+            if (stream is not null) _icon.Icon = new System.Drawing.Icon(stream, System.Windows.Forms.SystemInformation.SmallIconSize);   // the frame that fits this screen's scaling, not always the 16 px one
         }
         catch (Exception ex) { AppLog.Error("tray icon load", ex); }
     }
@@ -92,7 +92,7 @@ public sealed class TrayIcon : IDisposable
         catch (Exception ex) { AppLog.Error("tray notify", ex); }
     }
 
-    /// <summary>Tooltip text; NotifyIcon caps it at 127 characters, so keep it short. Two lines: the engine, then Scout.</summary>
+    /// <summary>Tooltip text; NotifyIcon caps it at 127 characters, so keep it short. One sentence (ViewModels/Shell/TrayTooltip.cs).</summary>
     public void SetStatus(string text)
     {
         if (_disposed) return;

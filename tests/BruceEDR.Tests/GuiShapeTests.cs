@@ -10,13 +10,14 @@ namespace BruceEDR.Tests;
 /// height is the rounded "pill" look that generated interfaces overuse and that says nothing about what the label means.
 /// The screens are read as text (the GUI is not referenced from the test project). A border with a large radius must be
 /// a circle or tile (equal width and height), a card or banner (real vertical padding), the logo in its ring, or the
-/// toggle switch track. Anything else is a tag and keeps the small radius of <c>Pill</c>.
+/// toggle switch track. Anything else is a tag and keeps the small radius of <c>Pill</c>: the shared tag radius
+/// (<c>Radius.Chip</c>, 6 in the 3.10 theme; it was 3 before) that the owner's reference uses for every chip and tag.
 /// </summary>
 public class GuiShapeTests
 {
     private static readonly XNamespace Wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
     private static readonly XNamespace X = "http://schemas.microsoft.com/winfx/2006/xaml";
-    private const double LargestTagRadius = 4;
+    private const double LargestTagRadius = 6;
     private const double CapsuleFrom = 9;
 
     private static IEnumerable<string> XamlFiles()
@@ -31,6 +32,16 @@ public class GuiShapeTests
         => (text ?? "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(p => double.TryParse(p, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : double.NaN).ToArray();
 
+    /// <summary>A radius written as a number, or as a <c>{StaticResource Radius.X}</c> that is looked up in the palette.</summary>
+    private static double[] Radius(string? value)
+    {
+        var shared = System.Text.RegularExpressions.Regex.Match(value ?? "", @"^\{StaticResource (?<key>[\w.]+)\}$");
+        if (!shared.Success) return Numbers(value);
+        var palette = XDocument.Load(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Themes", "Palette.xaml"));
+        var entry = palette.Descendants().Single(e => e.Name.LocalName == "CornerRadius" && (string?)e.Attribute(X + "Key") == shared.Groups["key"].Value);
+        return Numbers(entry.Value);
+    }
+
     private static double VerticalPadding(string? padding)
     {
         var n = Numbers(padding);
@@ -43,7 +54,7 @@ public class GuiShapeTests
         var themes = XDocument.Load(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Themes", "Controls.xaml"));
         var pill = themes.Descendants(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Pill");
         var radius = pill.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "CornerRadius");
-        Assert.True(Numbers((string?)radius.Attribute("Value")).Single() <= LargestTagRadius, "the Pill style is a squared tag");
+        Assert.True(Radius((string?)radius.Attribute("Value")).Single() <= LargestTagRadius, "the Pill style is a squared tag");
 
         var badge = themes.Descendants(Wpf + "Border").Single(b => (string?)b.Attribute(X + "Name") == "badge");
         Assert.True(Numbers((string?)badge.Attribute("CornerRadius")).Single() <= LargestTagRadius, "the rail badge is a squared tag");

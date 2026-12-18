@@ -1,6 +1,6 @@
 {
   "name": "Core LOLBin and script-host abuse",
-  "description": "Execution-stage detections: signed Microsoft binaries used as a proxy for attacker code, script hosts launched from documents, and obfuscated script bodies surfaced by AMSI. These are the highest-yield, lowest-cost detections in the pack and are loaded first. The last three score the signed Windows tools ransomware runs to switch off recovery before it encrypts (shadow copies, the backup catalog, boot repair); the encryption itself, a burst of the user's documents renamed, is the engine's built-in mass-rename check, which joins the two when one program does both.",
+  "description": "Execution-stage detections: signed Microsoft binaries used as a proxy for attacker code, script hosts launched from documents, and obfuscated script bodies surfaced by AMSI. These are the highest-yield, lowest-cost detections in the pack and are loaded first. Three of them score the signed Windows tools ransomware runs to switch off recovery before it encrypts (shadow copies, the backup catalog, boot repair); the encryption itself, a burst of the user's documents renamed, is the engine's built-in mass-rename check, which joins the two when one program does both. The last three do not depend on a program's name: a style sheet that wmic.exe loads from the network, certutil's download arguments on a program with another name, and a Windows system process name in the wrong folder or under the wrong parent.",
   "rules": [
     {
       "id": "lolbin-office-parent",
@@ -566,6 +566,166 @@
       ],
       "falsePositives": [
         "Kiosk, classroom and lab images switch automatic repair off on purpose so that a power cut does not leave the machine at a recovery screen. Those changes are made by the imaging script once, when the machine is built."
+      ]
+    },
+
+    {
+      "id": "uac-bypass-auto-elevate-hijack",
+      "title": "UAC bypass: a program that raises its own rights was pointed at another program",
+      "description": "fodhelper.exe, computerdefaults.exe, eventvwr.exe and sdclt.exe are Windows programs that raise themselves to administrator without a prompt, and each looks in a per-user registry key (HKCU\\Software\\Classes\\ms-settings, mscfile or Folder, under shell\\open\\command) for the command to run. A standard user's program can write that key, start the Windows program and get its own command run with administrator rights. This fires on both halves: a command or registry write that sets the key, and a program started by one of those Windows programs that is not one of the few they start themselves. Next: find what the elevated process did (services, scheduled tasks, security settings, other accounts), check whether the user is a local administrator, and look for the key being deleted afterwards.",
+      "author": "BruceEDR",
+      "severity": "high",
+      "score": 55,
+      "techniques": ["T1548.002", "T1112"],
+      "references": [
+        "https://attack.mitre.org/techniques/T1548/002/",
+        "https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/how-it-works"
+      ],
+      "enabled": true,
+      "oncePerProcess": true,
+      "kinds": ["ProcessStart", "RegistryWrite"],
+      "detection": [
+        {
+          "all": [
+            { "field": "processName", "op": "in", "values": ["reg.exe", "powershell.exe", "pwsh.exe", "cmd.exe"] },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\\\software\\\\classes\\\\(?:ms-settings|mscfile|folder)\\\\shell\\\\open\\\\command" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "registryKey", "op": "regex", "value": "(?i)\\\\software\\\\classes\\\\(?:ms-settings|mscfile|folder)\\\\shell\\\\open\\\\command" }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
+          ]
+        },
+        {
+          "all": [
+            { "field": "kind", "op": "equals", "value": "ProcessStart" },
+            { "field": "parentName", "op": "in", "values": ["fodhelper.exe", "computerdefaults.exe", "eventvwr.exe", "sdclt.exe"] }
+          ],
+          "none": [
+            { "field": "imagePath", "op": "in", "values": [
+              "C:\\Windows\\System32\\mmc.exe",
+              "C:\\Windows\\System32\\dllhost.exe",
+              "C:\\Windows\\System32\\conhost.exe",
+              "C:\\Windows\\System32\\werfault.exe",
+              "C:\\Windows\\System32\\wermgr.exe",
+              "C:\\Windows\\System32\\control.exe",
+              "C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe"
+            ] }
+          ]
+        }
+      ],
+      "falsePositives": [
+        "An administrator who deliberately points the Settings or Event Viewer handler at their own tool, or a remote-support or accessibility product that starts a helper from one of these Windows programs. Both are rare; check who wrote the key and whether the program it names is signed.",
+        "Event Viewer starts mmc.exe and Settings starts SystemSettings.exe: they are excluded by full path, so a copy of either in a folder a user can write is still reported."
+      ]
+    },
+
+    {
+      "id": "wmic-remote-xsl-script",
+      "title": "wmic.exe told to load a style sheet from the network",
+      "description": "wmic.exe was started with /format: pointing at a web address or a network share. An XSL style sheet can hold script, so this runs attacker code inside a signed Windows tool with no file written to disk. Check who started wmic, what it started next (PowerShell or a script host are the usual children) and which address it fetched from, then look for what the child did.",
+      "author": "BruceEDR",
+      "severity": "high",
+      "score": 55,
+      "techniques": ["T1220", "T1218"],
+      "references": [
+        "https://attack.mitre.org/techniques/T1220/",
+        "https://learn.microsoft.com/windows/win32/wmisdk/wmic"
+      ],
+      "enabled": true,
+      "oncePerProcess": true,
+      "kinds": ["ProcessStart"],
+      "detection": [
+        {
+          "all": [
+            { "field": "processName", "op": "equals", "value": "wmic.exe" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)/format\\s*:\\s*[\"']?(?:https?://|ftp://|\\\\\\\\)" }
+          ]
+        }
+      ],
+      "falsePositives": [
+        "An administrator who keeps report style sheets on an internal web server or share and points wmic at them. That is rare, and easy to name: the address is one of the organisation's own and the child process is not a shell or a script host.",
+        "A wmic command line that shows an address only as text inside another argument is not matched, because the address must come straight after /format:."
+      ]
+    },
+
+    {
+      "id": "certutil-arguments-on-a-renamed-program",
+      "title": "certutil download arguments on a program that is not named certutil",
+      "description": "A program whose name is not certutil.exe was started with certutil's download arguments (-urlcache or -verifyctl together with an address). That is a copy of certutil.exe under another name, made so that rules and allow lists keyed on the name do not see it. Find where the file came from (a copy of the Windows tool has the same size and the same signature), what it downloaded and what ran from that.",
+      "author": "BruceEDR",
+      "severity": "high",
+      "score": 55,
+      "techniques": ["T1036.003", "T1105"],
+      "references": [
+        "https://attack.mitre.org/techniques/T1036/003/",
+        "https://learn.microsoft.com/windows-server/administration/windows-commands/certutil"
+      ],
+      "enabled": true,
+      "oncePerProcess": true,
+      "kinds": ["ProcessStart"],
+      "detection": [
+        {
+          "all": [
+            { "field": "processName", "op": "exists" },
+            { "field": "processName", "op": "notEquals", "value": "certutil.exe" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\s-(?:urlcache|verifyctl)\\b" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:https?|ftp)://" }
+          ]
+        }
+      ],
+      "falsePositives": [
+        "A test harness or deployment tool that wraps certutil and passes its arguments through under its own name. Name that one program and path in an allow rule."
+      ]
+    },
+
+    {
+      "id": "system-process-name-masquerade",
+      "title": "A Windows system process name running from the wrong place or started by the wrong parent",
+      "description": "A program is using the name of a core Windows process (svchost.exe, lsass.exe, services.exe, taskhostw.exe and the like) but its file is not in the Windows system folder, or an svchost.exe, lsass.exe or services.exe was started by a parent the real one never has (svchost.exe by anything but services.exe; lsass.exe and services.exe by anything but wininit.exe). Malware picks these names because people stop reading them. The name is not the evidence: read the path and the parent. Find the file, its signature and what started it.",
+      "author": "BruceEDR",
+      "severity": "high",
+      "score": 55,
+      "techniques": ["T1036.005"],
+      "references": [
+        "https://attack.mitre.org/techniques/T1036/005/",
+        "https://learn.microsoft.com/windows/application-management/svchost-service-refactoring"
+      ],
+      "enabled": true,
+      "oncePerProcess": true,
+      "kinds": ["ProcessStart"],
+      "detection": [
+        {
+          "all": [
+            { "field": "processName", "op": "in", "values": ["svchost.exe", "lsass.exe", "services.exe", "csrss.exe", "smss.exe", "wininit.exe", "winlogon.exe", "taskhostw.exe", "spoolsv.exe", "runtimebroker.exe", "dllhost.exe", "conhost.exe", "sihost.exe"] },
+            { "field": "imagePath", "op": "exists" },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?![a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\)" }
+          ],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^[a-z]:\\\\windows\\\\winsxs\\\\" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "equals", "value": "svchost.exe" },
+            { "field": "parentName", "op": "exists" },
+            { "field": "parentName", "op": "notEquals", "value": "services.exe" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "in", "values": ["lsass.exe", "services.exe"] },
+            { "field": "parentName", "op": "exists" },
+            { "field": "parentName", "op": "notEquals", "value": "wininit.exe" }
+          ]
+        }
+      ],
+      "falsePositives": [
+        "A program of your own, a portable tool or a test fixture that is named like a system process on purpose (a debugging stand-in for svchost.exe, for example). Rename it.",
+        "A compatibility shim or a sandbox product that starts copies of system processes from its own folder. Name the product's folder in an allow rule."
       ]
     }
   ]

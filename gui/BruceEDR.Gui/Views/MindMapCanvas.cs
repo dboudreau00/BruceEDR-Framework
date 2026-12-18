@@ -31,24 +31,25 @@ public sealed class MindMapCanvas : FrameworkElement
 
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
 
-    private static readonly Color PaperC = Color.FromRgb(0xE8, 0xEC, 0xF5);
-    private static readonly Color AccentC = Color.FromRgb(0x7C, 0x6C, 0xFF);
+    // The values of Themes/Palette.xaml. A canvas draws in code, so it cannot name a brush: when the palette moves, move these with it.
+    private static readonly Color PaperC = Color.FromRgb(0xF1, 0xF2, 0xFB);
+    private static readonly Color AccentC = Color.FromRgb(0x90, 0x78, 0xFA);
 
     private static readonly Brush Paper = Solid(PaperC);
-    private static readonly Brush Mist = Solid(Color.FromRgb(0x99, 0xA2, 0xB8));
-    private static readonly Brush Faint = Solid(Color.FromRgb(0x5C, 0x64, 0x79));
-    private static readonly Brush Panel = Solid(Color.FromRgb(0x10, 0x14, 0x1F));
-    private static readonly Brush Raised = Solid(Color.FromRgb(0x0B, 0x0E, 0x18));
-    private static readonly Brush OnAccent = Solid(Color.FromRgb(0x0A, 0x0A, 0x16));
+    private static readonly Brush Mist = Solid(Color.FromRgb(0xA4, 0xAC, 0xC2));
+    private static readonly Brush Faint = Solid(Color.FromRgb(0x91, 0x9B, 0xB4));
+    private static readonly Brush Panel = Solid(Color.FromRgb(0x14, 0x17, 0x21));        // the card's ground
+    private static readonly Brush Raised = Solid(Color.FromRgb(0x10, 0x12, 0x1C));       // InkRaised
+    private static readonly Brush OnAccent = Solid(Color.FromRgb(0x11, 0x0E, 0x22));
     private static readonly Brush Accent = Solid(AccentC);
-    private static readonly Brush Ghost = Solid(Color.FromRgb(0x2A, 0x31, 0x44));
-    private static readonly Brush Backdrop = Radial(Color.FromArgb(0x30, 0x1C, 0x22, 0x3C), Color.FromArgb(0x00, 0x1C, 0x22, 0x3C));
+    private static readonly Brush Ghost = Solid(Color.FromRgb(0x33, 0x37, 0x49));        // ControlLine
+    private static readonly Brush Backdrop = Radial(Color.FromArgb(0x30, 0x33, 0x2B, 0x59), Color.FromArgb(0x00, 0x33, 0x2B, 0x59));
     private static readonly Brush AccentGlow = Radial(Color.FromArgb(0x70, AccentC.R, AccentC.G, AccentC.B), Color.FromArgb(0x00, AccentC.R, AccentC.G, AccentC.B));
 
-    private static readonly Pen LinePen = Frozen(new Pen(Solid(Color.FromRgb(0x23, 0x29, 0x38)), 1));
-    private static readonly Pen GuidePen = Frozen(new Pen(Solid(Color.FromRgb(0x1A, 0x20, 0x30)), 1) { DashStyle = new DashStyle(new double[] { 2, 5 }, 0) });
-    private static readonly Pen TrunkPen = Frozen(new Pen(Solid(Color.FromRgb(0x3A, 0x45, 0x63)), 1.8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
-    private static readonly Pen TrackPen = Frozen(new Pen(Solid(Color.FromRgb(0x1D, 0x24, 0x36)), 4));
+    private static readonly Pen LinePen = Frozen(new Pen(Solid(Color.FromRgb(0x29, 0x2D, 0x3B)), 1));
+    private static readonly Pen GuidePen = Frozen(new Pen(Solid(Color.FromRgb(0x22, 0x26, 0x32)), 1) { DashStyle = new DashStyle(new double[] { 2, 5 }, 0) });
+    private static readonly Pen TrunkPen = Frozen(new Pen(Solid(Color.FromRgb(0x3C, 0x42, 0x58)), 1.8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
+    private static readonly Pen TrackPen = Frozen(new Pen(Solid(Color.FromRgb(0x22, 0x26, 0x32)), 4));
     private static readonly Pen TickPen = Frozen(new Pen(Paper, 1.5));
     private static readonly Pen HoverPen = Frozen(new Pen(Solid(Color.FromArgb(0x90, PaperC.R, PaperC.G, PaperC.B)), 1));
     private static readonly Pen AccentPen = Frozen(new Pen(Accent, 1.5));
@@ -56,9 +57,9 @@ public sealed class MindMapCanvas : FrameworkElement
     private static readonly Pen FocusPen = Frozen(new Pen(Accent, 1.5));
     private static readonly Pen MarkRim = Frozen(new Pen(Panel, 1.5));
 
-    private static readonly Ink ThreatInk = new(Color.FromRgb(0xF2, 0x55, 0x5A));
-    private static readonly Ink WatchInk = new(Color.FromRgb(0xF2, 0xB3, 0x3D));
-    private static readonly Ink InfoInk = new(Color.FromRgb(0x4C, 0x8D, 0xFF));
+    private static readonly Ink ThreatInk = new(Color.FromRgb(0xFF, 0x7B, 0x89));
+    private static readonly Ink WatchInk = new(Color.FromRgb(0xF5, 0xBD, 0x6A));
+    private static readonly Ink InfoInk = new(Color.FromRgb(0x75, 0xB5, 0xFF));
 
     private static Pen Frozen(Pen p) { p.Freeze(); return p; }
 

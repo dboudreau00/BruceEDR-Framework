@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 using BruceEDR.Gui.ViewModels;
 
@@ -8,6 +9,7 @@ public partial class ProcessMapView : UserControl
     public ProcessMapView()
     {
         InitializeComponent();
+        MapPage.Follow(Scroller, Body, 3);
         Map.Describe = n => (DataContext as ProcessMapViewModel)?.Describe(n);
         Map.NodeActivated += (_, n) => (DataContext as ProcessMapViewModel)?.Toggle(n);
         DataContextChanged += (_, e) =>
@@ -20,6 +22,9 @@ public partial class ProcessMapView : UserControl
         Unloaded += (_, _) => { if (DataContext is ProcessMapViewModel vm) vm.IsViewActive = false; };
         Loaded += (_, _) => { if (DataContext is ProcessMapViewModel vm) vm.IsViewActive = IsVisible; };
     }
+
+    private void ZoomOut_Click(object sender, RoutedEventArgs e) => Map.ZoomBy(0.8);
+    private void ZoomIn_Click(object sender, RoutedEventArgs e) => Map.ZoomBy(1.25);
 
     private void Reframe() => Map.FocusView();
     private void FitAll() => Map.FitToView();

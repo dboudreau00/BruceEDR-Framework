@@ -21,33 +21,25 @@
             </Style.Triggers>
         </Style>
 
-        <Style x:Key="TransportPill" TargetType="Border" BasedOn="{StaticResource Pill}">
-            <Setter Property="Padding" Value="7,1.5"/>
+        <!-- The transport of a connection, read from its port: the squared tag, green for TLS and amber for plaintext HTTP -->
+        <Style x:Key="TransportTag" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsTls}" Value="True">
                     <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
-                    <Setter Property="BorderBrush" Value="#4D34D399"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsPlaintext}" Value="True">
                     <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
-                    <Setter Property="BorderBrush" Value="#4DF2B33D"/>
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-        <Style x:Key="TransportText" TargetType="TextBlock" BasedOn="{StaticResource Pill.Text}">
-            <Setter Property="FontSize" Value="9"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding IsTls}" Value="True">
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsPlaintext}" Value="True">
-                    <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
 
         <Style x:Key="BarFill" TargetType="ProgressBar" BasedOn="{StaticResource Meter}">
             <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
+            <Setter Property="Height" Value="4"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Beaconing}" Value="True">
                     <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
@@ -55,282 +47,287 @@
             </Style.Triggers>
         </Style>
 
-        <Style x:Key="HeaderLabel" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
-            <Setter Property="FontWeight" Value="Medium"/>
-        </Style>
-        <Style x:Key="TileValue" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
-            <Setter Property="FontSize" Value="25"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Margin" Value="0,4,0,0"/>
-            <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+        <Style x:Key="HeaderLabel" TargetType="TextBlock" BasedOn="{StaticResource Table.HeaderText}"/>
+        <Style x:Key="KpiIcon" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="22,20,22,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <!-- The page scrolls when the window is shorter than the table needs: the body is as tall as the window (Height follows the viewport)
+         and never shorter than MinHeight. The connection list scrolls inside its card, so the figures above it stay in view. -->
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
+        <Grid Style="{StaticResource Page.Content}" MinHeight="560" Height="{Binding ViewportHeight, ElementName=Scroller}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Margin="0,0,0,14">
-            <Label Content="API surface" Tag="&#xE71B;" Style="{StaticResource Page.Heading}" VerticalAlignment="Center"/>
-            <Button Style="{StaticResource Btn.Subtle}" HorizontalAlignment="Right" VerticalAlignment="Center"
-                    ToolTip="Save the filtered endpoint list as CSV" Command="{Binding ExportSurfaceCommand}">
+            <HeaderedContentControl Grid.Row="0" Style="{StaticResource Page.Header}" Header="API surface"
+                                    Tag="Outbound connections grouped by program and endpoint.">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xEDE1;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0"/>
-                    <TextBlock Text="Export"/>
+                    <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,8,0"
+                            ToolTip="Save the filtered endpoint list as CSV" Command="{Binding ExportSurfaceCommand}" AutomationProperties.Name="Export the filtered endpoint list">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xEDE1;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                            <TextBlock Text="Export"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource Btn.Primary}" Command="{Binding SelectTabCommand}" CommandParameter="7"
+                            ToolTip="Show these destinations on the Network map" AutomationProperties.Name="Show these destinations on the Network map">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE909;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                            <TextBlock Text="Network map"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
-            </Button>
-        </Grid>
+            </HeaderedContentControl>
 
-        <Grid Grid.Row="1" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="16,13" Margin="0,0,7,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="ENDPOINTS" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding TotalEndpointCount}" Style="{StaticResource TileValue}"/>
-                        <TextBlock FontSize="10.5" Foreground="{StaticResource Brush.Watch}" Margin="0,2,0,0"
-                                   Visibility="{Binding HasHiddenEndpoints, Converter={StaticResource BoolToVis}}">
-                            <Run Text="showing"/> <Run Text="{Binding EndpointCount, Mode=OneWay}"/>
-                        </TextBlock>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.InfoDim}" BorderBrush="#4D4C8DFF">
-                        <TextBlock Text="&#xE71B;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Info}"/>
-                    </Border>
-                </Grid>
-            </Border>
-            <Border Grid.Column="1" Style="{StaticResource Card}" Padding="16,13" Margin="7,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="BEACONING" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding BeaconCount}" Style="{StaticResource TileValue}"
-                                   Foreground="{StaticResource Brush.Watch}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D">
-                        <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Watch}"/>
-                    </Border>
-                </Grid>
-            </Border>
-            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16,13" Margin="7,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="COUNTRIES" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding MappedCount}" Style="{StaticResource TileValue}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right"
-                            Background="{StaticResource Brush.AccentDim}" BorderBrush="{StaticResource Brush.AccentLine}">
-                        <TextBlock Text="&#xE909;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Accent}"/>
-                    </Border>
-                </Grid>
-            </Border>
-            <Border Grid.Column="3" Style="{StaticResource Card}" Padding="16,13" Margin="7,0,0,0">
-                <Grid>
-                    <StackPanel>
-                        <TextBlock Text="PLAINTEXT HTTP" Style="{StaticResource Text.Label}" Margin="0,0,36,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding PlaintextCount}" Style="{StaticResource TileValue}"/>
-                    </StackPanel>
-                    <Border Style="{StaticResource IconWell}" HorizontalAlignment="Right">
-                        <TextBlock Text="&#xE785;" Style="{StaticResource Icon}" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource Brush.Mist}"/>
-                    </Border>
-                </Grid>
-            </Border>
-        </Grid>
+            <Grid Grid.Row="1" Margin="{StaticResource Layout.SectionBelow}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Endpoints" Style="{StaticResource Kpi.Label}" Margin="0,0,28,0"/>
+                            <TextBlock Text="{Binding TotalEndpointCount}" Style="{StaticResource Kpi.Value}"/>
+                            <TextBlock Text="Program and address pairs" Style="{StaticResource Kpi.Caption}"/>
+                            <TextBlock Style="{StaticResource Kpi.Caption}" Foreground="{StaticResource Brush.Watch}" Margin="0,2,0,0"
+                                       Visibility="{Binding HasHiddenEndpoints, Converter={StaticResource BoolToVis}}">
+                                <Run Text="showing"/> <Run Text="{Binding EndpointCount, Mode=OneWay}"/>
+                            </TextBlock>
+                        </StackPanel>
+                        <TextBlock Text="&#xE71B;" Style="{StaticResource KpiIcon}" Foreground="{StaticResource Brush.Info}"/>
+                    </Grid>
+                </Border>
+                <Border Grid.Column="2" Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Beaconing" Style="{StaticResource Kpi.Label}" Margin="0,0,28,0"/>
+                            <TextBlock Text="{Binding BeaconCount}" Style="{StaticResource Kpi.Value}" Foreground="{StaticResource Brush.Watch}"/>
+                            <TextBlock Text="Flagged by the beacon check" Style="{StaticResource Kpi.Caption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE945;" Style="{StaticResource KpiIcon}" Foreground="{StaticResource Brush.Watch}"/>
+                    </Grid>
+                </Border>
+                <Border Grid.Column="4" Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Countries" Style="{StaticResource Kpi.Label}" Margin="0,0,28,0"/>
+                            <TextBlock Text="{Binding MappedCount}" Style="{StaticResource Kpi.Value}"/>
+                            <TextBlock Text="By IP registration" Style="{StaticResource Kpi.Caption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE909;" Style="{StaticResource KpiIcon}" Foreground="{StaticResource Brush.AccentHover}"/>
+                    </Grid>
+                </Border>
+                <Border Grid.Column="6" Style="{StaticResource Kpi.Card}">
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Plaintext HTTP" Style="{StaticResource Kpi.Label}" Margin="0,0,28,0"/>
+                            <TextBlock Text="{Binding PlaintextCount}" Style="{StaticResource Kpi.Value}"/>
+                            <TextBlock Text="Judged by the port number" Style="{StaticResource Kpi.Caption}"/>
+                        </StackPanel>
+                        <TextBlock Text="&#xE785;" Style="{StaticResource KpiIcon}" Foreground="{StaticResource Brush.Mist}"/>
+                    </Grid>
+                </Border>
+            </Grid>
 
-        <Grid Grid.Row="2" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0"
-                        AutomationProperties.Name="Colour key">
-                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Threat}" VerticalAlignment="Center"/>
-                <TextBlock Text="beaconing, untrusted" Style="{StaticResource Text.Label}" FontWeight="Medium" Margin="5,0,12,0"/>
-                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Watch}" VerticalAlignment="Center"/>
-                <TextBlock Text="beaconing, trusted" Style="{StaticResource Text.Label}" FontWeight="Medium" Margin="5,0,12,0"/>
-                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Safe}" VerticalAlignment="Center"/>
-                <TextBlock Text="trusted publisher" Style="{StaticResource Text.Label}" FontWeight="Medium" Margin="5,0,12,0"/>
-                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Faint}" VerticalAlignment="Center"/>
-                <TextBlock Text="other" Style="{StaticResource Text.Label}" FontWeight="Medium" Margin="5,0,0,0"/>
-            </StackPanel>
-            <TextBox Grid.Column="0" Style="{StaticResource Input.Search}" Height="30"
-                     ToolTip="Filter by endpoint, address or process"
-                     AutomationProperties.Name="Filter endpoints"
-                     Text="{Binding SurfaceSearch, UpdateSourceTrigger=PropertyChanged}"/>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
-                <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding OnlyBeaconing}"
-                              AutomationProperties.Name="Only beaconing"/>
-                <TextBlock Text="Only beaconing" Style="{StaticResource Text.Body}"
-                           Foreground="{StaticResource Brush.Mist}" Margin="9,0,0,0" VerticalAlignment="Center"/>
-            </StackPanel>
-        </Grid>
+            <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="20,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Connections" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                            <TextBox Style="{StaticResource Input.Search}" Width="260" Height="37"
+                                     ToolTip="Filter by endpoint, address or process"
+                                     AutomationProperties.Name="Filter endpoints"
+                                     Text="{Binding SurfaceSearch, UpdateSourceTrigger=PropertyChanged}"/>
+                            <ToggleButton Style="{StaticResource Switch}" IsChecked="{Binding OnlyBeaconing}" Margin="16,0,0,0"
+                                          AutomationProperties.Name="Only beaconing"/>
+                            <TextBlock Text="Only beaconing" Style="{StaticResource Text.Body}" FontSize="{StaticResource Size.Control}"
+                                       Foreground="{StaticResource Brush.Mist}" Margin="9,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Grid>
 
-        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="0">
-            <DockPanel>
-                <Grid DockPanel.Dock="Top" Margin="16,10,26,8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="15"/>
-                        <ColumnDefinition Width="50"/>
-                        <ColumnDefinition Width="*" MinWidth="90" MaxWidth="170"/>
-                        <ColumnDefinition Width="2*" MinWidth="120"/>
-                        <ColumnDefinition Width="*" MinWidth="44" MaxWidth="150"/>
-                        <ColumnDefinition Width="74"/>
-                        <ColumnDefinition Width="100"/>
-                        <ColumnDefinition Width="82"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="1" Text="PID" Style="{StaticResource HeaderLabel}"
-                               ToolTip="Process id: a number Windows gives a running process and takes back when it exits, then gives to a later process. It names a process only while it runs, so a pid in a log needs a time beside it."/>
-                    <TextBlock Grid.Column="2" Text="PROCESS" Style="{StaticResource HeaderLabel}"
-                               ToolTip="Click a process to open it on the Dashboard."/>
-                    <TextBlock Grid.Column="3" Text="ENDPOINT" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="4" Text="LOCATION" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="5" Text="PORT" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="6" Text="CONNECTIONS" Style="{StaticResource HeaderLabel}"/>
-                    <TextBlock Grid.Column="7" Text="CADENCE" Style="{StaticResource HeaderLabel}"/>
-                </Grid>
-                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Brush.LineSoft}"/>
-                <Grid>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4">
-                        <ItemsControl ItemsSource="{Binding Surface}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Padding="10,7" Margin="2,1" CornerRadius="4">
-                                        <Border.ToolTip>
-                                            <TextBlock>
-                                                <Run Text="{Binding Endpoint, Mode=OneWay}" FontWeight="SemiBold"/>
-                                                <LineBreak/>
-                                                <Run Text="{Binding Location, Mode=OneWay}"/>
-                                                <Run Text="  last seen"/> <Run Text="{Binding LastSeen, Mode=OneWay}"/>
-                                            </TextBlock>
-                                        </Border.ToolTip>
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Background" Value="Transparent"/>
-                                                <Style.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter Property="Background" Value="{StaticResource Brush.PanelHover}"/>
-                                                    </Trigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="15"/>
-                                                <ColumnDefinition Width="50"/>
-                                                <ColumnDefinition Width="*" MinWidth="90" MaxWidth="170"/>
-                                                <ColumnDefinition Width="2*" MinWidth="120"/>
-                                                <ColumnDefinition Width="*" MinWidth="44" MaxWidth="150"/>
-                                                <ColumnDefinition Width="74"/>
-                                                <ColumnDefinition Width="100"/>
-                                                <ColumnDefinition Width="82"/>
-                                            </Grid.ColumnDefinitions>
+                    <Border DockPanel.Dock="Top" Style="{StaticResource Table.Header}" Padding="20,11,30,11">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="15"/>
+                                <ColumnDefinition Width="50"/>
+                                <ColumnDefinition Width="*" MinWidth="90" MaxWidth="210"/>
+                                <ColumnDefinition Width="2*" MinWidth="120"/>
+                                <ColumnDefinition Width="*" MinWidth="44" MaxWidth="210"/>
+                                <ColumnDefinition Width="90"/>
+                                <ColumnDefinition Width="110"/>
+                                <ColumnDefinition Width="96"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="1" Text="PID" Style="{StaticResource HeaderLabel}"
+                                       ToolTip="Process id: a number Windows gives a running process and takes back when it exits, then gives to a later process. It names a process only while it runs, so a pid in a log needs a time beside it."/>
+                            <TextBlock Grid.Column="2" Text="PROCESS" Style="{StaticResource HeaderLabel}"
+                                       ToolTip="Click a process to open it on the Dashboard."/>
+                            <TextBlock Grid.Column="3" Text="ENDPOINT" Style="{StaticResource HeaderLabel}"/>
+                            <TextBlock Grid.Column="4" Text="LOCATION" Style="{StaticResource HeaderLabel}"/>
+                            <TextBlock Grid.Column="5" Text="PORT" Style="{StaticResource HeaderLabel}"/>
+                            <TextBlock Grid.Column="6" Text="CONNECTIONS" Style="{StaticResource HeaderLabel}"/>
+                            <TextBlock Grid.Column="7" Text="CADENCE" Style="{StaticResource HeaderLabel}"/>
+                        </Grid>
+                    </Border>
 
-                                            <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left"
-                                                    Style="{StaticResource SeverityFill}"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding Pid}" VerticalAlignment="Center"
-                                                       FontFamily="{StaticResource Font.Data}" FontSize="11"
-                                                       Foreground="{StaticResource Brush.Mist}"/>
-                                            <Button Grid.Column="2" Style="{StaticResource Btn.ProcessLink}" VerticalAlignment="Center" Margin="0,0,10,0"
-                                                    ToolTip="Open this process on the Dashboard"
-                                                    AutomationProperties.Name="Show this process on the Dashboard"
-                                                    Command="{Binding DataContext.ShowProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding Pid}">
-                                                <TextBlock Text="{Binding Process}" FontSize="12" FontWeight="Medium"
-                                                           Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
-                                            </Button>
-                                            <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                <TextBlock Text="{Binding Endpoint}" TextTrimming="CharacterEllipsis"
-                                                           FontFamily="{StaticResource Font.Data}" FontSize="11.5"
-                                                           Foreground="{StaticResource Brush.Paper}"/>
-                                                <TextBlock Text="{Binding Detail}" FontSize="10" Margin="0,1,0,0"
-                                                           FontFamily="{StaticResource Font.Data}"
-                                                           Foreground="{StaticResource Brush.Faint}"
-                                                           TextTrimming="CharacterEllipsis"/>
-                                            </StackPanel>
-                                            <DockPanel Grid.Column="4" VerticalAlignment="Center" Margin="0,0,8,0" LastChildFill="True">
-                                                <Border DockPanel.Dock="Left" Style="{StaticResource Pill}" Padding="5,0.5" Margin="0,0,6,0" MinWidth="30">
-                                                    <TextBlock Text="{Binding CountryCode}" Style="{StaticResource Pill.Text}" FontSize="9"
-                                                               HorizontalAlignment="Center"/>
-                                                </Border>
-                                                <TextBlock Text="{Binding Location}" FontSize="11" Foreground="{StaticResource Brush.Mist}"
-                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                            </DockPanel>
-                                            <Border Grid.Column="5" Style="{StaticResource TransportPill}">
-                                                <TextBlock Style="{StaticResource TransportText}">
-                                                    <Run Text="{Binding Transport, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Port, Mode=OneWay}"/>
+                    <!-- What the colour at the left of a row means -->
+                    <Border DockPanel.Dock="Bottom" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0" Padding="20,10">
+                        <WrapPanel AutomationProperties.Name="Colour key">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,0">
+                                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Threat}" VerticalAlignment="Center"/>
+                                <TextBlock Text="beaconing, untrusted" Style="{StaticResource Text.Caption}" TextWrapping="NoWrap" Margin="6,0,0,0"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,0">
+                                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Watch}" VerticalAlignment="Center"/>
+                                <TextBlock Text="beaconing, trusted" Style="{StaticResource Text.Caption}" TextWrapping="NoWrap" Margin="6,0,0,0"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,0">
+                                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Safe}" VerticalAlignment="Center"/>
+                                <TextBlock Text="trusted publisher" Style="{StaticResource Text.Caption}" TextWrapping="NoWrap" Margin="6,0,0,0"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="8" Height="8" CornerRadius="2" Background="{StaticResource Brush.Faint}" VerticalAlignment="Center"/>
+                                <TextBlock Text="other" Style="{StaticResource Text.Caption}" TextWrapping="NoWrap" Margin="6,0,0,0"/>
+                            </StackPanel>
+                        </WrapPanel>
+                    </Border>
+
+                    <Grid>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding Surface}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource Table.Row}" Padding="20,12">
+                                            <Border.ToolTip>
+                                                <TextBlock>
+                                                    <Run Text="{Binding Endpoint, Mode=OneWay}" FontWeight="SemiBold"/>
+                                                    <LineBreak/>
+                                                    <Run Text="{Binding Location, Mode=OneWay}"/>
+                                                    <Run Text="  last seen"/> <Run Text="{Binding LastSeen, Mode=OneWay}"/>
                                                 </TextBlock>
-                                            </Border>
-                                            <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Connections}" Width="34" TextAlignment="Right" Margin="0,0,8,0"
-                                                           FontFamily="{StaticResource Font.Data}" FontSize="11.5"
+                                            </Border.ToolTip>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="15"/>
+                                                    <ColumnDefinition Width="50"/>
+                                                    <ColumnDefinition Width="*" MinWidth="90" MaxWidth="210"/>
+                                                    <ColumnDefinition Width="2*" MinWidth="120"/>
+                                                    <ColumnDefinition Width="*" MinWidth="44" MaxWidth="210"/>
+                                                    <ColumnDefinition Width="90"/>
+                                                    <ColumnDefinition Width="110"/>
+                                                    <ColumnDefinition Width="96"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left"
+                                                        Style="{StaticResource SeverityFill}"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Pid}" VerticalAlignment="Center"
+                                                           FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.DataSmall}"
                                                            Foreground="{StaticResource Brush.Mist}"/>
-                                                <ProgressBar Style="{StaticResource BarFill}" Width="46" Value="{Binding Share, Mode=OneWay}"/>
-                                            </StackPanel>
-                                            <Border Grid.Column="7" Background="{StaticResource Brush.WatchDim}" BorderBrush="#4DF2B33D"
-                                                    BorderThickness="1" CornerRadius="3" Padding="7,1.5" HorizontalAlignment="Left"
-                                                    VerticalAlignment="Center"
-                                                    Visibility="{Binding Beaconing, Converter={StaticResource BoolToVis}}">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" FontSize="9"
-                                                               Foreground="{StaticResource Brush.Watch}" Margin="0,0,4,0"/>
-                                                    <TextBlock Text="beacon" Style="{StaticResource Pill.Text}" FontSize="9"
-                                                               Foreground="{StaticResource Brush.Watch}"/>
+                                                <Button Grid.Column="2" Style="{StaticResource Btn.ProcessLink}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                                        ToolTip="Open this process on the Dashboard"
+                                                        AutomationProperties.Name="{Binding Process, StringFormat='Show {0} on the Dashboard'}"
+                                                        Command="{Binding DataContext.ShowProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding Pid}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Border Style="{StaticResource IconWell}" Width="28" Height="28" Margin="0,0,10,0">
+                                                            <TextBlock Text="&#xE7C4;" Style="{StaticResource Icon}" FontSize="12" HorizontalAlignment="Center"
+                                                                       Foreground="{StaticResource Brush.Mist}"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Process}" FontSize="{StaticResource Size.Control}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <TextBlock Text="{Binding Endpoint}" TextTrimming="CharacterEllipsis"
+                                                               FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
+                                                               Foreground="{StaticResource Brush.Paper}"/>
+                                                    <TextBlock Text="{Binding Detail}" FontSize="10.5" Margin="0,1,0,0"
+                                                               FontFamily="{StaticResource Font.Data}"
+                                                               Foreground="{StaticResource Brush.Faint}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Visibility="{Binding Detail, Converter={StaticResource NonEmptyToVis}}"/>
                                                 </StackPanel>
-                                            </Border>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                                                <DockPanel Grid.Column="4" VerticalAlignment="Center" Margin="0,0,8,0" LastChildFill="True">
+                                                    <Border DockPanel.Dock="Left" Style="{StaticResource Tag.Neutral}" Padding="6,2" Margin="0,0,7,0" MinWidth="32">
+                                                        <TextBlock Text="{Binding CountryCode}" Style="{StaticResource Tag.Text}" FontSize="{StaticResource Size.Label}"
+                                                                   HorizontalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Location}" FontSize="{StaticResource Size.Control}" Foreground="{StaticResource Brush.Mist}"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                </DockPanel>
+                                                <Border Grid.Column="5" Style="{StaticResource TransportTag}">
+                                                    <TextBlock Style="{StaticResource Tag.Text}" FontSize="{StaticResource Size.Label}">
+                                                        <Run Text="{Binding Transport, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Port, Mode=OneWay}"/>
+                                                    </TextBlock>
+                                                </Border>
+                                                <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Connections}" Width="36" TextAlignment="Right" Margin="0,0,8,0"
+                                                               FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
+                                                               Foreground="{StaticResource Brush.Mist}"/>
+                                                    <ProgressBar Style="{StaticResource BarFill}" Width="46" Value="{Binding Share, Mode=OneWay}"/>
+                                                </StackPanel>
+                                                <Border Grid.Column="7" Style="{StaticResource Tag.Watch}"
+                                                        Visibility="{Binding Beaconing, Converter={StaticResource BoolToVis}}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" FontSize="10" Margin="0,0,5,0"/>
+                                                        <TextBlock Text="beacon" Style="{StaticResource Tag.Text}"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
 
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                        <StackPanel.Style>
-                            <Style TargetType="StackPanel">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding EndpointCount}" Value="0">
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </StackPanel.Style>
-                        <Border Style="{StaticResource IconWell}" Width="40" Height="40" HorizontalAlignment="Center">
-                            <TextBlock Text="&#xE774;" Style="{StaticResource Icon}" FontSize="15"
-                                       HorizontalAlignment="Center" Foreground="{StaticResource Brush.Faint}"/>
-                        </Border>
-                        <TextBlock Text="Nothing observed yet" Style="{StaticResource Text.Body}" FontWeight="Medium"
-                                   HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                        <TextBlock Text="{Binding EmptyListNote}" Style="{StaticResource Text.Body}" FontSize="11.5"
-                                   Foreground="{StaticResource Brush.Mist}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
-                                   HorizontalAlignment="Center" Margin="0,6,0,0"
-                                   Visibility="{Binding EmptyListNote, Converter={StaticResource NonEmptyToVis}}"/>
-                    </StackPanel>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding EndpointCount}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Border Style="{StaticResource IconWell}" Width="40" Height="40" HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE774;" Style="{StaticResource Icon}" FontSize="15"
+                                           HorizontalAlignment="Center" Foreground="{StaticResource Brush.Faint}"/>
+                            </Border>
+                            <TextBlock Text="Nothing observed yet" Style="{StaticResource Text.Body}" FontWeight="Medium"
+                                       HorizontalAlignment="Center" Margin="0,10,0,0"/>
+                            <TextBlock Text="{Binding EmptyListNote}" Style="{StaticResource Text.Caption}"
+                                       TextAlignment="Center" MaxWidth="420"
+                                       HorizontalAlignment="Center" Margin="0,6,0,0"
+                                       Visibility="{Binding EmptyListNote, Converter={StaticResource NonEmptyToVis}}"/>
+                        </StackPanel>
 
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Visibility="{Binding HasNoMatchingSurface, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="No endpoints match the current filter" Style="{StaticResource Text.Body}" FontWeight="Medium"
-                                   HorizontalAlignment="Center"/>
-                        <Button Content="Reset filter" Style="{StaticResource Btn.Subtle}" Margin="0,10,0,0"
-                                HorizontalAlignment="Center" Command="{Binding ResetSurfaceFilterCommand}"/>
-                    </StackPanel>
-                </Grid>
-            </DockPanel>
-        </Border>
-    </Grid>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Visibility="{Binding HasNoMatchingSurface, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="No endpoints match the current filter" Style="{StaticResource Text.Body}" FontWeight="Medium"
+                                       HorizontalAlignment="Center"/>
+                            <Button Content="Reset filter" Style="{StaticResource Btn.Secondary}" Margin="0,10,0,0"
+                                    HorizontalAlignment="Center" Command="{Binding ResetSurfaceFilterCommand}"/>
+                        </StackPanel>
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </ScrollViewer>
 </UserControl>

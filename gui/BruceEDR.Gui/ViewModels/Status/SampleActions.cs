@@ -11,6 +11,9 @@ namespace BruceEDR.Gui.ViewModels;
 /// <summary>One sample service on the Integrations page: its state, today's use against the limits, and the upload switch.</summary>
 public sealed class SampleServiceRow
 {
+    /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}: {State}";
+
     public SampleServiceRow(SampleServiceFacts f, SamplesConfig c)
     {
         Service = f.Service;

@@ -14,6 +14,7 @@ public static class ExerciseReportMarkdown
         L("# BruceEDR exercise report");
         L();
         L($"- Exercise set: {r.SetName}{(r.FullSet ? "" : " (part of the set)")}");
+        if (r.ModuleId is { } moduleId && Modules.TryParse(moduleId, out var module)) L($"- Module: {module.Name}");
         L($"- Incidents: {r.Metrics.Incidents} ({r.Metrics.Attacks} attack(s), {r.Metrics.FalsePositiveControls} false-positive control(s))");
         L($"- Date: {r.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
         L($"- BruceEDR version: {r.Version}");

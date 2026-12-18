@@ -83,8 +83,29 @@ public enum MapShape { Flow, Outline, Radial }
 /// </summary>
 public static class MapLayout
 {
-    public const double ColumnGap = 64;
-    public const double RowGap = 12;
+    /// <summary>
+    /// A compact Flow: a node is at most <see cref="NodeMaxWidth"/> wide (its text is cut with an ellipsis, never widened for), the gap between
+    /// two columns shows a connector, and the rows touch closely, so a typical map fits the card at a scale the names can be read at
+    /// (six processes in a chain: 6 x 140 + 5 x 20 = 940 DIP, which a 790 DIP card fits at 0.75, so a 15 DIP name lands on screen at 11 px).
+    /// </summary>
+    public const double ColumnGap = 20;
+    public const double RowGap = 8;
+    public const double NodeMinWidth = 100;
+    public const double NodeMaxWidth = 140;
+    /// <summary>Every node is this tall (the reference's rows), whatever its kind.</summary>
+    public const double NodeHeight = 52;
+    /// <summary>Space right of a node's text.</summary>
+    public const double NodeTrail = 8;
+
+    /// <summary>Space left of a node's text: the padding, the squared avatar (or a file's extension tag) and the gap after it.</summary>
+    public static double NodeLead(MapKind kind) => kind switch { MapKind.Root => 45, MapKind.File => 45, _ => 41 };
+
+    /// <summary>The widest a node's text can be: what is left of <see cref="NodeMaxWidth"/> after the lead and the trail.</summary>
+    public static double TextCap(MapKind kind) => NodeMaxWidth - NodeLead(kind) - NodeTrail;
+
+    /// <summary>A node's width for the text it holds (the wider of its two lines), kept between the least and the most.</summary>
+    public static double NodeWidth(MapKind kind, double textWidth)
+        => Math.Clamp(NodeLead(kind) + Math.Min(textWidth, TextCap(kind)) + NodeTrail, NodeMinWidth, NodeMaxWidth);
     /// <summary>How far each level of an outline steps in, and how far a child's disc sits from its parent's.</summary>
     public const double Indent = 40;
     public const double OutlineRowGap = 10;
@@ -307,4 +328,97 @@ public static class MapNotes
         string said = $"Radial is off above {MapLayout.RadialMaxNodes:N0} nodes (this map has {nodes:N0}), so it is drawn as an outline.";
         return note.Length == 0 ? said : note + " " + said;
     }
+}
+
+/// <summary>Where the map is drawn: world point x lands on screen at x * Scale + Tx (the same for y).</summary>
+public readonly record struct MapCamera(double Scale, double Tx, double Ty);
+
+/// <summary>
+/// The fitting arithmetic of a map's camera, apart from any window: the scale and offset that put the whole
+/// content in a viewport with a margin all round, and keep the root in view when the scale had to stop short.
+/// </summary>
+public static class MapFit
+{
+    /// <summary>
+    /// Fits <paramref name="content"/> into a viewport of <paramref name="viewW"/> by <paramref name="viewH"/>, centred, with
+    /// <paramref name="margin"/> free on each side. The scale is the largest that fits, kept between the two limits. When the
+    /// lower limit stops the whole map fitting, the camera is moved the least that brings <paramref name="root"/> (its box in
+    /// world space) inside the margins, so the start of the map is never the part that is off screen.
+    /// </summary>
+    public static MapCamera Fit(MapBounds content, double viewW, double viewH, double margin,
+                                double minScale, double maxScale, MapBounds? root = null)
+    {
+        double availW = Math.Max(1, viewW - 2 * margin), availH = Math.Max(1, viewH - 2 * margin);
+        double scale = Math.Min(availW / Math.Max(1, content.Width), availH / Math.Max(1, content.Height));
+        scale = Math.Clamp(scale, minScale, maxScale);
+
+        double tx = viewW / 2 - (content.Left + content.Right) / 2 * scale;
+        double ty = viewH / 2 - (content.Top + content.Bottom) / 2 * scale;
+        if (root is { } r)
+        {
+            tx = Nudge(tx, r.Left * scale, r.Right * scale, viewW, margin);
+            ty = Nudge(ty, r.Top * scale, r.Bottom * scale, viewH, margin);
+        }
+        return new MapCamera(scale, tx, ty);
+    }
+
+    /// <summary>The smallest scale a map opens at on its own. Below it a name is under 9 px on screen (15 DIP x 0.6).</summary>
+    public const double ReadableScale = 0.6;
+    /// <summary>The least size, in screen pixels, a node's name is drawn at; smaller than that the map says "zoom in" instead of drawing blocks.</summary>
+    public const double NameMinPx = 9;
+    /// <summary>The least size a node's second line is drawn at.</summary>
+    public const double SubMinPx = 7.5;
+    public const string ZoomInHint = "Zoom in to read the names";
+
+    public static bool NamesReadable(double scale, double fontSize) => scale * fontSize >= NameMinPx - 1e-9;
+    public static bool SubReadable(double scale, double fontSize) => scale * fontSize >= SubMinPx - 1e-9;
+
+    /// <summary>
+    /// The opening camera of a map. When the whole of it fits at <paramref name="readable"/> or more, it is fitted and centred as
+    /// <see cref="Fit"/> does. When it would have to shrink below that, the map opens at <paramref name="readable"/> and
+    /// the rest is left to pan to: the camera is put on the left of the content and centred on the root (never emptier than the
+    /// content needs), moved the least that also brings <paramref name="flagged"/> (the first flagged branch, when there is one)
+    /// into view, and then, whatever else, the root inside the margins.
+    /// </summary>
+    public static MapCamera Open(MapBounds content, double viewW, double viewH, double margin, MapBounds? root, MapBounds? flagged = null,
+                                 double readable = ReadableScale, double maxScale = 1.0)
+    {
+        var whole = Fit(content, viewW, viewH, margin, 0.12, maxScale, root);
+        if (whole.Scale >= readable - 1e-9) return whole;
+
+        double s = readable;
+        var rx = root is { } r ? (r.Left * s, r.Right * s) : (content.Left * s, content.Left * s);
+        var ry = root is { } r2 ? (r2.Top * s, r2.Bottom * s) : ((content.Top + content.Bottom) / 2 * s, (content.Top + content.Bottom) / 2 * s);
+        double tx = Axis(margin - content.Left * s, content.Left * s, content.Right * s, rx, flagged is { } f ? (f.Left * s, f.Right * s) : null, viewW, margin);
+        double ty = Axis(viewH / 2 - (ry.Item1 + ry.Item2) / 2, content.Top * s, content.Bottom * s, ry, flagged is { } g ? (g.Top * s, g.Bottom * s) : null, viewH, margin);
+        return new MapCamera(s, tx, ty);
+    }
+
+    private static double Axis(double start, double cLo, double cHi, (double Lo, double Hi) root, (double Lo, double Hi)? flag, double view, double margin)
+    {
+        double t = start;
+        if (flag is { } fl)
+        {
+            double lo = margin - fl.Lo, hi = view - margin - fl.Hi;   // the offsets that keep the flagged branch inside the margins
+            t = lo <= hi ? Math.Clamp(t, lo, hi) : lo;
+        }
+        // The content never leaves an empty strip at one end while the other end is cut off.
+        double most = margin - cLo, least = view - margin - cHi;
+        t = least <= most ? Math.Clamp(t, least, most) : view / 2 - (cLo + cHi) / 2;   // narrower than the card on this axis: centred
+        // The root wins over everything else.
+        return Nudge(t, root.Lo, root.Hi, view, margin);
+    }
+
+    /// <summary>The offset moved the least so that [lo, hi] (already scaled) sits inside the margins; the start wins when it cannot all fit.</summary>
+    private static double Nudge(double t, double lo, double hi, double view, double margin)
+    {
+        if (hi + t > view - margin) t = view - margin - hi;
+        if (lo + t < margin) t = margin - lo;
+        return t;
+    }
+
+    /// <summary>True when the box, drawn with this camera, lies wholly inside the viewport.</summary>
+    public static bool IsInside(MapBounds box, MapCamera cam, double viewW, double viewH)
+        => box.Left * cam.Scale + cam.Tx >= 0 && box.Right * cam.Scale + cam.Tx <= viewW
+        && box.Top * cam.Scale + cam.Ty >= 0 && box.Bottom * cam.Scale + cam.Ty <= viewH;
 }

@@ -33,9 +33,11 @@ public class GuiUsabilityTests
     {
         var doc = XDocument.Parse(Gui("Themes", "Controls.xaml"));
         var rail = doc.Descendants(Wpf + "Style").First(s => (string?)s.Attribute("{http://schemas.microsoft.com/winfx/2006/xaml}Key") == "Nav.Rail");
-        var host = rail.Descendants(Wpf + "StackPanel").Single(p => (string?)p.Attribute("IsItemsHost") == "True");
+        // The items host is the RailPanel (it stacks the TabItems in the rail's order, not the order of the tabs).
+        var host = rail.Descendants().Single(p => (string?)p.Attribute("IsItemsHost") == "True");
+        Assert.Equal("RailPanel", host.Name.LocalName);
 
-        // Eleven tabs and four headings are 535 px tall: a laptop window cuts the last ones off, Settings first.
+        // Sixteen tabs and five headings are 700 px tall: a laptop window cuts the last ones off, Settings first.
         Assert.Equal("ScrollViewer", host.Parent!.Name.LocalName);
         Assert.Equal("Auto", (string?)host.Parent.Attribute("VerticalScrollBarVisibility"));
     }
@@ -54,13 +56,19 @@ public class GuiUsabilityTests
 
         var bottom = dock.Elements(Wpf + "Border").Single(b => (string?)b.Attribute("DockPanel.Dock") == "Bottom");
         Assert.Equal("0,1,0,0", (string?)bottom.Attribute("BorderThickness"));          // a line between the list and the box
-        Assert.Equal("ScrollViewer", dock.Elements().Last().Name.LocalName);             // the list takes what is left, and scrolls
+        Assert.Equal("Grid", dock.Elements().Last().Name.LocalName);                     // the list takes what is left, and scrolls (a grid: the viewer and its edge fades)
+        Assert.Equal("ScrollViewer", dock.Elements().Last().Elements().First().Name.LocalName);
         var texts = bottom.Descendants(Wpf + "TextBlock").ToList();
-        foreach (var bound in new[] { "{Binding RailDetail}", "{Binding AppVersion}" })
-            Assert.Equal("{StaticResource Nav.ShortHidden}", (string?)texts.Single(t => (string?)t.Attribute("Text") == bound).Attribute("Style"));
+        // The card is the machine, its state and (on a tall rail) the detail line; the version is the card's tooltip, not a line.
+        Assert.Equal("{StaticResource Nav.ShortHidden}", (string?)texts.Single(t => (string?)t.Attribute("Text") == "{Binding RailDetail}").Attribute("Style"));
+        Assert.DoesNotContain(texts, t => (string?)t.Attribute("Text") == "{Binding AppVersion}");
         Assert.Null(texts.Single(t => (string?)t.Attribute("Text") == "{Binding RailStatus}").Attribute("Style"));   // the status itself stays
         Assert.Contains(bottom.Descendants(Wpf + "Setter"),                                                             // and the version is a hover away
             s => (string?)s.Attribute("Property") == "ToolTip" && (string?)s.Attribute("Value") == "{Binding AppVersion}");
+        // Only the items scroll: the brand, the search box and the card are docked outside the scroll viewer and stay where they are,
+        // and the viewer keeps the selected item in view when it is resized (a banner appears, the window gets shorter).
+        Assert.Equal("{StaticResource Nav.Find}", (string?)dock.Elements(Wpf + "Button").Single().Attribute("Style"));
+        Assert.Equal("True", (string?)dock.Elements(Wpf + "Grid").Last().Elements(Wpf + "ScrollViewer").Single().Attributes().Single(a => a.Name.LocalName == "Nav.KeepSelectedInView").Value);
 
         var hidden = styles.Single(s => (string?)s.Attribute(x + "Key") == "Nav.ShortHidden");
         var trigger = hidden.Descendants(Wpf + "DataTrigger").Single();
@@ -79,6 +87,9 @@ public class GuiUsabilityTests
         string nav = Gui("Views", "Nav.cs");
         Assert.Contains("Selector.SelectedEvent", nav);
         Assert.Contains("BringIntoView()", nav);
+        // And again after the layout that follows, and whenever the list is resized (the rail gets shorter under a lockdown banner).
+        Assert.Contains("DispatcherPriority.Loaded", nav);
+        Assert.Contains("viewer.SizeChanged += OnRailMeasured;", nav);
     }
 
     // ------------------------------------------------------------ W2: the reasons stay in view
@@ -113,14 +124,27 @@ public class GuiUsabilityTests
     }
 
     [Fact]
-    public void On_A_Short_Window_The_Big_Cards_Give_Way_To_The_Detail_Panel()
+    public void On_A_Short_Window_The_Dashboard_Scrolls_As_A_Page_And_Its_List_And_Detail_Stay_Bounded()
     {
+        // Before the 3.10 theme the four stat cards went below 700 px of height and the posture card and the chart below 640, so the
+        // list and the detail kept their room. The page now scrolls as one (Page.Scroll) and drops nothing on a short window. What
+        // stays bounded is what has to: the verdict list (a DataGrid that is not given the page's endless height would draw every
+        // row, which is the virtualisation lost) and the detail (whose own scroller keeps the buttons pinned in view).
         string xaml = Gui("Views", "DashboardView.xaml");
-        // The four stat cards go below 700 px (the 1366x768 laptop's maximised window is 671), the posture card and
-        // the chart go below 640 and a one-line posture strip takes their place.
-        Assert.Contains("ConverterParameter=700", After(xaml, "<!-- Stat cards"));
-        Assert.Contains("<!-- Posture, as one slim line", xaml);
-        Assert.Contains("ConverterParameter=640", After(xaml, "<!-- Posture, as one slim line"));
+        Assert.DoesNotContain("ConverterParameter=700", xaml);
+        Assert.DoesNotContain("ConverterParameter=640", xaml);
+
+        var doc = XDocument.Parse(xaml);
+        var page = doc.Descendants(Wpf + "ScrollViewer").Single(s => (string?)s.Attribute("{http://schemas.microsoft.com/winfx/2006/xaml}Name") == "PageScroll");
+        Assert.Equal("{StaticResource Page.Scroll}", (string?)page.Attribute("Style"));
+
+        var grid = doc.Descendants(Wpf + "DataGrid").Single();
+        var card = grid.Ancestors(Wpf + "Border").First();
+        Assert.NotNull(card.Attribute("MaxHeight"));
+        Assert.NotNull(card.Attribute("MinHeight"));
+        var inspector = doc.Descendants(Wpf + "Border").Single(b => (string?)b.Attribute("Style") == "{StaticResource Inspector.Panel}");
+        Assert.NotNull(inspector.Attribute("MaxHeight"));
+        Assert.Equal("Auto", (string?)inspector.Descendants(Wpf + "ScrollViewer").First(s => s.Descendants(Wpf + "StackPanel").Any()).Attribute("VerticalScrollBarVisibility"));
     }
 
     [Fact]
@@ -265,12 +289,17 @@ public class GuiUsabilityTests
         Assert.Contains("Severity = VerdictDisplay.Severity(s, containAt, trustDiscount);", Gui("ViewModels", "Rows.cs"));
         Assert.Contains("=> s.Terminated || s.Exited ? \"ended\"", Gui("ViewModels", "Status", "VerdictDisplay.cs"));
         string xaml = Gui("Views", "DashboardView.xaml");
-        foreach (var style in new[] { "RowBadge", "SeverityFg", "SeverityFill", "ScoreMeter" })
+        foreach (var style in new[] { "SeverityFg", "SeverityFill", "ScoreMeter" })
         {
             string body = After(xaml, $"<Style x:Key=\"{style}\"");
             body = body[..body.IndexOf("</Style>", StringComparison.Ordinal)];
             Assert.Contains("Value=\"ended\"", body);
         }
+        // The state tag of a row is the shared Tag styles in a template (a local tag look would not follow them): grey when it ended.
+        string chip = After(xaml, "<DataTemplate x:Key=\"VerdictChip\"");
+        chip = chip[..chip.IndexOf("</DataTemplate>", StringComparison.Ordinal)];
+        Assert.Contains("Value=\"ended\"", chip);
+        Assert.Contains("Tag.Neutral", chip);
         Assert.Contains("\"ended\" =>", Gui("Views", "Charts.cs"));
     }
 
@@ -305,14 +334,15 @@ public class GuiUsabilityTests
         // Once, with very fast typing, letters and the Enter were lost. Keys typed right after Ctrl+K reach the finder as soon as it
         // is active, which can be before Loaded, where the box used to get the focus.
         var window = XDocument.Parse(Gui("Views", "PageFinder.xaml")).Root!;
-        Assert.Equal("{Binding ElementName=Query}", (string?)window.Attribute("FocusManager.FocusedElement"));
         Assert.Equal("OnText", (string?)window.Attribute("PreviewTextInput"));
         Assert.Equal("OnKey", (string?)window.Attribute("PreviewKeyDown"));
         Assert.Equal("Query", (string?)window.Descendants(Wpf + "TextBox").Single().Attribute(X + "Name"));
 
         string code = Gui("Views", "PageFinder.xaml.cs");
-        Assert.Contains("Activated += (_, _) => FocusQuery();", code);
-        Assert.Contains("Loaded += (_, _) => FocusQuery();", code);
+        // The finder is a card in the window's dialog layer now: it is shown with the box focused at once (DialogHost.ShowAsync), so keys typed
+        // straight after Ctrl+K cannot go to a window that is not there yet.
+        Assert.Contains("InitialFocus => Query", code);
+        Assert.Contains("target.Focus();", Gui("Views", "DialogHost.cs"));
 
         // Text that lands anywhere else in the window goes into the box, after what is already there.
         string text = After(code, "private void OnText(");
@@ -321,12 +351,15 @@ public class GuiUsabilityTests
         Assert.Contains("Query.AppendText(e.Text);", text);
         Assert.Contains("e.Handled = true;", text);
 
-        // Enter filters again when the chosen row does not match the box, then opens the first match, never a stale one.
-        string enter = After(code, "case Key.Enter:");
-        enter = enter[..enter.IndexOf("break;", StringComparison.Ordinal)];
-        Assert.Contains("if (Results.SelectedItem is not Entry chosen || !Matches(chosen, Query.Text)) RefreshResults();", enter);
-        Assert.True(enter.IndexOf("RefreshResults()", StringComparison.Ordinal) < enter.IndexOf("DialogResult = true", StringComparison.Ordinal));
-        Assert.Contains("_pages.Where(p => Matches(p, query))", code);   // one rule for the list and for Enter
+        // Enter opens the line the box text selects at the moment it is acted on (FinderChoice.Pick, tested below), after the input
+        // already queued, then puts the list on that line, filtering again first when the list has not caught up.
+        string enter = After(code, "private void OpenWhatTheBoxSays()");
+        enter = enter[..enter.IndexOf("\n    }", StringComparison.Ordinal)];
+        Assert.Contains("DispatcherPriority.Background", enter);
+        Assert.Contains("FinderChoice.Pick(titles, Query.Text, highlighted, _chosenByHand)", enter);
+        Assert.Contains("RefreshResults();", enter);
+        Assert.True(enter.IndexOf("RefreshResults()", StringComparison.Ordinal) < enter.IndexOf("Done(true)", StringComparison.Ordinal));
+        Assert.Contains("FinderChoice.Filter(titles, query)", code);   // one rule for the list and for Enter
     }
 
     // ------------------------------------------------------------ issue 105: what a screen reader can find
@@ -354,28 +387,43 @@ public class GuiUsabilityTests
         Assert.Equal("Level1", Setter("AutomationProperties.HeadingLevel"));
         Assert.Equal("{Binding Content, RelativeSource={RelativeSource Self}}", Setter("AutomationProperties.Name"));
 
-        // Every page of the rail but the Dashboard carries it once.
-        foreach (var view in new[] { "TriageView", "ProcessMapView", "FileMapView", "EventsView", "InsightsView", "SurfaceView", "MapView",
-                                     "LabView", "ExercisesView", "WatchlistView", "ScoutView", "CoverageView", "IntegrationsView", "SettingsView" })
-            Assert.Single(System.Text.RegularExpressions.Regex.Matches(Gui("Views", view + ".xaml"), @"Style=""\{StaticResource Page\.Heading\}"""));
+        // Every page of the rail carries it once: as the title label itself (Page.Heading), or as the page header of
+        // the new page frame (Page.Header), whose template holds that same label.
+        foreach (var view in new[] { "TriageView", "ProcessMapView", "FileMapView", "DashboardView", "EventsView", "InsightsView", "SurfaceView", "MapView",
+                                     "LabView", "ExercisesView", "WatchlistView", "ScoutView", "CoverageView", "IntegrationsView", "SettingsView", "LearnView" })
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(Gui("Views", view + ".xaml"), @"Style=""\{StaticResource Page\.(?:Heading|Header)\}"""));
+        var frameHeader = XDocument.Parse(Gui("Themes", "Frame.xaml")).Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Page.Header");
+        Assert.Equal("{StaticResource Page.Heading}", (string?)frameHeader.Descendants(Wpf + "Label").Single().Attribute("Style"));
 
-        // The Dashboard has no title: its headline (both sizes of it) is the heading, and its two cards are below it.
+        // The Dashboard's title is "Dashboard" like every other page's. What the window says about the PC (its headline, "All clear",
+        // "Watching activity", "Not monitoring...") is the sentence under that title, and its two cards are level 2 headings.
         var dash = XDocument.Parse(Gui("Views", "DashboardView.xaml"));
-        var headlines = dash.Descendants(Wpf + "TextBlock").Where(t => (string?)t.Attribute("Text") == "{Binding StatusText}").ToList();
-        Assert.Equal(2, headlines.Count);
-        Assert.All(headlines, t => Assert.Equal("Level1", (string?)t.Attribute("AutomationProperties.HeadingLevel")));
+        var dashHeader = dash.Descendants(Wpf + "HeaderedContentControl").Single(h => (string?)h.Attribute("Style") == "{StaticResource Page.Header}");
+        Assert.Equal("Dashboard", (string?)dashHeader.Attribute("Header"));
+        Assert.Equal("{Binding StatusText}", (string?)dashHeader.Attribute("Tag"));
         foreach (var card in new[] { "Activity", "Process verdicts" })
             Assert.Equal("Level2", (string?)dash.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == card).Attribute("AutomationProperties.HeadingLevel"));
 
+        // The set-up stage has two pages (set-up, and the trusted publishers behind a button); each has the shared page header, a level 1
+        // heading, and only one of them is ever shown, so a screen reader finds one title.
         var setup = XDocument.Parse(Gui("Views", "SetupView.xaml"));
-        Assert.Equal("Level1", (string?)setup.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == "Set up BruceEDR").Attribute("AutomationProperties.HeadingLevel"));
+        var setupTitles = setup.Descendants(Wpf + "HeaderedContentControl")
+            .Where(h => (string?)h.Attribute("Style") == "{StaticResource Page.Header}").Select(h => (string?)h.Attribute("Header")).ToList();
+        Assert.Equal(new[] { "Set up BruceEDR", "Trusted publishers" }, setupTitles);
+        Assert.Equal("Level2", (string?)setup.Descendants(Wpf + "TextBlock").Single(t => (string?)t.Attribute("Text") == "Start with observation").Attribute("AutomationProperties.HeadingLevel"));
 
-        // Settings is the longest page: each of its sections is a level 2 heading.
+        // Settings is the longest page: each of its panels is a level 2 heading (Section.Panel draws its title with Section.Title, a
+        // level 2 heading), one or two panels under each row of the secondary menu.
         var settings = XDocument.Parse(Gui("Views", "SettingsView.xaml"));
-        foreach (var section in new[] { "Response", "Detection", "Trusted publishers", "Alert forwarding", "Kernel enforcement", "Interface", "Assistant" })
-            Assert.Equal("Level2", (string?)settings.Descendants(Wpf + "TextBlock")
-                .Single(t => (string?)t.Attribute("Text") == section && (string?)t.Attribute("Style") == "{StaticResource Text.Title}")
-                .Attribute("AutomationProperties.HeadingLevel"));
+        var panels = settings.Descendants(Wpf + "HeaderedContentControl")
+            .Where(h => (string?)h.Attribute("Style") == "{StaticResource Section.Panel}").Select(h => (string?)h.Attribute("Header")).ToList();
+        foreach (var panel in new[] { "Automatic response", "Recovery", "Scoring thresholds", "Containment and scanning", "Trusted publishers", "Syslog",
+                     "Webhook (SIEM)", "What the config check says", "Kernel enforcement", "Interface", "Keyboard shortcuts", "Incident explanations", "Provider credentials" })
+            Assert.Contains(panel, panels);
+        var sectionTitle = XDocument.Parse(Gui("Themes", "Frame.xaml")).Root!.Elements(Wpf + "Style").Single(s => (string?)s.Attribute(X + "Key") == "Section.Title");
+        Assert.Equal("Level2", (string?)sectionTitle.Elements(Wpf + "Setter").Single(s => (string?)s.Attribute("Property") == "AutomationProperties.HeadingLevel").Attribute("Value"));
+        // The seven menu rows are named for a screen reader (the group they open).
+        Assert.Equal(7, settings.Descendants(Wpf + "ListBoxItem").Count(i => i.Attribute("AutomationProperties.Name") is not null));
     }
 
     [Fact]

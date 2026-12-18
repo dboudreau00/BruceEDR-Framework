@@ -701,7 +701,8 @@ public sealed class CompanionHubTests
     [Fact]
     public async Task A_stopping_core_hands_a_following_companion_the_events_it_has_not_had_before_it_says_bye()
     {
-        var hub = NewHub();
+        // The product gives the hand-over 700 ms; the test gives it 30 s so the speed of the machine cannot decide the result.
+        var hub = NewHub(tune: b => b.StopDrain = TimeSpan.FromSeconds(30));
         using var c = await RawClient.HelloAsync(hub.PipeName, "forwarder");
         await c.ReadUntilAsync("welcome");
         await c.SendAsync(new SubscribeMessage());

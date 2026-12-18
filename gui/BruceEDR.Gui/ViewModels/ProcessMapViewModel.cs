@@ -132,8 +132,8 @@ public sealed class ProcessMapViewModel : ViewModelBase
     }
     public string FilterKey => _filter.ToString();
 
-    // A process chain is deep, so the outline is the default: it stays readable at any depth.
-    private MapShape _shape = MapShape.Outline;
+    // Flow is the reference's opening layout; the whole map is fitted into the card when it opens, and Outline stays one click away for a deep chain.
+    private MapShape _shape = MapShape.Flow;
     public MapShape Shape
     {
         get => _shape;

@@ -6,23 +6,48 @@
         Icon="pack://application:,,,/BruceEDR.Gui;component/Assets/bruce.ico"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="True"
-        Background="#05070C"
+        Background="{StaticResource Brush.Ink}"
         FontFamily="{StaticResource Font.Ui}"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True">
 
-    <!-- DataContext is a ConsoleFeed (ViewModels/Learn/ConsoleFeed.cs): the Lab's or the Exercises page's live stream. -->
+    <!-- DataContext is a ConsoleFeed (ViewModels/Learn/ConsoleFeed.cs): the Lab's or the Exercises page's live stream.
+         The same words as the pages it belongs to: Pause, Open the live console (the button that opens this), and the stream in Choose, Run, Result order. -->
     <Window.Resources>
         <Style x:Key="Mono" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource Font.Data}"/>
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Data}"/>
             <Setter Property="Margin" Value="0,0,12,0"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
-        <Style x:Key="ConsoleButton" TargetType="Button" BasedOn="{StaticResource Btn.Subtle}">
-            <Setter Property="Padding" Value="10,4"/>
-            <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="Margin" Value="0,0,8,0"/>
+        <Style x:Key="LegendText" TargetType="TextBlock" BasedOn="{StaticResource Mono}">
+            <Setter Property="FontSize" Value="{StaticResource Size.DataSmall}"/>
+            <Setter Property="Margin" Value="0,2,16,2"/>
+        </Style>
+        <Style x:Key="ConsoleButton" TargetType="Button" BasedOn="{StaticResource Btn.Secondary}">
+            <Setter Property="Margin" Value="8,0,0,0"/>
+        </Style>
+        <!-- What the console is doing, in words: Following, Paused, or standing where you scrolled to -->
+        <Style x:Key="StreamTag" TargetType="Border" BasedOn="{StaticResource Tag.Neutral}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Follow}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Paused}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="StreamTagText" TargetType="TextBlock" BasedOn="{StaticResource Tag.Text}">
+            <Setter Property="Text" Value="Not following"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Follow}" Value="True"><Setter Property="Text" Value="Following"/></DataTrigger>
+                <DataTrigger Binding="{Binding Paused}" Value="True"><Setter Property="Text" Value="Paused"/></DataTrigger>
+            </Style.Triggers>
         </Style>
     </Window.Resources>
 
@@ -33,20 +58,34 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Toolbar: pause, follow, copy, clear -->
-        <Border Grid.Row="0" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,0,0,1" Padding="12,8">
+        <!-- Header: the title, what the stream is, and Pause, Follow, Copy, Clear -->
+        <Border Grid.Row="0" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,0,0,1" Padding="20,14">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Text="Live console" Style="{StaticResource Text.Title}" Margin="0,0,12,0" VerticalAlignment="Center"
+                               AutomationProperties.HeadingLevel="Level1"/>
+                    <Border Style="{StaticResource Tag.Accent}" Margin="0,0,8,0">
+                        <TextBlock Text="{Binding Title}" Style="{StaticResource Tag.Text}"/>
+                    </Border>
+                    <Border Style="{StaticResource StreamTag}">
+                        <TextBlock Style="{StaticResource StreamTagText}"/>
+                    </Border>
+                </WrapPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
                     <Button Style="{StaticResource ConsoleButton}" Command="{Binding PauseCommand}"
                             ToolTip="Pause scrolling and buffer new lines until you resume. The replay keeps running."
                             AutomationProperties.Name="Pause or resume the console">
                         <TextBlock Text="{Binding PauseLabel}"/>
                     </Button>
-                    <ToggleButton Style="{StaticResource Chip.Toggle}" IsChecked="{Binding Follow, Mode=TwoWay}" Margin="0,0,8,0" Padding="10,4"
+                    <ToggleButton Style="{StaticResource Chip.Toggle}" IsChecked="{Binding Follow, Mode=TwoWay}" Margin="8,0,0,0" Padding="13,8"
                                   ToolTip="On: the newest line stays in view. Off: the window stays where you scrolled to."
                                   AutomationProperties.Name="Follow the newest line">
                         <TextBlock Text="Follow"/>
@@ -62,15 +101,14 @@
                         <TextBlock Text="Clear"/>
                     </Button>
                 </StackPanel>
-                <TextBlock Grid.Column="1" ToolTip="{Binding Status}" Text="{Binding Status}" Style="{StaticResource Text.Body}" FontSize="11.5"
-                           Foreground="{StaticResource Brush.Faint}" VerticalAlignment="Center" HorizontalAlignment="Right"
-                           TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
+                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" ToolTip="{Binding Status}" Text="{Binding Status}" Style="{StaticResource Text.Caption}"
+                           Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,8,0,0"/>
             </Grid>
         </Border>
 
         <!-- The stream: one line per event, virtualized, so thousands of lines cost only what is on screen. -->
         <ListBox x:Name="LineList" Grid.Row="1" ItemsSource="{Binding Lines}"
-                 Background="#05070C" BorderThickness="0" Padding="10,6"
+                 Background="Transparent" BorderThickness="0" Padding="14,8"
                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                  VirtualizingPanel.ScrollUnit="Item" ScrollViewer.CanContentScroll="True"
                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
@@ -78,15 +116,21 @@
             <ListBox.ItemContainerStyle>
                 <Style TargetType="ListBoxItem">
                     <Setter Property="Padding" Value="0,1"/>
+                    <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}"/>
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="ListBoxItem">
-                                <Border x:Name="bd" Background="Transparent" Padding="{TemplateBinding Padding}">
+                                <Border x:Name="bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{StaticResource Radius.Chip}"
+                                        Padding="{TemplateBinding Padding}">
                                     <ContentPresenter/>
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="bd" Property="Background" Value="#1A7C6CFF"/>
+                                        <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.AccentDim}"/>
+                                    </Trigger>
+                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                        <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.AccentHover}"/>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -97,42 +141,45 @@
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Orientation="Horizontal" ToolTip="{Binding Text}">
-                        <TextBlock Text="{Binding Time}" Style="{StaticResource Mono}" Foreground="#6B7591" Width="96"/>
-                        <TextBlock Text="{Binding Incident}" Style="{StaticResource Mono}" Foreground="#A78BFA" Width="30"/>
-                        <TextBlock Text="{Binding Process}" Style="{StaticResource Mono}" Foreground="#7DD3FC" Width="210" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Kind}" Style="{StaticResource Mono}" Foreground="#C4A7E7" Width="118" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Time}" Style="{StaticResource Mono}" Foreground="{StaticResource Brush.Faint}" Width="96"/>
+                        <TextBlock Text="{Binding Incident}" Style="{StaticResource Mono}" Foreground="{StaticResource Brush.Accent}" Width="30"/>
+                        <TextBlock Text="{Binding Process}" Style="{StaticResource Mono}" Foreground="{StaticResource Brush.Info}" Width="210" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Kind}" Style="{StaticResource Mono}" Foreground="{StaticResource Brush.Mist}" Width="118" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="{Binding Event}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource Mono}">
-                                    <Setter Property="Foreground" Value="#C9D1E3"/>
+                                    <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Tone}" Value="info"><Setter Property="Foreground" Value="#8994AD"/></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tone}" Value="learner"><Setter Property="Foreground" Value="#4C8DFF"/></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tone}" Value="safe"><Setter Property="Foreground" Value="#34D399"/></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tone}" Value="warn"><Setter Property="Foreground" Value="#F2B33D"/></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tone}" Value="threat"><Setter Property="Foreground" Value="#F2555A"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tone}" Value="info"><Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tone}" Value="learner">
+                                            <Setter Property="Foreground" Value="{StaticResource Brush.AccentHover}"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tone}" Value="safe"><Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tone}" Value="warn"><Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tone}" Value="threat"><Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/></DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                        <TextBlock Text="{Binding Rules}" Style="{StaticResource Mono}" Foreground="#E5C07B"/>
-                        <TextBlock Text="{Binding Score}" Style="{StaticResource Mono}" Foreground="#56D4DD"/>
-                        <TextBlock Text="{Binding Verdict}" Style="{StaticResource Mono}" FontWeight="Bold" Foreground="#F2555A"/>
+                        <TextBlock Text="{Binding Rules}" Style="{StaticResource Mono}" Foreground="{StaticResource Brush.Ember}"/>
+                        <TextBlock Text="{Binding Score}" Style="{StaticResource Mono}" Foreground="{StaticResource Brush.AccentHover}"/>
+                        <TextBlock Text="{Binding Verdict}" Style="{StaticResource Mono}" FontWeight="Bold" Foreground="{StaticResource Brush.Threat}"/>
                     </StackPanel>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
 
         <!-- What the colours mean, in plain words -->
-        <Border Grid.Row="2" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0" Padding="12,6">
+        <Border Grid.Row="2" Background="{StaticResource Brush.InkRaised}" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0" Padding="20,8">
             <WrapPanel>
-                <TextBlock Text="time" Style="{StaticResource Mono}" FontSize="10.5" Foreground="#6B7591"/>
-                <TextBlock Text="process[pid]" Style="{StaticResource Mono}" FontSize="10.5" Foreground="#7DD3FC"/>
-                <TextBlock Text="what happened" Style="{StaticResource Mono}" FontSize="10.5" Foreground="#C9D1E3"/>
-                <TextBlock Text="rules that scored" Style="{StaticResource Mono}" FontSize="10.5" Foreground="#E5C07B"/>
-                <TextBlock Text="score change = score" Style="{StaticResource Mono}" FontSize="10.5" Foreground="#56D4DD"/>
-                <TextBlock Text="verdict (WARN from 40, QUARANTINE from 70)" Style="{StaticResource Mono}" FontSize="10.5" Foreground="#F2555A"/>
-                <TextBlock Text="you" Style="{StaticResource Mono}" FontSize="10.5" Foreground="#4C8DFF"/>
+                <TextBlock Text="time" Style="{StaticResource LegendText}" Foreground="{StaticResource Brush.Faint}"/>
+                <TextBlock Text="process[pid]" Style="{StaticResource LegendText}" Foreground="{StaticResource Brush.Info}"/>
+                <TextBlock Text="what happened" Style="{StaticResource LegendText}" Foreground="{StaticResource Brush.Paper}"/>
+                <TextBlock Text="rules that scored" Style="{StaticResource LegendText}" Foreground="{StaticResource Brush.Ember}"/>
+                <TextBlock Text="score change = score" Style="{StaticResource LegendText}" Foreground="{StaticResource Brush.AccentHover}"/>
+                <TextBlock Text="verdict (WARN from 40, QUARANTINE from 70)" Style="{StaticResource LegendText}" Foreground="{StaticResource Brush.Threat}"/>
+                <TextBlock Text="you" Style="{StaticResource LegendText}" Foreground="{StaticResource Brush.AccentHover}" FontWeight="SemiBold"/>
             </WrapPanel>
         </Border>
     </Grid>

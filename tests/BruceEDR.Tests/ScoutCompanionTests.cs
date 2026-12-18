@@ -522,7 +522,7 @@ public sealed class ScoutCompanionTests : IDisposable
         Assert.Contains(backend.Events.ToArray(), e => e.Event.Trigger == "Scout match" && e.Event.Pid == 4242424);
         Assert.Contains(backend.Events.ToArray(), e => e.Event.Trigger == "Scout escalation");
         // And the status file says what happened, from the companion's own counters.
-        Assert.True(await WaitAsync(() => CompanionStatusFile.Read(c.CompanionFiles, "scout").Status!.Counters.GetValueOrDefault("matches") >= 1, 8000));
+        Assert.True(await WaitAsync(() => CompanionStatusFile.Read(c.CompanionFiles, "scout").Status?.Counters.GetValueOrDefault("matches") >= 1, 8000));   // the file may not be written yet
         var status = CompanionStatusFile.Read(c.CompanionFiles, "scout").Status!;
         Assert.Equal("scout", status.Name);
         Assert.Contains("watching through a fake process source", status.Detail);

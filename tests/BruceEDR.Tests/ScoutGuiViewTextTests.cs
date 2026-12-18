@@ -236,7 +236,7 @@ public class ScoutGuiViewTextTests
         Assert.Contains("Text=\"{Binding Scout.LockdownTitle}\"", xaml);
         Assert.Contains("Text=\"{Binding Scout.UnlockNote}\"", xaml);                    // ScoutWarnings.UnlockIsNotABoundary, under the unlock box
         Assert.Contains("ItemsSource=\"{Binding Scout.DriftLines}\"", xaml);
-        Assert.Contains("Text=\"{Binding Scout.StatusBarText}\"", xaml);
+        Assert.Contains("Text=\"{Binding Scout.StatusBarText, Converter={StaticResource SentenceCase}}\"", xaml);
         Assert.Contains("Text=\"{Binding Scout.CustomChipText}\"", xaml);
         Assert.Contains("Text=\"{Binding Scout.PowerOffChipText}\"", xaml);
         Assert.Contains("Text=\"{Binding Scout.HostActionsText}\"", xaml);

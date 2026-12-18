@@ -1,0 +1,91 @@
+{
+  "id": "m3-tuning-and-writing-a-rule-without-a-hiding-place",
+  "module": "mastery",
+  "order": 3,
+  "title": "Tuning and writing a rule without creating a hiding place",
+  "minutes": 8,
+  "summary": "Fix a noisy rule or write a new one so that it stays quiet for the harmless case and loud for the attacker's.",
+  "sections": [
+    {
+      "heading": "Every fix is also a gap",
+      "text": "When a rule is noisy, there is pressure to make it quiet. Each way of making it quiet also leaves a gap, and the work is to choose a gap that an attacker cannot use. Switching the rule off leaves the gap everywhere. Allowing a program makes it a blind spot: an allowed file is never scored, so nothing it does can be seen. Lowering a score or moving the contain line changes every program. A suppression in the response rules, a rule that matches a known-good program, orders nothing and stops, hides the response, not the detection, but the response is the part that protects."
+    },
+    {
+      "heading": "The narrow exception",
+      "text": "The better fix says exactly what is harmless. A rule can carry a list of conditions that stop it from firing, and the strongest use of it names several independent facts: this program, from this folder, signed by this publisher, with this kind of command line. An attacker who has only one of those still alerts. A rule's score can also be negative, which is how an allowlist rule is written, and the same discipline applies.\n\nIn incident 5 the right fix is an exception for curl.exe downloading from the team's artifact server into the build folder. It is not an exception for curl.exe, and not for Temp."
+    },
+    {
+      "heading": "A test for a hiding place",
+      "text": "Before you keep an exception, ask how an attacker would use it. If a program is exempt by name, can they rename theirs? If a folder is exempt, can they write there? If a signer is exempt, can they get a certificate with a similar name? Then test it. Replay the harmless activity and check that it no longer alerts. Then replay the same behaviour from a renamed copy, from another folder, or with another parent, and check that the rule still fires. A fix you have only tested one way is half a fix."
+    },
+    {
+      "heading": "Writing a rule from scratch",
+      "text": "A rule describes behaviour, not a name. It needs an id, a title a tired analyst understands at 3 a.m., a description of what it means and what to look at next, the ATT&CK ids, a score, and an honest list of its own false positives. Prove it with a replay scenario that has expectations: the rule must fire on the attack process and must not reach the contain verdict on the benign one. The Detection lab page and the self-test show which rules fired on which process.\n\nScore it for what it proves. A single weak piece of evidence should warn, not contain, and only behaviour that is rarely innocent deserves a high score alone. Sigma rules follow the first part of this by design. Their levels map to 5, 15, 30, 45 and 60 points, all below the lab's contain line of 70, so one Sigma rule alone can warn but never contain a process, and a second piece of evidence is needed."
+    },
+    {
+      "heading": "Review it later",
+      "text": "An exception made in a hurry stays for years. Write down why it exists, and look at it again. If you cannot remember why a program is allowed, the safest assumption is that the reason has gone."
+    },
+    {
+      "heading": "Try it",
+      "text": "Play incident 19, a long, noisy day with a real attack inside it. Note which alerts you would be tempted to tune away first, then check whether tuning them away would also have hidden the attack. Then play incident 23 and ask which exemption you would be pressed to write, and what hiding place it would leave."
+    }
+  ],
+  "keyPoints": [
+    "Every way of quieting a rule leaves a gap. Choose a gap the attacker cannot use.",
+    "A good exception names several facts: this program, this folder, this signer, this kind of command line.",
+    "Test an exception twice: the harmless case is quiet, and a renamed or moved attacker copy is still loud.",
+    "A rule describes behaviour, lists its false positives honestly and is proved by replay.",
+    "Score a rule for what it proves. One weak piece of evidence warns, and contain takes corroboration."
+  ],
+  "check": [
+    {
+      "question": "A rule warns on a nightly backup job. Which fix leaves the least room for an attacker?",
+      "options": [
+        "Exempt only that program, in its install folder, signed by its vendor.",
+        "Switch the rule off, since backups matter more than one noisy rule.",
+        "Allow anything called backup-agent.exe, wherever it runs from and whoever signed it."
+      ],
+      "answer": 0,
+      "why": "Exempting one program in its own folder, with its vendor's signature and its job, stays quiet for the job and loud for anything else. Switching the rule off removes the detection for everyone, and allowing anything called backup-agent.exe can be had by anyone who names a program that way."
+    },
+    {
+      "question": "You have written an exception. Which test best shows that it is not a hiding place?",
+      "options": [
+        "Replay the harmless job and check that it is quiet, then close the change as finished.",
+        "Restart the engine, then look at the dashboard for a day to see that the noise is gone.",
+        "Replay the harmless job, then replay the behaviour from a renamed copy and see that it still fires."
+      ],
+      "answer": 2,
+      "why": "Replaying only the harmless job proves that the exception does what you wanted. Replaying a renamed copy as well shows what else it lets through. If the renamed copy goes quiet, the exception is keyed on something the attacker controls."
+    },
+    {
+      "question": "Why can one Sigma rule, even at level critical, never contain a process on its own in the lab?",
+      "options": [
+        "Sigma rules are only used in the lab and never run on a live machine at all.",
+        "Its points stay below the contain line of 70, so a second piece of evidence is needed.",
+        "The engine ignores the level of a Sigma rule and treats every match as a warn."
+      ],
+      "answer": 1,
+      "why": "BruceEDR gives Sigma levels 5, 15, 30, 45 and 60 points. The contain line in the lab is 70. The design says that a single rule is a hypothesis, and that contain takes corroboration."
+    }
+  ],
+  "tryIncidents": [
+    19,
+    23
+  ],
+  "terms": [
+    {
+      "term": "Exception",
+      "meaning": "A condition that stops a rule from firing on a known harmless case."
+    },
+    {
+      "term": "Blind spot",
+      "meaning": "Something that is never scored, so nothing it does can be seen."
+    },
+    {
+      "term": "Sigma",
+      "meaning": "A common format for detection rules. BruceEDR reads Sigma rules beside its own packs and scores them by level."
+    }
+  ]
+}

@@ -9,8 +9,9 @@ using Xunit;
 namespace BruceEDR.Tests;
 
 /// <summary>
-/// The ten shipped education incidents as replay scenarios: they load, they detect what they say through the real engine
-/// and the shipped rule packs, and they carry nothing real. In the replay-alone collection because <c>rule:</c>
+/// The shipped education incidents (the starter set of ten, numbers 1 to 10, and every incident added since) as replay
+/// scenarios: they load, they detect what they say through the real engine and the shipped rule packs, and they carry
+/// nothing real. Nothing here counts the catalog: the starter set is named, and the rest is read from the folder. In the replay-alone collection because <c>rule:</c>
 /// expectations need the regex budget a busy parallel run cannot promise.
 /// </summary>
 [Collection(ReplayAloneCollection.Name)]
@@ -26,14 +27,25 @@ public sealed class EducationIncidentTests
     }
 
     [Fact]
-    public void Ten_incidents_load_numbered_one_to_ten_with_one_false_positive_control()
+    public void The_starter_set_of_ten_loads_numbered_one_to_ten_with_one_false_positive_control()
+    {
+        var starter = ExerciseCatalog.StarterSet(Shipped());
+        Assert.Equal(Enumerable.Range(1, 10), starter.Select(i => i.Number));
+        Assert.Single(starter, i => i.Info.FalsePositive);
+        Assert.Contains(starter, i => i.Info.Recovery.DamageAt is not null);   // at least one puts data at risk, so RPO is scored
+    }
+
+    [Fact]
+    public void The_catalog_numbers_and_ids_are_unique_and_follow_the_file_names()
     {
         var list = Shipped();
-        Assert.Equal(Enumerable.Range(1, 10), list.Select(i => i.Number));
-        Assert.Single(list, i => i.Info.FalsePositive);
-        Assert.Equal(10, list.Select(i => i.Id).Distinct().Count());
+        Assert.True(list.Count >= 10);
+        Assert.Equal(list.Count, list.Select(i => i.Number).Distinct().Count());
+        Assert.Equal(list.Count, list.Select(i => i.Id).Distinct().Count());
         Assert.All(list, i => Assert.StartsWith("edu-" + i.Number.ToString("00"), i.Id));
-        Assert.Contains(list, i => i.Info.Recovery.DamageAt is not null);   // at least one puts data at risk, so RPO is scored
+        Assert.All(list, i => Assert.StartsWith(i.Number.ToString("00") + "-", Path.GetFileName(i.File)));
+        Assert.Equal(list.Select(i => i.Number).OrderBy(n => n), list.Select(i => i.Number));   // loaded in their stated order
+        Assert.All(list, i => Assert.Contains(i.Module, Modules.All));
     }
 
     [Fact]
@@ -43,7 +55,7 @@ public sealed class EducationIncidentTests
         int exit = SelfTest.Run(TeachingFixtures.RepoFile("rules", "detection"), Dir(), w, allowEmpty: true);
         string output = w.ToString();
         Assert.True(exit == 0, output);
-        Assert.Equal(10, Regex.Matches(output, @"\.jsonl\s+PASS").Count);
+        Assert.Equal(Shipped().Count, Regex.Matches(output, @"\.jsonl\s+PASS").Count);
         Assert.DoesNotContain("warning:", output);
     }
 
@@ -110,7 +122,9 @@ public sealed class EducationIncidentTests
         var removed = doc.Descendants(wix + "RemoveFile").Where(r => (string?)r.Attribute("Directory") == "ShippedEducationDir")
             .Select(r => (string)r.Attribute("Name")!).OrderBy(n => n, StringComparer.Ordinal);
         var files = Directory.GetFiles(Dir(), "*.jsonl").Select(Path.GetFileName).Select(n => n!).OrderBy(n => n, StringComparer.Ordinal);
-        Assert.Equal(files, removed);
+        // A new incident file needs its own RemoveFile row in installer/Package.wxs (ShippedEducationDir), by exact name.
+        Assert.True(files.SequenceEqual(removed), "installer/Package.wxs RemoveFile rows for ShippedEducationDir differ from the shipped incident files. Missing: " +
+            string.Join(", ", files.Except(removed)) + ". Not shipped: " + string.Join(", ", removed.Except(files)));
     }
 
 }
