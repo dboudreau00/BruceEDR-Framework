@@ -237,6 +237,41 @@ public sealed class QuietFirstInstallTests
         Assert.Equal(40, PointsOf(cmdline, 1000, "paste-service-contact"));
     }
 
+    // ------------------------------------------------------------------ autostart (E7)
+
+    private const string RunKey = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+    [Fact]
+    public void A_signed_program_writing_its_own_run_value_scores_25()
+    {
+        string spotify = Alex + @"\AppData\Roaming\Spotify\Spotify.exe";
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "Spotify.exe", spotify, SignedUser("Spotify AB", spotify));
+        sim.Reg(1000, RunKey, "Spotify");
+        Assert.Equal(25, sim.Score(1000));                                 // was 40
+    }
+
+    [Fact]
+    public void An_unsigned_program_still_scores_40_and_a_shell_or_reg_exe_50_for_a_run_value()
+    {
+        string tool = Alex + @"\AppData\Roaming\Updater\svc.exe";
+        var unsigned = new Sim(Neutral);
+        unsigned.Start(1000, 900, "svc.exe", tool, Unsigned(false, tool));
+        unsigned.Reg(1000, RunKey, "Updater");
+        Assert.Equal(40, unsigned.Score(1000));
+
+        var shell = new Sim(Neutral);
+        shell.Start(1000, 900, "powershell.exe", Ps, SignedAdmin("Microsoft Windows", Ps), "powershell.exe -File x.ps1", trusted: true);
+        shell.Reg(1000, RunKey, "Updater");
+        Assert.Equal(50, PointsOf(shell, 1000, "run-key-write-from-lolbin"));
+
+        const string reg = @"C:\Windows\System32\reg.exe";
+        var regExe = new Sim(Neutral);
+        regExe.Start(1000, 900, "reg.exe", reg, SignedAdmin("Microsoft Windows", reg), "reg.exe add HKCU\\...\\Run", trusted: true);
+        regExe.Reg(1000, RunKey, "Updater");
+        Assert.Equal(50, regExe.Score(1000));
+    }
+
     [Fact]
     public void Telegram_resolving_its_own_api_is_still_left_alone()
     {

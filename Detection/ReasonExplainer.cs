@@ -171,7 +171,7 @@ public static class BuiltinRuleText
 
         ["builtin-run-key"] = E(
             "Wrote an autostart registry key",
-            "A value was written to a Run key or the Startup folder setting, so the program starts again at sign-in. Persistence is how an attack survives a reboot. Look at the value's data: the file it starts, where that file lives and who wrote the value.",
+            "A value was written to a Run key or the Startup folder setting, so the program starts again at sign-in. Persistence is how an attack survives a reboot. Look at the value's data: the file it starts, where that file lives and who wrote the value. A signed program that is not a shell, script engine or proxy program scores 25 for it, anything else 40; a shell or reg.exe writing it is the stronger pack rule.",
             "Installers and updaters write Run keys all the time. What makes it interesting is who wrote it (a script host rather than an installer) and what it starts."),
 
         ["builtin-ifeo"] = E(

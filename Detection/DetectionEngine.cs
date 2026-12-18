@@ -1075,9 +1075,11 @@ public sealed class DetectionEngine
         string target = key + "|" + (s.RegistryValue ?? "").ToLowerInvariant();
         if (Monitoring.MonitorSupport.IsRunKeyPath(key) || key.Contains(@"\explorer\shell folders\startup"))
         {
-            // Opening or deleting the key is not persistence; a value written into it is.
+            // Opening or deleting the key is not persistence; a value written into it is. Every per-user app that starts
+            // with Windows writes its own Run value, so a signed program that is not a shell, script engine or proxy program
+            // scores as the pack rule does (25); a shell or reg.exe doing it is the pack's run-key-write-from-lolbin (50).
             if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail) && Repeats(p, "builtin-run-key", target))
-                Observe(p, 40, $"Wrote an autostart registry key: {Trim(s.RegistryKey)}",
+                Observe(p, SignedProgram(p) ? 25 : 40, $"Wrote an autostart registry key: {Trim(s.RegistryKey)}",
                         "builtin-run-key", Tech("T1547.001"), s.TimestampUtc);
         }
         else if (key.Contains(@"\image file execution options\"))
