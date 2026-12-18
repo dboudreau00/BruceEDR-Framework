@@ -86,6 +86,9 @@ public sealed class DoctorTests : IDisposable
         public string? WebhookSecretProblem(WebhookConfig webhook) { SecretReads++; return SecretProblem; }
         /// <summary>The Forwarder's status file: a correct install that sends to a SIEM has it running and connected.</summary>
         public CompanionStatusReading Forwarder { get; set; } = ForwarderReading(CompanionFreshness.Fresh);
+        /// <summary>File sizes the doctor may ask about; a file not listed is not there.</summary>
+        public Dictionary<string, long> Sizes { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public long? FileSize(string path) => Sizes.TryGetValue(path, out var size) ? size : null;
         /// <summary>The antivirus bridge's status file: not there, as on a PC that never had the bridge.</summary>
         public CompanionStatusReading Bridge { get; set; } = new(CompanionFreshness.Missing, null, null);
         public CompanionStatusReading CompanionStatus(string name)
@@ -156,7 +159,7 @@ public sealed class DoctorTests : IDisposable
         foreach (string heading in new[]
                  {
                      "Administrator rights", "Windows version", "Configuration", "Folders and permissions", "Service, watchdog and engine",
-                     "Event tracing (ETW)", "Kernel driver (optional)", "Outputs (where events go)", "Control API", "Scout (exact-name tripwires)", "Disk space",
+                     "Event tracing (ETW)", "Kernel driver (optional)", "Outputs (where events go)", "Incident and audit logs", "Control API", "Scout (exact-name tripwires)", "Disk space",
                      "Security products (antivirus)", "Security vendor list (programs containment leaves alone)",
                      "Antivirus bridge (second opinion, Microsoft Defender detections, VirusTotal)", "Sigma rules"
                  })
@@ -284,7 +287,7 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void The_shipped_list_has_each_check_once_and_is_one_line_per_check_in_the_source()
     {
-        Assert.Equal(16, Doctor.Checks.Count);
+        Assert.Equal(17, Doctor.Checks.Count);
         Assert.Equal(3, AvBridgeDoctor.Checks.Count);
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.GetType()).Distinct().Count());
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.Title).Distinct().Count());
@@ -492,6 +495,16 @@ public sealed class DoctorTests : IDisposable
     }
 
     [Fact]
+    public void The_install_tip_says_what_the_service_changes_for_the_app()
+    {
+        // U5: with the service the app runs no engine of its own; from 3.11.0 it follows what the service finds.
+        var tip = Assert.Single(Findings<ServiceCheck>(new FakePc()), f => f.Fix.Contains("--install", StringComparison.Ordinal)).Fix;
+        Assert.StartsWith("For monitoring that starts with Windows and survives a sign-out: BruceEDR.exe --install, as administrator.", tip);
+        Assert.Contains("the app shows what the service finds", tip);
+        Assert.Contains("Start", tip);
+    }
+
+    [Fact]
     public void A_running_service_with_a_fresh_heartbeat_and_a_running_watchdog_is_fine()
     {
         var pc = new FakePc { Heartbeat = TimeSpan.FromSeconds(3), Task = DoctorTaskState.Running, EngineHolder = EngineHolder.Service };
@@ -624,6 +637,15 @@ public sealed class DoctorTests : IDisposable
     }
 
     // ------------------------------------------------------------------ outputs
+
+    [Fact]
+    public void Without_a_SIEM_output_events_stay_in_the_incident_and_audit_logs_and_not_in_the_Windows_event_log()
+    {
+        // U16: verdicts are never written to the Windows event log; only start and clean-up failures are.
+        var note = Assert.Single(Findings<OutputsCheck>(new FakePc()), f => f.Text.StartsWith("No SIEM output is on", StringComparison.Ordinal));
+        Assert.Contains("the incident log (incidents.jsonl) and the audit log (audit.log)", note.Text);
+        Assert.DoesNotContain("Windows event log", note.Text);
+    }
 
     [Fact]
     public void No_SIEM_output_is_information_and_a_configured_one_is_named_without_sending_anything()
@@ -789,6 +811,57 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains("is not running now", stopped.Text);
         Assert.Contains("sc start BruceEDRAvBridge", stopped.Fix);
         Assert.DoesNotContain("Modify", stopped.Fix);
+    }
+
+    // ------------------------------------------------------------------ the size of the logs
+
+    private string IncidentLog => Path.Combine(_dir, "incidents.jsonl");
+    private string AuditLog => Path.Combine(_dir, "audit.log");
+
+    [Fact]
+    public void Logs_that_roll_over_are_fine_and_one_past_half_of_the_limit_is_a_note()
+    {
+        var fresh = Assert.Single(Findings<LogFilesCheck>(new FakePc()));
+        Assert.Equal(DoctorLevel.Ok, fresh.Level);
+        Assert.Contains("roll over at 64 MB, keeping 5 older file(s)", fresh.Text);
+
+        var pc = new FakePc();
+        pc.Sizes[IncidentLog] = 40L << 20;
+        pc.Sizes[AuditLog] = 10L << 20;
+        var half = Assert.Single(Findings<LogFilesCheck>(pc));
+        Assert.Equal(DoctorLevel.Info, half.Level);
+        Assert.Contains(IncidentLog, half.Text);
+        Assert.Contains("40 MB", half.Text);
+        Assert.Contains("incidents.1.jsonl", half.Text);
+    }
+
+    [Fact]
+    public void A_log_that_could_not_roll_over_is_a_warning_with_the_way_to_find_who_holds_it()
+    {
+        var pc = new FakePc();
+        pc.Sizes[AuditLog] = 200L << 20;                    // more than twice the 64 MB it rolls over at
+        var stuck = Assert.Single(Findings<LogFilesCheck>(pc));
+        Assert.Equal(DoctorLevel.Warning, stuck.Level);
+        Assert.Contains(AuditLog, stuck.Text);
+        Assert.Contains("Resource Monitor", stuck.Fix);
+    }
+
+    [Fact]
+    public void With_rolling_over_off_a_log_over_512_MB_is_a_warning_and_a_smaller_one_a_note()
+    {
+        string off = Config("""{ "telemetry": { "maxFileMegabytes": 0 } }""");
+        var pc = new FakePc();
+        pc.Sizes[IncidentLog] = 100L << 20;
+        var note = Assert.Single(Findings<LogFilesCheck>(pc, off));
+        Assert.Equal(DoctorLevel.Info, note.Level);
+        Assert.Contains("telemetry.maxFileMegabytes is 0", note.Text);
+
+        pc.Sizes[IncidentLog] = 600L << 20;
+        var big = Assert.Single(Findings<LogFilesCheck>(pc, off));
+        Assert.Equal(DoctorLevel.Warning, big.Level);
+        Assert.Contains(IncidentLog, big.Text);
+        Assert.Contains("never rolls over", big.Text);
+        Assert.Contains("telemetry.maxFileMegabytes", big.Fix);
     }
 
     // ------------------------------------------------------------------ disk
