@@ -228,26 +228,35 @@ public sealed class RingBufferSink : IEventSink
     public void Dispose() { }
 }
 
-/// <summary>Appends each event as one JSON line.</summary>
+/// <summary>Appends each event as one JSON line, and rolls the file over at the size <see cref="LogRotation"/> says.</summary>
 public sealed class JsonlSink : IEventSink, IHasSinkHealth
 {
     private readonly object _gate = new();
     private readonly string _path;
+    private readonly LogRoller _roller;
 
     // True when the file ends in the middle of a line, which a crash leaves behind: the next event starts on a
     // new line, or a reader sees one unparsable line and loses that event along with the torn one.
     private bool _startOnNewLine;
 
     /// <exception cref="IOException">The file cannot be written to; see <see cref="CheckWritable"/>.</exception>
-    public JsonlSink(string path)
+    public JsonlSink(string path) : this(path, null) { }
+
+    /// <param name="rotation">When the file rolls over; null never rolls it (a writer other than the engine, such as a one-off command).</param>
+    /// <exception cref="IOException">The file cannot be written to; see <see cref="CheckWritable"/>.</exception>
+    public JsonlSink(string path, LogRotation? rotation)
     {
         _path = path;
+        _roller = new LogRoller(rotation ?? LogRotation.Off);
         CheckWritable(path);
         _startOnNewLine = EndsMidLine(path);
         Health = new SinkHealth("event log " + path);
     }
 
     public SinkHealth Health { get; }
+
+    /// <summary>Why the file could not be rolled over the last time it was due, or null.</summary>
+    public string? RotationProblem => _roller.Problem;
 
     /// <summary>
     /// Throws when events written to <paramref name="path"/> would be dropped: it is a folder (what an empty
@@ -289,12 +298,16 @@ public sealed class JsonlSink : IEventSink, IHasSinkHealth
 
     public void Emit(BruceEvent e)
     {
-        var line = Json.Event(e);
+        var line = Json.Event(e) + Environment.NewLine;
         lock (_gate)
         {
             try
             {
-                File.AppendAllText(_path, (_startOnNewLine ? Environment.NewLine : "") + line + Environment.NewLine);
+                // Rolled over first, on this thread and under this lock, so the line goes whole into the new file: none is lost or split.
+                if (_roller.Rotation.Enabled &&
+                    _roller.RollIfDue(_path, LogRoller.LengthOf(_path), Encoding.UTF8.GetByteCount(line)))
+                    _startOnNewLine = false;
+                File.AppendAllText(_path, (_startOnNewLine ? Environment.NewLine : "") + line);
                 _startOnNewLine = false;
                 Health.Ok();
             }
@@ -472,15 +485,29 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     /// </summary>
     public string? IntegrityWarning { get; }
 
+    /// <summary>
+    /// The trigger of the record that opens a rolled-over audit file (<see cref="LogRotation"/>): it carries the chain on from the last
+    /// record of the file before it, under the same key, so a new file starting part-way through the chain is not mistaken for a
+    /// truncation. Only the key's holder can write one; <see cref="Verify"/> accepts a file that does not start at the first record
+    /// only when it starts with one.
+    /// </summary>
+    public const string ContinuedTrigger = "audit log continued";
+
+    private readonly LogRoller _roller;
+
     /// <param name="integrityAlert">
     /// Optional callback invoked once, during construction, if the chain fails its
     /// start-up integrity check. Kept as a parameter rather than a Logger dependency so
     /// Telemetry stays free of a back-reference to Core.
     /// </param>
-    public AuditLogSink(string path, Action<string>? integrityAlert = null)
+    public AuditLogSink(string path, Action<string>? integrityAlert = null) : this(path, integrityAlert, null) { }
+
+    /// <param name="rotation">When the file rolls over; null never rolls it.</param>
+    public AuditLogSink(string path, Action<string>? integrityAlert, LogRotation? rotation)
     {
         _path = path;
         _anchorPath = path + ".anchor";
+        _roller = new LogRoller(rotation ?? LogRotation.Off);
         Health = new SinkHealth("audit log " + path);
         _key = LoadOrCreateKey(path + ".key");
 
@@ -503,6 +530,12 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         }
 
         var recovered = RecoverTail(path);
+        // A file that was just rolled over and is still empty, or not there yet (a stop between the rename and the next record),
+        // continues the chain of the file before it, which ends with whole records: the next record written opens with the one that
+        // carries the chain on. Read only; the rolled-over file is never changed.
+        if (recovered.Seq == 0 && recovered.SetAside is null && recovered.SetAsideFailure is null &&
+            LastRecord(LogRotation.Numbered(path, 1)) is { } before)
+            recovered = recovered with { Seq = before.Seq + 1, PrevHash = before.Hash };
         (_seq, _prevHash) = (recovered.Seq, recovered.PrevHash);
         try { _validLength = File.Exists(path) ? new FileInfo(path).Length : 0; } catch { _validLength = 0; }
 
@@ -567,25 +600,21 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         lock (_gate)
         {
             string canonical = Json.Event(e);
-            var recordTime = DateTime.UtcNow;
-            string mac = MacHex(_key, ChainInput(_prevHash, _seq, recordTime, canonical));
-            var record = new AuditRecord
-            {
-                Seq = _seq,
-                TimeUtc = recordTime,
-                PrevHash = _prevHash,
-                Hash = mac,
-                Event = e
-            };
-            string text = JsonSerializer.Serialize(record, Json.Compact) + Environment.NewLine;
             try
             {
                 if (_tornTail) CutTornTail();
-                File.AppendAllText(_path, text);
-                _validLength += Encoding.UTF8.GetByteCount(text);
-                _prevHash = mac;
-                _seq++;
-                WriteAnchor(record.Seq, mac);   // best-effort truncation anchor
+                // Rolled over on this thread, under this lock, between two whole records. The size is the file's whole records and
+                // this one (its frame adds the sequence, the time and two hashes to the event).
+                if (_roller.Rotation.Enabled && _roller.RollIfDue(_path, _validLength, Encoding.UTF8.GetByteCount(canonical) + 256))
+                    _validLength = 0;
+                // A new file part-way through the chain opens with the record that carries it on.
+                if (_validLength == 0 && _seq > 0)
+                    Commit(new BruceEvent
+                    {
+                        Level = "INFO", Category = "system", Trigger = ContinuedTrigger,
+                        Message = $"the audit log rolled over: this file carries the chain on from record {_seq - 1}, the last one of the file before it"
+                    }, null);
+                Commit(e, canonical);
                 Health.Ok();
             }
             catch (Exception ex)
@@ -599,9 +628,36 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         }
     }
 
+    /// <summary>Appends one record to the chain and moves the anchor. Throws when it could not be written. Caller holds <c>_gate</c>.</summary>
+    private void Commit(BruceEvent e, string? canonical)
+    {
+        canonical ??= Json.Event(e);
+        var recordTime = DateTime.UtcNow;
+        string mac = MacHex(_key, ChainInput(_prevHash, _seq, recordTime, canonical));
+        var record = new AuditRecord
+        {
+            Seq = _seq,
+            TimeUtc = recordTime,
+            PrevHash = _prevHash,
+            Hash = mac,
+            Event = e
+        };
+        string text = JsonSerializer.Serialize(record, Json.Compact) + Environment.NewLine;
+        File.AppendAllText(_path, text);
+        _validLength += Encoding.UTF8.GetByteCount(text);
+        _prevHash = mac;
+        _seq++;
+        WriteAnchor(record.Seq, mac);   // best-effort truncation anchor
+    }
+
+    /// <summary>Why the audit log could not be rolled over the last time it was due, or null.</summary>
+    public string? RotationProblem { get { lock (_gate) return _roller.Problem; } }
+
     /// <summary>Cuts the file back to its last whole record. Caller holds <c>_gate</c>.</summary>
     private void CutTornTail()
     {
+        // Nothing reached the disk of a file that is not there (a write into a file that had just rolled over).
+        if (!File.Exists(_path)) { _tornTail = false; return; }
         using (var fs = new FileStream(_path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
         {
             // Never extend: a file SHORTER than expected was truncated by someone else, and
@@ -615,13 +671,20 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
 
     /// <summary>Recomputes the chain and returns true only if every link is intact AND the
     /// on-disk chain reaches (or exceeds) the keyed head anchor. Loads the key + anchor from
-    /// sibling files next to <paramref name="path"/>.</summary>
+    /// sibling files next to <paramref name="path"/>. A chain that rolled over runs through the
+    /// numbered files kept (audit.N.log, the oldest, to audit.1.log) and then the file itself:
+    /// each later file must open with the record that carries the chain on from the one before
+    /// (<see cref="ContinuedTrigger"/>), and only the oldest one kept may start part-way through.</summary>
     public static bool Verify(string path, out string error)
     {
         error = "";
         try
         {
-            if (!File.Exists(path)) { error = "file not found"; return false; }
+            var rolled = LogRotation.RolledFiles(path, out string? missing);
+            if (missing is not null) { error = $"the rolled-over file {Path.GetFileName(missing)} is missing, so the chain has a hole"; return false; }
+            var files = rolled.Reverse().ToList();
+            if (File.Exists(path)) files.Add(path);
+            if (files.Count == 0) { error = "file not found"; return false; }
 
             byte[] key;
             try { key = LoadKey(path + ".key"); }
@@ -637,26 +700,54 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             // head anchor below still proves no committed record is missing.
             long? tornAt = null;
 
-            foreach (var line in File.ReadLines(path))
+            for (int f = 0; f < files.Count; f++)
             {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                if (tornAt is { } torn) { error = $"unparsable record at seq {torn}"; return false; }
-                AuditRecord? rec;
-                try { rec = JsonSerializer.Deserialize<AuditRecord>(line); }
-                catch { tornAt = expectedSeq; continue; }
-                if (rec is null) { tornAt = expectedSeq; continue; }
-                if (rec.Seq != expectedSeq) { error = $"seq gap: expected {expectedSeq}, got {rec.Seq}"; return false; }
-                if (rec.PrevHash != prev) { error = $"broken link at seq {rec.Seq}"; return false; }
+                bool opening = true;
+                foreach (var line in File.ReadLines(files[f]))
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    if (tornAt is { } torn) { error = $"unparsable record at seq {torn}"; return false; }
+                    AuditRecord? rec;
+                    try { rec = JsonSerializer.Deserialize<AuditRecord>(line); }
+                    catch { tornAt = expectedSeq; continue; }
+                    if (rec is null) { tornAt = expectedSeq; continue; }
 
-                string canonical = Json.Event(rec.Event);
-                string mac = MacHex(key, ChainInput(rec.PrevHash, rec.Seq, rec.TimeUtc, canonical));
-                if (!HexEquals(mac, rec.Hash)) { error = $"tampered record at seq {rec.Seq}"; return false; }
+                    if (opening)
+                    {
+                        opening = false;
+                        var opened = rec.Event;
+                        bool carriesOn = opened is not null && string.Equals(opened.Trigger, ContinuedTrigger, StringComparison.Ordinal);
+                        if (f == 0 && carriesOn)
+                        {
+                            // A roll-over always keeps file 1, so the file itself opening part-way means that file was taken away.
+                            if (rolled.Count == 0)
+                            {
+                                error = $"{Path.GetFileName(files[f])} carries the chain on from {Path.GetFileName(LogRotation.Numbered(path, 1))}, which is missing";
+                                return false;
+                            }
+                            // The oldest file kept: the files before it were rolled away. Its opening record is checked by its MAC.
+                            prev = rec.PrevHash;
+                            expectedSeq = rec.Seq;
+                        }
+                        else if (f > 0 && !carriesOn)
+                        {
+                            error = $"{Path.GetFileName(files[f])} does not open with the record that carries the chain on from the file before it";
+                            return false;
+                        }
+                    }
+                    if (rec.Seq != expectedSeq) { error = $"seq gap: expected {expectedSeq}, got {rec.Seq}"; return false; }
+                    if (rec.PrevHash != prev) { error = $"broken link at seq {rec.Seq}"; return false; }
 
-                prev = rec.Hash;
-                lastHash = rec.Hash;
-                lastSeq = rec.Seq;
-                count++;
-                expectedSeq++;
+                    string canonical = Json.Event(rec.Event);
+                    string mac = MacHex(key, ChainInput(rec.PrevHash, rec.Seq, rec.TimeUtc, canonical));
+                    if (!HexEquals(mac, rec.Hash)) { error = $"tampered record at seq {rec.Seq}"; return false; }
+
+                    prev = rec.Hash;
+                    lastHash = rec.Hash;
+                    lastSeq = rec.Seq;
+                    count++;
+                    expectedSeq++;
+                }
             }
 
             if (count == 0) { error = "audit log is present but empty (all records removed)"; return false; }
@@ -753,6 +844,26 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     /// </summary>
     private sealed record Recovery(long Seq, string PrevHash, string? SetAside = null, long SetAsideBytes = 0,
         int SetAsideLines = 0, string? SetAsideFailure = null);
+
+    /// <summary>The last whole record of <paramref name="path"/>, or null when it has none or cannot be read. Reads only.</summary>
+    private static AuditRecord? LastRecord(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            AuditRecord? last = null;
+            foreach (var line in File.ReadLines(path))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                AuditRecord? rec = null;
+                try { rec = JsonSerializer.Deserialize<AuditRecord>(line); } catch { }
+                if (rec is null) break;
+                last = rec;
+            }
+            return last;
+        }
+        catch { return null; }
+    }
 
     private static Recovery RecoverTail(string path)
     {

@@ -1016,13 +1016,15 @@ public sealed partial class Composition : IDisposable
         // own directory, the way the vault, triage and heartbeat paths already are.
         var jsonlPath = ResolvePath(t.JsonlPath);
         var auditPath = ResolvePath(t.AuditPath);
+        // Both files roll over at telemetry.maxFileMegabytes, keeping telemetry.keepFiles older ones (U21).
+        var rotation = LogRotation.From(t);
 
         var sinks = new List<IEventSink>();
         try
         {
             // A path that cannot be written is found now, not after the first incident has been lost to it.
             JsonlSink.CheckWritable(jsonlPath);
-            sinks.Add(native ? new JsonlSink(jsonlPath) : new FormattingSink(jsonlPath, formatter));
+            sinks.Add(native ? new JsonlSink(jsonlPath, rotation) : new FormattingSink(jsonlPath, formatter, rotation));
         }
         catch (Exception ex) { log.Error("incident log unavailable; incidents are NOT being written to a file (check telemetry.jsonlPath)", ex); }
 
@@ -1033,7 +1035,7 @@ public sealed partial class Composition : IDisposable
         {
             // The integrity warning goes through the logger so it reaches every sink and
             // the console, not just stderr.
-            var a = new AuditLogSink(auditPath, m => log.Info("AUDIT WARNING: " + m));
+            var a = new AuditLogSink(auditPath, m => log.Info("AUDIT WARNING: " + m), rotation);
             sinks.Add(a);
             audit = a;
         }
@@ -1253,6 +1255,8 @@ public sealed partial class Composition : IDisposable
         Text("telemetry.format", ot.Format, nt.Format);
         Text("telemetry.jsonlPath", ot.JsonlPath, nt.JsonlPath);
         Text("telemetry.auditPath", ot.AuditPath, nt.AuditPath);
+        Number("telemetry.maxFileMegabytes", ot.MaxFileMegabytes, nt.MaxFileMegabytes);
+        Number("telemetry.keepFiles", ot.KeepFiles, nt.KeepFiles);
         // telemetry.syslog and telemetry.webhook are the Forwarder's: it reads them itself and applies a change without a restart.
 
         var oi = old.Intel; var ni = next.Intel;
