@@ -23,8 +23,17 @@ public class InstallerUpgradeTests
         var doc = Package();
         var feature = doc.Descendants(Wix + "Feature").Single(x => Attr(x, "Id") == name);
         Assert.Equal("Companions", Attr(feature.Parent!, "Id"));
-        Assert.Equal("2", Attr(feature, "Level"));
-        Assert.Equal("WIX_UPGRADE_DETECTED", Attr(feature.Element(Wix + "Level")!, "Condition"));
+        if (name == "AvBridge")
+        {
+            // Selected on every install (decision D6): the shipped config's Defender detections and second opinion need it.
+            Assert.Equal("1", Attr(feature, "Level"));
+            Assert.Null(feature.Element(Wix + "Level"));
+        }
+        else
+        {
+            Assert.Equal("2", Attr(feature, "Level"));
+            Assert.Equal("WIX_UPGRADE_DETECTED", Attr(feature.Element(Wix + "Level")!, "Condition"));
+        }
         Assert.Equal("SharedRuntime", Attr(feature.Element(Wix + "ComponentGroupRef")!, "Id"));
         Assert.Equal(4, feature.Elements(Wix + "ComponentRef").Count());
         var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom");
@@ -57,6 +66,45 @@ public class InstallerUpgradeTests
         Assert.Equal(Attr(pause, "Condition"), Attr(undo, "Condition"));
         Assert.Equal(Attr(undo, "Condition"), Attr(Command(rollback), "Condition"));
         Assert.Equal(Attr(Command(restore), "Value"), Attr(Command(rollback), "Value"));
+    }
+
+    // ------------------------------------------------------------ D6: the antivirus bridge on a fresh install
+
+    [Fact]
+    public void A_fresh_install_selects_the_antivirus_bridge_and_an_upgrade_keeps_the_choice_the_PC_had()
+    {
+        var doc = Package();
+        XElement Feature(string id) => doc.Descendants(Wix + "Feature").Single(x => Attr(x, "Id") == id);
+
+        // The shipped config switches on Microsoft Defender's detections and the second opinion, which only the bridge does
+        // (AvBridgeNotice): a package that leaves the bridge out by default ships a config that silently does nothing.
+        var shipped = BruceEDR.Configuration.ConfigLoader.Load(TeachingFixtures.RepoFile("bruce.config.json"));
+        Assert.NotEmpty(BruceEDR.Security.AvBridgeNotice.Wanted(shipped.Integrations));
+        Assert.Equal("1", Attr(Feature("AvBridge"), "Level"));
+        Assert.Equal("1", Attr(Feature("Companions"), "Level"));
+        Assert.DoesNotContain(doc.Descendants(Wix + "Property"), p => Attr(p, "Id") == "INSTALLLEVEL");
+
+        // Scout and the Forwarder stay out of a fresh install; nothing in the shipped config needs them.
+        foreach (string optional in new[] { "Scout", "Forwarder" })
+        {
+            Assert.Equal("2", Attr(Feature(optional), "Level"));
+            Assert.Equal("1", Attr(Feature(optional).Element(Wix + "Level")!, "Value"));
+        }
+        Assert.False(shipped.Telemetry.Syslog.Enabled || shipped.Telemetry.Webhook.Enabled);
+        Assert.Equal(BruceEDR.Configuration.ScoutModes.Off, shipped.Scout.Mode);
+
+        // An upgrade keeps what the PC had: MigrateFeatureStates (WiX MajorUpgrade, MigrateFeatures defaults to yes) sets each
+        // feature of the new package to its state in the installed one, so a 3.10.1 install without the bridge stays without it.
+        var upgrade = Assert.Single(doc.Descendants(Wix + "MajorUpgrade"));
+        Assert.Null(upgrade.Attribute("MigrateFeatures"));
+
+        // The service follows the feature: installed and started when the feature is being installed and was not there before
+        // (a fresh install, an upgrade that keeps it, a feature added later), removed when only the feature is removed.
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
+        Assert.Equal("NOT (!AvBridge=3) AND &AvBridge=3", Attr(actions.Single(a => Attr(a, "Action") == "InstallAvBridgeService"), "Condition"));
+        Assert.Equal("!AvBridge=3 AND &AvBridge=2", Attr(actions.Single(a => Attr(a, "Action") == "RemoveAvBridgeService"), "Condition"));
+        Assert.EndsWith("BruceEDR.AvBridge.exe\" --install [BruceUpgradeInstallArg]",
+            Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "InstallAvBridgeService"), "Value"));
     }
 
     private static XDocument Package() => XDocument.Load(TeachingFixtures.RepoFile("installer", "Package.wxs"));
