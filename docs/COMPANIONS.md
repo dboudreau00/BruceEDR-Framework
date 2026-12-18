@@ -1,7 +1,8 @@
 # Companion programs
 
-BruceEDR 3.9 keeps its core small. The parts that talk to other products, or that act on the PC by their own rules, run
-as separate programs next to the core. They are called **companions**:
+BruceEDR keeps its core small. The parts that talk to other products, or that act on the PC by their own rules, run
+as separate programs next to the core. The installer selects the antivirus bridge; Scout and the Forwarder are
+optional (add them with Apps > BruceEDR > Modify). They are called **companions**:
 
 | Companion | Program | Windows service | What it handles |
 | --- | --- | --- | --- |

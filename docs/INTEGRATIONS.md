@@ -39,10 +39,10 @@ Read this before you rely on any of it.
 | Integration point | On a fresh install | Full page |
 | --- | --- | --- |
 | Antivirus coexistence | on, read only | [AV_COEXISTENCE.md](AV_COEXISTENCE.md) |
-| Microsoft Defender detections | on, read only | [AV_COEXISTENCE.md](AV_COEXISTENCE.md) |
-| Antivirus second opinion (file scanning) | on for AMSI and Defender; no external scanner | [AV_SCANNING.md](AV_SCANNING.md) |
+| Microsoft Defender detections | on, read only, through the AvBridge companion the installer selects | [AV_COEXISTENCE.md](AV_COEXISTENCE.md) |
+| Antivirus second opinion (file scanning) | on for AMSI and Defender, through the AvBridge companion; no external scanner | [AV_SCANNING.md](AV_SCANNING.md) |
 | Sample lookup and submission (VirusTotal, UnpacMe) | off; sends nothing | [SAMPLE_SUBMISSION.md](SAMPLE_SUBMISSION.md) |
-| SIEM outputs (file, syslog, webhook) | the incident file only | [SIEM.md](SIEM.md) |
+| SIEM outputs (file, syslog, webhook) | the incident file only; syslog and webhook need the Forwarder companion | [SIEM.md](SIEM.md) |
 | SIEM content (parsers, templates, rules) | shipped, nothing to switch on | [integrations/siem](../integrations/siem/README.md) |
 | Control API | off | [CONTROL_API.md](CONTROL_API.md) |
 | Playbooks | built-in ladder; acts in enforce mode only | [ARCHITECTURE.md](ARCHITECTURE.md) |
@@ -66,8 +66,9 @@ yourself. [AV_COEXISTENCE.md](AV_COEXISTENCE.md)
 
 ### Microsoft Defender detections
 
-**What it is.** While BruceEDR monitors, it reads Defender's own detections from the
-`Microsoft-Windows-Windows Defender/Operational` event log, sends each one to every output, and adds
+**What it is.** While BruceEDR monitors, the **AvBridge** companion (selected by the installer) reads
+Defender's own detections from the `Microsoft-Windows-Windows Defender/Operational` event log, sends each one to
+every output, and adds
 points (`integrations.defenderEvents.score`, 40) to a process the detection names.
 **When to use it.** When you want Defender's verdicts and BruceEDR's behaviour in one stream in
 your SIEM. It is quiet on a PC without that log. Detections of a third-party antivirus are not
@@ -97,8 +98,9 @@ cannot be taken back. [SAMPLE_SUBMISSION.md](SAMPLE_SUBMISSION.md)
 
 ### SIEM outputs
 
-**What it is.** Every event is written to `incidents.jsonl`, and can also be sent by syslog (UDP,
-TCP or TLS) or to an HTTPS webhook, in one of four formats: BruceEDR's own JSON, Elastic Common
+**What it is.** Every event is written to `incidents.jsonl` (rolled over at `telemetry.maxFileMegabytes`, 64 MB by
+default, keeping `telemetry.keepFiles` older files), and can also be sent by syslog (UDP, TCP or TLS) or to an
+HTTPS webhook, through the **Forwarder** companion (add it with the installer's Modify), in one of four formats: BruceEDR's own JSON, Elastic Common
 Schema, OCSF or CEF. `BruceEDR.exe --test-outputs` sends one marked test event through every output
 that is on and says what came back.
 **When to use it.** As soon as more than one person, or more than one machine, is involved: the

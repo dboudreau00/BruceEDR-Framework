@@ -139,7 +139,8 @@ have, and every place it meets another product is on one page: [`docs/INTEGRATIO
 - **Beside your antivirus.** It lists the antivirus products Windows knows about
   (`BruceEDR.exe --security-products`), never suspends, blocks or quarantines another security product
   (a vendor list you can extend), and reads Microsoft Defender's own detections into the same event
-  stream and the score of the process involved. It never adds an exclusion or changes a setting of
+  stream and the score of the process involved, through the **AvBridge** companion the installer
+  selects by default. It never adds an exclusion or changes a setting of
   another product. See [`docs/AV_COEXISTENCE.md`](docs/AV_COEXISTENCE.md).
 - **A second opinion from it.** When a process reaches a verdict, its program file is scanned through
   **AMSI** (whichever product is registered), **Microsoft Defender**'s command line tool, or a command
@@ -166,7 +167,7 @@ instance. The pages above say so where it matters.
 | **Detection** | One owner thread holds all process state, so there are no data races. Exfil chains, LOLBin parent and child, command-line indicators, C2 beaconing, DGA and DNS tunnelling, with score decay so a long-lived process does not trip on old noise. |
 | **Rules** | **80 JSON rules in 5 packs** plus **3 example Sigma rules**, each citing ATT&CK technique ids. No C# needed. See [Writing detections](#writing-detections). |
 | **Ransomware** | A built-in mass-rename check, and rules for deleting shadow copies, the backup catalog or boot repair. Together they reach the contain score. Limits are under [Security model](#security-model--honest-limitations). |
-| **Watchlist** | Name a process, path, SHA-256 or command line and contain it on sight, warn, score, or allow it. See [Or just name the thing](#or-just-name-the-thing). |
+| **Watchlist and exceptions** | Name a process, path, SHA-256 or command line and contain it on sight, warn, score, or allow it; or stop one rule for one program and keep every other rule watching it. See [Or just name the thing](#or-just-name-the-thing). |
 | **Response** | Suspend first, then an outbound firewall block and an AES-256-GCM encrypted quarantine vault, with config-driven playbooks, host isolation and forensic triage packages. Monitor mode by default. |
 | **Incident triage** | Every detection kept in a library and played back as a scene, explained for the reader you pick (Teacher, SOC analyst, Network security engineer, Executive, Mom). The built-in explainer uses fixed text and works offline; a hosted language model is optional and needs your own key in Settings. |
 | **Maps and Insights** | Process map, file map (including programs that delete themselves after they run), Insights charts and a network map resolved offline. Every run is saved when monitoring stops and can be opened again. |
@@ -204,8 +205,10 @@ expected for this project; do not take it as a reason to run a copy from anywher
 <img src="docs/screenshots/installer-welcome.png" alt="The BruceEDR Setup Wizard welcome panel with the shield logo" width="420" />
 </div>
 
-It installs to `C:\Program Files\BruceEDR` and adds a **BruceEDR** shortcut to the Start Menu and the desktop. A
-core-only install starts no monitoring service; companions you select install as services.
+It installs to `C:\Program Files\BruceEDR` and adds a **BruceEDR** shortcut to the Start Menu and the desktop. The
+installer selects the core and the **AvBridge** companion (Microsoft Defender's detections and the antivirus second
+opinion); **Scout** and the **Forwarder** are optional. Companions install as services. Monitoring itself starts from
+the app, or as a service you install from the app or with `--install`.
 
 **Step one after installing: ask the doctor.** From an administrator prompt:
 
@@ -228,7 +231,10 @@ Every finding comes with its fix. Exit code 0 is ready, 1 is ready with warnings
   Copy the folder to `C:\Program Files\BruceEDR` from an administrator prompt (copy, not move) and run it from
   there. The MSI does this for you.
 - Uninstalling removes every firewall block BruceEDR added (and the service, if you installed it), and leaves your
-  config, logs and quarantine vault in the install folder.
+  config, logs and quarantine vault in the install folder, and your app data in `%LOCALAPPDATA%\BruceEDR` and
+  `%ProgramData%\BruceEDR`. To remove those too, run `BruceEDR.exe --purge` from an administrator prompt before
+  you uninstall: it lists what it will delete and asks first, keeps the config, and leaves the vault unless you add
+  `--include-vault`.
 
 ### First run
 
@@ -251,7 +257,12 @@ The app opens on the **set-up screen** and only goes live when you press **Start
   a program for reading a folder named after itself, as every Electron app does. **Aggressive** (warn at 40,
   contain at 70) flags anything unusual; it is what an existing config that names no profile keeps.
 - Developer and gaming PCs run plenty of unsigned software, and it can score high. For a program you trust, select
-  it on the Dashboard and press **Allow**.
+  it on the Dashboard and press **Allow** (also on the row's right-click menu). For a script host such as PowerShell,
+  Allow is refused, because it would cover every script; use **Stop this rule for this program**, which turns off one
+  rule for that program, narrowed to what starts it, and keeps every other rule watching. A program in a folder you
+  can write is allowed by its path and publisher, so its updates stay allowed. **Mark reviewed (false positive)**
+  takes a row off the list without changing any rule. Everything you allow or except is listed, and can be undone,
+  on the **Watchlist and exceptions** page.
 - **Set up again** puts the mode, profile, scores and trusted publishers back to a fresh install's, after copying
   the config to a dated backup. Your telemetry, Assistant, API and watchlist settings are left alone.
 - **Something not working later?** Run `BruceEDR.exe --doctor` again: it is read-only and safe while BruceEDR is
@@ -287,7 +298,10 @@ then, as Administrator:
 The service runs whatever `response.mode` the config says, so it is monitor-only unless you chose enforce.
 Upgrading or uninstalling with the MSI removes the service first. An upgrade of an install that had the service then puts it
 back, with its watchdog task, from the new files and starts it on your config; the finish page says so. While the
-service runs, the app's own Start is refused (one engine per PC) and the set-up screen says so. To use the app
+service runs, the app's own Start is refused (one engine per PC) and the set-up screen says so. The app then follows
+the service instead: its detections fill the Dashboard and Live events and raise notifications, and Allow, Stop this
+rule and Mark reviewed work as usual (Suspend, Release and End belong to the service). **Monitor even when this app is
+closed**, on the set-up screen and in Settings, installs the service from the app. To run the engine in the app
 instead, stop the watchdog and then the service (`schtasks /End /TN BruceEDRWatchdog`, then `sc stop BruceEDR`, as
 Administrator).
 
@@ -351,7 +365,13 @@ the vault), **warn**, **score** or **allow**.
 - **It cannot be aimed at Windows itself.** An entry resolving to `lsass.exe`, `csrss.exe`, `services.exe`,
   `svchost.exe` and the like is still *reported*, but containment is refused.
 - **An `allow` entry** must name one exact file, a full path with no wildcards or a SHA-256, because any program
-  can call itself `chrome.exe`.
+  can call itself `chrome.exe`. A path entry may add `"signer"`: the file must then carry a valid signature from
+  that publisher, which keeps a per-user program allowed across its updates. An `allow` for a script host or
+  interpreter (PowerShell, cmd, Python, rundll32 and the like) is refused.
+- **An exception** (`detection.exceptions`) stops one rule, by the id its reasons show, for one program, and every
+  other rule keeps watching it: `{ "rule": "builtin-beacon", "path": "C:\\Program Files\\Vendor\\agent.exe" }`.
+  A program in a folder a standard user can write also needs its `signer` or `sha256`, and a script host also needs
+  its `parent` program or a `commandLineContains` part. An entry that names too little is skipped, and the log says why.
 
 Entries are validated one by one (a pattern matching everything is rejected) and hot-reloaded: saving arms them in
 about a second.

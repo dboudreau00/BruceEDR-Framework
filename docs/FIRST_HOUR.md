@@ -142,9 +142,9 @@ to MITRE's page, and ask what an attacker could do in the grey cells.
 | **Alert** | Live events, the Dashboard, the tray notice, syslog or webhook in four formats. | No priority beyond the score. |
 | **Triage** (decide what the alert is) | The score, WHY IT FLAGGED, Incident triage and its readers. | The explainer is templates, or a model that can be wrong. |
 | **Investigate** | Process map, File map, lineage, API surface, Network map, Insights. | The strongest part. A forensic package (`triage N`) is console only. |
-| **Contain** | Suspend, Release, End process, Allow; the enforce playbook. | Host isolation and the vault (`vault list`, `vault restore`) are console only. Actions are off during a replay. |
-| **Document** | Copy report (plain text), the incident library, CSV and JSON export. | No disposition (true positive, false positive), no analyst notes, no status. |
-| **Tune** | Allow, the warn and contain scores, profiles, a rule with a negative score. | Nothing links "this was a false positive" to "so change this rule"; that link is you. |
+| **Contain** | Suspend, Release, End process, Allow; the enforce playbook; the files containment moved to the vault, listed for the process with **Restore files**. | Host isolation is console only. With no engine running, `BruceEDR.exe --vault list` and `--vault restore <id>`. Actions are off during a replay. |
+| **Document** | Copy report (plain text), the incident library, CSV and JSON export, **Mark reviewed (false positive)**. | No true-positive disposition, no analyst notes, no status. |
+| **Tune** | Allow, **Stop this rule for this program** (one rule, one program), the warn and contain scores, profiles. | Deciding whether a false positive needs an exception, an allow or a better rule is still you. |
 
 ## What to do next
 
