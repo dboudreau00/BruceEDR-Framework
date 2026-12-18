@@ -398,6 +398,9 @@
                     </Grid>
                 </Border>
 
+                <!-- Monitoring from this app lasts while it is open; the service monitors from Windows start-up (Views/RunModeCard.xaml). -->
+                <v:RunModeCard/>
+
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>

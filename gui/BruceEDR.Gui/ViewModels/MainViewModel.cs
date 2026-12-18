@@ -24,7 +24,7 @@ using BruceEDR.Telemetry;
 
 namespace BruceEDR.Gui.ViewModels;
 
-public sealed class MainViewModel : ViewModelBase, IDisposable
+public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
     private readonly Dispatcher _dispatcher;
     private readonly string _configPath;
@@ -165,7 +165,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         // Every action names the row's process by pid AND generation: the engine refuses it once the pid belongs to
         // another process. A row whose process has ended has nothing left to suspend or end.
-        ReleaseCommand = new RelayCommand(() => Act((p, g) => _host!.Resume(p, g)), () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanRelease);
+        ReleaseCommand = new RelayCommand(ReleaseSelected, () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanRelease);
         SuspendCommand = new RelayCommand(() => Act((p, g) => _host!.Suspend(p, g)), () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanSuspend);
         EndCommand     = new RelayCommand(EndSelected,                               () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanEnd);
         AllowCommand   = new RelayCommand(AllowSelected,
@@ -440,6 +440,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // The set-up screen read the service once when it opened. Someone who follows its advice and stops the service must
             // see the notice go (and someone who starts it must see it come) without reopening the app.
             if (wasRunning != value.ServiceRunning && !_isLive) Setup.RefreshServiceState();
+            FollowServiceIfItRuns();
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -908,6 +909,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         try { _scoutTimer.Stop(); } catch (Exception ex) { AppLog.Error("scout timer stop", ex); }
+        try { StopFollowingService(clearRows: false); } catch (Exception ex) { AppLog.Error("service feed stop", ex); }
         try { _timer?.Stop(); } catch (Exception ex) { AppLog.Error("timer stop", ex); }
         // A Stop still in flight must finish, or its ETW sessions could outlive the app.
         try { _stopTask?.Wait(TimeSpan.FromSeconds(20)); } catch (Exception ex) { AppLog.Error("stop wait", ex); }
@@ -1513,6 +1515,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             foreach (var p in stats.SinkProblems) lines.Add("Events are being lost: " + p + ".");
             DashboardHealth = !IsReplay && IsLive && _composition is { } comp
                 ? new DashboardHealth(BruceEDR.Response.SuspendLedger.Health, BruceEDR.Security.AvBridgeNotice.Queue(), comp.Config.Integrations.Scan.ScansOnVerdict)
+                    { BridgeInstalled = BridgeCommand.Installed }
                 : null;
             if (DashboardHealth?.RecoveryWarning is { } warning) lines.Add(warning);
             if (_coverageGaps.Count > 0)
@@ -2022,6 +2025,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(EmptyListNote));
             OnPropertyChanged(nameof(DashboardHealth));
             RaiseRail();
+            FollowServiceIfItRuns();
             CommandManager.InvalidateRequerySuggested();
         }
     }

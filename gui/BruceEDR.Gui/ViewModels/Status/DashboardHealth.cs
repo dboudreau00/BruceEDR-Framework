@@ -8,6 +8,11 @@ namespace BruceEDR.Gui.ViewModels;
 /// </summary>
 public sealed record DashboardHealth(RecoveryHealth Recovery, (int Pending, long Dropped)? Queue, bool Automatic)
 {
+    /// <summary>
+    /// Whether the antivirus bridge companion is installed. The queue is the bridge's: without it the row said "Antivirus queue
+    /// unavailable" on every install that left the feature out, so the queue part of the row is not shown then (usage review U14).
+    /// </summary>
+    public bool BridgeInstalled { get; init; } = true;
     public bool HasDrops => Queue?.Dropped > 0;
     public bool NeedsAttention => RecoveryWarning is not null || HasDrops;
     public string? RecoveryWarning => Recovery.Problem is { } problem

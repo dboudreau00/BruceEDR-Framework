@@ -1,4 +1,5 @@
 using System.IO;
+using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Driver;
 using BruceEDR.Gui.ViewModels;
@@ -81,6 +82,8 @@ internal sealed class IntegrationsSource : IIntegrationsSource
             EventLogPath = Resolve(config.Telemetry.JsonlPath),
             AuditLogPath = Resolve(config.Telemetry.AuditPath),
             Samples = SampleFacts(engine, config),
+            BridgeInstalled = BridgeCommand.Installed,
+            ForwarderInstalled = CompanionPassThrough.Find(CompanionNames.Forwarder, AppContext.BaseDirectory) is not null,
         };
     }
 
