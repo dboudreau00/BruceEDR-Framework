@@ -66,6 +66,9 @@ public sealed partial class MainViewModel
             ServiceRunning = () => _serviceWatch.ServiceRunning,
             EngineLiveHere = () => EngineLiveHere,
             Log = AppLog.Info,
+            // Check this PC: the doctor's own checks, read-only, run in this app (usage review U18).
+            RunCheck = () => PcCheck.Run(_configPath, AppContext.BaseDirectory, new BruceEDR.Hosting.WindowsDoctorSystem(), BruceEDR.Hosting.Doctor.Checks),
+            ShowReport = report => Views.PcCheckCard.ShowAsync(System.Windows.Application.Current?.MainWindow, report),
         };
     }
 

@@ -15,6 +15,15 @@
                         <TextBlock Text="Monitor even when this app is closed"/>
                     </StackPanel>
                 </Button>
+                <!-- The doctor's read-only checks, with a fix for each finding (usage review U18). -->
+                <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,10,8" Command="{Binding CheckCommand}"
+                        ToolTip="{Binding CheckHint}" ToolTipService.ShowOnDisabled="True"
+                        AutomationProperties.Name="Check this PC">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
+                        <TextBlock Text="Check this PC"/>
+                    </StackPanel>
+                </Button>
             </WrapPanel>
             <TextBlock Text="{Binding InstallHint}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0"/>
             <TextBlock Text="{Binding Message}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"
@@ -30,6 +39,8 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <TextBlock Text="{Binding CheckMessage}" Style="{StaticResource Text.Caption}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"
+                       Visibility="{Binding CheckMessage, Converter={StaticResource NonEmptyToVis}}"/>
         </StackPanel>
     </HeaderedContentControl>
 </UserControl>

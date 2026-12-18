@@ -136,6 +136,55 @@ public sealed class RunModeViewModel : ScoutObservable
         _appDirectory = appDirectory;
         _configPath = configPath;
         InstallCommand = new ScoutCommand(() => _ = InstallAsync(), () => CanInstall);
+        CheckCommand = new ScoutCommand(() => _ = CheckAsync(), () => CanCheck);
+    }
+
+    // -------------------------------------------------------------- Check this PC (usage review U18)
+    /// <summary>Runs the doctor's read-only checks (<see cref="PcCheck"/>); called off the calling thread. Null: the button is off.</summary>
+    public Func<PcCheckReport>? RunCheck { get; set; }
+    /// <summary>Shows the findings with their fixes (a dialog card in the window).</summary>
+    public Func<PcCheckReport, Task>? ShowReport { get; set; }
+
+    public ICommand CheckCommand { get; }
+
+    private bool _isChecking;
+    public bool IsChecking
+    {
+        get => _isChecking;
+        private set
+        {
+            if (!Set(ref _isChecking, value)) return;
+            OnPropertyChanged(nameof(CanCheck));
+            OnPropertyChanged(nameof(CheckHint));
+            ((ScoutCommand)CheckCommand).Raise();
+        }
+    }
+
+    public bool CanCheck => !_isChecking && RunCheck is not null;
+
+    public string CheckHint => _isChecking
+        ? "Checking this PC..."
+        : "The same read-only checks as BruceEDR.exe --doctor: rights, the config, folders, the service, event tracing, the antivirus. " +
+          "Each finding comes with what to do. Nothing is started or changed.";
+
+    private string _checkMessage = "";
+    /// <summary>The verdict of the last check; "" before one.</summary>
+    public string CheckMessage { get => _checkMessage; private set => Set(ref _checkMessage, value); }
+
+    /// <summary>Runs the checks off the calling thread and shows the report.</summary>
+    public async Task CheckAsync()
+    {
+        if (!CanCheck || RunCheck is not { } run) return;
+        IsChecking = true;
+        CheckMessage = "Checking this PC...";
+        try
+        {
+            var report = await Task.Run(run);
+            CheckMessage = "Last check: " + report.Summary;
+            if (ShowReport is { } show) await show(report);
+        }
+        catch (Exception ex) { CheckMessage = "The checks could not be run: " + ex.Message; }
+        finally { IsChecking = false; }
     }
 
     /// <summary>Asks before anything happens; null or false is "no" (fail closed).</summary>
