@@ -381,6 +381,14 @@ public sealed class DetectionConfig
     public string SigmaRulesPath { get; set; } = "rules/sigma";
     /// <summary>Load the JSON rule packs at all. Off means builtin C# rules only.</summary>
     public bool EnableRuleEngine { get; set; } = true;
+
+    /// <summary>
+    /// Exceptions: one rule (a pack rule, a Sigma rule or a built-in check, by its id) stops counting for one program,
+    /// and every other rule keeps watching it. Narrower than allowing the program, which stops all scoring. Kept in this
+    /// file, so an upgrade does not undo them, and reloaded with it. See <see cref="Detection.DetectionExceptionList"/>
+    /// for what an entry must name.
+    /// </summary>
+    public DetectionExceptionConfig[] Exceptions { get; set; } = Array.Empty<DetectionExceptionConfig>();
     /// <summary>
     /// Points shed per decay interval from a process that has gone quiet. Without decay a
     /// long-lived process accumulates score forever and eventually trips on noise alone.
@@ -479,6 +487,32 @@ public sealed class WatchlistEntryConfig
     public string Note { get; set; } = "";
     /// <summary>Optional ATT&amp;CK technique ids to attribute to a hit.</summary>
     public string[] Techniques { get; set; } = Array.Empty<string>();
+    public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// Optional, for a <c>path</c> entry: the publisher whose valid signature the file must carry for the entry to match.
+    /// Lets an allow entry name a program in a folder a standard user can write (a per-user install) and still survive the
+    /// program's updates, which a SHA-256 does not, while a different or unsigned file put at that path does not match.
+    /// </summary>
+    public string Signer { get; set; } = "";
+}
+
+/// <summary>One exception: <see cref="Rule"/> stops counting for the program the other fields name.</summary>
+public sealed class DetectionExceptionConfig
+{
+    /// <summary>The id of the rule or built-in check, as a reason shows it (for example <c>builtin-beacon</c>).</summary>
+    public string Rule { get; set; } = "";
+    /// <summary>The program's full image path. Environment variables expand. Required unless <see cref="Sha256"/> is given.</summary>
+    public string Path { get; set; } = "";
+    /// <summary>The publisher whose valid signature the program must carry. Required with a path a standard user can write, unless <see cref="Sha256"/> is given.</summary>
+    public string Signer { get; set; } = "";
+    /// <summary>The SHA-256 of the program's file. Matches only that build: an update needs a new exception.</summary>
+    public string Sha256 { get; set; } = "";
+    /// <summary>Optional: the full image path of the program that must have started it.</summary>
+    public string Parent { get; set; } = "";
+    /// <summary>Optional: text its command line must contain (case is ignored).</summary>
+    public string CommandLineContains { get; set; } = "";
+    /// <summary>Why the exception exists. Shown on the Watchlist page and in the reason the engine records.</summary>
+    public string Note { get; set; } = "";
     public bool Enabled { get; set; } = true;
 }
 

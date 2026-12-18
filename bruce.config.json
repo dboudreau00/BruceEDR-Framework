@@ -14,6 +14,7 @@
 
     "rulesPath": "rules/detection",
     "enableRuleEngine": true,
+    "exceptions": [],
 
     "enableScoreDecay": true,
     "scoreDecayPoints": 5,
