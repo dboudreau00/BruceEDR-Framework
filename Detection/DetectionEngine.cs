@@ -1242,7 +1242,7 @@ public sealed class DetectionEngine
         var target = tree.Get(targetPid);
         if (target is null) return false;
         if (ChangedByAnother(target, p.Pid)) return false;
-        if (!SameImage(p, target)) return IsOwnSignedChild(p, target);
+        if (!SameImage(p, target)) return IsOwnSignedChild(p, target) || IsLaunchedProgram(p, target);
         var chain = new List<ProcessNode>(8) { target };
         chain.AddRange(tree.Ancestors(targetPid, maxDepth: 8));
         foreach (var node in chain)
@@ -1268,6 +1268,41 @@ public sealed class DetectionEngine
         return mine.Signed && its.Signed && mine.Publisher.Length > 0 &&
                string.Equals(mine.Publisher, its.Publisher, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The owner's decision D1: a signed launcher (Steam, a game launcher) opening a program it started itself, for its
+    /// overlay or to watch it, is its own business. The opener is a signed program that is not a shell, script engine or
+    /// proxy program; the child is its own (the tree's parent, started after it, still running) and not a Windows program:
+    /// not under the Windows folder, not one of the Windows apps installed under WindowsApps, not a host and not a Windows
+    /// component. Writing into svchost, Notepad, RegAsm or any host it started still scores, and so does a child whose
+    /// file is not known by its full path.
+    /// </summary>
+    private bool IsLaunchedProgram(ThreatProfile p, ProcessNode child)
+    {
+        if (child.ParentPid != p.Pid || child.Exited) return false;
+        if (p.StartSeen && p.StartedUtc > child.StartUtc) return false;
+        if (!SignedProgram(p)) return false;
+        if (NodeProfile(child) is not { } c || IsHost(c)) return false;
+        string image = FullImageOf(child);
+        if (image.Length == 0 || IsWindowsProgramPath(image) || Security.ProgramHosts.IsHost(image)) return false;
+        return PlatformOf(c).Length == 0;
+    }
+
+    /// <summary>The Windows folder, judged once: a program under it is a Windows program.</summary>
+    private static readonly string WindowsFolder = WindowsFolderOf();
+
+    private static string WindowsFolderOf()
+    {
+        string w = "";
+        try { w = Environment.GetFolderPath(Environment.SpecialFolder.Windows); } catch { }
+        if (string.IsNullOrEmpty(w)) w = Environment.GetEnvironmentVariable("SystemRoot") ?? "";
+        if (string.IsNullOrEmpty(w)) w = @"C:\Windows";
+        return w.TrimEnd('\\') + "\\";
+    }
+
+    /// <summary>A file under the Windows folder, or one of the Windows apps Microsoft installs under Program Files\WindowsApps.</summary>
+    private static bool IsWindowsProgramPath(string fullPath)
+        => fullPath.StartsWith(WindowsFolder, StringComparison.OrdinalIgnoreCase) || IsPackagedMicrosoftPath(fullPath);
 
     /// <summary>The live profile of the process a tree node describes, or null when the pid now holds another process.</summary>
     private ThreatProfile? NodeProfile(ProcessNode node)
