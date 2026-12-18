@@ -958,25 +958,41 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         var row = SelectedThreat;
         if (row is null || !Path.IsPathFullyQualified(row.ImagePath)) return;
+        AllowProgram(row.ImagePath, row.Name);
+    }
+
+    /// <summary>
+    /// The Allow action wherever it is offered: one confirmation that says how the program will be named (ProgramAllow), one entry
+    /// in the config. A program that runs whatever it is given is never allowed as a whole.
+    /// </summary>
+    private void AllowProgram(string imagePath, string name)
+    {
         try
         {
+            var plan = ProgramAllow.Plan(imagePath, name, DiskProgramFacts.Instance, DateTime.Now);
+            if (plan.Entry is null)
+            {
+                ShowActionNotice(name, false, plan.Refusal);
+                return;
+            }
             var res = MessageBox.Show(
-                $"Allow {row.Name}?\n\n{row.ImagePath}\n\n" +
-                "BruceEDR stops scoring this program and takes it off the list. Do this only for software you " +
-                "installed and trust. You can undo it on the Watchlist tab.",
+                $"Allow {name}?\n\n{imagePath}\n\n" +
+                $"BruceEDR stops scoring this program and takes it off the list. It is allowed {plan.How}. Do this only for " +
+                "software you installed and trust. You can undo it on the Watchlist tab.",
                 "Allow program", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
             if (res != MessageBoxResult.Yes) return;
 
-            var (ok, message) = WatchlistEditor.AllowProgram(row.ImagePath, row.Name);
-            ShowActionNotice(row.Name, ok, message);
+            var (ok, message) = WatchlistEditor.AllowProgram(plan, name);
+            ShowActionNotice(name, ok, message);
             if (!ok) return;
             // Off the list now; the engine drops it too once the reloaded watchlist reaches it.
-            _justAllowed[row.ImagePath] = DateTime.UtcNow;
-            foreach (var other in Threats.Where(t => string.Equals(t.ImagePath, row.ImagePath, StringComparison.OrdinalIgnoreCase)).ToList())
+            _justAllowed[imagePath] = DateTime.UtcNow;
+            foreach (var other in Threats.Where(t => string.Equals(t.ImagePath, imagePath, StringComparison.OrdinalIgnoreCase)).ToList())
                 Threats.Remove(other);
-            SelectedThreat = null;
+            if (SelectedThreat is { } selected && string.Equals(selected.ImagePath, imagePath, StringComparison.OrdinalIgnoreCase))
+                SelectedThreat = null;
         }
-        catch (Exception ex) { AppLog.Error("allow program", ex); ShowActionNotice(row.Name, false, "Not allowed: " + ex.Message); }
+        catch (Exception ex) { AppLog.Error("allow program", ex); ShowActionNotice(name, false, "Not allowed: " + ex.Message); }
     }
 
     private void EndSelected()
