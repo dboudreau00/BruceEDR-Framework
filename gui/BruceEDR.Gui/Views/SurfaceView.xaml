@@ -69,14 +69,14 @@
                                     Tag="Outbound connections grouped by program and endpoint.">
                 <StackPanel Orientation="Horizontal">
                     <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,8,0"
-                            ToolTip="Save the filtered endpoint list as CSV" Command="{Binding ExportSurfaceCommand}">
+                            ToolTip="Save the filtered endpoint list as CSV" Command="{Binding ExportSurfaceCommand}" AutomationProperties.Name="Export the filtered endpoint list">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xEDE1;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                             <TextBlock Text="Export"/>
                         </StackPanel>
                     </Button>
                     <Button Style="{StaticResource Btn.Primary}" Command="{Binding SelectTabCommand}" CommandParameter="7"
-                            ToolTip="Show these destinations on the Network map">
+                            ToolTip="Show these destinations on the Network map" AutomationProperties.Name="Show these destinations on the Network map">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE909;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                             <TextBlock Text="Network map"/>

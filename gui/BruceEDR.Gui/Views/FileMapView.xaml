@@ -210,7 +210,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <ToggleButton Style="{StaticResource Chip.Toggle}" Margin="0,2,6,2" IsChecked="{Binding IsOn, Mode=OneWay}"
+                                <ToggleButton Style="{StaticResource Chip.Toggle}" Margin="0,2,6,2" IsChecked="{Binding IsOn, Mode=OneWay}" AutomationProperties.Name="{Binding Title}"
                                               Command="{Binding DataContext.ToggleChipCommand, ElementName=Root}" CommandParameter="{Binding}">
                                     <StackPanel Orientation="Horizontal">
                                         <Ellipse Width="7" Height="7" Margin="0,0,8,0" Fill="{Binding Level, Converter={StaticResource LevelBrush}}"/>

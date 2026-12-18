@@ -157,6 +157,9 @@ public sealed class ScanAnswerRow
 /// <summary>One output as the config has it: where it points and whether it is on. Never a secret, never a webhook's path or query.</summary>
 public sealed class OutputStateRow
 {
+    /// <summary>What a screen reader says for this item: its content, not the type name.</summary>
+    public override string ToString() => $"{Name}: {Destination}";
+
     public OutputStateRow(string name, string destination, bool on, string detail)
     {
         Name = name;

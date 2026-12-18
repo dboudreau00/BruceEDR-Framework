@@ -81,7 +81,7 @@
             <HeaderedContentControl Grid.Row="0" Style="{StaticResource Page.Header}" Header="Network map"
                                     Tag="Connections from the configured region to registered address blocks.">
                 <Button Style="{StaticResource Btn.Secondary}" Command="{Binding SelectTabCommand}" CommandParameter="6"
-                        ToolTip="See the same connections as a table, by program and endpoint">
+                        ToolTip="See the same connections as a table, by program and endpoint" AutomationProperties.Name="View the API surface table">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE71B;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
                         <TextBlock Text="View API surface"/>
