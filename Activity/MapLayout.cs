@@ -83,8 +83,29 @@ public enum MapShape { Flow, Outline, Radial }
 /// </summary>
 public static class MapLayout
 {
-    public const double ColumnGap = 64;
-    public const double RowGap = 12;
+    /// <summary>
+    /// A compact Flow: a node is at most <see cref="NodeMaxWidth"/> wide (its text is cut with an ellipsis, never widened for), the gap between
+    /// two columns shows a connector, and the rows touch closely, so a typical map fits the card at a scale the names can be read at
+    /// (six processes in a chain: 6 x 140 + 5 x 20 = 940 DIP, which a 790 DIP card fits at 0.75, so a 15 DIP name lands on screen at 11 px).
+    /// </summary>
+    public const double ColumnGap = 20;
+    public const double RowGap = 8;
+    public const double NodeMinWidth = 100;
+    public const double NodeMaxWidth = 140;
+    /// <summary>Every node is this tall (the reference's rows), whatever its kind.</summary>
+    public const double NodeHeight = 52;
+    /// <summary>Space right of a node's text.</summary>
+    public const double NodeTrail = 8;
+
+    /// <summary>Space left of a node's text: the padding, the squared avatar (or a file's extension tag) and the gap after it.</summary>
+    public static double NodeLead(MapKind kind) => kind switch { MapKind.Root => 45, MapKind.File => 45, _ => 41 };
+
+    /// <summary>The widest a node's text can be: what is left of <see cref="NodeMaxWidth"/> after the lead and the trail.</summary>
+    public static double TextCap(MapKind kind) => NodeMaxWidth - NodeLead(kind) - NodeTrail;
+
+    /// <summary>A node's width for the text it holds (the wider of its two lines), kept between the least and the most.</summary>
+    public static double NodeWidth(MapKind kind, double textWidth)
+        => Math.Clamp(NodeLead(kind) + Math.Min(textWidth, TextCap(kind)) + NodeTrail, NodeMinWidth, NodeMaxWidth);
     /// <summary>How far each level of an outline steps in, and how far a child's disc sits from its parent's.</summary>
     public const double Indent = 40;
     public const double OutlineRowGap = 10;
@@ -339,6 +360,53 @@ public static class MapFit
             ty = Nudge(ty, r.Top * scale, r.Bottom * scale, viewH, margin);
         }
         return new MapCamera(scale, tx, ty);
+    }
+
+    /// <summary>The smallest scale a map opens at on its own. Below it a name is under 9 px on screen (15 DIP x 0.6).</summary>
+    public const double ReadableScale = 0.6;
+    /// <summary>The least size, in screen pixels, a node's name is drawn at; smaller than that the map says "zoom in" instead of drawing blocks.</summary>
+    public const double NameMinPx = 9;
+    /// <summary>The least size a node's second line is drawn at.</summary>
+    public const double SubMinPx = 7.5;
+    public const string ZoomInHint = "Zoom in to read the names";
+
+    public static bool NamesReadable(double scale, double fontSize) => scale * fontSize >= NameMinPx - 1e-9;
+    public static bool SubReadable(double scale, double fontSize) => scale * fontSize >= SubMinPx - 1e-9;
+
+    /// <summary>
+    /// The opening camera of a map. When the whole of it fits at <paramref name="readable"/> or more, it is fitted and centred as
+    /// <see cref="Fit"/> does. When it would have to shrink below that, the map opens at <paramref name="readable"/> and
+    /// the rest is left to pan to: the camera is put on the left of the content and centred on the root (never emptier than the
+    /// content needs), moved the least that also brings <paramref name="flagged"/> (the first flagged branch, when there is one)
+    /// into view, and then, whatever else, the root inside the margins.
+    /// </summary>
+    public static MapCamera Open(MapBounds content, double viewW, double viewH, double margin, MapBounds? root, MapBounds? flagged = null,
+                                 double readable = ReadableScale, double maxScale = 1.0)
+    {
+        var whole = Fit(content, viewW, viewH, margin, 0.12, maxScale, root);
+        if (whole.Scale >= readable - 1e-9) return whole;
+
+        double s = readable;
+        var rx = root is { } r ? (r.Left * s, r.Right * s) : (content.Left * s, content.Left * s);
+        var ry = root is { } r2 ? (r2.Top * s, r2.Bottom * s) : ((content.Top + content.Bottom) / 2 * s, (content.Top + content.Bottom) / 2 * s);
+        double tx = Axis(margin - content.Left * s, content.Left * s, content.Right * s, rx, flagged is { } f ? (f.Left * s, f.Right * s) : null, viewW, margin);
+        double ty = Axis(viewH / 2 - (ry.Item1 + ry.Item2) / 2, content.Top * s, content.Bottom * s, ry, flagged is { } g ? (g.Top * s, g.Bottom * s) : null, viewH, margin);
+        return new MapCamera(s, tx, ty);
+    }
+
+    private static double Axis(double start, double cLo, double cHi, (double Lo, double Hi) root, (double Lo, double Hi)? flag, double view, double margin)
+    {
+        double t = start;
+        if (flag is { } fl)
+        {
+            double lo = margin - fl.Lo, hi = view - margin - fl.Hi;   // the offsets that keep the flagged branch inside the margins
+            t = lo <= hi ? Math.Clamp(t, lo, hi) : lo;
+        }
+        // The content never leaves an empty strip at one end while the other end is cut off.
+        double most = margin - cLo, least = view - margin - cHi;
+        t = least <= most ? Math.Clamp(t, least, most) : view / 2 - (cLo + cHi) / 2;   // narrower than the card on this axis: centred
+        // The root wins over everything else.
+        return Nudge(t, root.Lo, root.Hi, view, margin);
     }
 
     /// <summary>The offset moved the least so that [lo, hi] (already scaled) sits inside the margins; the start wins when it cannot all fit.</summary>

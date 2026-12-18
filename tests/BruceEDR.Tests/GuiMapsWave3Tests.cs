@@ -15,12 +15,12 @@ public class GuiMapsWave3Tests
     public void The_Map_Draws_Names_At_The_Reference_Scale_And_Never_Frames_Smaller_Than_Reads()
     {
         string map = View("MapCanvas.cs");
-        // The reference draws a name at 16 and its second line at 11. (Wave 4: the framing fits the whole map, so the old 0.9 floor is gone.)
-        Assert.Matches(@"double labelSize = n\.Kind is MapKind\.Root \? 16 : n\.Kind == MapKind\.Group \? 15 : n\.Kind == MapKind\.File \? 14 : 15;", map);
-        Assert.Contains("v.Sub = Text(n.Sub, 11.5,", map);
-        Assert.DoesNotContain("ReadableScale", map);
-        var nodeHeight = Regex.Match(map, @"_ => \(Math\.Max\(150, Math\.Min\(340, w\)\), (\d+)\)");
-        Assert.True(nodeHeight.Success && int.Parse(nodeHeight.Groups[1].Value) >= 48, "a process node is at least 48 DIP tall");
+        // The reference draws a name at 16 and its second line at 11. (Wave 5: a name is 15 and the line below it 11 in every kind of node, and a
+        // node is compact, at most MapLayout.NodeMaxWidth wide, so the map fits the card at a scale that reads; see GuiMapsWave5Tests.)
+        Assert.Contains("private const double LabelSize = 15, SubSize = 11;", map);
+        Assert.Contains("v.Sub = Text(n.Sub, SubSize,", map);
+        Assert.Contains("MapLayout.NodeWidth(n.Kind, v.LabelWidth), MapLayout.NodeHeight", map);
+        Assert.True(MapLayout.NodeHeight >= 48, "a process node is at least 48 DIP tall");
         // Squared avatar and badge, as before.
         Assert.Contains("dc.DrawRoundedRectangle(ink.Disc, null, avatar, 5, 5);", map);
         Assert.DoesNotContain("dc.DrawEllipse(ink.Disc", map);

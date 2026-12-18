@@ -45,6 +45,13 @@ public sealed class MapCanvas : FrameworkElement
     /// <summary>The camera's zoom as the page shows it ("100%"): read only, kept in step with the drawing.</summary>
     public string ZoomLabel => (string)GetValue(ZoomLabelProperty);
 
+    private static readonly DependencyPropertyKey ZoomHintKey = DependencyProperty.RegisterReadOnly(
+        nameof(ZoomHint), typeof(string), typeof(MapCanvas), new FrameworkPropertyMetadata(""));
+    public static readonly DependencyProperty ZoomHintProperty = ZoomHintKey.DependencyProperty;
+
+    /// <summary>"Zoom in to read the names" while the map is drawn too small for its names (see <see cref="MapFit.NamesReadable"/>), else empty: the footer shows it.</summary>
+    public string ZoomHint => (string)GetValue(ZoomHintProperty);
+
     public MapNode? Root { get => (MapNode?)GetValue(RootProperty); set => SetValue(RootProperty, value); }
     public MapShape Shape { get => (MapShape)GetValue(ShapeProperty); set => SetValue(ShapeProperty, value); }
     public string? SelectedKey { get => (string?)GetValue(SelectedKeyProperty); set => SetValue(SelectedKeyProperty, value); }
@@ -72,6 +79,7 @@ public sealed class MapCanvas : FrameworkElement
     private static readonly Brush SubInk = Solid(FaintC);
     private static readonly Brush Backdrop = Solid(Color.FromRgb(0x0F, 0x11, 0x1B));   // the reference's graph ground
     private static readonly Brush Vignette = RadialBrush(Color.FromArgb(0x00, 0, 0, 0), Color.FromArgb(0x55, 0, 0, 0), 0.55);
+    private static readonly Brush BadgeBack = Solid(Color.FromRgb(0x14, 0x17, 0x21));   // Panel
     private static readonly Brush Dot = Solid(Color.FromArgb(0xC0, 0x34, 0x38, 0x4B));
     private static readonly Brush CardFill = Solid(Color.FromArgb(0xF2, 0x10, 0x12, 0x1C));   // InkRaised
     private static readonly Pen CardPen = Frozen(new Pen(Solid(Color.FromRgb(0x3C, 0x42, 0x58)), 1));   // LineStrong
@@ -212,27 +220,23 @@ public sealed class MapCanvas : FrameworkElement
         }
         else
         {
-            // The reference draws a node's name at 16 and its second line at 11; the automatic framing never shrinks the map below AutoMinScale.
-            double labelSize = n.Kind is MapKind.Root ? 16 : n.Kind == MapKind.Group ? 15 : n.Kind == MapKind.File ? 14 : 15;
+            // A name is drawn at 15 and its second line at 11, cut with an ellipsis at the node's text width: a node never grows for its text,
+            // so a map stays compact. The automatic framing never shrinks the map below MapFit.ReadableScale, where the name is still 9 px.
             bool bold = n.Kind != MapKind.File && n.Kind != MapKind.More;
-            v.Label = Text(n.Label, labelSize, n.Ghost ? Mist : Paper, bold, maxWidth: 250);
-            v.Sub = Text(n.Sub, 11.5, SubInk, mono: true, maxWidth: 250);
-            v.Badge = Text(badgeText, 11.5, Paper, bold: true, mono: true);
+            double cap = MapLayout.TextCap(n.Kind);
+            v.Label = Text(n.Label, LabelSize, n.Ghost ? Mist : Paper, bold, maxWidth: cap);
+            v.Sub = Text(n.Sub, SubSize, SubInk, mono: true, maxWidth: cap);
+            v.Badge = Text(badgeText, 10.5, Paper, bold: true, mono: true);
             v.Mark = Text(n.Mark, n.Mark.Length > 2 ? 10 : 14, Paper, bold: true, mono: n.Kind == MapKind.File);
             v.LabelWidth = Math.Max(v.Label.WidthIncludingTrailingWhitespace, v.Sub.WidthIncludingTrailingWhitespace);
             _texts[n.Key] = v;
         }
 
-        bool badge = n.Collapsed && n.Hidden > 0 || n.Badge.Length > 0;
-        double lead = n.Kind switch { MapKind.Root => 60, MapKind.File => 58, _ => 54 };   // the avatar and the gaps either side of it
-        double w = lead + v.LabelWidth + (badge ? v.Badge.Width + 12 + 10 : 0) + 14;
-        return n.Kind switch
-        {
-            MapKind.Root => (Math.Max(180, w), 62),
-            MapKind.Group => (Math.Max(170, w), 54),
-            _ => (Math.Max(150, Math.Min(340, w)), 52)
-        };
+        // The badge (a score, or what a fold hides) sits on the node's top edge, so it adds no width.
+        return (MapLayout.NodeWidth(n.Kind, v.LabelWidth), MapLayout.NodeHeight);
     }
+
+    private const double LabelSize = 15, SubSize = 11;
 
     private void Rebuild()
     {
@@ -294,11 +298,8 @@ public sealed class MapCanvas : FrameworkElement
 
     // ---------------------------------------------------------------- camera
 
-    /// <summary>
-    /// The automatic framing never shrinks the map below this, so a very big map is not a smudge. Above it the
-    /// whole map is fitted; below it the camera stops here and keeps the root in view.
-    /// </summary>
-    private const double AutoMinScale = 0.25;
+    // The automatic framing (MapFit.Open) fits the whole map when that leaves its names readable (scale of MapFit.ReadableScale or more);
+    // a bigger map opens at that scale on the root and the first flagged branch, and the rest is a pan away. Fit goes on down to FitMinScale.
     private const double FitMinScale = 0.12;
     /// <summary>A small map is not blown up past the size the reference draws it at.</summary>
     private const double FitMaxScale = 1.0;
@@ -334,7 +335,14 @@ public sealed class MapCanvas : FrameworkElement
         if (ActualWidth < 10 || ActualHeight < 10 || _bounds.Width <= 0) return;
         MapBounds? rootBox = _nodes.Count > 0 && _visuals.TryGetValue(_nodes[0], out var rv)
             ? new MapBounds(rv.Rect.Left, rv.Rect.Top, rv.Rect.Right, rv.Rect.Bottom) : null;
-        var cam = MapFit.Fit(_bounds, ActualWidth, ActualHeight, FitMargin, _wholeMap ? FitMinScale : AutoMinScale, FitMaxScale, rootBox);
+        var cam = MapFit.Fit(_bounds, ActualWidth, ActualHeight, FitMargin, FitMinScale, FitMaxScale, rootBox);
+        if (!_wholeMap)
+        {
+            var hot = _nodes.FirstOrDefault(n => Hot(n.Level) && !n.Ghost && n.Parent is not null);
+            MapBounds? flagged = hot is not null && _visuals.TryGetValue(hot, out var fv)
+                ? new MapBounds(fv.Rect.Left, fv.Rect.Top, fv.Rect.Right, fv.Rect.Bottom) : null;
+            cam = MapFit.Open(_bounds, ActualWidth, ActualHeight, FitMargin, rootBox, flagged);
+        }
         _goalScale = cam.Scale;
         _goalTx = cam.Tx;
         _goalTy = cam.Ty;
@@ -562,6 +570,8 @@ public sealed class MapCanvas : FrameworkElement
         DrawGrid(dc, w, h);
         string zoom = (_scale * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
         if (zoom != ZoomLabel) SetValue(ZoomLabelKey, zoom);
+        string hint = _nodes.Count > 0 && !MapFit.NamesReadable(_scale, LabelSize) ? MapFit.ZoomInHint : "";
+        if (hint != ZoomHint) SetValue(ZoomHintKey, hint);
 
         if (_nodes.Count > 0)
         {
@@ -569,12 +579,13 @@ public sealed class MapCanvas : FrameworkElement
             view.Inflate(60, 60);
             dc.PushTransform(new MatrixTransform(_scale, 0, 0, _scale, _tx, _ty));
             DrawLinks(dc, view, now);
-            bool detail = _scale >= 0.34;
+            bool detail = MapFit.NamesReadable(_scale, LabelSize);   // below it a block is drawn and the footer says to zoom in
+            bool subs = MapFit.SubReadable(_scale, SubSize);
             foreach (var n in _nodes)
             {
                 var v = _visuals[n];
                 if (!v.Rect.IntersectsWith(view)) continue;
-                DrawNode(dc, n, v, now, detail);
+                DrawNode(dc, n, v, now, detail, subs);
             }
             dc.Pop();
         }
@@ -704,7 +715,7 @@ public sealed class MapCanvas : FrameworkElement
         }
     }
 
-    private void DrawNode(DrawingContext dc, MapNode n, Visual v, double now, bool detail)
+    private void DrawNode(DrawingContext dc, MapNode n, Visual v, double now, bool detail, bool subs)
     {
         var ink = InkOf(n.Kind is MapKind.Root ? "accent" : n.Level);
         var r = v.Rect;
@@ -767,23 +778,23 @@ public sealed class MapCanvas : FrameworkElement
         double textX;
         if (n.Kind == MapKind.File)
         {
-            var tag = new Rect(r.X + 10, midY - 12, 36, 24);
+            var tag = new Rect(r.X + 8, midY - 11, 30, 22);
             dc.DrawRoundedRectangle(ink.Disc, null, tag, 4, 4);
             v.Mark.SetForegroundBrush(ink.Core);
             dc.DrawText(v.Mark, new Point(tag.X + (tag.Width - v.Mark.Width) / 2, midY - v.Mark.Height / 2));
-            textX = tag.Right + 10;
+            textX = tag.Right + 7;
         }
         else
         {
-            double side = n.Kind == MapKind.Root ? 40 : 34;
-            var avatar = new Rect(r.X + 10, midY - side / 2, side, side);
+            double side = n.Kind == MapKind.Root ? 30 : 26;
+            var avatar = new Rect(r.X + 8, midY - side / 2, side, side);
             dc.DrawRoundedRectangle(ink.Disc, null, avatar, 5, 5);
             v.Mark.SetForegroundBrush(n.Kind == MapKind.Root ? Paper : ink.Core);
             dc.DrawText(v.Mark, new Point(avatar.X + (avatar.Width - v.Mark.Width) / 2, midY - v.Mark.Height / 2));
-            textX = avatar.Right + 10;
+            textX = avatar.Right + 7;
         }
 
-        bool two = v.Sub.Text.Length > 0;
+        bool two = subs && v.Sub.Text.Length > 0;
         double ty = two ? midY - (v.Label.Height + v.Sub.Height) / 2 + 0.5 : midY - v.Label.Height / 2;
         dc.DrawText(v.Label, new Point(textX, ty));
         if (n.Strike)
@@ -796,12 +807,13 @@ public sealed class MapCanvas : FrameworkElement
         bool badge = n.Collapsed && n.Hidden > 0 || n.Badge.Length > 0;
         if (badge)
         {
-            double bw = v.Badge.Width + 14;
-            var br = new Rect(r.Right - bw - 10, midY - 11, bw, 22);
+            double bw = v.Badge.Width + 10;
+            var br = new Rect(r.Right - bw - 6, r.Y - 7, bw, 15);   // on the top edge: a badge takes no width from the name
             bool fold = n.Collapsed && n.Hidden > 0;
+            dc.DrawRoundedRectangle(BadgeBack, null, br, 3, 3);   // opaque, so the node's edge does not show through the tint
             dc.DrawRoundedRectangle(fold ? FoldFill : ink.Disc, fold ? SelectPen : null, br, 3, 3);
             v.Badge.SetForegroundBrush(fold ? Paper : ink.Core);
-            dc.DrawText(v.Badge, new Point(br.X + 7, br.Y + (br.Height - v.Badge.Height) / 2));
+            dc.DrawText(v.Badge, new Point(br.X + 5, br.Y + (br.Height - v.Badge.Height) / 2));
         }
 
         if (scaleIn < 0.999) dc.Pop();

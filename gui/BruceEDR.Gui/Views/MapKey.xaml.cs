@@ -14,7 +14,22 @@ public partial class MapKey : UserControl
     public static readonly DependencyProperty CompactProperty = DependencyProperty.Register(
         nameof(Compact), typeof(bool), typeof(MapKey), new PropertyMetadata(false));
 
+    public static readonly DependencyProperty HintProperty = DependencyProperty.Register(
+        nameof(Hint), typeof(string), typeof(MapKey), new PropertyMetadata(null, (d, e) => d.SetValue(HasHintProperty, !string.IsNullOrEmpty((string?)e.NewValue))));
+
+    public static readonly DependencyProperty HasHintProperty = DependencyProperty.Register(
+        nameof(HasHint), typeof(bool), typeof(MapKey), new PropertyMetadata(false));
+
     public MapKey() => InitializeComponent();
+
+    /// <summary>A one-line note that takes the place of the usage text, for example "Zoom in to read the names"; empty shows the usage text.</summary>
+    public string? Hint
+    {
+        get => (string?)GetValue(HintProperty);
+        set => SetValue(HintProperty, value);
+    }
+
+    public bool HasHint => (bool)GetValue(HasHintProperty);
 
     /// <summary>True on a short page: the strip is thinner and drops its hint line, so the map keeps the height.</summary>
     public bool Compact
