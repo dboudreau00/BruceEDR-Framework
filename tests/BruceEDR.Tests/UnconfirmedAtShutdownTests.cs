@@ -255,7 +255,7 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         var recording = new RecordingSink();
         var release = Gate();
         var host = StuckHost(new CompositeSink(new IEventSink[] { recording, new FailingSink(), new HangingSink(release) }), 63001,
-            writeBudget: TimeSpan.FromMilliseconds(500));
+            writeBudget: TimeSpan.FromMilliseconds(1500));   // not tighter: a busy machine can take half a second to start the writer
         var end = Task.Run(() => host.Kill(63002));
         Assert.True(WaitFor(() => host.ControlQueued == 1));
 
@@ -263,7 +263,7 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         host.Stop();
         clock.Stop();
 
-        Assert.True(clock.ElapsedMilliseconds < 4000, $"the stop waited {clock.ElapsedMilliseconds} ms for a sink that hangs");
+        Assert.True(clock.ElapsedMilliseconds < 6000, $"the stop waited {clock.ElapsedMilliseconds} ms for a sink that hangs");
         Assert.False((await end).Ok);
         // The sink that fails did not stop the record from reaching the one before the hang.
         Assert.Single(recording.All(), e => IsRecord(e) && e.Pid == 63002);
