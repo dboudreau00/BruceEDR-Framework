@@ -35,8 +35,9 @@ public sealed class GuiAllowTests : IDisposable
     /// <summary>A file system made of answers: admin-only under Program Files and Windows, signed when the test says so.</summary>
     internal sealed class FakeFacts : IProgramFacts
     {
+        public const string DefaultHash = GuiAllowTests.Hash;
         public readonly Dictionary<string, string> Publishers = new(StringComparer.OrdinalIgnoreCase);
-        public string Hash = GuiAllowTests.Hash;
+        public string Hash = DefaultHash;
         public bool Missing;
         public bool Exists(string path) => !Missing;
         public bool AdminOnly(string path) => path.StartsWith(@"C:\Program Files", StringComparison.OrdinalIgnoreCase)

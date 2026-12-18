@@ -1,0 +1,100 @@
+<UserControl x:Class="BruceEDR.Gui.Views.RuleExceptionDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="580" FontFamily="{StaticResource Font.Ui}"
+             AutomationProperties.Name="Stop one rule for this program">
+    <!-- Shown in the window's dialog layer (DialogHost). DataContext: a RuleExceptionEditor. Cancel takes the focus, so Enter alone
+         saves nothing; Esc and a click on the scrim cancel. -->
+    <UserControl.Resources>
+        <Style x:Key="Field.Label" TargetType="TextBlock" BasedOn="{StaticResource Text.Label}">
+            <Setter Property="Margin" Value="0,16,0,8"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Field" TargetType="TextBox" BasedOn="{StaticResource Input}">
+            <Setter Property="Height" Value="37"/>
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <!-- Cancel at the left, the action at the right, apart: a slip of the mouse does not swap them. -->
+        <Grid DockPanel.Dock="Bottom" Margin="26,16,26,22">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="CancelButton" Content="Cancel" Style="{StaticResource Btn.Secondary}" MinWidth="96" IsCancel="True"
+                    Click="Cancel_Click" AutomationProperties.Name="Cancel: change nothing"/>
+            <Button Grid.Column="2" Content="Stop this rule" Style="{StaticResource Btn.Primary}" MinWidth="120"
+                    Click="Save_Click" IsEnabled="{Binding CanSave}"
+                    AutomationProperties.Name="Stop this rule for this program"/>
+        </Grid>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="26,22,26,0">
+                <TextBlock Text="Stop one rule for this program" Style="{StaticResource Text.Title}" TextWrapping="Wrap"
+                           AutomationProperties.HeadingLevel="Level1"/>
+                <TextBlock Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
+                           Text="The rule stops counting for this program only. Every other rule keeps watching it, and the rule keeps watching every other program. The exception is kept in bruce.config.json, so an upgrade does not undo it."/>
+
+                <TextBlock Text="RULE" Style="{StaticResource Field.Label}"/>
+                <ComboBox Style="{StaticResource Picker}" ItemContainerStyle="{StaticResource PickerItem}" Height="37"
+                          ItemsSource="{Binding Rules}" SelectedItem="{Binding SelectedRule, Mode=TwoWay}" DisplayMemberPath="Label"
+                          AutomationProperties.Name="Rule to stop"/>
+                <TextBlock Text="{Binding Outcome}" Style="{StaticResource Text.Caption}" Margin="0,8,0,0"
+                           AutomationProperties.LiveSetting="Polite"/>
+
+                <TextBlock Text="PROGRAM" Style="{StaticResource Field.Label}"/>
+                <TextBlock Text="{Binding ImagePath}" TextWrapping="Wrap"
+                           FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}" Foreground="{StaticResource Brush.Paper}"/>
+                <TextBlock Text="{Binding Identity}" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"/>
+
+                <!-- A program that runs scripts: the narrowing the engine requires, pre-filled where the process tree knows it -->
+                <StackPanel Visibility="{Binding IsHost, Converter={StaticResource BoolToVis}}">
+                    <Border Style="{StaticResource Notice.Watch}" Margin="0,16,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="This program runs scripts" Style="{StaticResource Notice.Title}"/>
+                                <TextBlock Text="{Binding HostNote}" Style="{StaticResource Notice.Text}"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <TextBlock Text="STARTED BY (FULL PATH OF THE PROGRAM THAT STARTS IT)" Style="{StaticResource Field.Label}"/>
+                    <TextBox Style="{StaticResource Field}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
+                             Text="{Binding Parent, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"
+                             AutomationProperties.Name="Started by: full path of the program that starts it"/>
+                    <TextBlock Text="COMMAND LINE CONTAINS" Style="{StaticResource Field.Label}"/>
+                    <TextBox Style="{StaticResource Field}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
+                             Text="{Binding CommandLinePart, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"
+                             AutomationProperties.Name="Command line contains"/>
+                </StackPanel>
+
+                <TextBlock Text="NOTE" Style="{StaticResource Field.Label}"/>
+                <TextBox Style="{StaticResource Field}" Text="{Binding Note, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"
+                         AutomationProperties.Name="Note"/>
+
+                <!-- Why it would be refused, in the engine's own words -->
+                <Border Style="{StaticResource Notice.Threat}" Margin="0,16,0,0"
+                        Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Not ready to save" Style="{StaticResource Notice.Title}"/>
+                            <TextBlock Text="{Binding Problem}" Style="{StaticResource Notice.Text}" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

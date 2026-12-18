@@ -76,8 +76,8 @@ public class GuiExceptionWorkflowTests
 
         // The line's own program file goes through the one Allow path the Dashboard uses.
         string vm = Gui("ViewModels", "MainViewModel.cs");
-        Assert.Contains("AllowEventCommand = new RelayCommandP(p => { if (p is EventRow { CanAllow: true } r) AllowProgram(r.Raw.Image, r.Process); }", vm);
-        Assert.Contains("private void AllowProgram(string imagePath, string name)", vm);
+        Assert.Contains("AllowEventCommand = new RelayCommandP(p => { if (p is EventRow { CanAllow: true } r) AllowProgram(r.Raw.Image, r.Process, RowOf(r)); }", vm);
+        Assert.Contains("private void AllowProgram(string imagePath, string name, ThreatRow? row)", vm);
         Assert.Contains("public bool CanAllow => HasProcess && System.IO.Path.IsPathFullyQualified(Raw.Image ?? \"\");", Gui("ViewModels", "Rows.cs"));
     }
 
@@ -89,6 +89,74 @@ public class GuiExceptionWorkflowTests
         string triage = Gui("Views", "TriageView.xaml");
         Assert.DoesNotContain("ContextMenu", triage);
         Assert.DoesNotContain("Allow", triage);
+    }
+
+    // ------------------------------------------------------------------ X2: stop one rule, and a script host is never allowed
+
+    [Fact]
+    public void Stop_One_Rule_Is_On_The_Rows_Menu_And_The_More_Menu_With_Its_Reason_When_Off()
+    {
+        var dash = Doc("Views", "DashboardView.xaml");
+        var row = Item(RowMenu(dash), "Stop one rule for this program...");
+        Assert.Equal("{Binding StopRuleCommand}", (string?)row.Attribute("Command"));
+        Assert.Equal("{Binding StopRuleHint}", (string?)row.Attribute("ToolTip"));
+        Assert.Equal("True", (string?)row.Attribute("ToolTipService.ShowOnDisabled"));
+
+        var more = Item(MoreMenu(dash), "Stop one rule for this program...");
+        Assert.Contains("PlacementTarget.Tag.StopRuleCommand", (string?)more.Attribute("Command"));
+        Assert.Contains("PlacementTarget.Tag.StopRuleHint", (string?)more.Attribute("ToolTip"));
+    }
+
+    [Fact]
+    public void The_Stop_One_Rule_Card_Names_Every_Field_And_Saves_Only_Through_The_Editor()
+    {
+        var card = Doc("Views", "RuleExceptionDialog.xaml");
+        Assert.Equal("Stop one rule for this program", (string?)card.Root!.Attribute("AutomationProperties.Name"));
+        var picker = card.Descendants(Wpf + "ComboBox").Single();
+        Assert.Equal("Rule to stop", (string?)picker.Attribute("AutomationProperties.Name"));
+        Assert.Equal("{Binding Rules}", (string?)picker.Attribute("ItemsSource"));
+        foreach (var box in card.Descendants(Wpf + "TextBox"))
+            Assert.NotNull(box.Attribute("AutomationProperties.Name"));
+        Assert.Contains(card.Descendants(Wpf + "TextBox"), b => ((string?)b.Attribute("Text") ?? "").StartsWith("{Binding Parent,"));
+        Assert.Contains(card.Descendants(Wpf + "TextBox"), b => ((string?)b.Attribute("Text") ?? "").StartsWith("{Binding CommandLinePart,"));
+        // The engine's words for a refusal are on the card, and the save button is off until the entry would be accepted.
+        Assert.Contains(card.Descendants(Wpf + "TextBlock"), t => (string?)t.Attribute("Text") == "{Binding Problem}");
+        var save = card.Descendants(Wpf + "Button").Single(b => (string?)b.Attribute("Content") == "Stop this rule");
+        Assert.Equal("{Binding CanSave}", (string?)save.Attribute("IsEnabled"));
+
+        string code = Gui("Views", "RuleExceptionDialog.xaml.cs");
+        Assert.Contains("if (_editor.Save()) DialogHost.Close(this, true);", code);
+        Assert.Contains("host.ShowAsync(card, card.CancelButton)", code);   // Cancel has the focus: Enter alone writes nothing
+        Assert.Contains("if (host is null) return false;", code);
+    }
+
+    [Fact]
+    public void Allow_On_A_Script_Host_Writes_Nothing_And_Offers_To_Stop_One_Rule_Instead()
+    {
+        string vm = Gui("ViewModels", "MainViewModel.cs");
+        int at = vm.IndexOf("private void AllowProgram(string imagePath, string name, ThreatRow? row)", StringComparison.Ordinal);
+        Assert.True(at > 0);
+        string method = vm[at..vm.IndexOf("private async Task StopRuleAsync", at, StringComparison.Ordinal)];
+        int host = method.IndexOf("if (plan.IsHost)", StringComparison.Ordinal);
+        int write = method.IndexOf("WatchlistEditor.AllowProgram(plan, name)", StringComparison.Ordinal);
+        Assert.True(host > 0 && write > host, "the host refusal comes before anything is written");
+        Assert.Contains("_ = StopRuleAsync(row);", method[host..write]);
+        Assert.Contains("return;", method[host..write]);
+    }
+
+    [Fact]
+    public void An_Exception_That_Takes_The_Row_Under_The_Warn_Score_Takes_It_Off_The_List_And_Out_Of_The_Header()
+    {
+        string vm = Gui("ViewModels", "MainViewModel.cs");
+        Assert.Contains("if (editor.RemainingScore < WarnAt && Threats.Contains(row) && !row.CanRelease)", vm);
+        Assert.Contains("ReviewedIncidents.Excepted", vm);
+        // The refresh lists, counts and colours the header from what is not set aside; the library and the maps get every verdict.
+        Assert.Contains("var listed = WithoutSetAside(snaps);", vm);
+        Assert.Contains("MergeThreats(listed);", vm);
+        Assert.Contains("CaptureIncidents(snaps);", vm);
+        Assert.Contains(": listed.Count > 0 ? \"watch\"", vm);
+        Assert.Contains("ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(listed) : contained;", vm);
+        Assert.Contains("if (!ReviewedIncidents.MayHold(s, IsMonitorOnly))", vm);
     }
 
     [Theory]
