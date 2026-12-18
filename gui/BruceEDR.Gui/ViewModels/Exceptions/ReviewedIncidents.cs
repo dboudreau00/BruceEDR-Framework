@@ -107,10 +107,10 @@ public sealed class ReviewedIncidents
 
     /// <summary>
     /// True when BruceEDR may hold something of this process: it froze it, or in enforce mode its playbook may have blocked its
-    /// network. Such a verdict is never set aside, so Release stays one click away.
+    /// network, and nobody has released it since. Such a verdict is never set aside, so Release stays one click away.
     /// </summary>
     public static bool MayHold(ProfileSnapshot s, bool monitorOnly)
-        => s.SuspendedByAnalyst || (s.Contained && (!s.ContainmentSkipped || !monitorOnly));
+        => s.SuspendedByAnalyst || (!s.ReleasedByAnalyst && s.Contained && (!s.ContainmentSkipped || !monitorOnly));
 
     /// <summary>The entries to keep in the UI state, newest first.</summary>
     public IReadOnlyList<ReviewedIncident> Saved => _byKey.Values.OrderByDescending(r => r.SetAsideUtc).ToList();

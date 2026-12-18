@@ -645,6 +645,10 @@
                                                   ToolTip="{Binding StopRuleHint}" ToolTipService.ShowOnDisabled="True">
                                             <MenuItem.Icon><TextBlock Text="&#xE8D8;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                         </MenuItem>
+                                        <MenuItem Header="Mark reviewed (false positive)" Command="{Binding MarkReviewedCommand}"
+                                                  ToolTip="{Binding MarkReviewedHint}" ToolTipService.ShowOnDisabled="True">
+                                            <MenuItem.Icon><TextBlock Text="&#xE930;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                        </MenuItem>
                                         <Separator/>
                                         <MenuItem Header="Copy incident report" Command="{Binding CopyReportCommand}">
                                             <MenuItem.Icon><TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
@@ -957,7 +961,7 @@
                                             <Button x:Name="MoreButton" Style="{StaticResource Btn.Icon}" Content="&#xE712;"
                                                     Click="MoreButton_Click"
                                                     Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    ToolTip="More: allow this program or stop one rule for it, copy the report or the path, open its folder"
+                                                    ToolTip="More: allow this program, stop one rule for it or mark it reviewed, copy the report or the path, open its folder"
                                                     AutomationProperties.Name="More actions">
                                                 <Button.ContextMenu>
                                                     <ContextMenu>
@@ -981,6 +985,12 @@
                                                                   ToolTipService.ShowOnDisabled="True"
                                                                   Command="{Binding PlacementTarget.Tag.StopRuleCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
                                                             <MenuItem.Icon><TextBlock Text="&#xE8D8;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                                        </MenuItem>
+                                                        <MenuItem Header="Mark reviewed (false positive)"
+                                                                  ToolTip="{Binding PlacementTarget.Tag.MarkReviewedHint, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                                  ToolTipService.ShowOnDisabled="True"
+                                                                  Command="{Binding PlacementTarget.Tag.MarkReviewedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                                            <MenuItem.Icon><TextBlock Text="&#xE930;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                                         </MenuItem>
                                                         <Separator/>
                                                         <MenuItem Header="Copy incident report"

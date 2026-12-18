@@ -355,6 +355,8 @@ public sealed class GuiRuleExceptionTests : IDisposable
         Assert.True(ReviewedIncidents.MayHold(Snap(contained: true, skipped: true), monitorOnly: false));
         Assert.False(ReviewedIncidents.MayHold(Snap(contained: true, skipped: true), monitorOnly: true));
         Assert.False(ReviewedIncidents.MayHold(Snap(contained: false, skipped: false), monitorOnly: false));
+        // Released: BruceEDR resumed it and lifted the block, so it holds nothing any more.
+        Assert.False(ReviewedIncidents.MayHold(Snap(contained: true, skipped: false) with { ReleasedByAnalyst = true }, monitorOnly: false));
     }
 
     [Fact]

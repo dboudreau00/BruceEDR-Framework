@@ -159,6 +159,50 @@ public class GuiExceptionWorkflowTests
         Assert.Contains("if (!ReviewedIncidents.MayHold(s, IsMonitorOnly))", vm);
     }
 
+    // ------------------------------------------------------------------ X5: mark reviewed
+
+    [Fact]
+    public void Mark_Reviewed_Is_On_The_Rows_Menu_And_The_More_Menu_With_Its_Reason_When_Off()
+    {
+        var dash = Doc("Views", "DashboardView.xaml");
+        var row = Item(RowMenu(dash), "Mark reviewed (false positive)");
+        Assert.Equal("{Binding MarkReviewedCommand}", (string?)row.Attribute("Command"));
+        Assert.Equal("{Binding MarkReviewedHint}", (string?)row.Attribute("ToolTip"));
+        Assert.Equal("True", (string?)row.Attribute("ToolTipService.ShowOnDisabled"));
+        var more = Item(MoreMenu(dash), "Mark reviewed (false positive)");
+        Assert.Contains("PlacementTarget.Tag.MarkReviewedCommand", (string?)more.Attribute("Command"));
+        Assert.Contains("PlacementTarget.Tag.MarkReviewedHint", (string?)more.Attribute("ToolTip"));
+    }
+
+    [Fact]
+    public void Mark_Reviewed_Sets_The_Verdict_Aside_Keeps_It_Across_A_Restart_And_Tags_The_Incident()
+    {
+        string vm = Gui("ViewModels", "MainViewModel.cs");
+        int at = vm.IndexOf("private void MarkSelectedReviewed()", StringComparison.Ordinal);
+        Assert.True(at > 0);
+        string method = vm[at..vm.IndexOf("\n    }", at, StringComparison.Ordinal)];
+        Assert.Contains("ReviewedIncidents.FalsePositive", method);
+        Assert.Contains("SaveSetAside();", method);
+        Assert.Contains("Triage.SetDisposition(row.IncidentId, row.ImagePath, IncidentCase.FalsePositive)", method);
+        Assert.Contains("Threats.Remove(row);", method);
+        // A process BruceEDR holds is never set aside: Release must stay in reach.
+        Assert.Contains("private static bool CanSetAside(ThreatRow row) => row.State is not (\"Suspended\" or \"Contained\" or \"Not contained\" or \"Terminated\");", vm);
+
+        // Kept in the app's UI state, read back at start.
+        Assert.Contains("_setAside = new ReviewedIncidents(ui?.ReviewedIncidents);", vm);
+        Assert.Contains("_ui.ReviewedIncidents = _setAside.Saved.ToList();", vm);
+        string ui = Gui("Services", "UiState.cs");
+        Assert.Contains("public List<ViewModels.ReviewedIncident> ReviewedIncidents { get; set; } = new();", ui);
+        Assert.Contains("state.ReviewedIncidents ??= new();", ui);
+
+        // The library keeps the tag while the engine updates the incident, and drops it when the verdict comes back.
+        Assert.Contains("with { Disposition = DispositionOf(s) }", vm);
+        Assert.Contains("=> _setAside.ReasonFor(s.IncidentId, s.Generation) == ReviewedIncidents.FalsePositive ? IncidentCase.FalsePositive : \"\";", vm);
+        string triage = Gui("ViewModels", "TriageViewModel.cs");
+        Assert.Contains("|| existing.Case.State != c.State || existing.Case.Disposition != c.Disposition;", triage);
+        Assert.Contains("public string State => IsFalsePositive ? \"False positive\" : Case.State;", triage);
+    }
+
     // ------------------------------------------------------------------ X9: where exceptions live
 
     [Fact]

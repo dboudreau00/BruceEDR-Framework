@@ -97,6 +97,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         _dispatcher = Dispatcher.CurrentDispatcher;
         _configPath = configPath;
+        _ui = ui;
+        _setAside = new ReviewedIncidents(ui?.ReviewedIncidents);
         Settings = new SettingsViewModel(configPath);
         // Built here, filled when its tab is first opened: a look asks Windows (WMI) and must not slow the window down.
         Integrations = new IntegrationsViewModel(new IntegrationsSource(configPath, () => _composition));
@@ -176,6 +178,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // The narrow answer to a false positive: one rule stops counting for one program (detection.exceptions).
         StopRuleCommand = new RelayCommand(() => { if (SelectedThreat is { } row) _ = StopRuleAsync(row); },
             () => HasSelection && !IsReplay && HasExceptableReason(SelectedThreat!));
+        // A reviewed false positive leaves the list and stops keeping the header red until it does something new.
+        MarkReviewedCommand = new RelayCommand(MarkSelectedReviewed, () => HasSelection && !IsReplay && CanSetAside(SelectedThreat!));
         RefreshCommand = new RelayCommand(() => _ = RefreshAsync());
         ClearEventsCommand = new RelayCommand(ClearEvents);
         TogglePauseCommand = new RelayCommand(TogglePause);
@@ -316,7 +320,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 if ((s.Contained || s.Score >= WarnAt) && s.ReasonLog.Count > 0)
                     // The case carries the score the verdict used, as the Dashboard row does: for a trusted program the counted
                     // score is higher than the number that was compared with the contain score beside it.
+                    // A verdict marked reviewed keeps its tag while the engine updates it; one that came back loses it.
                     Triage.Upsert(IncidentCase.From(s, source, IsReplay, _startedUtc, ContainAt, IsMonitorOnly)
+                        with { Disposition = DispositionOf(s) }
                         with { Score = VerdictDisplay.Score(s, _trustDiscount) });
         }
         catch (Exception ex) { AppLog.Error("capture incidents", ex); }
@@ -1097,11 +1103,51 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         catch (Exception ex) { AppLog.Error("parent image", ex); return ""; }
     }
 
-    // Verdicts the person set aside: excepted under the warn score here, marked reviewed (a false positive) later. They stay off the
-    // list and out of the header while they score nothing new (ReviewedIncidents).
-    private readonly ReviewedIncidents _setAside = new();
+    // Verdicts the person set aside: excepted under the warn score, or marked reviewed (a false positive). They stay off the list
+    // and out of the header while they score nothing new (ReviewedIncidents), and are kept in the UI state across a restart.
+    private readonly ReviewedIncidents _setAside;
+    private readonly UiState? _ui;
 
-    private void SaveSetAside() { }
+    private string DispositionOf(ProfileSnapshot s)
+        => _setAside.ReasonFor(s.IncidentId, s.Generation) == ReviewedIncidents.FalsePositive ? IncidentCase.FalsePositive : "";
+
+    private void SaveSetAside()
+    {
+        if (_ui is null) return;
+        _ui.ReviewedIncidents = _setAside.Saved.ToList();
+        _ui.Save();
+    }
+
+    /// <summary>"Mark reviewed (false positive)": the row leaves the list and the header, and its incident is tagged in triage.</summary>
+    public ICommand MarkReviewedCommand { get; }
+
+    /// <summary>The tooltip of the "Mark reviewed" items: what it does, or why it is off for the selected row.</summary>
+    public string MarkReviewedHint => _selected is null ? "Select a process first."
+        : _isReplay ? "Actions are off during a replay. These processes are not on this machine."
+        : !CanSetAside(_selected) ? $"BruceEDR holds {_selected.Name} ({_selected.State}). Release it first, then mark it reviewed."
+        : "You checked it and it is harmless: take it off the list and tag its incident a false positive. It comes back if the program does something new.";
+
+    /// <summary>A row BruceEDR holds (it froze it, or blocked its network) stays listed, so Release stays one click away.</summary>
+    private static bool CanSetAside(ThreatRow row) => row.State is not ("Suspended" or "Contained" or "Not contained" or "Terminated");
+
+    private void MarkSelectedReviewed()
+    {
+        var row = SelectedThreat;
+        if (row is null || !CanSetAside(row)) return;
+        try
+        {
+            _setAside.Mark(row.IncidentId, row.Generation, row.ImagePath, row.Techniques,
+                row.ReasonRows.Where(r => r.Detail.Points > 0).Select(r => r.Detail.RuleId), ReviewedIncidents.FalsePositive, DateTime.UtcNow);
+            SaveSetAside();
+            int tagged = Triage.SetDisposition(row.IncidentId, row.ImagePath, IncidentCase.FalsePositive);
+            ShowActionNotice(row.Name, true, "Marked reviewed as a false positive" + (tagged > 0 ? ", and its incident is tagged so in Incident triage" : "") +
+                                             ". It comes back if the program does something new.");
+            SelectedThreat = null;
+            Threats.Remove(row);
+            _ = RefreshAsync();   // the header and the counts follow at once
+        }
+        catch (Exception ex) { AppLog.Error("mark reviewed", ex); ShowActionNotice(row.Name, false, "Not marked: " + ex.Message); }
+    }
 
     /// <summary>The verdicts to list: all but the ones set aside that have done nothing new. Never one BruceEDR may hold.</summary>
     private IReadOnlyList<ProfileSnapshot> WithoutSetAside(IReadOnlyList<ProfileSnapshot> snaps)
@@ -1996,7 +2042,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ThreatRow? SelectedThreat
     {
         get => _selected;
-        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); OnPropertyChanged(nameof(AllowHint)); OnPropertyChanged(nameof(StopRuleHint)); Samples?.Select(SelectedSampleTarget); CommandManager.InvalidateRequerySuggested(); } }
+        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); OnPropertyChanged(nameof(AllowHint)); OnPropertyChanged(nameof(StopRuleHint)); OnPropertyChanged(nameof(MarkReviewedHint)); Samples?.Select(SelectedSampleTarget); CommandManager.InvalidateRequerySuggested(); } }
     }
     public bool HasSelection => _selected is not null;
 
@@ -2019,6 +2065,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(ActionsEnabled));
             OnPropertyChanged(nameof(AllowHint));
             OnPropertyChanged(nameof(StopRuleHint));
+            OnPropertyChanged(nameof(MarkReviewedHint));
             RaiseRail();
             CommandManager.InvalidateRequerySuggested();
         }
