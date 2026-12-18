@@ -102,6 +102,15 @@ public sealed class EngineDependencies
     public Func<Watchlist?>? WatchlistProvider { get; init; }
 
     /// <summary>
+    /// The operator's exceptions (<c>detection.exceptions</c>): one rule stops counting for one program. Static binding; a
+    /// host that reloads its config supplies <see cref="ExceptionsProvider"/>. Null or empty excepts nothing.
+    /// </summary>
+    public DetectionExceptionList? Exceptions { get; init; }
+
+    /// <summary>Late-bound exceptions, so an edited list takes effect without a restart, and is applied to running processes.</summary>
+    public Func<DetectionExceptionList?>? ExceptionsProvider { get; init; }
+
+    /// <summary>
     /// Resolves a pid to an image name when the process tree has never seen it (anything
     /// that started before the agent did -- lsass, for one). Defaults to a live OS lookup;
     /// tests supply a table. Null disables resolution and ProcessAccess events keep only
@@ -185,6 +194,8 @@ public sealed class EngineDependencies
     internal IocFeed? CurrentIntel() => IntelProvider is null ? Intel : IntelProvider();
     /// <summary>Resolves the watchlist in force right now.</summary>
     internal Watchlist? CurrentWatchlist() => WatchlistProvider is null ? Watchlist : WatchlistProvider();
+    /// <summary>Resolves the exceptions in force right now.</summary>
+    internal DetectionExceptionList? CurrentExceptions() => ExceptionsProvider is null ? Exceptions : ExceptionsProvider();
     /// <summary>Observed endpoint inventory, fed from network and DNS signals.</summary>
     public ApiSurfaceInventory? Surface { get; init; }
     /// <summary>
@@ -334,6 +345,7 @@ public sealed class DetectionEngine
         var results = new List<DetectionResult>();
         _sideResults.Clear();
         MaybePrune();
+        ApplyExceptionsChange(_clock.UtcNow);
 
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
             return results;
@@ -608,6 +620,7 @@ public sealed class DetectionEngine
     public IReadOnlyList<ProfileSnapshot> Snapshot(bool onlyContained)
     {
         ApplyWatchlistChange();
+        ApplyExceptionsChange(_clock.UtcNow);
         var list = new List<ProfileSnapshot>();
         foreach (var p in _profiles.Values)
         {
@@ -661,6 +674,134 @@ public sealed class DetectionEngine
         _listedWatchlistVersion = list.Version;
         var now = _clock.UtcNow;
         foreach (var p in _profiles.Values) EvaluateWatchlist(p, now);
+    }
+
+    private long _appliedExceptions;
+
+    /// <summary>
+    /// A reloaded exception list otherwise reaches a running process only for what it does next: what an excepted rule had
+    /// already given it stayed, and so did its row. Each new list is applied once to every profile: the points the rule
+    /// gave a process it now names are taken back with a reason line, once per rule and process, and a warning or a
+    /// monitor-mode "would contain" that no longer holds is withdrawn, so the row drops at once. A process that was
+    /// actually frozen stays so until someone releases it. Owner thread only.
+    /// </summary>
+    private void ApplyExceptionsChange(DateTime now)
+    {
+        var list = _deps.CurrentExceptions();
+        long version = list?.Version ?? 0;
+        if (version == _appliedExceptions) return;
+        _appliedExceptions = version;
+        if (list is null || list.Count == 0) return;
+        foreach (var p in _profiles.Values) TakeBackExcepted(p, list, now);
+    }
+
+    private void TakeBackExcepted(ThreatProfile p, DetectionExceptionList list, DateTime now)
+    {
+        Dictionary<string, (int Points, bool Recovery)>? given = null;
+        foreach (var r in p.ReasonLog)
+        {
+            if (r.RuleId.Length == 0 || !list.Names(r.RuleId)) continue;
+            given ??= new Dictionary<string, (int, bool)>(StringComparer.OrdinalIgnoreCase);
+            given.TryGetValue(r.RuleId, out var sum);
+            given[r.RuleId] = (sum.Points + r.Points, sum.Recovery || r.Techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase));
+        }
+        if (given is null) return;
+
+        ExceptionSubject? subject = null;
+        bool taken = false;
+        foreach (var (rule, (points, recovery)) in given)
+        {
+            if (points <= 0 || p.FiredOnce.Contains(TakenBackKey + rule)) continue;
+            subject ??= SubjectOf(p);
+            if (list.Find(rule, subject) is not { } exception) continue;
+            p.FiredOnce.Add(TakenBackKey + rule);
+            p.FiredOnce.Add(ExceptedKey + rule);   // this line says it; later hits of the rule add nothing more
+            // Never below zero: points decay took off already are not taken twice, and no credit is banked.
+            int back = Math.Min(points, p.Score);
+            if (back <= 0) continue;
+            p.Add(-back, $"Taken back: your exception for {rule} on this program{NoteOf(exception)}", rule, Array.Empty<string>(), now);
+            if (recovery) p.UndiscountedPoints = Math.Max(0, p.UndiscountedPoints - back);
+            taken = true;
+        }
+        if (!taken) return;
+
+        int verdictScore = VerdictScoreOf(p);
+        // A monitor-mode "would contain" froze nothing: when the score no longer reaches contain, the verdict goes with it.
+        if (p.Contained && p.ContainmentSkipped && !p.Terminated && verdictScore < _quarantine && p.ForcedVerdict != Verdict.Quarantine)
+        {
+            p.Contained = false;
+            p.ContainmentSkipped = false;
+            p.WouldNotContain = "";
+            p.ReportedTechniques = 0;
+        }
+        // Below the warn score again: a later climb is told, as a new warning.
+        if (verdictScore < _warn && p.ForcedVerdict is null && !p.Contained) p.WarnRaised = false;
+    }
+
+    private const string ExceptedKey = "exception:";
+    private const string TakenBackKey = "exception-taken-back:";
+
+    private static string NoteOf(DetectionException e) => e.Note.Length > 0 ? $" ({e.Note})" : "";
+
+    /// <summary>
+    /// The exception in force that stops <paramref name="ruleId"/> for this process, or null. Cheap when no exception names
+    /// the rule; otherwise it describes the process as the exception sees it (<see cref="SubjectOf"/>).
+    /// </summary>
+    private DetectionException? ExceptionFor(ThreatProfile p, string ruleId)
+    {
+        if (ruleId.Length == 0 || _deps.CurrentExceptions() is not { Count: > 0 } list || !list.Names(ruleId)) return null;
+        return list.Find(ruleId, SubjectOf(p));
+    }
+
+    /// <summary>One 0-point line per rule and process: the rule was not counted, and whose exception stopped it.</summary>
+    private static void NoteExcepted(ThreatProfile p, DetectionException e, DateTime nowUtc)
+    {
+        if (!p.FiredOnce.Add(ExceptedKey + e.RuleId)) return;
+        p.Add(0, $"Not counted: your exception for {e.RuleId} on this program{NoteOf(e)}", e.RuleId, Array.Empty<string>(), nowUtc);
+    }
+
+    /// <summary>
+    /// The process as an exception sees it: the image only by its full path, the program that started it from the tree, its
+    /// hash and signature read only if an exception names them.
+    /// </summary>
+    private ExceptionSubject SubjectOf(ThreatProfile p)
+    {
+        if (!Path.IsPathFullyQualified(p.ImagePath)) StandingOf(p);   // a live lookup can name the file
+        return new ExceptionSubject
+        {
+            ProcessName = p.ProcessName,
+            ImagePath = Path.IsPathFullyQualified(p.ImagePath) ? p.ImagePath : "",
+            ParentImagePath = ParentImageOf(p),
+            CommandLine = p.CommandLine,
+            Sha256 = () => ImageSha256(p),
+            Signature = () =>
+            {
+                var standing = StandingOf(p);
+                return (standing.Signed, standing.Publisher);
+            },
+        };
+    }
+
+    /// <summary>The full path of the program that started this one, as the process tree knows it, or "".</summary>
+    private string ParentImageOf(ThreatProfile p)
+    {
+        if (p.ParentPid <= 0 || _deps.Tree is not { } tree || !OwnsPid(p) || tree.Get(p.Pid) is null) return "";
+        var parent = tree.Ancestors(p.Pid, 1).FirstOrDefault();
+        return parent is null ? "" : FullImageOf(parent);
+    }
+
+    /// <summary>The image's SHA-256 through the host's cached hasher, or null when it cannot be read.</summary>
+    private string? ImageSha256(ThreatProfile p)
+    {
+        if (p.Sha256.Length > 0) return p.Sha256;
+        if (_deps.ImageHash is not { } hasher || !Path.IsPathFullyQualified(p.ImagePath)) return null;
+        try
+        {
+            string? sha = hasher(p.ImagePath);
+            if (!string.IsNullOrEmpty(sha)) p.Sha256 = sha;
+            return sha;
+        }
+        catch { return null; }
     }
 
     // Keep the verdict latch so the next signal does not immediately contain the process again.
@@ -1576,7 +1717,20 @@ public sealed class DetectionEngine
             int bp = b < h ? _held[b].Points : matches[b - h].Rule.Score;
             if (points > bp || (points == bp && k >= h && b < h)) best[g] = k;
         }
-        foreach (var (g, k) in best) if (!spent.Contains(g)) keep[k] = true;
+        foreach (var (g, k) in best)
+        {
+            if (spent.Contains(g)) continue;
+            // The operator excepted the rule that would count for this observation, for this program: the observation is
+            // not counted at all, rather than by the next-heaviest rule that describes it.
+            string id = k < h ? _held[k].RuleId : matches[k - h].Rule.Id;
+            int points = k < h ? _held[k].Points : matches[k - h].Rule.Score;
+            if (points > 0 && ExceptionFor(p, id) is { } exception)
+            {
+                NoteExcepted(p, exception, s.TimestampUtc);
+                continue;
+            }
+            keep[k] = true;
+        }
 
         for (int i = 0; i < h; i++)
         {
@@ -2062,6 +2216,12 @@ public sealed class DetectionEngine
         // only Windows and signed security software can be one, and an antivirus writing into other
         // processes and its own scheduled tasks is its job. Containment refused them already.
         if (points > 0 && (p.Allowed || StandingOf(p).Protected)) return;
+        // The operator's exception for this rule and this program: not counted, and said once.
+        if (points > 0 && ExceptionFor(p, ruleId) is { } exception)
+        {
+            NoteExcepted(p, exception, nowUtc);
+            return;
+        }
         // The owner's decision D2: a signed program installed where only administrators write that reads credential stores
         // (a backup agent, a scanner not on the security-vendor list) is counted for it once per process, so it can warn
         // and cannot reach contain on that alone. A stealer is not installed there, and a shell or script engine never gets

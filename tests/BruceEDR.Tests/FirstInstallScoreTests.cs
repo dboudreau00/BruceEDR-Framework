@@ -69,6 +69,8 @@ public sealed class FirstInstallScoreTests
         public readonly HashSet<int> ServiceAccount = new();
         /// <summary>Processes already gone when the engine asks Windows about them: the live trust check cannot read them.</summary>
         public readonly HashSet<int> Gone = new();
+        /// <summary>The operator's exceptions (detection.exceptions), read live like a reloaded config.</summary>
+        public DetectionExceptionList Exceptions = DetectionExceptionList.Empty;
         /// <summary>The trusted-publisher box: the shipped config's two, as on a first install.</summary>
         public readonly HashSet<string> TrustedPublishers = new(StringComparer.OrdinalIgnoreCase) { "Microsoft Windows", "Microsoft Corporation" };
         public readonly List<DetectionResult> Verdicts = new();
@@ -103,6 +105,7 @@ public sealed class FirstInstallScoreTests
                     OwnStoreExemption = () => p.OwnStores,
                     TrustedPublisher = pub => TrustedPublishers.Contains(pub),
                     ProcessTrust = pid => Gone.Contains(pid) ? null : Trusted.Contains(pid),
+                    ExceptionsProvider = () => Exceptions,
                 });
         }
 
