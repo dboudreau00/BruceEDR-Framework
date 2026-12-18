@@ -92,4 +92,58 @@ public sealed class LauncherAndStoreTests
         early.Open(1000, 1100, FullAccess);
         Assert.Equal(25, Injection(early, 1000));
     }
+
+    // ------------------------------------------------------------------ D2 credential stores (E14)
+
+    private const string Alex = @"C:\Users\alex";
+    private const string Backup = @"C:\Program Files\Macrium\Reflect\ReflectBin.exe";
+
+    private static void CopyProfile(Sim sim, int pid)
+    {
+        sim.File(pid, Alex + @"\AppData\Local\Google\Chrome\User Data\Default\Login Data");
+        sim.File(pid, Alex + @"\AppData\Local\Google\Chrome\User Data\Default\Network\Cookies");
+        sim.File(pid, Alex + @"\AppData\Local\Google\Chrome\User Data\Local State");
+        sim.File(pid, Alex + @"\AppData\Roaming\Mozilla\Firefox\Profiles\x1y2z3.default-release\logins.json");
+    }
+
+    [Fact]
+    public void A_signed_installed_program_reading_credential_stores_is_counted_once_for_it()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 700, "ReflectBin.exe", Backup, SignedAdmin("Paramount Software UK Ltd", Backup), serviceAccount: true);
+        CopyProfile(sim, 1000);
+        Assert.Equal(45, sim.Score(1000));                                 // was 170: would contain
+        var later = sim.Engine.SnapshotOne(1000)!.ReasonLog.Where(r => r.Points == 0 && r.Text.StartsWith("Counted once", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, later.Count);
+        Assert.Contains(later, r => r.RuleId == "browser-cookie-store-access");
+    }
+
+    [Fact]
+    public void One_heavy_store_read_by_an_installed_program_can_still_warn()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 700, "ReflectBin.exe", Backup, SignedAdmin("Paramount Software UK Ltd", Backup), serviceAccount: true);
+        sim.File(1000, Alex + @"\AppData\Roaming\Microsoft\Protect\S-1-5-21-1111111111-2222222222-3333333333-1001\a1b2c3d4-0000-0000-0000-000000000000");
+        CopyProfile(sim, 1000);
+        Assert.Equal("W", sim.VerdictOf(1000, out _, out _));             // dpapi-master-key-access, 50, then nothing more
+    }
+
+    [Fact]
+    public void A_stealer_a_script_host_or_a_per_user_program_reading_the_stores_is_counted_in_full()
+    {
+        string stealer = Alex + @"\AppData\Roaming\Updater\svc.exe";
+        string perUser = Alex + @"\AppData\Local\Vendor\Sync\sync.exe";
+        foreach (var (name, image, standing) in new[]
+        {
+            ("svc.exe", stealer, Unsigned(false, stealer)),
+            ("powershell.exe", Ps, SignedAdmin("Microsoft Windows", Ps)),
+            ("sync.exe", perUser, SignedUser("Vendor Inc", perUser)),
+        })
+        {
+            var sim = new Sim(Neutral);
+            sim.Start(1000, 900, name, image, standing);
+            CopyProfile(sim, 1000);
+            Assert.True(sim.Score(1000) >= 170, $"{name}: {sim.Score(1000)}");
+        }
+    }
 }

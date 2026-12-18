@@ -1062,6 +1062,12 @@ public sealed class DetectionEngine
            t.Equals("T1560.001", StringComparison.OrdinalIgnoreCase) || t.Equals("T1539", StringComparison.OrdinalIgnoreCase) ||
            InFamily(t, "T1555") || InFamily(t, "T1552") || InFamily(t, "T1003");
 
+    /// <summary>Credentials from password stores, web session cookies, unsecured credentials in files and the registry.</summary>
+    private static bool IsCredentialStoreTechnique(string t)
+        => InFamily(t, "T1555") || t.Equals("T1539", StringComparison.OrdinalIgnoreCase) || InFamily(t, "T1552");
+
+    private const string CredentialStoresCountedKey = "credential-stores-counted";
+
     /// <summary>The technique, or one of its sub-techniques: "T1555" and "T1555.003" are both in the T1555 family.</summary>
     private static bool InFamily(string technique, string family)
         => technique.Equals(family, StringComparison.OrdinalIgnoreCase) ||
@@ -2047,6 +2053,17 @@ public sealed class DetectionEngine
         // only Windows and signed security software can be one, and an antivirus writing into other
         // processes and its own scheduled tasks is its job. Containment refused them already.
         if (points > 0 && (p.Allowed || StandingOf(p).Protected)) return;
+        // The owner's decision D2: a signed program installed where only administrators write that reads credential stores
+        // (a backup agent, a scanner not on the security-vendor list) is counted for it once per process, so it can warn
+        // and cannot reach contain on that alone. A stealer is not installed there, and a shell or script engine never gets
+        // this: they are counted in full.
+        if (points > 0 && techniques.Any(IsCredentialStoreTechnique) && InstalledProgram(p) &&
+            !p.FiredOnce.Add(CredentialStoresCountedKey))
+        {
+            p.Add(0, "Counted once for a signed program installed where only administrators write, not again: " + reason,
+                  ruleId, Array.Empty<string>(), nowUtc);
+            return;
+        }
         p.Add(points, reason, ruleId, techniques, nowUtc);
         // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check. Its
         // points are not taken away again for a trusted signer: vssadmin, wbadmin and bcdedit are all signed by Microsoft.
