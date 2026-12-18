@@ -258,7 +258,7 @@ The app opens on the **set-up screen** and only goes live when you press **Start
   contain at 70) flags anything unusual; it is what an existing config that names no profile keeps.
 - Developer and gaming PCs run plenty of unsigned software, and it can score high. For a program you trust, select
   it on the Dashboard and press **Allow** (also on the row's right-click menu). For a script host such as PowerShell,
-  Allow is refused, because it would cover every script; use **Stop this rule for this program**, which turns off one
+  Allow is refused, because it would cover every script; use **Stop one rule for this program**, which turns off one
   rule for that program, narrowed to what starts it, and keeps every other rule watching. A program in a folder you
   can write is allowed by its path and publisher, so its updates stay allowed. **Mark reviewed (false positive)**
   takes a row off the list without changing any rule. Everything you allow or except is listed, and can be undone,
@@ -299,7 +299,7 @@ The service runs whatever `response.mode` the config says, so it is monitor-only
 Upgrading or uninstalling with the MSI removes the service first. An upgrade of an install that had the service then puts it
 back, with its watchdog task, from the new files and starts it on your config; the finish page says so. While the
 service runs, the app's own Start is refused (one engine per PC) and the set-up screen says so. The app then follows
-the service instead: its detections fill the Dashboard and Live events and raise notifications, and Allow, Stop this
+the service instead: its detections fill the Dashboard and Live events and raise notifications, and Allow, Stop one
 rule and Mark reviewed work as usual (Suspend, Release and End belong to the service). **Monitor even when this app is
 closed**, on the set-up screen and in Settings, installs the service from the app. To run the engine in the app
 instead, stop the watchdog and then the service (`schtasks /End /TN BruceEDRWatchdog`, then `sc stop BruceEDR`, as

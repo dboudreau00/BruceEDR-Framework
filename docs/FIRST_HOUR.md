@@ -144,7 +144,7 @@ to MITRE's page, and ask what an attacker could do in the grey cells.
 | **Investigate** | Process map, File map, lineage, API surface, Network map, Insights. | The strongest part. A forensic package (`triage N`) is console only. |
 | **Contain** | Suspend, Release, End process, Allow; the enforce playbook; the files containment moved to the vault, listed for the process with **Restore files**. | Host isolation is console only. With no engine running, `BruceEDR.exe --vault list` and `--vault restore <id>`. Actions are off during a replay. |
 | **Document** | Copy report (plain text), the incident library, CSV and JSON export, **Mark reviewed (false positive)**. | No true-positive disposition, no analyst notes, no status. |
-| **Tune** | Allow, **Stop this rule for this program** (one rule, one program), the warn and contain scores, profiles. | Deciding whether a false positive needs an exception, an allow or a better rule is still you. |
+| **Tune** | Allow, **Stop one rule for this program** (one rule, one program), the warn and contain scores, profiles. | Deciding whether a false positive needs an exception, an allow or a better rule is still you. |
 
 ## What to do next
 

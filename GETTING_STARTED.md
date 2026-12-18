@@ -212,7 +212,7 @@ reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the das
   path can be copied), ancestry chain and ATT&CK technique chips. **Suspend**, **Release**
   (only for a process BruceEDR suspended) and **End** are pinned at the bottom, and the
   result of the last one stays beside them, with **Allow** for a program you trust. The
-  **...** button and the row's right-click menu also hold **Allow**, **Stop this rule for this
+  **...** button and the row's right-click menu also hold **Allow**, **Stop one rule for this
   program** (one rule stops counting for it, every other rule keeps watching), **Mark reviewed
   (false positive)**, **Copy report** (a plain-text hand-off for the clipboard) and **Open
   location** (reveals the image in Explorer). Allow is refused for a script host or interpreter
