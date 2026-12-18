@@ -1515,6 +1515,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             foreach (var p in stats.SinkProblems) lines.Add("Events are being lost: " + p + ".");
             DashboardHealth = !IsReplay && IsLive && _composition is { } comp
                 ? new DashboardHealth(BruceEDR.Response.SuspendLedger.Health, BruceEDR.Security.AvBridgeNotice.Queue(), comp.Config.Integrations.Scan.ScansOnVerdict)
+                    { BridgeInstalled = BridgeCommand.Installed }
                 : null;
             if (DashboardHealth?.RecoveryWarning is { } warning) lines.Add(warning);
             if (_coverageGaps.Count > 0)

@@ -72,6 +72,24 @@ public sealed partial class MainViewModel
         };
     }
 
+    // -------------------------------------------------------------- the companions' states (usage review U3, U11, U14)
+    private CompanionStatesViewModel? _companions;
+    private DispatcherTimer? _companionTimer;
+
+    /// <summary>The Forwarder's and the antivirus bridge's states, from their files; looked at again every few seconds.</summary>
+    public CompanionStatesViewModel Companions => _companions ??= CreateCompanions();
+
+    private CompanionStatesViewModel CreateCompanions()
+    {
+        var states = new CompanionStatesViewModel(
+            installed: name => BruceEDR.Companions.CompanionPassThrough.Find(name, AppContext.BaseDirectory) is not null,
+            running: name => BruceEDR.Companions.CompanionStatusFile.Read(name).Running);
+        _companionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _companionTimer.Tick += (_, _) => states.Refresh();
+        _companionTimer.Start();
+        return states;
+    }
+
     // -------------------------------------------------------------- vaulted files of the selected process (usage review U12)
     private VaultFilesViewModel? _vault;
 

@@ -388,10 +388,13 @@
                                AutomationProperties.Name="Process recovery"/>
                     <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding DashboardHealth.RecoveryText}" TextWrapping="Wrap"
                                ToolTip="{Binding DashboardHealth.RecoveryTip}"/>
+                    <!-- The queue is the antivirus bridge's: without the bridge installed there is no queue to report (usage review U14). -->
                     <TextBlock Grid.Column="2" Text="&#xE83D;" Style="{StaticResource Icon}" Margin="16,0,9,0" VerticalAlignment="Top"
-                               AutomationProperties.Name="Antivirus queue"/>
+                               AutomationProperties.Name="Antivirus queue"
+                               Visibility="{Binding DashboardHealth.BridgeInstalled, Converter={StaticResource BoolToVis}}"/>
                     <TextBlock Grid.Column="3" Text="{Binding DashboardHealth.ScanText}" VerticalAlignment="Center"
-                               ToolTip="Waiting scans and requests dropped because the queue was full during this run."/>
+                               ToolTip="Waiting scans and requests dropped because the queue was full during this run."
+                               Visibility="{Binding DashboardHealth.BridgeInstalled, Converter={StaticResource BoolToVis}}"/>
                 </Grid>
             </Border>
 

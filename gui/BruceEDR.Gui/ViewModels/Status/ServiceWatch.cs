@@ -189,9 +189,10 @@ public static class ServiceWatch
     /// the same record (suspended.json under ProgramData) and the antivirus bridge's queue is the same whoever the engine is, so both
     /// are read from their files: <paramref name="record"/> is null when the record cannot be read from here, and the row says so.
     /// </summary>
-    public static DashboardHealth ServiceHealth((int Records, int PendingReview)? record, (int Pending, long Dropped)? queue, bool automatic)
+    public static DashboardHealth ServiceHealth((int Records, int PendingReview)? record, (int Pending, long Dropped)? queue, bool automatic,
+        bool bridgeInstalled = true)
         => new(record is { } r ? new RecoveryHealth(r.Records, r.PendingReview, null) : new RecoveryHealth(0, 0, UnreadableRecord),
-               queue, automatic);
+               queue, automatic) { BridgeInstalled = bridgeInstalled };
 
     /// <summary>
     /// How long ago the heartbeat was written: the Unix time the file holds, or the file's own write time when the content

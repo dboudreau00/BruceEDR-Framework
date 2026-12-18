@@ -235,7 +235,8 @@ public class GuiServiceWatchTests
 
         // Read off the UI thread with the rest of the service state, from the files only.
         string watcher = Gui("Services", "ServiceWatcher.cs");
-        Assert.Contains("ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict)", watcher);
+        Assert.Contains("ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict,", watcher);
+        Assert.Contains("BridgeCommand.Installed));", watcher);   // the queue is left off the row when the bridge is not installed (U14)
 
         string dash = Gui("Views", "DashboardView.xaml");
         Assert.Contains("<DataTrigger Binding=\"{Binding DashboardHealth}\" Value=\"{x:Null}\">", dash);

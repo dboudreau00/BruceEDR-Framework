@@ -40,9 +40,10 @@ internal sealed class ServiceWatcher
         try
         {
             var s = Settings();
-            // Both are read-only file reads: the record of suspended processes and the antivirus bridge's status file.
+            // Read-only file reads: the record of suspended processes, the antivirus bridge's status file, and whether the bridge is installed.
             return ServiceWatch.Read(s, _probe, DateTimeOffset.UtcNow,
-                () => ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict));
+                () => ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict,
+                    BridgeCommand.Installed));
         }
         catch (Exception ex)
         {
