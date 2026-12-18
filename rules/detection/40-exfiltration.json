@@ -12,7 +12,7 @@
       "techniques": ["T1074.001", "T1074", "T1560"],
       "references": ["https://attack.mitre.org/techniques/T1074/001/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["FileCreate"],
       "detection": [
         {
@@ -22,12 +22,14 @@
           ],
           "none": [
             { "field": "detail", "op": "in", "values": ["open", "dir"] },
-            { "field": "processName", "op": "in", "values": ["msiexec.exe", "trustedinstaller.exe", "tiworker.exe", "setup.exe", "wusa.exe"] }
+            { "field": "processName", "op": "in", "values": ["msiexec.exe", "trustedinstaller.exe", "tiworker.exe", "setup.exe", "wusa.exe"] },
+            { "field": "signedProgram", "op": "equals", "value": "true" }
           ]
         }
       ],
       "falsePositives": [
-        "Installers, updaters and browsers unpack and produce archives in temp directories constantly. Any build system does the same. This rule is designed to contribute to a score, not to alert alone."
+        "Installers, updaters and browsers unpack and produce archives in temp directories constantly. Any build system does the same. This rule is designed to contribute to a score, not to alert alone.",
+        "It scores once per process however many archives are made, and not at all for a signed program that is not a shell, script engine or proxy program: the built-in staging check counts that one, at a lower score."
       ]
     },
 

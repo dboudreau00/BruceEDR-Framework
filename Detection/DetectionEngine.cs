@@ -829,15 +829,23 @@ public sealed class DetectionEngine
         // SAME archive (e.g. two overlapping FileSystemWatchers, or ETW + watcher) can't
         // score the process twice. Read-only opens (ETW Detail == "open") of an existing
         // archive in Temp are not archive creation/staging. Every staged archive is recorded,
-        // so containment can still vault them all, but only the first few score: an installer
-        // unpacking six cabinets is staging once, not six times.
+        // so containment can still vault them all, but only the first scores: an installer
+        // unpacking six cabinets is staging once, not six times. A signed program that is not a
+        // shell, script engine or proxy program scores half: installers and updaters unpack
+        // into Temp and ProgramData all day.
         if (isArchive && inStaging && !string.Equals(s.Detail, "open", StringComparison.Ordinal)
             && p.StagedArchives.Add(file))
         {
             p.ArchiveStagedUtc = s.TimestampUtc;
-            if (Repeats(p, "builtin-archive-staged", file))
-                Observe(p, 30, "Created archive in a staging directory", "builtin-archive-staged",
-                        Tech("T1560", "T1074.001"), s.TimestampUtc);
+            if (p.FiredOnce.Add("builtin-archive-staged"))
+            {
+                if (SignedProgram(p))
+                    Observe(p, 15, "A signed program created an archive in a staging directory (counted once per process)",
+                            "builtin-archive-staged", Tech("T1560", "T1074.001"), s.TimestampUtc);
+                else
+                    Observe(p, 30, "Created archive in a staging directory", "builtin-archive-staged",
+                            Tech("T1560", "T1074.001"), s.TimestampUtc);
+            }
 
             if (p.CredentialAccessUtc is { } c && s.TimestampUtc - c <= _window
                 && Repeats(p, "builtin-collect-then-stage", file))

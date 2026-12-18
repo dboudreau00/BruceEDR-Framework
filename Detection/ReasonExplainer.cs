@@ -131,7 +131,7 @@ public static class BuiltinRuleText
 
         ["builtin-archive-staged"] = E(
             "Archive created in a staging folder",
-            "A .zip, .7z, .rar, .tar, .gz or .cab file was created in a folder malware likes to stage in (Temp, ProgramData, Public). Attackers gather what they took into one archive so that it leaves in a single connection. Look at what is inside and what happened next.",
+            "A .zip, .7z, .rar, .tar, .gz or .cab file was created in a folder malware likes to stage in (Temp, ProgramData, Public). Attackers gather what they took into one archive so that it leaves in a single connection. Look at what is inside and what happened next. It counts once per process however many archives are made (each one is still kept for the vault), and a signed program that is not a shell, script engine or proxy program scores half.",
             "Developers zip release folders in Temp, installers unpack cabinets there, and browsers download archives there."),
 
         ["builtin-collect-then-stage"] = E(

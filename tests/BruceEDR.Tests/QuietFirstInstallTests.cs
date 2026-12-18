@@ -142,4 +142,44 @@ public sealed class QuietFirstInstallTests
         sim.Net(1000, "203.0.113.50");
         Assert.Equal(45, PointsOf(sim, 1000, "builtin-exfil-chain"));
     }
+
+    // ------------------------------------------------------------------ archives in a staging folder (E3)
+
+    private static int StagingPoints(Sim sim, int pid)
+        => PointsOf(sim, pid, "builtin-archive-staged") + PointsOf(sim, pid, "archive-staged-in-temp");
+
+    private static void ThreeArchives(Sim sim, int pid)
+    {
+        for (int i = 0; i < 3; i++) sim.File(pid, $@"{Alex}\AppData\Local\Temp\is-ABCDE.tmp\data{i}.cab", "create");
+    }
+
+    [Fact]
+    public void A_signed_program_unpacking_several_archives_is_scored_for_staging_once_at_15()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "VendorSetup.exe", Setup, SignedUser("Vendor Ltd", Setup));
+        ThreeArchives(sim, 1000);
+        Assert.Equal(15, StagingPoints(sim, 1000));                        // was 90
+        Assert.Equal(3, sim.Engine.SnapshotOne(1000)!.StagedArchives.Count);  // each one is still recorded for the vault
+    }
+
+    [Fact]
+    public void An_unsigned_program_staging_several_archives_scores_30_once()
+    {
+        string tool = Alex + @"\Downloads\tool.exe";
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "tool.exe", tool, Unsigned(false, tool));
+        ThreeArchives(sim, 1000);
+        Assert.Equal(30, StagingPoints(sim, 1000));                        // was 90
+        Assert.Equal(3, sim.Engine.SnapshotOne(1000)!.StagedArchives.Count);
+    }
+
+    [Fact]
+    public void A_script_host_staging_archives_scores_30_once_whoever_signed_it()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "powershell.exe", Ps, SignedAdmin("Microsoft Windows", Ps), "powershell.exe -File pack.ps1", trusted: true);
+        ThreeArchives(sim, 1000);
+        Assert.Equal(30, StagingPoints(sim, 1000));
+    }
 }
