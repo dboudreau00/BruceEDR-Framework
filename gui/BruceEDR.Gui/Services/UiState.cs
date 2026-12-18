@@ -22,6 +22,8 @@ public sealed class UiState
     /// <summary>Which sidebar order <see cref="LastTabIndex"/> was saved under; an older order is ignored, not misread.</summary>
     public int TabLayout { get; set; }
     public bool MinimizeToTray { get; set; } = true;
+    /// <summary>Tray balloons for new detections (Settings, Interface). Balloons about BruceEDR's own health are always shown.</summary>
+    public bool ShowDetectionNotifications { get; set; } = true;
 
     /// <summary>Incident triage assistant. The API key is not here: it is DPAPI-encrypted in its own file.</summary>
     public string AssistantProvider { get; set; } = "Claude";
@@ -30,6 +32,12 @@ public sealed class UiState
 
     /// <summary>True once the first-start baseline scan has pre-populated verified signing authorities.</summary>
     public bool BaselineInitialized { get; set; }
+
+    /// <summary>
+    /// Verdicts taken off the Dashboard by hand (marked reviewed as a false positive, or excepted under the warn score), so a restart
+    /// of the app does not list them again. They come back on their own when the process scores something new (ReviewedIncidents).
+    /// </summary>
+    public List<ViewModels.ReviewedIncident> ReviewedIncidents { get; set; } = new();
 
     [JsonIgnore]
     public static string FilePath { get; } = BuildPath();
@@ -71,6 +79,7 @@ public sealed class UiState
                 var state = JsonSerializer.Deserialize<UiState>(File.ReadAllText(FilePath), Options) ?? new UiState();
                 // "assistantModels": null in a hand-edited file made the assistant's model picker throw.
                 state.AssistantModels ??= new(StringComparer.OrdinalIgnoreCase);
+                state.ReviewedIncidents ??= new();
                 return state;
             }
         }

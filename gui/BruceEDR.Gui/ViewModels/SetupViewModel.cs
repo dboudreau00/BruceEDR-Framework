@@ -96,7 +96,9 @@ public sealed class BaselineItemRow : ViewModelBase
         _loadedChoice = initialChoice;
         _onChanged = onChanged;
 
-        SetTrustedCommand = new RelayCommand(() => Choice = Choice == BaselineTrustChoice.Trusted ? BaselineTrustChoice.Default : BaselineTrustChoice.Trusted);
+        SetTrustedCommand = new RelayCommand(
+            () => { if (CanMarkTrusted) Choice = Choice == BaselineTrustChoice.Trusted ? BaselineTrustChoice.Default : BaselineTrustChoice.Trusted; },
+            () => CanMarkTrusted || Choice == BaselineTrustChoice.Trusted);
         SetDefaultCommand = new RelayCommand(() => Choice = BaselineTrustChoice.Default);
         SetUntrustedCommand = new RelayCommand(
             () => { if (CanMarkUntrusted) Choice = Choice == BaselineTrustChoice.Untrusted ? BaselineTrustChoice.Default : BaselineTrustChoice.Untrusted; },
@@ -118,6 +120,14 @@ public sealed class BaselineItemRow : ViewModelBase
     public bool IsInstalledApp => _entry.IsInstalledApp;
     public bool ProtectedSystem => _entry.ProtectedSystem;
     public bool CanMarkUntrusted => !_entry.ProtectedSystem;
+    /// <summary>A program that runs scripts is never allowed as a whole (BaselineEntry.RunsScripts).</summary>
+    public bool CanMarkTrusted => !_entry.RunsScripts;
+
+    public string TrustedTooltip => _entry.RunsScripts
+        ? $"{_entry.ProcessName} runs whatever script it is given, so allowing it would stop BruceEDR scoring every script on this PC. " +
+          "Stop one rule for it from the Dashboard instead."
+        : "Allowed: BruceEDR never scores this program. Named by its path where only administrators write; elsewhere by its path " +
+          "and publisher, or by its SHA-256 if it is unsigned.";
 
     public string UntrustedTooltip => _entry.ProtectedSystem
         ? "Core signed Windows system process; cannot be marked untrusted."
@@ -129,6 +139,7 @@ public sealed class BaselineItemRow : ViewModelBase
         set
         {
             if (value == BaselineTrustChoice.Untrusted && _entry.ProtectedSystem) return;
+            if (value == BaselineTrustChoice.Trusted && _entry.RunsScripts) return;
             if (!Set(ref _choice, value)) return;
             OnPropertyChanged(nameof(IsTrustedChoice));
             OnPropertyChanged(nameof(IsDefaultChoice));
@@ -241,6 +252,7 @@ public sealed class SetupViewModel : ViewModelBase
             finally { _loadingPublishers = false; }
             // What the scan proposed and the user has not saved yet stays in the box, still unsaved.
             if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
+            RaisePublisherRow();
             WarnThreshold = _loadedWarn = c.Detection.WarnThreshold;
             QuarantineThreshold = _loadedQuarantine = c.Detection.QuarantineThreshold;
             Profile = _loadedProfile = MonitoringProfiles.Normalize(c.Detection.Profile);
@@ -356,6 +368,7 @@ public sealed class SetupViewModel : ViewModelBase
             _proposal.Propose(result.Publishers.Where(p => p.VerifiedAdminInstall).Select(p => p.Name), Publishers);
             if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
             else MarkBaselineInitialized();
+            RaisePublisherRow();
         }
 
         var activePubs = new HashSet<string>(SplitLines(Publishers), StringComparer.OrdinalIgnoreCase);
@@ -448,6 +461,8 @@ public sealed class SetupViewModel : ViewModelBase
         {
             if (row.ProtectedSystem || !row.Signed) continue;
             if (row.Entry.Publisher.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase)) continue;
+            // Shells, script engines and interpreters are signed too, and allowing one would stop scoring every script on the PC.
+            if (row.Entry.RunsScripts) continue;
             if (row.Choice != BaselineTrustChoice.Trusted)
             {
                 row.Choice = BaselineTrustChoice.Trusted;
@@ -455,8 +470,8 @@ public sealed class SetupViewModel : ViewModelBase
             }
         }
         Message = count > 0
-            ? $"Marked {count} signed third-party app{(count == 1 ? "" : "s")} as Trusted."
-            : "All discovered signed third-party apps are already marked Trusted.";
+            ? $"Marked {count} signed third-party app{(count == 1 ? "" : "s")} Allowed (never scored). Programs that run scripts are left out."
+            : "All discovered signed third-party apps are already marked Allowed. Programs that run scripts are left out.";
     }
 
     private void ResetBaselineChoices()
@@ -495,7 +510,7 @@ public sealed class SetupViewModel : ViewModelBase
         || WarnThreshold != _loadedWarn
         || QuarantineThreshold != _loadedQuarantine
         || Profile != _loadedProfile
-        || !SplitLines(Publishers).SequenceEqual(SplitLines(_loadedPublishers))
+        || !_proposal.ToSave(Publishers).SequenceEqual(SplitLines(_loadedPublishers))
         || HasBaselineChanges;
 
     /// <summary>The config would silently clamp these, so say what is wrong before saving.</summary>
@@ -526,7 +541,9 @@ public sealed class SetupViewModel : ViewModelBase
         {
             var onDisk = ConfigLoader.Load(_configPath);
             onDisk.Response.Mode = Enforce ? ResponseModes.Enforce : ResponseModes.Monitor;
-            onDisk.Allowlist.Publishers = SplitLines(Publishers);
+            // The scan's proposals only once they were seen (the review page, or the tick on the set-up page): until then they are
+            // left out and stay proposed.
+            onDisk.Allowlist.Publishers = _proposal.ToSave(Publishers);
             onDisk.Detection.WarnThreshold = WarnThreshold;
             onDisk.Detection.QuarantineThreshold = QuarantineThreshold;
             onDisk.Detection.Profile = Profile;
@@ -684,14 +701,25 @@ public sealed class SetupViewModel : ViewModelBase
     /// Defaults to No so Enter cannot arm it by accident.
     /// </summary>
     internal static bool ConfirmEnforceMode(string title)
-        => MessageBox.Show(
-               "Enforce mode lets BruceEDR act without asking. It can suspend processes, block " +
-               "their network access with firewall rules, move files into the encrypted vault and, " +
-               "if auto-kill is on, end processes.\n\nUse it in a virtual machine with a snapshot, " +
-               "and run monitor mode there first: false positives are likely on developer and " +
-               "gaming PCs.\n\nTurn on enforce mode?",
-               title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
-           == MessageBoxResult.Yes;
+        => ConfirmEnforceMode(title, Array.Empty<string>()) == EnforceChoice.Confirmed;
+
+    /// <summary>
+    /// The same confirmation while monitoring, when processes are listed as "Would contain": it names them and asks what switching
+    /// should do to them (EnforcePrompt). Cancel, the default, saves nothing.
+    /// </summary>
+    internal static EnforceChoice ConfirmEnforceMode(string title, IReadOnlyList<string> wouldContain)
+    {
+        bool listed = wouldContain.Count > 0;
+        var answer = listed
+            ? MessageBox.Show(EnforcePrompt.WithRunning(wouldContain), title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel)
+            : MessageBox.Show(EnforcePrompt.Plain(), title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        return EnforcePrompt.Map(listed, answer switch
+        {
+            MessageBoxResult.Yes => PromptAnswer.Yes,
+            MessageBoxResult.No => PromptAnswer.No,
+            _ => PromptAnswer.Cancel,
+        });
+    }
 
     private static string[] SplitLines(string s)
         => s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -720,7 +748,49 @@ public sealed class SetupViewModel : ViewModelBase
             // A proposed publisher the user took out of the box (or unticked) is not put back.
             if (!_loadingPublishers) _proposal.UserEdited(value);
             SyncPublisherChips();
+            RaisePublisherRow();
         }
+    }
+
+    /// <summary>
+    /// The "Trusted publishers" row of the set-up page: who is trusted now and, until they were seen, the publishers the first-start
+    /// scan found, by name (PublisherProposal.Describe).
+    /// </summary>
+    public string PublisherSummary => _proposal.Describe(Publishers);
+
+    /// <summary>The scan proposed publishers that are not saved yet: the row shows the tick that trusts them.</summary>
+    public bool HasProposedPublishers => !_proposal.IsEmpty;
+
+    public string TrustProposedLabel => _proposal.Pending.Count == 1
+        ? "Trust this publisher found on this PC"
+        : $"Trust these {_proposal.Pending.Count} publishers found on this PC";
+
+    /// <summary>The tick on the row: the proposed publishers are saved with Start only when it is ticked or the review page was opened.</summary>
+    public bool TrustProposedPublishers
+    {
+        get => _proposal.Accepted;
+        set
+        {
+            if (_proposal.Accepted == value) return;
+            _proposal.Accept(value);
+            RaisePublisherRow();
+        }
+    }
+
+    /// <summary>The review page was opened: the proposed publishers were seen, and Start saves them.</summary>
+    public void MarkPublishersSeen()
+    {
+        if (_proposal.IsEmpty || _proposal.Accepted) return;
+        _proposal.Accept();
+        RaisePublisherRow();
+    }
+
+    private void RaisePublisherRow()
+    {
+        OnPropertyChanged(nameof(PublisherSummary));
+        OnPropertyChanged(nameof(HasProposedPublishers));
+        OnPropertyChanged(nameof(TrustProposedLabel));
+        OnPropertyChanged(nameof(TrustProposedPublishers));
     }
 
     private string _profile = MonitoringProfiles.Aggressive;
@@ -771,10 +841,10 @@ public sealed class SetupViewModel : ViewModelBase
 
     public string BaselineSelectionSummary => (_trustedItemCount, _untrustedItemCount) switch
     {
-        (0, 0) => "Mark specific processes or installed programs Trusted (allowed: never scored) or Untrusted (contained on sight).",
-        (> 0, 0) => $"{_trustedItemCount} marked Trusted (saved to the watchlist as allowed when monitoring starts).",
+        (0, 0) => "Mark specific processes or installed programs Allowed (never scored) or Untrusted (contained on sight).",
+        (> 0, 0) => $"{_trustedItemCount} marked Allowed (saved to the watchlist as never scored when monitoring starts).",
         (0, > 0) => $"{_untrustedItemCount} marked Untrusted (saved to the watchlist as contain on sight when monitoring starts).",
-        _ => $"{_trustedItemCount} marked Trusted (allowed) · {_untrustedItemCount} marked Untrusted (contain on sight), saved to the watchlist on start."
+        _ => $"{_trustedItemCount} marked Allowed (never scored) · {_untrustedItemCount} marked Untrusted (contain on sight), saved to the watchlist on start."
     };
 
     private string _baselineSearch = "";

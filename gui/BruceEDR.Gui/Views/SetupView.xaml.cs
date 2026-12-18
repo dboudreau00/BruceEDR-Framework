@@ -36,9 +36,13 @@ public partial class SetupView : UserControl
         };
     }
 
-    /// <summary>"Review publishers": the second page. Focus goes to its first control and comes back to this button.</summary>
+    /// <summary>
+    /// "Review publishers": the second page. Focus goes to its first control and comes back to this button. Opening it is seeing the
+    /// publishers the first-start scan found, so Start saves them from now on (SetupViewModel.MarkPublishersSeen).
+    /// </summary>
     private void ReviewPublishers_Click(object sender, RoutedEventArgs e)
     {
+        if (DataContext is MainViewModel vm) vm.Setup.MarkPublishersSeen();
         PublishersOpen = true;
         Dispatcher.BeginInvoke(() => BackButton.Focus(), DispatcherPriority.Input);
     }

@@ -89,6 +89,15 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     /// </summary>
     public int LastAlertPid { get; private set; }
 
+    /// <summary>
+    /// The program the alert raised right now is about (its image path, else its name), or "" when it is about BruceEDR itself. The
+    /// window's AlertThrottle allows one balloon per program every few minutes by this.
+    /// </summary>
+    public string LastAlertProgram { get; private set; } = "";
+
+    /// <summary>What the alert raised right now is: a verdict, what the response did, or BruceEDR's own health.</summary>
+    public AlertKind LastAlertKind { get; private set; } = AlertKind.Health;
+
     // Events held back while the feed is paused, flushed in arrival order on resume.
     private readonly List<BruceEvent> _pendingWhilePaused = new();
     private const int FeedCap = 250;
@@ -97,7 +106,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         _dispatcher = Dispatcher.CurrentDispatcher;
         _configPath = configPath;
+        _ui = ui;
+        _setAside = new ReviewedIncidents(ui?.ReviewedIncidents);
         Settings = new SettingsViewModel(configPath);
+        // Turning on enforce while monitoring names what is listed as "Would contain" and can leave it reported (EnforcePrompt).
+        Settings.WouldContainNow = WouldContainNow;
+        Settings.KeepReportedOnEnforce = keep => _host?.KeepReportedOnNextEnforce(keep);
         // Built here, filled when its tab is first opened: a look asks Windows (WMI) and must not slow the window down.
         Integrations = new IntegrationsViewModel(new IntegrationsSource(configPath, () => _composition));
         // The LEARN pages are replays: they run their own engine on a manual clock and never touch the one this app monitors with.
@@ -170,6 +184,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         EndCommand     = new RelayCommand(EndSelected,                               () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanEnd);
         AllowCommand   = new RelayCommand(AllowSelected,
             () => HasSelection && !IsReplay && Path.IsPathFullyQualified(SelectedThreat?.ImagePath ?? ""));
+        // The same Allow on a Live events line: the line's own program file, the same confirmation and entry.
+        AllowEventCommand = new RelayCommandP(p => { if (p is EventRow { CanAllow: true } r) AllowProgram(r.Raw.Image, r.Process, RowOf(r)); },
+            p => p is EventRow { CanAllow: true } && !IsReplay);
+        // The narrow answer to a false positive: one rule stops counting for one program (detection.exceptions).
+        StopRuleCommand = new RelayCommand(() => { if (SelectedThreat is { } row) _ = StopRuleAsync(row); },
+            () => HasSelection && !IsReplay && HasExceptableReason(SelectedThreat!));
+        // A reviewed false positive leaves the list and stops keeping the header red until it does something new.
+        MarkReviewedCommand = new RelayCommand(MarkSelectedReviewed, () => HasSelection && !IsReplay && CanSetAside(SelectedThreat!));
         RefreshCommand = new RelayCommand(() => _ = RefreshAsync());
         ClearEventsCommand = new RelayCommand(ClearEvents);
         TogglePauseCommand = new RelayCommand(TogglePause);
@@ -310,7 +332,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 if ((s.Contained || s.Score >= WarnAt) && s.ReasonLog.Count > 0)
                     // The case carries the score the verdict used, as the Dashboard row does: for a trusted program the counted
                     // score is higher than the number that was compared with the contain score beside it.
+                    // A verdict marked reviewed keeps its tag while the engine updates it; one that came back loses it.
                     Triage.Upsert(IncidentCase.From(s, source, IsReplay, _startedUtc, ContainAt, IsMonitorOnly)
+                        with { Disposition = DispositionOf(s) }
                         with { Score = VerdictDisplay.Score(s, _trustDiscount) });
         }
         catch (Exception ex) { AppLog.Error("capture incidents", ex); }
@@ -956,29 +980,226 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     /// <summary>Stop scoring the selected program and take it off the list, through an allow entry on the watchlist.</summary>
     public ICommand AllowCommand { get; }
 
+    /// <summary>Allow from a Live events line (the parameter is its <see cref="EventRow"/>).</summary>
+    public ICommand AllowEventCommand { get; }
+
+    /// <summary>The tooltip of every Allow control for the selected row: what it does, or why it is off.</summary>
+    public string AllowHint => ProgramAllow.Hint(_selected is not null, _isReplay, _selected?.ImagePath ?? "", _selected?.Name ?? "");
+
+    /// <summary>"Stop one rule for this program...": the dialog card that writes one detection.exceptions entry.</summary>
+    public ICommand StopRuleCommand { get; }
+
+    /// <summary>The tooltip of the "Stop one rule" items: what it does, or why it is off for the selected row.</summary>
+    public string StopRuleHint => _selected is null ? "Select a process first."
+        : _isReplay ? "Actions are off during a replay. These processes are not on this machine."
+        : !HasExceptableReason(_selected) ? $"{_selected.Name} scored by no rule an exception can name."
+        : "One rule stops counting for this program; every other rule keeps watching it. Undo it on the Watchlist tab.";
+
+    private static bool HasExceptableReason(ThreatRow row)
+        => row.ReasonRows.Any(r => r.Detail.Points > 0 && r.Detail.RuleId.Length > 0
+                                   && !r.Detail.RuleId.StartsWith("watchlist:", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The Dashboard row of a Live events line's process, when it has one.</summary>
+    private ThreatRow? RowOf(EventRow line)
+        => Threats.FirstOrDefault(t => t.Pid == line.LinkedPid && string.Equals(t.ImagePath, line.Raw.Image, StringComparison.OrdinalIgnoreCase));
+
     private void AllowSelected()
     {
         var row = SelectedThreat;
         if (row is null || !Path.IsPathFullyQualified(row.ImagePath)) return;
+        AllowProgram(row.ImagePath, row.Name, row);
+    }
+
+    /// <summary>
+    /// The Allow action wherever it is offered: one confirmation that says how the program will be named (ProgramAllow), one entry
+    /// in the config. A program that runs whatever it is given is never allowed as a whole: stopping one rule is offered instead.
+    /// </summary>
+    private void AllowProgram(string imagePath, string name, ThreatRow? row)
+    {
         try
         {
+            var plan = ProgramAllow.Plan(imagePath, name, DiskProgramFacts.Instance, DateTime.Now);
+            if (plan.IsHost)
+            {
+                if (row is null || !HasExceptableReason(row))
+                {
+                    ShowActionNotice(name, false, plan.Refusal + (row is null ? " Open it on the Dashboard to stop one of its rules." : ""));
+                    return;
+                }
+                var instead = MessageBox.Show(plan.Refusal + "\n\nChoose the rule to stop for it now?",
+                    "Allow program", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes);
+                if (instead == MessageBoxResult.Yes) _ = StopRuleAsync(row);
+                return;
+            }
+            if (plan.Entry is null)
+            {
+                ShowActionNotice(name, false, plan.Refusal);
+                return;
+            }
             var res = MessageBox.Show(
-                $"Allow {row.Name}?\n\n{row.ImagePath}\n\n" +
-                "BruceEDR stops scoring this program and takes it off the list. Do this only for software you " +
-                "installed and trust. You can undo it on the Watchlist tab.",
+                $"Allow {name}?\n\n{imagePath}\n\n" +
+                $"BruceEDR stops scoring this program and takes it off the list. It is allowed {plan.How}. Do this only for " +
+                "software you installed and trust. You can undo it on the Watchlist tab.",
                 "Allow program", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
             if (res != MessageBoxResult.Yes) return;
 
-            var (ok, message) = WatchlistEditor.AllowProgram(row.ImagePath, row.Name);
-            ShowActionNotice(row.Name, ok, message);
+            var (ok, message) = WatchlistEditor.AllowProgram(plan, name);
+            ShowActionNotice(name, ok, message);
             if (!ok) return;
             // Off the list now; the engine drops it too once the reloaded watchlist reaches it.
-            _justAllowed[row.ImagePath] = DateTime.UtcNow;
-            foreach (var other in Threats.Where(t => string.Equals(t.ImagePath, row.ImagePath, StringComparison.OrdinalIgnoreCase)).ToList())
+            _justAllowed[imagePath] = DateTime.UtcNow;
+            foreach (var other in Threats.Where(t => string.Equals(t.ImagePath, imagePath, StringComparison.OrdinalIgnoreCase)).ToList())
                 Threats.Remove(other);
-            SelectedThreat = null;
+            if (SelectedThreat is { } selected && string.Equals(selected.ImagePath, imagePath, StringComparison.OrdinalIgnoreCase))
+                SelectedThreat = null;
         }
-        catch (Exception ex) { AppLog.Error("allow program", ex); ShowActionNotice(row.Name, false, "Not allowed: " + ex.Message); }
+        catch (Exception ex) { AppLog.Error("allow program", ex); ShowActionNotice(name, false, "Not allowed: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// "Stop one rule for this program": the dialog card offers the rules the process scored by and names the program the way the
+    /// exception rules demand (RuleExceptionEditor); the entry goes into bruce.config.json, which the engine reloads and applies to
+    /// running processes. A row the exception takes under the warn score leaves the list, as an allowed one does.
+    /// </summary>
+    private async Task StopRuleAsync(ThreatRow row)
+    {
+        try
+        {
+            var target = new ExceptionTarget
+            {
+                ProcessName = row.Name,
+                ImagePath = row.ImagePath,
+                ParentImagePath = BruceEDR.Security.ProgramHosts.IsHost(row.Name) || BruceEDR.Security.ProgramHosts.IsHost(row.ImagePath)
+                    ? await ParentImageOfAsync(row) : "",
+                CommandLine = row.CommandLine,
+                Score = row.Score,
+                WarnAt = WarnAt,
+                Reasons = row.ReasonRows.Select(r => (r.Detail.RuleId, r.Detail.Points, r.Detail.Text)).ToArray(),
+            };
+            var editor = new RuleExceptionEditor(target, _configPath, DiskProgramFacts.Instance, DateTime.Now);
+            if (!editor.HasRules)
+            {
+                ShowActionNotice(row.Name, false, editor.NoRulesReason);
+                return;
+            }
+            if (!await Views.RuleExceptionDialog.ShowAsync(Application.Current?.MainWindow, editor)) return;
+            ShowActionNotice(row.Name, true, editor.SavedMessage);
+            WatchlistEditor.ReloadExceptions();
+            if (editor.RemainingScore < WarnAt && Threats.Contains(row) && !row.CanRelease)
+            {
+                _setAside.Mark(row.IncidentId, row.Generation, row.ImagePath, row.Techniques,
+                    row.ReasonRows.Where(r => r.Detail.Points > 0).Select(r => r.Detail.RuleId), ReviewedIncidents.Excepted, DateTime.UtcNow);
+                SaveSetAside();
+                if (ReferenceEquals(SelectedThreat, row)) SelectedThreat = null;
+                Threats.Remove(row);
+            }
+        }
+        catch (Exception ex) { AppLog.Error("stop one rule", ex); ShowActionNotice(row.Name, false, "Not saved: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// The full image path of the program that started the row's process, from this run's process tree (the activity model), or "" when
+    /// it is not known (it started before monitoring, or the run is not live). Only a suggestion: the dialog lets the person change it.
+    /// </summary>
+    private async Task<string> ParentImageOfAsync(ThreatRow row)
+    {
+        var model = _composition?.Activity;
+        if (model is null) return "";
+        try
+        {
+            var snap = await Task.Run(model.Snapshot);
+            var me = snap.Processes.Where(p => p.Pid == row.Pid && string.Equals(p.Image, row.ImagePath, StringComparison.OrdinalIgnoreCase))
+                                   .OrderByDescending(p => p.StartUtc).FirstOrDefault();
+            if (me is null || me.ParentId == 0) return "";
+            string parent = snap.Processes.FirstOrDefault(p => p.Id == me.ParentId)?.Image ?? "";
+            return Path.IsPathFullyQualified(parent) ? parent : "";
+        }
+        catch (Exception ex) { AppLog.Error("parent image", ex); return ""; }
+    }
+
+    // Verdicts the person set aside: excepted under the warn score, or marked reviewed (a false positive). They stay off the list
+    // and out of the header while they score nothing new (ReviewedIncidents), and are kept in the UI state across a restart.
+    private readonly ReviewedIncidents _setAside;
+    private readonly UiState? _ui;
+
+    private string DispositionOf(ProfileSnapshot s)
+        => _setAside.ReasonFor(s.IncidentId, s.Generation) == ReviewedIncidents.FalsePositive ? IncidentCase.FalsePositive : "";
+
+    private void SaveSetAside()
+    {
+        if (_ui is null) return;
+        _ui.ReviewedIncidents = _setAside.Saved.ToList();
+        _ui.Save();
+    }
+
+    /// <summary>"Mark reviewed (false positive)": the row leaves the list and the header, and its incident is tagged in triage.</summary>
+    public ICommand MarkReviewedCommand { get; }
+
+    /// <summary>The tooltip of the "Mark reviewed" items: what it does, or why it is off for the selected row.</summary>
+    public string MarkReviewedHint => _selected is null ? "Select a process first."
+        : _isReplay ? "Actions are off during a replay. These processes are not on this machine."
+        : !CanSetAside(_selected) ? $"BruceEDR holds {_selected.Name} ({_selected.State}). Release it first, then mark it reviewed."
+        : "You checked it and it is harmless: take it off the list and tag its incident a false positive. It comes back if the program does something new.";
+
+    /// <summary>A row BruceEDR holds (it froze it, or blocked its network) stays listed, so Release stays one click away.</summary>
+    private static bool CanSetAside(ThreatRow row) => row.State is not ("Suspended" or "Contained" or "Not contained" or "Terminated");
+
+    private void MarkSelectedReviewed()
+    {
+        var row = SelectedThreat;
+        if (row is null || !CanSetAside(row)) return;
+        try
+        {
+            _setAside.Mark(row.IncidentId, row.Generation, row.ImagePath, row.Techniques,
+                row.ReasonRows.Where(r => r.Detail.Points > 0).Select(r => r.Detail.RuleId), ReviewedIncidents.FalsePositive, DateTime.UtcNow);
+            SaveSetAside();
+            int tagged = Triage.SetDisposition(row.IncidentId, row.ImagePath, IncidentCase.FalsePositive);
+            ShowActionNotice(row.Name, true, "Marked reviewed as a false positive" + (tagged > 0 ? ", and its incident is tagged so in Incident triage" : "") +
+                                             ". It comes back if the program does something new.");
+            SelectedThreat = null;
+            Threats.Remove(row);
+            _ = RefreshAsync();   // the header and the counts follow at once
+        }
+        catch (Exception ex) { AppLog.Error("mark reviewed", ex); ShowActionNotice(row.Name, false, "Not marked: " + ex.Message); }
+    }
+
+    /// <summary>The verdicts to list: all but the ones set aside that have done nothing new. Never one BruceEDR may hold.</summary>
+    private IReadOnlyList<ProfileSnapshot> WithoutSetAside(IReadOnlyList<ProfileSnapshot> snaps)
+    {
+        _setAsideNow = Array.Empty<ProfileSnapshot>();
+        if (_setAside.Count == 0) return snaps;
+        var listed = new List<ProfileSnapshot>(snaps.Count);
+        var hidden = new List<ProfileSnapshot>();
+        bool forgot = false;
+        foreach (var s in snaps)
+        {
+            if (!ReviewedIncidents.MayHold(s, IsMonitorOnly))
+            {
+                var state = _setAside.Check(s);
+                if (state == ReviewState.Hidden) { hidden.Add(s); continue; }
+                forgot |= state == ReviewState.CameBack;
+            }
+            listed.Add(s);
+        }
+        _setAsideNow = hidden;
+        if (forgot) SaveSetAside();
+        return listed;
+    }
+
+    // The verdicts the last refresh kept off the list: switching to enforce re-arms them too, so the question names them.
+    private IReadOnlyList<ProfileSnapshot> _setAsideNow = Array.Empty<ProfileSnapshot>();
+
+    /// <summary>
+    /// The running processes enforce mode would contain the next time they act, for the enforce question: the rows listed as "Would
+    /// contain", and the ones set aside here that are. Empty while nothing runs here or during a replay.
+    /// </summary>
+    private IReadOnlyList<string> WouldContainNow()
+    {
+        if (!_isLive || _isReplay) return Array.Empty<string>();
+        var listed = Threats.Where(t => t.State == "Would contain" && !t.Ended).Select(t => $"{t.Name} (pid {t.Pid})");
+        var setAside = _setAsideNow.Where(s => s.Contained && s.ContainmentSkipped && s.WouldNotContain.Length == 0 && !s.Exited && !s.Terminated)
+                                   .Select(s => $"{s.ProcessName} (pid {s.Pid}, set aside on the Dashboard)");
+        return listed.Concat(setAside).ToArray();
     }
 
     private void EndSelected()
@@ -1097,6 +1318,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                     // verdict balloon used to say "Threat contained" even when the playbook only
                     // logged, the guard refused, or the suspend failed.
                     LastAlertPid = EventReason.PidOf(e.Pid, e.Message);
+                    LastAlertProgram = !string.IsNullOrWhiteSpace(e.Image) ? e.Image : e.Process ?? "";
+                    LastAlertKind = e.Level == "QUARANTINE" ? AlertKind.Detection : AlertKind.Response;
                     if (e.Level == "QUARANTINE" && !IsReplay)
                         AlertRaised?.Invoke(IsMonitorOnly ? "Threat detected (monitor only)" : "Threat detected",
                             e.Pid > 0 ? $"pid {e.Pid} {e.Process}: {(EventReason.Top(e.Reasons, isUpdate: false) is { Length: > 0 } why ? why : string.IsNullOrEmpty(e.Trigger) ? e.Message : e.Trigger)}" : e.Message);
@@ -1409,9 +1632,13 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 _trustDiscount = Math.Max(0, detection.TrustDiscount);
                 Activity.TrustDiscount = _trustDiscount;
             }
-            MergeThreats(snaps);
-            CaptureIncidents(snaps);
-            FeedActivity(snaps);
+            // MergeThreats lists all but what was set aside by hand (an exception that took it under the warn score, a review) while it
+            // scores nothing new, and returns what it listed: the counts and the header below follow the list. The incident library and
+            // the maps still get every verdict.
+            var every = snaps;
+            snaps = MergeThreats(every);
+            CaptureIncidents(every);
+            FeedActivity(every);
 
             IReadOnlyList<SurfaceEndpoint> endpoints;
             try { endpoints = await Task.Run(() => host.SurfaceEndpoints()); }
@@ -1535,6 +1762,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 if (alertKey.Length > 0 && alertKey != _lastHealthAlert && !IsReplay)
                 {
                     LastAlertPid = 0;   // about the agent itself: a click on the balloon only brings the window forward
+                    LastAlertProgram = "";
+                    LastAlertKind = AlertKind.Health;
                     AlertRaised?.Invoke(notMonitoring ? "BruceEDR is not monitoring" : "BruceEDR needs attention",
                         lines[0]);
                 }
@@ -1586,7 +1815,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     // engine (a second or two), so a refresh in between does not put them back.
     private readonly Dictionary<string, DateTime> _justAllowed = new(StringComparer.OrdinalIgnoreCase);
 
-    private void MergeThreats(IReadOnlyList<ProfileSnapshot> snaps)
+    /// <summary>
+    /// Brings the Dashboard list in line with <paramref name="snaps"/> and returns the verdicts it lists. Every source of rows goes
+    /// through here (this app's engine, the service's incident log), so this is where a program just allowed, and a verdict set aside
+    /// by hand that has scored nothing new (Mark reviewed, or an exception that took it under the warn score), are kept off the list.
+    /// </summary>
+    private IReadOnlyList<ProfileSnapshot> MergeThreats(IReadOnlyList<ProfileSnapshot> snaps)
     {
         try
         {
@@ -1597,6 +1831,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                     _justAllowed.Remove(stale);
                 snaps = snaps.Where(s => !_justAllowed.ContainsKey(s.ImagePath)).ToList();
             }
+            snaps = WithoutSetAside(snaps);
             foreach (var s in snaps)
             {
                 // By generation, not pid: a pid that passed to another process is another row, and a process that
@@ -1615,6 +1850,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             CommandManager.InvalidateRequerySuggested();
         }
         catch (Exception ex) { AppLog.Error("merge", ex); }
+        return snaps;
     }
 
     private void MergeSurface(IReadOnlyList<SurfaceEndpoint> endpoints)
@@ -1852,7 +2088,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public ThreatRow? SelectedThreat
     {
         get => _selected;
-        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); Samples?.Select(SelectedSampleTarget); CommandManager.InvalidateRequerySuggested(); } }
+        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); OnPropertyChanged(nameof(AllowHint)); OnPropertyChanged(nameof(StopRuleHint)); OnPropertyChanged(nameof(MarkReviewedHint)); Samples?.Select(SelectedSampleTarget); CommandManager.InvalidateRequerySuggested(); } }
     }
     public bool HasSelection => _selected is not null;
 
@@ -1873,6 +2109,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             if (!Set(ref _isReplay, value)) return;
             OnPropertyChanged(nameof(StopLabel));
             OnPropertyChanged(nameof(ActionsEnabled));
+            OnPropertyChanged(nameof(AllowHint));
+            OnPropertyChanged(nameof(StopRuleHint));
+            OnPropertyChanged(nameof(MarkReviewedHint));
             RaiseRail();
             CommandManager.InvalidateRequerySuggested();
         }

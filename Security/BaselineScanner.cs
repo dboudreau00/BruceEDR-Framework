@@ -15,7 +15,10 @@ public enum BaselineTrustChoice
 {
     /// <summary>No explicit watchlist override; normal behavioural rules and publisher trust apply.</summary>
     Default = 0,
-    /// <summary>Trusted: adds an <c>allow</c> watchlist entry (by path if admin-only, SHA-256 if user-writable).</summary>
+    /// <summary>
+    /// Trusted (shown as "Allowed (never scored)"): adds an <c>allow</c> watchlist entry (by path if admin-only; by path and publisher
+    /// if signed in a user-writable folder; by SHA-256 if unsigned there). Never for a program that runs scripts.
+    /// </summary>
     Trusted = 1,
     /// <summary>Untrusted: adds a <c>quarantine</c> watchlist entry (reported in monitor mode, contained in enforce mode).</summary>
     Untrusted = 2,
@@ -39,6 +42,12 @@ public sealed class BaselineEntry
     public string Publisher { get; init; } = "";
     public bool AdminOnly { get; init; }
     public bool ProtectedSystem { get; init; }
+
+    /// <summary>
+    /// The program runs whatever it is given (a shell, a script engine, an interpreter; <see cref="ProgramHosts"/>), so it is never
+    /// marked Allowed: one allow entry for powershell.exe would stop scoring every script on the PC.
+    /// </summary>
+    public bool RunsScripts => ProgramHosts.IsHost(ProcessName) || ProgramHosts.IsHost(ImagePath);
 
     public string SourceBadge => (IsRunning, IsInstalledApp) switch
     {
@@ -311,9 +320,12 @@ public static class BaselineScanner
 
         if (choice == BaselineTrustChoice.Trusted)
         {
-            // Match WatchlistViewModel.AllowProgram: admin-only paths are allowed by path (surviving
-            // app updates), while user-writable binaries are pinned by SHA-256 so another file dropped
-            // at the same path never inherits the allowance.
+            // A program that runs whatever it is given is never allowed as a whole: the entry would cover every script on the PC.
+            if (entry.RunsScripts) return null;
+
+            // Match the Dashboard's Allow (ProgramAllow): admin-only paths are allowed by path (surviving app updates). A signed
+            // user-writable binary is allowed by its path and its publisher, which also survives its updates while another or an
+            // unsigned file dropped at the same path does not match; an unsigned one is pinned by SHA-256.
             if (entry.AdminOnly)
             {
                 return new WatchlistEntryConfig
@@ -324,6 +336,20 @@ public static class BaselineScanner
                     Score = 0,
                     Enabled = true,
                     Note = $"{BaselineNoteTag} Trusted by path ({entry.DisplayName})",
+                };
+            }
+
+            if (entry.Signed && entry.Publisher.Trim().Length > 0)
+            {
+                return new WatchlistEntryConfig
+                {
+                    Match = "path",
+                    Value = entry.ImagePath,
+                    Signer = entry.Publisher.Trim(),
+                    Action = "allow",
+                    Score = 0,
+                    Enabled = true,
+                    Note = $"{BaselineNoteTag} Trusted by path and publisher ({entry.DisplayName}, signed by {entry.Publisher.Trim()})",
                 };
             }
 

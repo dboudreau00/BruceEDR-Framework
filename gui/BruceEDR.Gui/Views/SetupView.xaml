@@ -209,6 +209,43 @@
             </Style.Triggers>
         </Style>
 
+        <!-- A check box: a square that holds a tick (the same look as the Scout page's acknowledgement) -->
+        <Style x:Key="Tick" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+            <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
+            <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="box" Width="20" Height="20" CornerRadius="{StaticResource Radius.Chip}" BorderThickness="1.5" VerticalAlignment="Top" Margin="0,1,0,0"
+                                    Background="{StaticResource Brush.Field}" BorderBrush="{StaticResource Brush.Mist}">
+                                <TextBlock x:Name="tick" Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="12" Visibility="Collapsed"
+                                           HorizontalAlignment="Center" Foreground="{StaticResource Brush.OnAccent}"/>
+                            </Border>
+                            <ContentPresenter Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="box" Property="Background" Value="{StaticResource Brush.Accent}"/>
+                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
+                                <Setter TargetName="tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Brush.AccentHover}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Trusted / Default / Untrusted for one program: three chips in a well -->
         <Style x:Key="Trust.Chip" TargetType="Button" BasedOn="{StaticResource Chip}">
             <Setter Property="Background" Value="Transparent"/>
@@ -494,28 +531,40 @@
                             </StackPanel>
                         </HeaderedContentControl>
 
-                        <!-- Trusted publishers: a row, and the second page behind its button -->
+                        <!-- Trusted publishers: who is trusted, by name, and the publishers the first-start scan found, which are trusted only
+                             once seen (the tick, or the second page behind the button); then the second page -->
                         <HeaderedContentControl Style="{StaticResource Section.Panel}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Style="{StaticResource Setup.Tile}"><TextBlock Text="&#xE73E;" Style="{StaticResource Setup.Glyph}"/></Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="Trusted publishers" Style="{StaticResource Setup.RowTitle}" AutomationProperties.HeadingLevel="Level2"/>
-                                    <TextBlock Text="{Binding Setup.BaselineSelectionSummary}" Style="{StaticResource Text.Caption}" Margin="0,3,0,0"/>
-                                </StackPanel>
-                                <Button x:Name="ReviewPublishersButton" Grid.Column="2" Style="{StaticResource Btn.Secondary}" Margin="14,0,0,0" VerticalAlignment="Center"
-                                        Click="ReviewPublishers_Click" AutomationProperties.Name="Review trusted publishers"
-                                        ToolTip="Opens the signing authorities and the programs found on this PC. Nothing is saved until you start monitoring or open All settings.">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="Review publishers"/>
-                                        <TextBlock Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="11" Margin="8,0,0,0"/>
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Setup.Tile}"><TextBlock Text="&#xE73E;" Style="{StaticResource Setup.Glyph}"/></Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Trusted publishers" Style="{StaticResource Setup.RowTitle}" AutomationProperties.HeadingLevel="Level2"/>
+                                        <TextBlock Text="{Binding Setup.PublisherSummary}" Style="{StaticResource Text.Caption}" Margin="0,3,0,0"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                        <TextBlock Style="{StaticResource Text.Caption}" Margin="0,3,0,0"
+                                                   Text="A trusted publisher's programs get points off every score, so they need more evidence to be flagged."/>
                                     </StackPanel>
-                                </Button>
-                            </Grid>
+                                    <Button x:Name="ReviewPublishersButton" Grid.Column="2" Style="{StaticResource Btn.Secondary}" Margin="14,0,0,0" VerticalAlignment="Center"
+                                            Click="ReviewPublishers_Click" AutomationProperties.Name="Review trusted publishers"
+                                            ToolTip="Opens the signing authorities and the programs found on this PC. Opening it counts as seeing the publishers found; nothing is saved until you start monitoring or open All settings.">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Review publishers"/>
+                                            <TextBlock Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="11" Margin="8,0,0,0"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <CheckBox Style="{StaticResource Tick}" Margin="50,12,0,0"
+                                          IsChecked="{Binding Setup.TrustProposedPublishers, Mode=TwoWay}"
+                                          Visibility="{Binding Setup.HasProposedPublishers, Converter={StaticResource BoolToVis}}"
+                                          AutomationProperties.Name="{Binding Setup.TrustProposedLabel}">
+                                    <TextBlock Text="{Binding Setup.TrustProposedLabel}" TextWrapping="Wrap"/>
+                                </CheckBox>
+                            </StackPanel>
                         </HeaderedContentControl>
 
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Sensitivity">
@@ -882,7 +931,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="3*"/>
                                     <ColumnDefinition Width="2*"/>
-                                    <ColumnDefinition Width="236"/>
+                                    <ColumnDefinition Width="330"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="PROGRAM" Style="{StaticResource Table.HeaderText}"/>
                                 <TextBlock Grid.Column="1" Text="SIGNATURE" Style="{StaticResource Table.HeaderText}"/>
@@ -907,7 +956,7 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="3*"/>
                                             <ColumnDefinition Width="2*"/>
-                                            <ColumnDefinition Width="236"/>
+                                            <ColumnDefinition Width="330"/>
                                         </Grid.ColumnDefinitions>
 
                                         <StackPanel Grid.Column="0" Margin="0,0,14,0">
@@ -942,11 +991,11 @@
                                                        Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
 
-                                        <!-- 3-state Trust Toggle: Trusted / Default / Untrusted -->
+                                        <!-- 3-state choice: Allowed (never scored; never offered for a program that runs scripts) / Default / Untrusted -->
                                         <Border Grid.Column="2" Style="{StaticResource Filter.Well}" HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal">
-                                                <Button AutomationProperties.Name="Trusted" Content="Trusted" Command="{Binding SetTrustedCommand}"
-                                                        ToolTip="Allow this program (by admin path, or SHA-256 if in a user-writable folder)">
+                                                <Button AutomationProperties.Name="Allowed (never scored)" Content="Allowed (never scored)" Command="{Binding SetTrustedCommand}"
+                                                        ToolTip="{Binding TrustedTooltip}" ToolTipService.ShowOnDisabled="True">
                                                     <Button.Style>
                                                         <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
                                                             <Style.Triggers>
@@ -1001,9 +1050,9 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding Setup.BaselineSelectionSummary}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center"/>
                             <WrapPanel Grid.Column="1" Margin="14,0,0,0" HorizontalAlignment="Right">
-                                <Button AutomationProperties.Name="Trust signed apps" Style="{StaticResource Btn.Subtle}" Margin="0,0,8,0" Command="{Binding Setup.TrustSignedAppsCommand}"
-                                        ToolTip="Mark every Authenticode-signed third-party app discovered on this PC as Trusted">
-                                    <TextBlock Text="Trust signed apps"/>
+                                <Button AutomationProperties.Name="Allow signed apps" Style="{StaticResource Btn.Subtle}" Margin="0,0,8,0" Command="{Binding Setup.TrustSignedAppsCommand}"
+                                        ToolTip="Mark every Authenticode-signed third-party app discovered on this PC Allowed (never scored). Programs that run scripts, such as shells and interpreters, are left out.">
+                                    <TextBlock Text="Allow signed apps"/>
                                 </Button>
                                 <Button AutomationProperties.Name="Reset choices" Style="{StaticResource Btn.Subtle}" Command="{Binding Setup.ResetBaselineChoicesCommand}"
                                         ToolTip="Reset Trusted / Untrusted overrides back to Default scoring">

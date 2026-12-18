@@ -94,8 +94,11 @@ public sealed class IncidentItem : ViewModelBase
     public string Title => Case.ProcessName;
     public int Pid => Case.Pid;
     public int Score => Case.Score;
-    public string State => Case.State;
-    public string Severity => Case.State is "Contained" or "Would contain" or "Would not contain" or "Not contained" || Case.Score >= Case.ContainAt ? "threat" : "watch";
+    /// <summary>The verdict's state, or "False positive" once the analyst marked it reviewed on the Dashboard.</summary>
+    public string State => IsFalsePositive ? "False positive" : Case.State;
+    public bool IsFalsePositive => string.Equals(Case.Disposition, IncidentCase.FalsePositive, StringComparison.OrdinalIgnoreCase);
+    public string Severity => IsFalsePositive ? "watch"
+        : Case.State is "Contained" or "Would contain" or "Would not contain" or "Not contained" || Case.Score >= Case.ContainAt ? "threat" : "watch";
     public bool IsReplay => Case.IsReplay;
     public string SourceLabel => Case.IsReplay ? "REPLAY" : "LIVE";
     public string Source => Case.Source;
@@ -296,7 +299,7 @@ public sealed class TriageViewModel : ViewModelBase
     {
         var existing = Incidents.FirstOrDefault(i => i.Key == c.Key);
         bool changed = existing is null || existing.Case.Steps.Count != c.Steps.Count || existing.Case.Score != c.Score
-                       || existing.Case.State != c.State;
+                       || existing.Case.State != c.State || existing.Case.Disposition != c.Disposition;
         if (!changed) return;
         if (existing is null)
         {
@@ -315,6 +318,26 @@ public sealed class TriageViewModel : ViewModelBase
         }
         _dirty.Add(c.Key);
         if (!_saveTimer.IsEnabled) _saveTimer.Start();
+    }
+
+    /// <summary>
+    /// Tags (or, with "", untags) the library entries of one engine incident of one program: Mark reviewed on the Dashboard, or the
+    /// verdict came back with something new. Saved at once, so closing the app straight after keeps it. Returns how many changed.
+    /// </summary>
+    public int SetDisposition(string incidentId, string imagePath, string disposition)
+    {
+        if (string.IsNullOrWhiteSpace(incidentId)) return 0;
+        int changed = 0;
+        foreach (var item in Incidents.Where(i => string.Equals(i.Case.IncidentId, incidentId, StringComparison.OrdinalIgnoreCase)
+                                                  && string.Equals(i.Case.ImagePath, imagePath, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            if (string.Equals(item.Case.Disposition, disposition, StringComparison.OrdinalIgnoreCase)) continue;
+            item.Update(item.Case with { Disposition = disposition });
+            _dirty.Add(item.Key);
+            changed++;
+        }
+        if (changed > 0) FlushSaves();
+        return changed;
     }
 
     public void FlushSaves()

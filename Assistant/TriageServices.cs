@@ -25,6 +25,9 @@ public sealed class TriageStore
     private readonly string _incidents;
     private readonly string _answers;
     private readonly object _gate = new();
+    // Keys of incidents the analyst marked a false positive: they go first when the library is over its cap, so a program that
+    // keeps misfiring cannot push real incidents out.
+    private readonly HashSet<string> _falsePositives = new(StringComparer.OrdinalIgnoreCase);
 
     public string Root { get; }
 
@@ -50,7 +53,11 @@ public sealed class TriageStore
                 try
                 {
                     var c = JsonSerializer.Deserialize<IncidentCase>(File.ReadAllText(f), Json);
-                    if (c is not null && IncidentCase.IsValidKey(c.Key)) list.Add(c);
+                    if (c is not null && IncidentCase.IsValidKey(c.Key))
+                    {
+                        list.Add(c);
+                        NoteDisposition(c);
+                    }
                 }
                 catch (Exception) { }
             }
@@ -63,8 +70,15 @@ public sealed class TriageStore
         lock (_gate)
         {
             SafePaths.WritePrivateFile(Path.Combine(_incidents, c.Key + ".json"), Encoding.UTF8.GetBytes(JsonSerializer.Serialize(c, Json)));
+            NoteDisposition(c);
             Prune();
         }
+    }
+
+    private void NoteDisposition(IncidentCase c)
+    {
+        if (string.Equals(c.Disposition, IncidentCase.FalsePositive, StringComparison.OrdinalIgnoreCase)) _falsePositives.Add(c.Key);
+        else _falsePositives.Remove(c.Key);
     }
 
     public void DeleteIncident(string key)
@@ -72,6 +86,7 @@ public sealed class TriageStore
         if (!IncidentCase.IsValidKey(key)) return;
         lock (_gate)
         {
+            _falsePositives.Remove(key);
             TryDelete(Path.Combine(_incidents, key + ".json"));
             foreach (var f in Directory.EnumerateFiles(_answers, key + "--*.json")) TryDelete(f);
         }
@@ -81,6 +96,7 @@ public sealed class TriageStore
     {
         lock (_gate)
         {
+            _falsePositives.Clear();
             foreach (var f in Directory.EnumerateFiles(_incidents, "*.json")) TryDelete(f);
             foreach (var f in Directory.EnumerateFiles(_answers, "*.json")) TryDelete(f);
         }
@@ -120,7 +136,10 @@ public sealed class TriageStore
 
     private void Prune()
     {
-        var files = new DirectoryInfo(_incidents).GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+        // Over the cap, the oldest go, and the ones the analyst marked a false positive go before any other.
+        var files = new DirectoryInfo(_incidents).GetFiles("*.json")
+            .OrderBy(f => _falsePositives.Contains(Path.GetFileNameWithoutExtension(f.Name)) ? 1 : 0)
+            .ThenByDescending(f => f.LastWriteTimeUtc).ToList();
         foreach (var old in files.Skip(MaxIncidents))
         {
             string key = Path.GetFileNameWithoutExtension(old.Name);

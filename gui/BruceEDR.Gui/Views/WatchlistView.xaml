@@ -86,8 +86,8 @@
 
     <ScrollViewer Style="{StaticResource Page.Scroll}">
         <StackPanel Style="{StaticResource Page.Content}">
-            <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Watchlist"
-                                    Tag="Your own detections. A contain-on-sight entry overrides a trusted signature.">
+            <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Watchlist and exceptions"
+                                    Tag="Your own detections, the programs you allowed, and the rules you stopped for one program.">
                 <StackPanel Orientation="Horizontal">
                     <Button Style="{StaticResource Btn.Secondary}" Margin="0,0,10,0" Command="{Binding ReloadCommand}"
                             AutomationProperties.Name="Reload from disk" ToolTip="Throw away the edits on this page and read the saved entries again.">
@@ -192,7 +192,11 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="Custom detections" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Custom detections and allowed programs" Style="{StaticResource Section.Title}"/>
+                            <TextBlock Text="An entry with the action allow is a program you allowed: BruceEDR never scores it. Remove it and Save &amp; arm to undo the allow."
+                                       Style="{StaticResource Text.Caption}" Margin="0,4,0,0"/>
+                        </StackPanel>
                         <Button Grid.Column="1" Style="{StaticResource Btn.Secondary}" Margin="14,0,0,0" Command="{Binding AddCommand}"
                                 AutomationProperties.Name="Add entry">
                             <StackPanel Orientation="Horizontal">
@@ -231,10 +235,10 @@
                             <TextBlock Text="&#xE7B3;" Style="{StaticResource Icon}" FontSize="20" HorizontalAlignment="Center"
                                        Foreground="{StaticResource Brush.AccentHover}"/>
                         </Border>
-                        <TextBlock Text="No custom detections yet" Style="{StaticResource Section.Title}" HorizontalAlignment="Center"
+                        <TextBlock Text="No entries yet" Style="{StaticResource Section.Title}" HorizontalAlignment="Center"
                                    TextAlignment="Center" TextWrapping="Wrap" Margin="0,14,0,0"/>
-                        <TextBlock Text="Add a program name, a path, a file hash or a command line to look for." Style="{StaticResource Text.Muted}"
-                                   FontSize="{StaticResource Size.Control}" TextAlignment="Center" Margin="0,6,0,0"/>
+                        <TextBlock Text="Add a program name, a path, a file hash or a command line to look for. To allow a program you trust, use Allow on its Dashboard row: the entry is listed here, and removing it undoes the allow."
+                                   Style="{StaticResource Text.Muted}" FontSize="{StaticResource Size.Control}" TextAlignment="Center" Margin="0,6,0,0"/>
                         <Button AutomationProperties.Name="Add an entry to the empty list" Style="{StaticResource Btn.Primary}" Margin="0,16,0,0" HorizontalAlignment="Center" Command="{Binding AddCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0"/>
@@ -332,6 +336,58 @@
                                           AutomationProperties.Name="Alert on every hit"/>
                         </StackPanel>
                     </v:FlowPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- The exceptions: one rule stopped for one program (detection.exceptions). Added from a Dashboard row; Remove writes the
+                 config at once, after a question, and the rule counts for that program again. -->
+            <Border Style="{StaticResource Section.Card}" Padding="0">
+                <StackPanel>
+                    <StackPanel Margin="20,18,20,14">
+                        <TextBlock Text="Exceptions" Style="{StaticResource Section.Title}"/>
+                        <TextBlock Text="One rule stopped for one program. Every other rule still watches the program, and the rule still watches every other program. Add one with Stop one rule for this program on a Dashboard row."
+                                   Style="{StaticResource Text.Caption}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Exceptions.Message}" Style="{StaticResource Text.Caption}" Margin="20,0,20,12"
+                               AutomationProperties.LiveSetting="Polite"
+                               Visibility="{Binding Exceptions.HasMessage, Converter={StaticResource BoolToVis}}"/>
+                    <TextBlock Text="No exceptions yet." Style="{StaticResource Text.Muted}" FontSize="{StaticResource Size.Control}" Margin="20,0,20,18"
+                               Visibility="{Binding Exceptions.IsEmpty, Converter={StaticResource BoolToVis}}"/>
+                    <ItemsControl ItemsSource="{Binding Exceptions.Rows}" Focusable="False" AutomationProperties.Name="Exceptions">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Table.Row}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <WrapPanel>
+                                                <TextBlock Text="{Binding Rule}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
+                                                           FontWeight="SemiBold" Foreground="{StaticResource Brush.Paper}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                                <Border Style="{StaticResource Tag.Neutral}" Visibility="{Binding Enabled, Converter={StaticResource NotToVis}}">
+                                                    <TextBlock Text="Off" Style="{StaticResource Tag.Text}"/>
+                                                </Border>
+                                            </WrapPanel>
+                                            <TextBlock Text="{Binding Program}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.DataSmall}"
+                                                       Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            <TextBlock Text="{Binding Narrowing}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0"/>
+                                            <TextBlock Text="{Binding Note}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Faint}" Margin="0,2,0,0"
+                                                       Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}"/>
+                                            <TextBlock Text="{Binding Problem}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Threat}" Margin="0,4,0,0"
+                                                       Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="&#xE74D;" Style="{StaticResource Btn.Icon}" Width="36" Height="36" FontSize="12"
+                                                VerticalAlignment="Top" Margin="14,0,0,0"
+                                                ToolTip="Remove this exception: the rule counts for this program again" AutomationProperties.Name="Remove exception"
+                                                Command="{Binding DataContext.Exceptions.RemoveCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
             </Border>
 

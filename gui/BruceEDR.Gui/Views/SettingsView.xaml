@@ -880,11 +880,28 @@
                                     <Border Style="{StaticResource Setting.Tile}"><TextBlock Text="&#xE7F4;" Style="{StaticResource Setting.Glyph}"/></Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock Text="Keep monitoring from the tray when minimized" Style="{StaticResource Setting.Title}"/>
-                                        <TextBlock Text="Containments raise a notification while the window is hidden. Applies immediately."
+                                        <TextBlock Text="Minimizing puts BruceEDR in the tray, and monitoring goes on. Applies immediately."
                                                    Style="{StaticResource Setting.Caption}"/>
                                     </StackPanel>
                                     <ToggleButton Grid.Column="2" Style="{StaticResource Switch}" Margin="18,0,0,0" VerticalAlignment="Center"
                                                   IsChecked="{Binding MinimizeToTray}" AutomationProperties.Name="Minimize to tray"/>
+                                </Grid>
+                                <Border Style="{StaticResource Rule}"/>
+                                <!-- The tray balloons (MainWindow's AlertThrottle): kept in the app's own state, not in bruce.config.json -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Setting.Tile}"><TextBlock Text="&#xE7E7;" Style="{StaticResource Setting.Glyph}"/></Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Show a notification for new detections" Style="{StaticResource Setting.Title}"/>
+                                        <TextBlock Text="Only while the window is minimized or in the tray: at most one per program every 10 minutes, and one summary for the rest. A problem with monitoring itself is always shown. Applies immediately."
+                                                   Style="{StaticResource Setting.Caption}"/>
+                                    </StackPanel>
+                                    <ToggleButton Grid.Column="2" Style="{StaticResource Switch}" Margin="18,0,0,0" VerticalAlignment="Center"
+                                                  IsChecked="{Binding ShowDetectionNotifications}" AutomationProperties.Name="Show a notification for new detections"/>
                                 </Grid>
                                 <Border Style="{StaticResource Rule}"/>
                                 <WrapPanel>

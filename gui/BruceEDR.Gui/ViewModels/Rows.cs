@@ -294,6 +294,13 @@ public sealed class EventRow
     /// <summary>"Would contain" or "Would not contain" on the line the engine writes in monitor mode after a contain verdict; "" otherwise.</summary>
     public string StateWord { get; }
 
+    /// <summary>The line names its program by the full path, so Allow can name exactly that file.</summary>
+    public bool CanAllow => HasProcess && System.IO.Path.IsPathFullyQualified(Raw.Image ?? "");
+    /// <summary>The tooltip of the Allow item on this line: what it does, or why it is off.</summary>
+    public string AllowHint => HasProcess
+        ? ProgramAllow.Hint(true, false, Raw.Image ?? "", Process)
+        : "This line is about BruceEDR itself, not about a program.";
+
     private readonly DateTime _arrivedUtc = DateTime.UtcNow;
     /// <summary>True for a couple of seconds after arrival, so only new rows flash, not a re-filtered list.</summary>
     public bool IsFresh => DateTime.UtcNow - _arrivedUtc < TimeSpan.FromSeconds(2);

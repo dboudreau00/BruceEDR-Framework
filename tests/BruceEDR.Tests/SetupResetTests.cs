@@ -120,11 +120,11 @@ public sealed class SetupResetTests : IDisposable
         string? source = null;
         for (int i = 0; i < 10 && dir is not null && source is null; i++, dir = dir.Parent)
         {
-            var probe = Path.Combine(dir.FullName, "gui", "BruceEDR.Gui", "ViewModels", "WatchlistViewModel.cs");
+            var probe = Path.Combine(dir.FullName, "gui", "BruceEDR.Gui", "ViewModels", "Exceptions", "ProgramAllow.cs");
             if (File.Exists(probe)) source = File.ReadAllText(probe);
         }
         Assert.NotNull(source);
-        Assert.Contains(SetupReset.DashboardAllowNote + " on ", source);
+        Assert.Contains("$\"{SetupReset.DashboardAllowNote} on {date}", source);   // the Allow of the Dashboard and Live events (3.11)
         // ...and the baseline scan's tag is the shared constant, not a second copy.
         Assert.Contains("SetupReset.BaselineNoteTag", File.ReadAllText(FindFile("Security", "BaselineScanner.cs")));
     }
