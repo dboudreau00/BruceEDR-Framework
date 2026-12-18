@@ -146,7 +146,7 @@ public static class BuiltinRuleText
 
         ["builtin-exfil-chain"] = E(
             "Outbound connection soon after staging an archive",
-            "The process connected to an outside address within the correlation window after it staged an archive. That is the last step of collect, stage, exfiltrate: the moment stolen data can leave. It is why the order of events matters more than any single event.",
+            "The process connected to an outside address within the correlation window after it staged an archive, and it had collected something first: it read a credential or secret store, or another check found it gathering data. That is the last step of collect, stage, exfiltrate: the moment stolen data can leave. It is why the order of events matters more than any single event. An installer or a download that unpacks an archive and then connects collected nothing, so it is not counted.",
             "A user uploading a file they just zipped, or a backup tool, looks identical. Check the destination: who owns it, whether this computer has used it before, and how much was sent."),
 
         ["builtin-flagged-egress"] = E(

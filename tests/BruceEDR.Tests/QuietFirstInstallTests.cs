@@ -102,4 +102,44 @@ public sealed class QuietFirstInstallTests
         Assert.Equal(4, surface.ForPid(1000).Count(e => e.Beaconing));
         Assert.Equal(35, engine.SnapshotOne(1000)!.ReasonLog.Where(r => r.RuleId == "builtin-beacon").Sum(r => r.Points));
     }
+
+    // ------------------------------------------------------------------ collect, stage, send (E2)
+
+    private const string Setup = Alex + @"\Downloads\VendorSetup.exe";
+    private const string Ps = @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+
+    [Fact]
+    public void A_connection_after_unpacking_an_archive_is_not_exfiltration_when_nothing_was_collected()
+    {
+        // Every installer, package manager and curl -o writes an archive into Temp and then connects.
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "VendorSetup.exe", Setup, SignedUser("Vendor Ltd", Setup));
+        sim.File(1000, Alex + @"\AppData\Local\Temp\is-ABCDE.tmp\data1.cab", "create");
+        sim.Net(1000, "93.184.216.34");
+        Assert.Equal(0, PointsOf(sim, 1000, "builtin-exfil-chain"));       // was 45
+    }
+
+    [Fact]
+    public void A_process_that_read_a_credential_store_then_staged_and_sent_still_scores_collect_stage_send()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "powershell.exe", Ps, SignedAdmin("Microsoft Windows", Ps), "powershell.exe -File loot.ps1", trusted: true);
+        sim.File(1000, Alex + @"\AppData\Local\Google\Chrome\User Data\Default\Login Data");
+        sim.File(1000, Alex + @"\AppData\Local\Temp\loot.zip", "create");
+        sim.Net(1000, "203.0.113.50");
+        Assert.Equal(45, PointsOf(sim, 1000, "builtin-exfil-chain"));
+        Assert.Contains("collect", sim.Engine.SnapshotOne(1000)!.ReasonLog.Single(r => r.RuleId == "builtin-exfil-chain").Text);
+    }
+
+    [Fact]
+    public void Collection_a_rule_counted_before_the_archive_also_opens_the_chain()
+    {
+        // Compress-Archive over the user's documents is collection (T1560.001); no credential store is read.
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "powershell.exe", Ps, SignedAdmin("Microsoft Windows", Ps),
+            "powershell.exe -Command Compress-Archive -Path C:\\Users\\alex\\Documents -DestinationPath C:\\Users\\alex\\AppData\\Local\\Temp\\docs.zip", trusted: true);
+        sim.File(1000, Alex + @"\AppData\Local\Temp\docs.zip", "create");
+        sim.Net(1000, "203.0.113.50");
+        Assert.Equal(45, PointsOf(sim, 1000, "builtin-exfil-chain"));
+    }
 }

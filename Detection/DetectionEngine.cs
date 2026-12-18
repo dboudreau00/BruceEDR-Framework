@@ -1007,9 +1007,11 @@ public sealed class DetectionEngine
 
         if (p.ArchiveStagedUtc is { } t && s.TimestampUtc - t <= _window)
         {
+            // Collect, stage, send: only a process that collected something first. Every installer, package manager and
+            // curl -o writes an archive into Temp and then connects, and each of them scored 45 for it.
             // Once per address and for a few addresses: every connection in the window used to add 45.
-            if (Repeats(p, "builtin-exfil-chain", s.RemoteAddress ?? ""))
-                Score(p, 45, $"Outbound to {endpoint} shortly after staging an archive (collect->exfil)",
+            if (Collected(p) && Repeats(p, "builtin-exfil-chain", s.RemoteAddress ?? ""))
+                Score(p, 45, $"Outbound to {endpoint} shortly after staging an archive of what it collected (collect, stage, send)",
                       "builtin-exfil-chain", Tech("T1041", "T1567"), s.TimestampUtc);
         }
         // Once per address and for a few addresses only. Scored per connection, a browser that one false
@@ -1027,6 +1029,29 @@ public sealed class DetectionEngine
 
         AnalyzeBeacon(p, endpoint, s.TimestampUtc);
     }
+
+    /// <summary>
+    /// The process collected something before it staged an archive and connected: it read a credential or secret store, or
+    /// a reason that counted for it names a collection technique (data from the local system, automated collection,
+    /// archiving with a utility, credentials from stores, files or memory, web session cookies).
+    /// </summary>
+    private static bool Collected(ThreatProfile p)
+    {
+        if (p.CredentialAccessUtc is not null) return true;
+        foreach (var r in p.ReasonLog)
+            if (r.Points > 0 && r.Techniques.Any(IsCollectionTechnique)) return true;
+        return false;
+    }
+
+    private static bool IsCollectionTechnique(string t)
+        => t.Equals("T1005", StringComparison.OrdinalIgnoreCase) || t.Equals("T1119", StringComparison.OrdinalIgnoreCase) ||
+           t.Equals("T1560.001", StringComparison.OrdinalIgnoreCase) || t.Equals("T1539", StringComparison.OrdinalIgnoreCase) ||
+           InFamily(t, "T1555") || InFamily(t, "T1552") || InFamily(t, "T1003");
+
+    /// <summary>The technique, or one of its sub-techniques: "T1555" and "T1555.003" are both in the T1555 family.</summary>
+    private static bool InFamily(string technique, string family)
+        => technique.Equals(family, StringComparison.OrdinalIgnoreCase) ||
+           technique.StartsWith(family + ".", StringComparison.OrdinalIgnoreCase);
 
     // ------------------------------------------------------- builtin rules (v2)
 
