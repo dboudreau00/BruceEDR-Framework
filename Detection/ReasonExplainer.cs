@@ -231,7 +231,7 @@ public static class BuiltinRuleText
 
         ["builtin-beacon"] = E(
             "Regular check-in pattern to one address",
-            "Connections to one address came at a steady rhythm. Software that checks in for orders (a beacon) does this, and a little random delay (jitter) is added to hide it, so the check measures the median gap and how much the gaps vary rather than asking for equal gaps. A wide random delay, or a beacon slower than the observation window, defeats it.",
+            "Connections to one address came at a steady rhythm. Software that checks in for orders (a beacon) does this, and a little random delay (jitter) is added to hide it, so the check measures the median gap and how much the gaps vary rather than asking for equal gaps. A wide random delay, or a beacon slower than the observation window, defeats it. It counts once per process, and who runs the poller decides the points: nothing for a Windows component or a signed program installed where only administrators write, 15 for a signed program in a folder users can write, the full score for anything else and always for a shell, script engine or proxy program. Every address that keeps the rhythm stays marked on the network map.",
             "Update checkers, mail clients and telemetry agents poll on a schedule and look the same. Correlate with the program's path and signer and with who owns the destination."),
 
         ["builtin-pe-packed"] = E(

@@ -1,0 +1,105 @@
+using BruceEDR.Analysis;
+using BruceEDR.Api;
+using BruceEDR.Core;
+using BruceEDR.Detection;
+using BruceEDR.Security;
+using Xunit;
+using static BruceEDR.Tests.FirstInstallScoreTests;
+
+namespace BruceEDR.Tests;
+
+/// <summary>
+/// 3.11 "quiet out of the box": what ordinary software does on a new install no longer adds up to a verdict, while the
+/// same behaviour from an unsigned program, or from a shell, script engine or proxy program, still scores in full. Each
+/// test names the check it is about. Pids and paths are invented; nothing on this PC is opened.
+/// </summary>
+public sealed class QuietFirstInstallTests
+{
+    private const string Alex = @"C:\Users\alex";
+    private const string Sync = @"C:\Program Files\Vendor\Sync\sync.exe";
+    private const string UserSync = Alex + @"\AppData\Local\Vendor\Sync\sync.exe";
+    private const string Implant = Alex + @"\AppData\Roaming\Updater\svc.exe";
+    private const string Rundll = @"C:\Windows\System32\rundll32.exe";
+
+    private static int PointsOf(Sim sim, int pid, string ruleId)
+        => sim.Engine.SnapshotOne(pid)?.ReasonLog.Where(r => r.RuleId == ruleId).Sum(r => r.Points) ?? 0;
+
+    /// <summary>Connections to each address every 60 s for 12 minutes, a second or two apart from each other.</summary>
+    private static void Poll(Sim sim, int pid, params string[] addresses)
+    {
+        for (int i = 0; i < 12; i++)
+            for (int a = 0; a < addresses.Length; a++) { sim.At(10 + i * 60 + a * 2 + (i % 3) * 0.5); sim.Net(pid, addresses[a]); }
+    }
+
+    // ------------------------------------------------------------------ beaconing (E1)
+
+    [Fact]
+    public void A_signed_program_installed_where_only_administrators_write_polling_on_a_schedule_is_not_scored_for_it()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "sync.exe", Sync, SignedAdmin("Vendor Inc", Sync));
+        Poll(sim, 1000, "52.96.108.34", "13.107.42.14", "20.190.159.64");
+        Assert.Equal(0, sim.Score(1000));                                  // was 120: 35 an address and 5 a flagged address
+        var line = Assert.Single(sim.Engine.SnapshotOne(1000)!.ReasonLog, r => r.RuleId == "builtin-beacon");
+        Assert.Equal(0, line.Points);
+        Assert.Contains("installed where only administrators", line.Text);
+    }
+
+    [Fact]
+    public void A_signed_program_in_a_folder_users_can_write_polling_on_a_schedule_scores_15_once()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "sync.exe", UserSync, SignedUser("Vendor Inc", UserSync));
+        Poll(sim, 1000, "52.96.108.34", "13.107.42.14");
+        Assert.Equal(15, PointsOf(sim, 1000, "builtin-beacon"));          // was 70
+        Assert.Contains(sim.Engine.SnapshotOne(1000)!.ReasonLog, r => r.Points == 15 && r.Text.StartsWith("A signed program polling on a schedule", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_unsigned_program_polling_scores_the_full_beacon_once_however_many_addresses_it_polls()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "svc.exe", Implant, Unsigned(false, Implant));
+        Poll(sim, 1000, "203.0.113.77");
+        Assert.Equal(35, sim.Score(1000));                                 // the lone implant stays at 35 (decision D4)
+
+        var many = new Sim(Neutral);
+        many.Start(1000, 900, "svc.exe", Implant, Unsigned(false, Implant));
+        Poll(many, 1000, "203.0.113.77", "198.51.100.9", "192.0.2.44");
+        Assert.Equal(35, PointsOf(many, 1000, "builtin-beacon"));          // was 105: one process beaconing is one finding
+    }
+
+    [Fact]
+    public void A_script_or_proxy_host_polling_scores_the_full_beacon_whoever_signed_it()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "rundll32.exe", Rundll, SignedAdmin("Microsoft Windows", Rundll), "rundll32.exe", trusted: true);
+        Poll(sim, 1000, "203.0.113.77");
+        Assert.Equal(35, PointsOf(sim, 1000, "builtin-beacon"));
+    }
+
+    [Fact]
+    public void Every_beaconing_address_stays_marked_on_the_api_surface_after_the_first_has_scored()
+    {
+        var clock = new ManualClock(new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc));
+        var surface = new ApiSurfaceInventory(clock);
+        var engine = new DetectionEngine(new EngineOptions { WarnThreshold = 50, QuarantineThreshold = 80, BeaconScore = 35 }, _ => false,
+            new EngineDependencies
+            {
+                Clock = clock, Tree = new ProcessTree(clock), Beacons = new BeaconAnalyzer(clock, 6), Surface = surface,
+                ResolveProcessName = null, Standing = (_, _) => Unsigned(false, Implant),
+            });
+        var start = clock.UtcNow;
+        engine.Ingest(new Signal { Kind = SignalKind.ProcessStart, Pid = 1000, ParentPid = 900, ProcessName = "svc.exe", ImagePath = Implant, TimestampUtc = start });
+        string[] addresses = { "203.0.113.77", "198.51.100.9", "192.0.2.44", "203.0.113.200" };
+        for (int i = 0; i < 12; i++)
+            for (int a = 0; a < addresses.Length; a++)
+            {
+                var at = start.AddSeconds(10 + i * 60 + a * 2);
+                clock.Set(at);
+                engine.Ingest(new Signal { Kind = SignalKind.NetworkConnect, Pid = 1000, RemoteAddress = addresses[a], RemotePort = 443, TimestampUtc = at });
+            }
+        Assert.Equal(4, surface.ForPid(1000).Count(e => e.Beaconing));
+        Assert.Equal(35, engine.SnapshotOne(1000)!.ReasonLog.Where(r => r.RuleId == "builtin-beacon").Sum(r => r.Points));
+    }
+}

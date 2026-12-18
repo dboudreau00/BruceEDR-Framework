@@ -1644,12 +1644,29 @@ public sealed class DetectionEngine
         beacons.Observe(p.Pid, endpoint, whenUtc);
         var verdict = beacons.AnalyzeEndpoint(p.Pid, endpoint);
         if (verdict is null || !verdict.IsBeaconing) return;
-        if (!Repeats(p, "builtin-beacon", endpoint)) return;
-
+        // Every address polled on a schedule is marked on the network map, once.
+        if (!p.FiredOnce.Add("beacon-marked:" + endpoint)) return;
         _deps.Surface?.MarkBeaconing(p.Pid, endpoint, verdict.Confidence);
-        Score(p, _opt.BeaconScore, verdict.Explanation, "builtin-beacon",
-              Tech("T1071", "T1008"), whenUtc);
+
+        // One process polling on a schedule is one finding, scored for the first address. Ordinary pollers talk to several
+        // (a DNS-over-HTTPS primary and secondary, a CDN pool), so counting each address scored Firefox, sync clients and
+        // Windows services into "would contain" while an implant calling one address stayed at 35. Who runs the poller
+        // decides the points: nothing for a Windows component or a signed program installed where only administrators
+        // write, 15 for a signed program in a folder users can write, the full score for anything else. A shell, script
+        // engine or proxy program always gets the full score: it polls for whatever script it is running.
+        if (!p.FiredOnce.Add("builtin-beacon")) return;
+        if (!IsHost(p) && (PlatformOf(p).Length > 0 || StandingOf(p).Installed))
+            Score(p, 0, "Not counted: a Windows component or a signed program installed where only administrators write, " +
+                        "polling on a schedule: " + verdict.Explanation, "builtin-beacon", Tech(), whenUtc);
+        else if (SignedProgram(p))
+            Score(p, SignedBeaconScore, "A signed program polling on a schedule: " + verdict.Explanation, "builtin-beacon",
+                  Tech("T1071", "T1008"), whenUtc);
+        else
+            Score(p, _opt.BeaconScore, verdict.Explanation, "builtin-beacon", Tech("T1071", "T1008"), whenUtc);
     }
+
+    /// <summary>What a signed program in a folder users can write scores for polling on a schedule.</summary>
+    private const int SignedBeaconScore = 15;
 
     private static readonly int OwnPid = Environment.ProcessId;
 
