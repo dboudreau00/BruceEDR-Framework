@@ -164,6 +164,13 @@ public sealed class EngineDependencies
     public Func<int, bool?>? ProcessTrust { get; init; }
 
     /// <summary>
+    /// Changes when a config reload changes who is trusted (the trusted-publisher list, pinned thumbprints). The engine then
+    /// drops every process's signature verdict, discount line included, and judges the flagged ones again at once. Null,
+    /// the default, never changes.
+    /// </summary>
+    public Func<long>? TrustVersion { get; init; }
+
+    /// <summary>
     /// True under the neutral monitoring profile: a program reading a folder named after itself is not scored for it. Read on
     /// every signal, so a profile change applies live. Null, the default, is the aggressive profile.
     /// </summary>
@@ -322,6 +329,7 @@ public sealed class DetectionEngine
         _bursts = new FileBurstAnalyzer(opt.MassRenameMinFiles, opt.MassRenameWindow, opt.RansomNoteMinFolders, opt.RecoveryInhibitedWindow);
         Apply(opt.WarnThreshold, opt.QuarantineThreshold,
               (int)opt.CorrelationWindow.TotalSeconds, opt.TrustDiscount);
+        _trustVersion = ReadTrustVersion();
     }
 
     /// <summary>Number of processes currently tracked. Exposed for metrics and tests.</summary>
@@ -346,6 +354,7 @@ public sealed class DetectionEngine
         _sideResults.Clear();
         MaybePrune();
         ApplyExceptionsChange(_clock.UtcNow);
+        ApplyTrustChange(_clock.UtcNow);
 
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
             return results;
@@ -621,6 +630,7 @@ public sealed class DetectionEngine
     {
         ApplyWatchlistChange();
         ApplyExceptionsChange(_clock.UtcNow);
+        ApplyTrustChange(_clock.UtcNow);
         var list = new List<ProfileSnapshot>();
         foreach (var p in _profiles.Values)
         {
@@ -740,6 +750,46 @@ public sealed class DetectionEngine
 
     private const string ExceptedKey = "exception:";
     private const string TakenBackKey = "exception-taken-back:";
+
+    private long _trustVersion;
+
+    private long ReadTrustVersion()
+    {
+        try { return _deps.TrustVersion?.Invoke() ?? 0; }
+        catch { return _trustVersion; }
+    }
+
+    /// <summary>
+    /// A reload changed who is trusted. The signature verdict was taken once per process, so a publisher trusted while its
+    /// program ran (Settings says the change applies live) changed nothing for that program, and one taken off the list
+    /// kept its discount. Every profile's verdict is dropped, discount line included, and the flagged ones are judged again
+    /// at once, so their rows change now; the others are judged when they next reach the warn score. Owner thread only.
+    /// </summary>
+    private void ApplyTrustChange(DateTime now)
+    {
+        if (_deps.TrustVersion is null) return;
+        long version = ReadTrustVersion();
+        if (version == _trustVersion) return;
+        _trustVersion = version;
+        foreach (var p in _profiles.Values)
+        {
+            if (!p.SignatureChecked && !p.Trusted) continue;
+            p.SignatureChecked = false;
+            p.SignatureAttempts = 0;
+            if (p.Trusted)
+            {
+                p.Trusted = false;
+                // The discount line goes with the verdict; Reasons and ReasonLog are kept in step, one line each.
+                for (int i = p.ReasonLog.Count - 1; i >= 0; i--)
+                {
+                    if (!string.Equals(p.ReasonLog[i].RuleId, "builtin-trust-discount", StringComparison.Ordinal)) continue;
+                    p.ReasonLog.RemoveAt(i);
+                    if (i < p.Reasons.Count) p.Reasons.RemoveAt(i);
+                }
+            }
+            if (p.Score >= _warn) CheckTrust(p, now);
+        }
+    }
 
     private static string NoteOf(DetectionException e) => e.Note.Length > 0 ? $" ({e.Note})" : "";
 

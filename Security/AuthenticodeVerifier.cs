@@ -29,7 +29,29 @@ public sealed class AuthenticodeVerifier
 
     public AuthenticodeVerifier(AllowlistConfig allow) => _allow = allow;
 
-    public void UpdateAllowlist(AllowlistConfig allow) => _allow = allow;
+    private long _allowlistVersion;
+
+    /// <summary>
+    /// Changes whenever an update changes who is trusted: the publishers, the pinned thumbprints, subject matching or
+    /// revocation checking. A holder of trust verdicts (the detection engine) compares it to tell that its verdicts are
+    /// stale, so a publisher trusted or no longer trusted applies to programs that are already running.
+    /// </summary>
+    public long AllowlistVersion => Interlocked.Read(ref _allowlistVersion);
+
+    public void UpdateAllowlist(AllowlistConfig allow)
+    {
+        var before = _allow;
+        _allow = allow;
+        if (!SameTrust(before, allow)) Interlocked.Increment(ref _allowlistVersion);
+    }
+
+    /// <summary>True when the two lists trust exactly the same files (publisher names compare without case, as they match).</summary>
+    private static bool SameTrust(AllowlistConfig a, AllowlistConfig b)
+        => a.AllowSubjectMatch == b.AllowSubjectMatch && a.CheckRevocation == b.CheckRevocation &&
+           new HashSet<string>(a.Publishers ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase)
+               .SetEquals(b.Publishers ?? Array.Empty<string>()) &&
+           new HashSet<string>((a.Thumbprints ?? Array.Empty<string>()).Select(NormalizeThumbprint), StringComparer.OrdinalIgnoreCase)
+               .SetEquals((b.Thumbprints ?? Array.Empty<string>()).Select(NormalizeThumbprint));
 
     /// <summary>
     /// True when <paramref name="publisher"/>, a name a valid signature carries, is on the trusted-publisher list and

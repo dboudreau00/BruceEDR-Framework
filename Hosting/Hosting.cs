@@ -332,6 +332,8 @@ public sealed partial class Composition : IDisposable
             TrustedPublisher = verifier.IsAllowlistedPublisher,
             // Says when a process cannot be read (exited, access denied), so its file is judged by path instead.
             ProcessTrust = verifier.TrustOfProcess,
+            // A reload that changes who is trusted is applied to the processes already scored.
+            TrustVersion = () => verifier.AllowlistVersion,
             SelfPid = Environment.ProcessId
         };
 

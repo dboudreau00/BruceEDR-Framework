@@ -102,4 +102,90 @@ public sealed class TrustJudgementTests
         Assert.True(sim.Engine.SnapshotOne(1001)!.Trusted);
         Assert.Equal("A", sim.VerdictOf(1001, out _, out _));
     }
+
+    // ------------------------------------------------------------------ trust changes apply live (E17)
+
+    private const string Agent = @"C:\Program Files\Vendor\Agent\agent.exe";
+
+    /// <summary>An engine whose trusted-publisher list a test edits, as a config reload does, with the list's version.</summary>
+    private sealed class Reloadable
+    {
+        public readonly HashSet<string> Publishers = new(StringComparer.OrdinalIgnoreCase) { "Microsoft Windows", "Microsoft Corporation" };
+        public long Version = 1;
+        public readonly DetectionEngine Engine;
+        private readonly ManualClock _clock = new(new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc));
+
+        public Reloadable(ImageStanding standing)
+        {
+            Engine = new DetectionEngine(new EngineOptions { WarnThreshold = 50, QuarantineThreshold = 80, TrustDiscount = 30 },
+                pid => pid == 1000 && standing.Signed && Publishers.Contains(standing.Publisher),
+                new EngineDependencies
+                {
+                    Clock = _clock, Tree = new ProcessTree(_clock), Rules = ShippedRules(), ResolveProcessName = null,
+                    Standing = (pid, known) => pid is 1000 or 0 ? standing : ImageStanding.Unknown,
+                    TrustedPublisher = pub => Publishers.Contains(pub),
+                    TrustVersion = () => Version,
+                });
+        }
+
+        public void Feed(Signal s) => Engine.Ingest(s with { TimestampUtc = _clock.UtcNow });
+    }
+
+    /// <summary>The agent reads Chrome's saved logins (45) and writes its Run value (25): 70, a warning.</summary>
+    private static Reloadable FlaggedAgent()
+    {
+        var rig = new Reloadable(SignedAdmin("Vendor Inc", Agent));
+        rig.Feed(new Signal { Kind = SignalKind.ProcessStart, Pid = 1000, ParentPid = 700, ProcessName = "agent.exe", ImagePath = Agent });
+        rig.Feed(new Signal { Kind = SignalKind.FileCreate, Pid = 1000, FilePath = @"C:\Users\alex\AppData\Local\Google\Chrome\User Data\Default\Login Data", Detail = "open" });
+        rig.Feed(new Signal { Kind = SignalKind.RegistryWrite, Pid = 1000, RegistryKey = RunKey, RegistryValue = "Agent", Detail = "set-value" });
+        return rig;
+    }
+
+    [Fact]
+    public void Trusting_a_publisher_on_reload_discounts_its_running_programs_at_once()
+    {
+        var rig = FlaggedAgent();
+        var before = rig.Engine.SnapshotOne(1000)!;
+        Assert.Equal(70, before.Score);
+        Assert.False(before.Trusted);
+
+        rig.Publishers.Add("Vendor Inc");
+        rig.Version++;
+        var row = Assert.Single(rig.Engine.Snapshot(onlyContained: false), s => s.Pid == 1000);
+        Assert.True(row.Trusted);
+        Assert.Equal(40, row.VerdictScore);
+        Assert.Single(row.ReasonLog, r => r.RuleId == "builtin-trust-discount");
+    }
+
+    [Fact]
+    public void Taking_a_publisher_off_the_list_takes_its_discount_away()
+    {
+        var rig = FlaggedAgent();
+        rig.Publishers.Add("Vendor Inc");
+        rig.Version++;
+        Assert.True(rig.Engine.Snapshot(onlyContained: false).Single(s => s.Pid == 1000).Trusted);
+
+        rig.Publishers.Remove("Vendor Inc");
+        rig.Version++;
+        var row = rig.Engine.Snapshot(onlyContained: false).Single(s => s.Pid == 1000);
+        Assert.False(row.Trusted);
+        Assert.Equal(70, row.VerdictScore);
+        Assert.DoesNotContain(row.ReasonLog, r => r.RuleId == "builtin-trust-discount");
+        Assert.DoesNotContain(row.Reasons, r => r.Contains("Signed by a trusted publisher"));
+    }
+
+    [Fact]
+    public void The_verifier_says_a_reload_changed_who_is_trusted_only_when_it_did()
+    {
+        var verifier = new AuthenticodeVerifier(new BruceEDR.Configuration.AllowlistConfig());
+        long v0 = verifier.AllowlistVersion;
+        verifier.UpdateAllowlist(new BruceEDR.Configuration.AllowlistConfig());                       // the same list again
+        verifier.UpdateAllowlist(new BruceEDR.Configuration.AllowlistConfig { Publishers = new[] { "microsoft windows", "MICROSOFT CORPORATION" } });
+        Assert.Equal(v0, verifier.AllowlistVersion);
+        verifier.UpdateAllowlist(new BruceEDR.Configuration.AllowlistConfig { Publishers = new[] { "Microsoft Windows", "Microsoft Corporation", "Vendor Inc" } });
+        Assert.NotEqual(v0, verifier.AllowlistVersion);
+        long v1 = verifier.AllowlistVersion;
+        verifier.UpdateAllowlist(new BruceEDR.Configuration.AllowlistConfig { Publishers = new[] { "Microsoft Windows", "Microsoft Corporation", "Vendor Inc" }, Thumbprints = new[] { "AB CD EF" } });
+        Assert.NotEqual(v1, verifier.AllowlistVersion);
+    }
 }
