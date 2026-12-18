@@ -442,12 +442,17 @@
                                             <TextBlock Text="Enforce" Style="{StaticResource Setup.RowTitle}"/>
                                             <TextBlock Style="{StaticResource Setup.Caption}"
                                                        Text="Runs the response playbook by itself: a process that scores high and is not from a publisher you trust is suspended, cut off from the network, and has its staged files moved to the vault. A script host such as PowerShell is suspended only when it also read saved credentials; otherwise it is logged, and its network access is never blocked."/>
-                                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                            <!-- A grid, not a horizontal stack, so the warning wraps to its last word at any width -->
+                                            <Grid Margin="0,8,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
                                                 <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12"
                                                            Foreground="{StaticResource Brush.Watch}" Margin="0,2,6,0" VerticalAlignment="Top"/>
-                                                <TextBlock Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Watch}"
+                                                <TextBlock Grid.Column="1" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Watch}" TextWrapping="Wrap"
                                                            Text="Watch monitor mode on this machine first. Software you build yourself, or that is signed by a publisher you have not trusted, can score high."/>
-                                            </StackPanel>
+                                            </Grid>
                                         </StackPanel>
                                     </Grid>
                                 </RadioButton>

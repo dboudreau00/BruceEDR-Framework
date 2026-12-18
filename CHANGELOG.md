@@ -2,6 +2,16 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.10.1] - 2026-12-18
+
+### Fixed
+
+- **Set-up:** the Enforce warning wraps to its last word instead of stopping partway at any window width.
+- **Dashboard:** below the width the verdict table needs, the inspector goes under the table, so state chips and first-seen times are no longer cut. FIRST SEEN is wide enough for its time. A long health chip wraps under "Monitor health" instead of shortening the heading, and the filter box says "Filter" when it is narrow.
+- **Sidebar:** an unconfirmed service reads "Monitoring unconfirmed", with the full words in the tooltip. The machine card says "set-up open" only while set-up is open. In the compact sidebar the status dot sits inside the machine tile and is no longer clipped.
+- **Insights:** the empty-state message wraps instead of ending mid-sentence.
+- **API surface:** the Beaconing and Plaintext HTTP captions are short enough to show whole.
+
 ## [3.10.0] - 2026-12-17
 
 ### Added

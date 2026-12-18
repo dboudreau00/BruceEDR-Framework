@@ -114,7 +114,7 @@
                         <StackPanel>
                             <TextBlock Text="Beaconing" Style="{StaticResource Kpi.Label}" Margin="0,0,28,0"/>
                             <TextBlock Text="{Binding BeaconCount}" Style="{StaticResource Kpi.Value}" Foreground="{StaticResource Brush.Watch}"/>
-                            <TextBlock Text="Flagged by the beacon check" Style="{StaticResource Kpi.Caption}"/>
+                            <TextBlock Text="Beacon check matches" Style="{StaticResource Kpi.Caption}"/>
                         </StackPanel>
                         <TextBlock Text="&#xE945;" Style="{StaticResource KpiIcon}" Foreground="{StaticResource Brush.Watch}"/>
                     </Grid>
@@ -134,7 +134,7 @@
                         <StackPanel>
                             <TextBlock Text="Plaintext HTTP" Style="{StaticResource Kpi.Label}" Margin="0,0,28,0"/>
                             <TextBlock Text="{Binding PlaintextCount}" Style="{StaticResource Kpi.Value}"/>
-                            <TextBlock Text="Judged by the port number" Style="{StaticResource Kpi.Caption}"/>
+                            <TextBlock Text="Based on port number" Style="{StaticResource Kpi.Caption}"/>
                         </StackPanel>
                         <TextBlock Text="&#xE785;" Style="{StaticResource KpiIcon}" Foreground="{StaticResource Brush.Mist}"/>
                     </Grid>
