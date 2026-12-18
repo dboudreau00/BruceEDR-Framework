@@ -2,6 +2,57 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.11.0] - 2026-12-18
+
+Quiet out of the box. An audit ran 62 everyday activities (browsers, installers, package managers, sync clients, game launchers, backup agents, Windows services) through the real engine and the shipped rules under the neutral profile a new install starts on: 20 of them reached "Would contain" and 8 more warned. Now every ordinary one is quiet except Chocolatey's install line (a warning: it is a download-and-run line) and two kept by decision (see Known limits), while every attack case still warns or contains and every replay, education incident, rule challenge and self-test result is unchanged. A false positive can now be handled in two clicks without opening a hiding place.
+
+### Added
+
+- **Stop one rule for one program.** "Stop one rule for this program..." on a Dashboard row and in the "more" menu lists the rules the process really scored by; the chosen rule stops counting for that program only, and every other rule keeps watching it. Entries live in `bruce.config.json` (`detection.exceptions`), so an upgrade does not undo them, and adding one takes back what that rule had already given the running program. A program is named by its path where only administrators can write, by its path and publisher (or SHA-256) elsewhere, and a script host must also be narrowed to the program that starts it or a part of its command line. An entry that names too little is skipped and the log says why.
+- **Allow where people look.** "Allow this program..." on the Dashboard row menu, as a labelled button under Suspend, Release and End, and on a Live events line; its tooltip says why when it is off. A signed program in a folder a standard user can write is allowed by its path and publisher (watchlist `path` entries gain an optional `signer`), so its updates stay allowed while a different or unsigned file at that path does not.
+- **Mark reviewed (false positive).** The row leaves the list, stops keeping the header red, and the incident is tagged "False positive"; it comes back if the program does something new.
+- **The app follows the service.** With the BruceEDR service installed, its detections fill the Dashboard and Live events and raise notifications, and Allow, Stop one rule and Mark reviewed work on them. "Monitor even when this app is closed", on the set-up page and in Settings, installs the service from the app.
+- **Closing the window asks** while the app monitors: keep monitoring in the tray (the default), stop monitoring and close, or cancel.
+- **Vault files in the inspector**: the files containment moved to the vault for the selected process, with "Restore files". `BruceEDR.exe --vault list` and `--vault restore <id>` work with no engine running.
+- **Check this PC**, on the set-up page and in Settings, runs the doctor's read-only checks inside the app.
+- **The incident and audit logs roll over** at `telemetry.maxFileMegabytes` (64 MB by default), keeping `telemetry.keepFiles` (5) older files; the audit chain carries on across them. `--doctor` checks their size.
+- **`BruceEDR.exe --purge`** removes BruceEDR's data from the PC (app data, ProgramData, logs, triage, and the vault only with `--include-vault`), after listing it and asking. It keeps the config and the program files.
+- Rule fields `browser`, `signedProgram` and `installedProgram`, which judge a program by its file and signature, never by its name.
+- Settings > Interface: "Show a notification for new detections". Settings > Alert forwarding shows whether the Forwarder companion is installed.
+
+### Changed
+
+- **Beaconing** is scored once per process, and who runs the program decides the points: nothing for a Windows component or a signed program installed where only administrators write, 15 for a signed program in a folder users can write, 35 for anything else and always for a shell or script host. Firefox with DNS over HTTPS, sync clients, Spotify and Windows services no longer reach a verdict on this alone.
+- **"Outbound after staging an archive"** needs something to have been collected first, so installers, pip, Chocolatey and `curl -o` no longer score it; stealers that collect, stage and send still do. Archives in a staging folder count once per process (15 for a signed program, 30 otherwise).
+- **A browser is no longer scored for the names its user visits** (paste sites, file drops, dynamic DNS and tunnels, long or random labels). A program that only has a browser's name still is.
+- Writing a Run value scores 25 for a signed program (40 for unsigned, 50 for a shell or `reg.exe`). `c2-framework-default-port` drops 7777, 8081 and 9001 and scores once per process. Signed, installed VNC software is not scored for its own modules. Extracting an archive is no longer scored as collection. A signed program registering its own per-user COM servers is not scored.
+- A signed launcher (Steam, a game launcher) opening a program it started for its overlay is not scored as injection, unless that program is a Windows program or a script host. A signed, installed program reading credential stores (a backup agent, a scanner not on the vendor list) is counted once: it can warn, not contain, on that alone.
+- **One list of programs that run whatever they are given** (shells, script engines, interpreters, proxy programs and the administration tools: reg, schtasks, sc, netsh, vssadmin, wbadmin, bcdedit, wevtutil, net) is never relieved for being signed and installed, never allowed and never excepted as a whole. Allow on one of them offers to stop one rule instead; "Trust signed apps" on the set-up page is now "Allow signed apps" and leaves them out, and its per-program mark reads "Allowed (never scored)".
+- **Notifications** appear only while the window is minimized or in the tray, at most one per program every 10 minutes, with a burst summed up in one "N more detections".
+- **Turning on enforce mode while monitoring** lists the processes shown as "Would contain" and asks whether to contain them if they act again, leave them as reported, or allow or except them first.
+- **Trusted publishers on page one** of the set-up screen: the publishers the first-start scan found are named there and saved only once they were seen.
+- **The installer selects the antivirus bridge (AvBridge)** on a fresh install, so the shipped config's Microsoft Defender detections and antivirus second opinion work out of the box. An upgrade keeps each companion feature as the PC had it.
+- **A quieter start**: no checkRevocation advice at every start (the doctor reports it), no companion hub lines unless a companion connects, one actionable antivirus bridge line, and one line per config reload that says what changed.
+- Integrations says when a feature needs a companion that is not installed instead of "switched off", and the Dashboard health row leaves out the antivirus queue without the bridge.
+
+### Fixed
+
+- **Two detection holes**: a shell, script engine or proxy program (PowerShell, rundll32) writing into another process, or holding stealer strings in memory, scored nothing, because these programs are signed and sit in System32.
+- **One Allow could switch off detection for every script on the PC**: an allow entry for a shell, script engine or interpreter is now refused, in the app and in the config.
+- A trusted program that had already exited when its events were scored (a short `schtasks` or `cmd /c` run by a script) lost its trusted-publisher discount; its file is now judged instead, only where only administrators can change it.
+- Trusting a publisher, or removing one, while its programs run now applies to them at once.
+- The first Start trusted every software publisher found in Program Files without showing them.
+- `--doctor` said detections reach the Windows event log; they go to `incidents.jsonl` and the audit log. Its install tip now says what the service changes for the app.
+- Start refused for a copy unpacked in Downloads now leads with the fix that works (copy the folder to Program Files, or use the MSI).
+- Rule challenges count a signer or install condition as identity, not behaviour. Two lessons name the set-up button and the narrow exception as the app now calls them. GETTING_STARTED's stale set-up wording and dashes.
+
+### Known limits
+
+- The audit's activities are modelled event sequences plus a few recorded ones; the lab pass confirmed what is listed in the release notes, not every program in the harness.
+- Kept by decision: `7z a -p` over Documents still reaches contain; Windows Terminal's console host seen by name only still warns (#111); a lone unsigned program calling one address on a schedule scores 35 and stays quiet.
+- In service mode the Dashboard shows detections from the moment the app opens (no history), and Suspend, Release and End belong to the service.
+- A process known only by its bare name when it exits cannot yet be judged by its file, so a warning raised before its image path arrives stays raised.
+
 ## [3.10.1] - 2026-12-18
 
 ### Fixed
