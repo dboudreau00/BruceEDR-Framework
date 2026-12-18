@@ -109,6 +109,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _ui = ui;
         _setAside = new ReviewedIncidents(ui?.ReviewedIncidents);
         Settings = new SettingsViewModel(configPath);
+        // Turning on enforce while monitoring names what is listed as "Would contain" and can leave it reported (EnforcePrompt).
+        Settings.WouldContainNow = WouldContainNow;
+        Settings.KeepReportedOnEnforce = keep => _host?.KeepReportedOnNextEnforce(keep);
         // Built here, filled when its tab is first opened: a look asks Windows (WMI) and must not slow the window down.
         Integrations = new IntegrationsViewModel(new IntegrationsSource(configPath, () => _composition));
         // The LEARN pages are replays: they run their own engine on a manual clock and never touch the one this app monitors with.
@@ -1161,21 +1164,40 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>The verdicts to list: all but the ones set aside that have done nothing new. Never one BruceEDR may hold.</summary>
     private IReadOnlyList<ProfileSnapshot> WithoutSetAside(IReadOnlyList<ProfileSnapshot> snaps)
     {
+        _setAsideNow = Array.Empty<ProfileSnapshot>();
         if (_setAside.Count == 0) return snaps;
         var listed = new List<ProfileSnapshot>(snaps.Count);
+        var hidden = new List<ProfileSnapshot>();
         bool forgot = false;
         foreach (var s in snaps)
         {
             if (!ReviewedIncidents.MayHold(s, IsMonitorOnly))
             {
                 var state = _setAside.Check(s);
-                if (state == ReviewState.Hidden) continue;
+                if (state == ReviewState.Hidden) { hidden.Add(s); continue; }
                 forgot |= state == ReviewState.CameBack;
             }
             listed.Add(s);
         }
+        _setAsideNow = hidden;
         if (forgot) SaveSetAside();
         return listed;
+    }
+
+    // The verdicts the last refresh kept off the list: switching to enforce re-arms them too, so the question names them.
+    private IReadOnlyList<ProfileSnapshot> _setAsideNow = Array.Empty<ProfileSnapshot>();
+
+    /// <summary>
+    /// The running processes enforce mode would contain the next time they act, for the enforce question: the rows listed as "Would
+    /// contain", and the ones set aside here that are. Empty while nothing runs here or during a replay.
+    /// </summary>
+    private IReadOnlyList<string> WouldContainNow()
+    {
+        if (!_isLive || _isReplay) return Array.Empty<string>();
+        var listed = Threats.Where(t => t.State == "Would contain" && !t.Ended).Select(t => $"{t.Name} (pid {t.Pid})");
+        var setAside = _setAsideNow.Where(s => s.Contained && s.ContainmentSkipped && s.WouldNotContain.Length == 0 && !s.Exited && !s.Terminated)
+                                   .Select(s => $"{s.ProcessName} (pid {s.Pid}, set aside on the Dashboard)");
+        return listed.Concat(setAside).ToArray();
     }
 
     private void EndSelected()

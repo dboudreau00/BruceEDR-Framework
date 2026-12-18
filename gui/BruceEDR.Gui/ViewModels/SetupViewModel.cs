@@ -697,14 +697,25 @@ public sealed class SetupViewModel : ViewModelBase
     /// Defaults to No so Enter cannot arm it by accident.
     /// </summary>
     internal static bool ConfirmEnforceMode(string title)
-        => MessageBox.Show(
-               "Enforce mode lets BruceEDR act without asking. It can suspend processes, block " +
-               "their network access with firewall rules, move files into the encrypted vault and, " +
-               "if auto-kill is on, end processes.\n\nUse it in a virtual machine with a snapshot, " +
-               "and run monitor mode there first: false positives are likely on developer and " +
-               "gaming PCs.\n\nTurn on enforce mode?",
-               title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
-           == MessageBoxResult.Yes;
+        => ConfirmEnforceMode(title, Array.Empty<string>()) == EnforceChoice.Confirmed;
+
+    /// <summary>
+    /// The same confirmation while monitoring, when processes are listed as "Would contain": it names them and asks what switching
+    /// should do to them (EnforcePrompt). Cancel, the default, saves nothing.
+    /// </summary>
+    internal static EnforceChoice ConfirmEnforceMode(string title, IReadOnlyList<string> wouldContain)
+    {
+        bool listed = wouldContain.Count > 0;
+        var answer = listed
+            ? MessageBox.Show(EnforcePrompt.WithRunning(wouldContain), title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel)
+            : MessageBox.Show(EnforcePrompt.Plain(), title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        return EnforcePrompt.Map(listed, answer switch
+        {
+            MessageBoxResult.Yes => PromptAnswer.Yes,
+            MessageBoxResult.No => PromptAnswer.No,
+            _ => PromptAnswer.Cancel,
+        });
+    }
 
     private static string[] SplitLines(string s)
         => s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
