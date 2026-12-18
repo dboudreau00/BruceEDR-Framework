@@ -40,6 +40,10 @@ public static class ConfigLimits
     public static readonly (int Min, int Max) MassRenameWindowSeconds = (5, 3600);
     public static readonly (int Min, int Max) RansomNoteMinFolders = (2, 64);
     public static readonly (int Min, int Max) RecoveryInhibitedWindowSeconds = (60, 86400);
+
+    /// <summary><c>telemetry.maxFileMegabytes</c> (0 is off) and <c>telemetry.keepFiles</c>: when the incident and audit logs roll over, and how many old files stay.</summary>
+    public static readonly (int Min, int Max) MaxFileMegabytes = (0, 4096);
+    public static readonly (int Min, int Max) KeepFiles = (1, LogRotation.MaxKeep);
 }
 
 public sealed class BruceConfig
@@ -175,6 +179,8 @@ public sealed class BruceConfig
         Detection.RansomNoteMinFolders = Within(Detection.RansomNoteMinFolders, ConfigLimits.RansomNoteMinFolders, "detection.ransomNoteMinFolders");
         Detection.RecoveryInhibitedWindowSeconds = Within(Detection.RecoveryInhibitedWindowSeconds, ConfigLimits.RecoveryInhibitedWindowSeconds, "detection.recoveryInhibitedWindowSeconds");
         Intel.HitScore = Within(Intel.HitScore, ConfigLimits.Score, "intel.hitScore");
+        Telemetry.MaxFileMegabytes = Within(Telemetry.MaxFileMegabytes, ConfigLimits.MaxFileMegabytes, "telemetry.maxFileMegabytes");
+        Telemetry.KeepFiles = Within(Telemetry.KeepFiles, ConfigLimits.KeepFiles, "telemetry.keepFiles");
         // "null" in the file would otherwise reach the policy builder as a null array.
         Detection.KernelExemptStores ??= Array.Empty<string>();
         Detection.KernelTrustedImages = (Detection.KernelTrustedImages ?? Array.Empty<KernelTrustedImageConfig>())
@@ -660,6 +666,16 @@ public sealed class TelemetryConfig
 
     /// <summary>How many sessions to keep; older ones are deleted on each save.</summary>
     public int SessionsKept { get; set; } = 30;
+
+    /// <summary>
+    /// The size, in megabytes, at which the incident log and the audit log roll over: the file is renamed with a number
+    /// (<c>incidents.1.jsonl</c>, <c>audit.1.log</c>; older ones move up one) and a new one starts. 0 turns this off, and the files
+    /// then grow without limit. Read when monitoring starts.
+    /// </summary>
+    public int MaxFileMegabytes { get; set; } = 64;
+
+    /// <summary>How many rolled-over files of each log are kept (1 to 100); the oldest is deleted when another rolls over.</summary>
+    public int KeepFiles { get; set; } = 5;
 }
 
 public sealed class SyslogConfig

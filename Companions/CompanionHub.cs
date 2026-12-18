@@ -205,9 +205,21 @@ public sealed class CompanionHub : IEventSink
         _stop = new CancellationTokenSource();
         _running = true;
         _acceptLoop = Task.Run(() => AcceptLoop(_stop.Token));
-        _o.Log?.Invoke($"companion hub: listening on the local pipe '{_pipeName}' (SYSTEM and Administrators only)");
+        // No line here: on a PC without companions the hub's lines were noise at every start that nobody could act on (U14).
+        // The core says what matters once the first companion connects (FirstConnection); a pipe that cannot open is still a warning.
         return true;
     }
+
+    /// <summary>
+    /// Called once per run, on the hub's thread, when the first companion says hello and before its <c>connected</c> line: the core
+    /// writes this run's event numbering then, which only a companion needs (docs/COMPANIONS.md). Set before <see cref="Start"/>.
+    /// </summary>
+    public Action? FirstConnection { get; set; }
+
+    private int _anyConnected;
+
+    /// <summary>True once a companion has connected in this run.</summary>
+    public bool AnyConnected => Volatile.Read(ref _anyConnected) == 1;
 
     private int MaxInstances => _o.MaxClients + 4;
 
@@ -407,6 +419,11 @@ public sealed class CompanionHub : IEventSink
             c.Pid = hi.Pid;
             where = $"companion '{c.Name}' (pid {c.Pid})";
             Register(c);
+            if (Interlocked.Exchange(ref _anyConnected, 1) == 0)
+            {
+                try { FirstConnection?.Invoke(); }
+                catch { /* a log line must never cost a companion its connection */ }
+            }
 
             long seq, firstSeq;
             lock (_gate) { seq = _last; firstSeq = OldestLocked(); }

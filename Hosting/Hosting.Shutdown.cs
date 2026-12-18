@@ -21,7 +21,8 @@ public sealed partial class Composition
         bool listening = false;
         try { listening = hub.Listening; } catch { }
         try { hub.Dispose(); } catch { }
-        if (!listening) return;
+        // A run that no companion connected to has no numbers anyone needs: its start line was never written either (U14).
+        if (!listening || !hub.AnyConnected) return;
         try
         {
             // After the stop: it hands a companion the events it had not had before it says goodbye, so what each one had been

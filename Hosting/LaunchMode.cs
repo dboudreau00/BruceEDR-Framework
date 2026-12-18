@@ -59,6 +59,10 @@ public enum LaunchMode
     Lookup,
     /// <summary>--submit &lt;file&gt; --service &lt;name&gt;: upload one file after a confirmation, when allowUpload is on. Starts no engine.</summary>
     Submit,
+    /// <summary>--purge [--include-vault] [--yes]: delete BruceEDR's data folders and run data after saying what and asking. Never the config or the program files.</summary>
+    Purge,
+    /// <summary>--vault list | --vault restore &lt;id&gt; [--force]: the quarantine vault while no engine runs.</summary>
+    Vault,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -87,6 +91,8 @@ public static class LaunchModes
         if (Has(args, "--watchdog")) return LaunchMode.Watchdog;
         if (Has(args, "--cleanup")) return LaunchMode.Cleanup;
         if (Has(args, "--doctor")) return LaunchMode.Doctor;
+        if (Has(args, "--purge")) return LaunchMode.Purge;
+        if (Has(args, "--vault")) return LaunchMode.Vault;
         if (Has(args, "--scout-test")) return LaunchMode.ScoutTest;
         if (Has(args, "--scout-set-password")) return LaunchMode.ScoutSetPassword;
         if (Has(args, "--scout-unlock")) return LaunchMode.ScoutUnlock;
@@ -117,7 +123,7 @@ public static class LaunchModes
 
     private static readonly string[] Commands =
     {
-        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor",
+        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor", "--purge",
         "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff",
         "--security-products",
         "--test-outputs", "--set-webhook-secret",
@@ -129,7 +135,9 @@ public static class LaunchModes
     private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
     /// <summary>Commands whose value may be left out: --exercise alone plays the whole set, --exercise 3 one incident.</summary>
     private static readonly string[] CommandsWithOptionalValue = { "--exercise", "--lessons", "--rule-challenge" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset", "--events", "--reveal" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset", "--events", "--reveal", "--include-vault", "--force" };
+    /// <summary>The vault command: a verb, and for restore the item's id.</summary>
+    private const string VaultCommand = "--vault";
     private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service", "--module", "--answers", "--hint", "--rule" };
 
     /// <summary>
@@ -138,7 +146,8 @@ public static class LaunchModes
     /// </summary>
     public static string? Problem(IReadOnlyList<string> args)
     {
-        var all = Commands.Concat(CommandsWithValue).Concat(CommandsWithTwoValues).Concat(CommandsWithOptionalValue).Concat(Switches).Concat(OptionsWithValue).ToArray();
+        var all = Commands.Concat(CommandsWithValue).Concat(CommandsWithTwoValues).Concat(CommandsWithOptionalValue).Concat(Switches).Concat(OptionsWithValue)
+            .Append(VaultCommand).ToArray();
         var commands = new List<string>();
         for (int i = 0; i < args.Count; i++)
         {
@@ -150,6 +159,22 @@ public static class LaunchModes
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                     return $"'{a}' needs a value after it, for example {a} {(string.Equals(a, "--speed", StringComparison.OrdinalIgnoreCase) ? "<n>" : string.Equals(a, "--module", StringComparison.OrdinalIgnoreCase) ? "<name>" : string.Equals(a, "--answers", StringComparison.OrdinalIgnoreCase) ? "<list>" : "<path>")}";
                 i++;
+                continue;
+            }
+            if (string.Equals(a, VaultCommand, StringComparison.OrdinalIgnoreCase))
+            {
+                // The word after it is the vault's own command; the vault command says when it is not one it has.
+                string? verb = i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[i + 1] : null;
+                if (verb is null)
+                    return "'--vault' needs list or restore after it, for example --vault list, or --vault restore <id>";
+                i++;
+                if (string.Equals(verb, "restore", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        return "'--vault restore' needs the id of the item after it, for example --vault restore <id> (--vault list shows the ids)";
+                    i++;
+                }
+                if (!commands.Contains(a, StringComparer.OrdinalIgnoreCase)) commands.Add(a);
                 continue;
             }
             if (CommandsWithOptionalValue.Any(c => string.Equals(c, a, StringComparison.OrdinalIgnoreCase)))
