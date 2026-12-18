@@ -423,8 +423,12 @@ public sealed class FirstInstallScoreTests
             }, 1000);
 
         const string steam = @"C:\Program Files (x86)\Steam\steam.exe";
-        const string eac = @"D:\SteamLibrary\steamapps\common\SomeGame\EasyAntiCheat\EasyAntiCheat_EOS.exe";
-        Add("Steam (user-writable) + overlay + EasyAntiCheat in a game library (probe 6)", s =>
+        // EasyAntiCheat's service sits where its installer puts it, a folder only administrators write (it was modelled inside
+        // the game library). Steam starts start_protected_game.exe for a game that uses it (the probe opened a pid that never
+        // started, which a live trace cannot hold: starts reach the engine ahead of other events).
+        const string eac = @"C:\Program Files (x86)\EasyAntiCheat_EOS\EasyAntiCheat_EOS.exe";
+        const string bootstrap = @"D:\SteamLibrary\steamapps\common\SomeGame\start_protected_game.exe";
+        Add("Steam (user-writable) + overlay + the EasyAntiCheat service (probe 6)", s =>
         {
             var st = SignedUser("Valve Corp.", steam);
             s.Start(1000, 900, "steam.exe", steam, st);
@@ -433,11 +437,12 @@ public sealed class FirstInstallScoreTests
             s.File(1001, Alex + @"\AppData\Local\Steam\htmlcache\Network\Cookies");
             s.File(1001, Alex + @"\AppData\Local\Steam\htmlcache\Local State");
             s.Start(1100, 1000, "SomeGame.exe", @"D:\SteamLibrary\steamapps\common\SomeGame\SomeGame.exe", Unsigned(false, @"D:\SteamLibrary\steamapps\common\SomeGame\SomeGame.exe"));
+            s.Start(1101, 1000, "start_protected_game.exe", bootstrap, SignedUser("Epic Games, Inc.", bootstrap));
             s.Open(1000, 1100, 0x1FFFFF);
             s.Open(1000, 1001, 0x1FFFFF);
             s.Open(1000, 1101, FullAccess);
             for (int i = 0; i < 8; i++) s.Net(1000, PublicIps[i]);
-            s.Start(1200, 4, "EasyAntiCheat_EOS.exe", eac, SignedUser("Epic Games, Inc.", eac));
+            s.Start(1200, 700, "EasyAntiCheat_EOS.exe", eac, SignedAdmin("Epic Games, Inc.", eac), serviceAccount: true);
             for (int t = 2000; t < 2040; t++) s.Open(1200, t, 0x1FFFFF);
         }, 1000, 1001, 1200);
 
@@ -885,6 +890,63 @@ public sealed class FirstInstallScoreTests
         var miss = ModelledRows().Single(r => r.Program.StartsWith("SHOULD SCORE", StringComparison.Ordinal));
         Assert.Equal("Q", Run(miss, Aggressive).Verdict);
         Assert.Equal("Q", Run(miss, Neutral).Verdict);
+    }
+
+    /// <summary>
+    /// Rows whose outcome is a decision, not a false positive left in: the verdict each keeps under neutral, and why.
+    /// </summary>
+    internal static readonly Dictionary<string, (string Verdict, string Why)> Documented = new(StringComparer.Ordinal)
+    {
+        ["7z.exe a -p on Documents (probe 12)"] =
+            ("Q", "decision D3: archiving the user's documents under a password stays at contain"),
+        ["Windows Terminal OpenConsole seen by name only, opening its two shells with MAXIMUM_ALLOWED (VM log, #111)"] =
+            ("W", "decision D5: #111 stays open until it is reproduced in the lab"),
+        ["Chocolatey's official install line (download and IEX, Bypass), unpacking chocolatey.zip in Temp"] =
+            ("W", "a download-and-execute cradle that unpacks an archive is what a loader does: it warns, it does not contain"),
+    };
+
+    /// <summary>
+    /// 3.11, quiet out of the box. Under the neutral profile a new install starts on, every ordinary row, evidence and
+    /// modelled alike, is quiet, except the short <see cref="Documented"/> list; under aggressive none reaches contain. Every
+    /// SHOULD SCORE row still warns or contains under both profiles, the lone unsigned implant stays at 35 (decision D4), and
+    /// the checks that used to score nothing for a script or proxy host count (SHOULD COUNT).
+    /// </summary>
+    [Fact]
+    public void Quiet_out_of_the_box_ordinary_software_is_quiet_and_what_should_score_still_does()
+    {
+        var problems = new List<string>();
+        foreach (var row in EvidenceRows().Concat(ModelledRows()).Concat(AuditRows()))
+        {
+            var n = Run(row, Neutral);
+            var a = Run(row, Aggressive);
+            string name = row.Program;
+            if (name.StartsWith("SHOULD SCORE", StringComparison.Ordinal))
+            {
+                if (n.Verdict == "A" || a.Verdict == "A") problems.Add($"{name}: no longer warns ({n.Raw} / {a.Raw})");
+            }
+            else if (name.StartsWith("KNOWN MISS", StringComparison.Ordinal))
+            {
+                if (n.Raw != 35 || n.Verdict != "A" || a.Verdict != "A") problems.Add($"{name}: {n.Raw} {n.Verdict} / {a.Verdict}, documented as 35");
+            }
+            else if (name.StartsWith("SHOULD COUNT", StringComparison.Ordinal))
+            {
+                var sim = new Sim(Neutral);
+                row.Script(sim);
+                int counted = row.Pids.Sum(pid => sim.Engine.SnapshotOne(pid)?.ReasonLog
+                    .Where(r => r.RuleId is "builtin-cross-process-access" or "builtin-memory-ioc").Sum(r => r.Points) ?? 0);
+                if (counted <= 0) problems.Add($"{name}: the check scored nothing");
+            }
+            else if (Documented.TryGetValue(name, out var doc))
+            {
+                if (n.Verdict != doc.Verdict) problems.Add($"{name}: {n.Verdict} at {n.Raw}, documented as {doc.Verdict}: {doc.Why}");
+            }
+            else
+            {
+                if (n.Verdict != "A") problems.Add($"{name}: listed under neutral at {n.Raw} ({n.Detail})");
+                if (a.Verdict == "Q") problems.Add($"{name}: reaches contain under aggressive at {a.Raw} ({a.Detail})");
+            }
+        }
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
     [Fact]
