@@ -248,6 +248,51 @@ public sealed class GuiRuleExceptionTests : IDisposable
         Assert.Single(after.Detection.Exceptions);
     }
 
+    // ------------------------------------------------------------------ the Watchlist page's list
+
+    [Fact]
+    public void The_watchlist_page_lists_each_exception_with_its_program_and_narrowing_and_remove_writes_the_config()
+    {
+        ExceptionFile.Add(_config, new DetectionExceptionConfig { Rule = "builtin-beacon", Path = UserApp, Signer = "Vendor Ltd", Note = "sync agent" }, AdminOnly, "app.exe");
+        ExceptionFile.Add(_config, new DetectionExceptionConfig { Rule = "powershell-stealth-flags", Path = Ps, Parent = Intune, CommandLineContains = @"\IT\Scripts\" }, AdminOnly, "powershell.exe");
+        var list = new ExceptionList(_config, AdminOnly);
+        list.Reload();
+
+        Assert.Equal(2, list.Rows.Count);
+        var beacon = list.Rows[0];
+        Assert.Equal(("builtin-beacon", UserApp, "signed by Vendor Ltd", "sync agent"), (beacon.Rule, beacon.Program, beacon.Narrowing, beacon.Note));
+        Assert.False(beacon.HasProblem);
+        Assert.Equal($"started by {Intune}; command line containing \"\\IT\\Scripts\\\"", list.Rows[1].Narrowing);
+        Assert.Equal("builtin-beacon stopped for " + UserApp, beacon.ToString());
+
+        // Asked first; "no" leaves the file alone.
+        list.Confirm = _ => false;
+        list.RemoveCommand.Execute(beacon);
+        Assert.Equal(2, ExceptionFile.Read(_config).Count);
+
+        list.Confirm = _ => true;
+        list.RemoveCommand.Execute(beacon);
+        Assert.Equal("powershell-stealth-flags", Assert.Single(ExceptionFile.Read(_config)).Rule);
+        Assert.Single(list.Rows);
+        Assert.Contains("builtin-beacon counts again for", list.Message);
+    }
+
+    [Fact]
+    public void An_entry_the_engine_skips_says_why_on_the_watchlist_page()
+    {
+        // Hand-written into the file, naming too little: the page says what the engine says when it skips it.
+        var cfg = ConfigLoader.Load(_config);
+        cfg.Detection.Exceptions = new[] { new DetectionExceptionConfig { Rule = "powershell-stealth-flags", Path = Ps } };
+        ConfigLoader.Save(cfg, _config);
+        var list = new ExceptionList(_config, AdminOnly);
+        list.Reload();
+        var row = Assert.Single(list.Rows);
+        Assert.True(row.HasProblem);
+        Assert.Contains("The engine skips this entry", row.Problem);
+        Assert.Contains("runs whatever script it is given", row.Problem);
+        Assert.Equal("only this program", row.Narrowing);
+    }
+
     // ------------------------------------------------------------------ verdicts set aside
 
     private static ProfileSnapshot Snap(string incident = "BR-20261218-00001-4242", string image = AdminTool, string[]? techniques = null,

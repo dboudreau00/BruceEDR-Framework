@@ -159,6 +159,32 @@ public class GuiExceptionWorkflowTests
         Assert.Contains("if (!ReviewedIncidents.MayHold(s, IsMonitorOnly))", vm);
     }
 
+    // ------------------------------------------------------------------ X9: where exceptions live
+
+    [Fact]
+    public void The_Watchlist_Page_Says_It_Holds_The_Allowed_Programs_And_The_Exceptions()
+    {
+        var page = Doc("Views", "WatchlistView.xaml");
+        var header = page.Descendants(Wpf + "HeaderedContentControl").Single(h => (string?)h.Attribute("Style") == "{StaticResource Page.Header}");
+        Assert.Equal("Watchlist and exceptions", (string?)header.Attribute("Header"));
+        Assert.Contains("the programs you allowed", (string?)header.Attribute("Tag"));
+        // The empty list says where an allow comes from and how it is undone.
+        Assert.Contains(page.Descendants(Wpf + "TextBlock"), t => ((string?)t.Attribute("Text") ?? "").Contains("To allow a program you trust, use Allow on its Dashboard row"));
+
+        // The exceptions section: every entry, with what it names, and a named Remove.
+        var list = page.Descendants(Wpf + "ItemsControl").Single(i => (string?)i.Attribute("ItemsSource") == "{Binding Exceptions.Rows}");
+        foreach (var field in new[] { "{Binding Rule}", "{Binding Program}", "{Binding Narrowing}", "{Binding Note}", "{Binding Problem}" })
+            Assert.Contains(list.Descendants(Wpf + "TextBlock"), t => (string?)t.Attribute("Text") == field);
+        var remove = list.Descendants(Wpf + "Button").Single();
+        Assert.Equal("Remove exception", (string?)remove.Attribute("AutomationProperties.Name"));
+        Assert.Contains("DataContext.Exceptions.RemoveCommand", (string?)remove.Attribute("Command"));
+        Assert.Equal("{Binding}", (string?)remove.Attribute("CommandParameter"));
+
+        // An exception added from the Dashboard shows here at once.
+        Assert.Contains("WatchlistEditor.ReloadExceptions();", Gui("ViewModels", "MainViewModel.cs"));
+        Assert.Contains("Exceptions.Load(c.Detection.Exceptions);", Gui("ViewModels", "WatchlistViewModel.cs"));
+    }
+
     [Theory]
     [InlineData(false, false, @"C:\Program Files\Vendor\agent.exe", "agent.exe", "Select a process first.")]
     [InlineData(true, true, @"C:\Program Files\Vendor\agent.exe", "agent.exe", "Actions are off during a replay")]

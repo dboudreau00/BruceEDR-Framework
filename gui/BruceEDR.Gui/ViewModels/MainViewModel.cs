@@ -1064,6 +1064,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
             if (!await Views.RuleExceptionDialog.ShowAsync(Application.Current?.MainWindow, editor)) return;
             ShowActionNotice(row.Name, true, editor.SavedMessage);
+            WatchlistEditor.ReloadExceptions();
             if (editor.RemainingScore < WarnAt && Threats.Contains(row) && !row.CanRelease)
             {
                 _setAside.Mark(row.IncidentId, row.Generation, row.ImagePath, row.Techniques,

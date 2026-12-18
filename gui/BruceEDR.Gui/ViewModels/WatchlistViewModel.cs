@@ -147,6 +147,13 @@ public sealed class WatchlistViewModel : ViewModelBase
     public WatchlistViewModel(string configPath)
     {
         _configPath = configPath;
+        Exceptions = new ExceptionList(configPath)
+        {
+            Confirm = row => MessageBox.Show(
+                $"Count {row.Rule} for {row.Program} again?\n\nThe exception is removed from bruce.config.json now, and the engine scores " +
+                "this rule for the program again within a couple of seconds.",
+                "Remove exception", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes,
+        };
         AddCommand = new RelayCommand(Add);
         RemoveCommand = new RelayCommandP(p => Remove(p as WatchRow));
         SaveCommand = new RelayCommand(Save);
@@ -167,12 +174,23 @@ public sealed class WatchlistViewModel : ViewModelBase
     public ICommand SaveCommand { get; }
     public ICommand ReloadCommand { get; }
 
+    /// <summary>The rules stopped for one program (detection.exceptions), listed under the watchlist with Remove.</summary>
+    public ExceptionList Exceptions { get; }
+
+    /// <summary>Reads the exceptions again, after the Dashboard added one.</summary>
+    public void ReloadExceptions()
+    {
+        try { Exceptions.Reload(); }
+        catch (Exception ex) { AppLog.Error("exceptions reload", ex); }
+    }
+
     public void LoadFrom(BruceConfig c)
     {
         _config = c;
         Rows.Clear();
         foreach (var e in c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>())
             Rows.Add(new WatchRow(e));
+        Exceptions.Load(c.Detection.Exceptions);
 
         Enabled = c.Watchlist.Enabled;
         AlertOnEveryHit = c.Watchlist.AlertOnEveryHit;
