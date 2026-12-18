@@ -151,11 +151,15 @@ public class GuiExceptionWorkflowTests
         Assert.Contains("if (editor.RemainingScore < WarnAt && Threats.Contains(row) && !row.CanRelease)", vm);
         Assert.Contains("ReviewedIncidents.Excepted", vm);
         // The refresh lists, counts and colours the header from what is not set aside; the library and the maps get every verdict.
-        Assert.Contains("var listed = WithoutSetAside(snaps);", vm);
-        Assert.Contains("MergeThreats(listed);", vm);
-        Assert.Contains("CaptureIncidents(snaps);", vm);
-        Assert.Contains(": listed.Count > 0 ? \"watch\"", vm);
-        Assert.Contains("ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(listed) : contained;", vm);
+        int refresh = vm.IndexOf("private async Task RefreshAsync()", StringComparison.Ordinal);
+        string body = vm[refresh..vm.IndexOf("private string _lastHealthAlert", refresh, StringComparison.Ordinal)];
+        int aside = body.IndexOf("snaps = WithoutSetAside(every);", StringComparison.Ordinal);
+        Assert.True(aside > 0, "the refresh takes the set-aside verdicts out");
+        Assert.True(body.IndexOf("MergeThreats(snaps);", StringComparison.Ordinal) > aside);
+        Assert.True(body.IndexOf("ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(snaps) : contained;", StringComparison.Ordinal) > aside);
+        Assert.True(body.IndexOf(": snaps.Count > 0 ? \"watch\"", StringComparison.Ordinal) > aside);
+        Assert.Contains("CaptureIncidents(every);", body);
+        Assert.Contains("FeedActivity(every);", body);
         Assert.Contains("if (!ReviewedIncidents.MayHold(s, IsMonitorOnly))", vm);
     }
 

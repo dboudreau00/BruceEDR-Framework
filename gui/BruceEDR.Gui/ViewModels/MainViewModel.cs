@@ -1632,10 +1632,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
             // What was set aside by hand (an exception that took it under the warn score, a review) stays off the list and out of the
             // counts and the header below while it scores nothing new. The incident library and the maps still get every verdict.
-            var listed = WithoutSetAside(snaps);
-            MergeThreats(listed);
-            CaptureIncidents(snaps);
-            FeedActivity(snaps);
+            var every = snaps;
+            snaps = WithoutSetAside(every);
+            MergeThreats(snaps);
+            CaptureIncidents(every);
+            FeedActivity(every);
 
             IReadOnlyList<SurfaceEndpoint> endpoints;
             try { endpoints = await Task.Run(() => host.SurfaceEndpoints()); }
@@ -1646,12 +1647,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
             // Real containment and what monitor mode only reported are counted apart: after a
             // switch to enforce, a skipped one must never be shown as contained.
-            int contained = listed.Count(s => s.Contained && !s.Terminated && !s.ContainmentSkipped);
-            int wouldContain = listed.Count(s => s.Contained && !s.Terminated && s.ContainmentSkipped);
+            int contained = snaps.Count(s => s.Contained && !s.Terminated && !s.ContainmentSkipped);
+            int wouldContain = snaps.Count(s => s.Contained && !s.Terminated && s.ContainmentSkipped);
             // The "WOULD CONTAIN" tile counts only what enforce mode would really contain; a verdict it would refuse or only log
             // is still a detection (the status below counts it) but is not promised as a containment.
-            ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(listed) : contained;
-            FlaggedCount = listed.Count;
+            ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(snaps) : contained;
+            FlaggedCount = snaps.Count;
             // Counts what is actually on screen, so the header, the map and the tray agree.
             // TotalEndpointCount keeps the true figure.
             EndpointCount = Math.Min(endpoints.Count, SurfaceDisplayCap);
@@ -1678,11 +1679,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             else
             {
                 StatusLevel = contained + wouldContain > 0 ? "threat"
-                            : listed.Count > 0 ? "watch"
+                            : snaps.Count > 0 ? "watch"
                             : health.Partial ? "watch"
                             : "none";
                 StatusText = StatusLevel == "threat" ? (contained > 0 ? "Threat contained" : "Threat detected")
-                           : listed.Count > 0 ? "Watching activity"
+                           : snaps.Count > 0 ? "Watching activity"
                            : DashboardHealth?.NeedsAttention == true || health.HasOutputProblem ? "Needs attention"
                            : health.Partial ? "Monitoring partly down"
                            : "All clear";
