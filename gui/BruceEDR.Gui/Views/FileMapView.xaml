@@ -289,7 +289,7 @@
                             </WrapPanel>
                         </StackPanel>
 
-                        <v:MapKey Grid.Row="3" Items="{Binding Legend}" Zoom="{Binding ZoomLabel, ElementName=Map}"
+                        <v:MapKey Grid.Row="3" Items="{Binding Legend}" Zoom="{Binding ZoomLabel, ElementName=Map}" Hint="{Binding ZoomHint, ElementName=Map}"
                                   Compact="{Binding ActualHeight, ElementName=Scroller, Converter={StaticResource LessThan}, ConverterParameter=700}"/>
                     </Grid>
                 </Border>
