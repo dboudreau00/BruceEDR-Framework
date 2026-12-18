@@ -209,18 +209,26 @@ public sealed partial class Composition : IDisposable
     /// <summary>
     /// The refusal for a config a standard user can change. It used to say "move the config under
     /// Program Files and reinstall", which did nothing for a file already there (the installer
-    /// never rewrites the config's permissions). The fix is to take the write permission away.
+    /// never rewrites the config's permissions). When the file itself is the problem, the fix is to
+    /// take the write permission away. When a folder above it is (a zip copy in Downloads) or a link
+    /// is on the way, the doctor's fix comes first, copy the folder to Program Files or use the MSI,
+    /// and the icacls line after it (U22): the desktop app cannot take a --config.
     /// </summary>
     internal static string ConfigTrustRefusal(string configPath, string problem)
     {
         string full;
         try { full = Path.GetFullPath(configPath); } catch { full = configPath; }
-        return $"BruceEDR did not start: {problem}. Whoever can change that file can switch this agent off or " +
-               "drive it, so it only runs on a config that only administrators can change. To fix it, from an " +
-               $"administrator prompt run:  icacls \"{full}\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:R  " +
-               "(SYSTEM and Administrators keep full control, users can only read it). If the problem named is the " +
-               "folder, not the file, move bruce.config.json into a folder only administrators can change, such as " +
-               "the BruceEDR folder under Program Files, and point --config at it.";
+        string icacls = $"icacls \"{full}\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:R";
+        // The check names what a standard user can change: the file itself, a folder above it, or a link on the way.
+        if (problem.Contains($"is not admin-only: {full} ", StringComparison.OrdinalIgnoreCase))
+            return $"BruceEDR did not start: {problem}. Whoever can change that file can switch this agent off or " +
+                   "drive it, so it only runs on a config that only administrators can change. To fix it, from an " +
+                   $"administrator prompt run:  {icacls}  (SYSTEM and Administrators keep full control, users can only read it).";
+        return $"BruceEDR did not start: {problem}. A standard user can change the folder BruceEDR runs from, and with it the config, " +
+               "which would let them switch this agent off or drive it. " +
+               @"Copy the whole BruceEDR folder to C:\Program Files\BruceEDR from an administrator prompt (copy, not move) and run it from there, " +
+               "or install BruceEDR with the MSI, which puts it there. To keep it where it is instead, take the write permission away from " +
+               "that folder for everyone but SYSTEM and Administrators, and from the config file, from an administrator prompt:  " + icacls;
     }
 
     public static Composition Build(string configPath, IEventSink? extraSink = null)

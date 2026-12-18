@@ -221,6 +221,39 @@ public sealed class StartupNoticeTests : IDisposable
         Assert.Contains("_avBridgeNotice?.Dispose()", hosting);
     }
 
+    // ------------------------------------------------------------------ Start refused for a folder users can change (U22)
+
+    [Fact]
+    public void A_copy_in_a_folder_users_can_change_is_told_first_to_copy_the_folder_to_Program_Files_or_use_the_MSI()
+    {
+        // A zip unpacked in Downloads: the folder, not the file, is what a standard user can change.
+        string folder = @"C:\Users\someone\Downloads\BruceEDR-v3.11.0-win-x64";
+        string config = folder + @"\bruce.config.json";
+        string problem = $"config '{config}' is not admin-only: {folder} can be changed by BUILTIN\\Users";
+
+        string message = Composition.ConfigTrustRefusal(config, problem);
+        Assert.StartsWith("BruceEDR did not start: " + problem, message);
+        int copy = message.IndexOf(@"Copy the whole BruceEDR folder to C:\Program Files\BruceEDR", StringComparison.Ordinal);
+        int icacls = message.IndexOf("icacls", StringComparison.Ordinal);
+        Assert.True(copy > 0 && icacls > copy, message);                      // the doctor's way first, the icacls detail after it
+        Assert.Contains("MSI", message);
+        Assert.DoesNotContain("--config", message);                           // the app has no way to take it
+        Assert.DoesNotContain('\u2014', message);
+
+        string linked = Composition.ConfigTrustRefusal(config, $"config '{config}' is reached through a link ({folder})");
+        Assert.Contains("Copy the whole BruceEDR folder", linked);
+    }
+
+    [Fact]
+    public void A_config_file_whose_own_permissions_are_loose_is_given_the_icacls_line()
+    {
+        string config = @"C:\Program Files\BruceEDR\bruce.config.json";
+        string message = Composition.ConfigTrustRefusal(config, $"config '{config}' is not admin-only: {config} can be changed by BUILTIN\\Users");
+        Assert.Contains($"icacls \"{config}\" /inheritance:r", message);
+        Assert.DoesNotContain("Copy the whole", message);
+        Assert.DoesNotContain("--config", message);
+    }
+
     // ------------------------------------------------------------------ a config reload
 
     private object Shipped(object[] watch, string format = "native", int warn = 50) => new Dictionary<string, object?>
