@@ -785,7 +785,7 @@
                                                 <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Mist}"
                                                            HorizontalAlignment="Center"/>
                                             </Border>
-                                            <Grid Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-3">
+                                            <Grid x:Name="machineDot" Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-3">
                                                 <Ellipse Style="{StaticResource Halo}">
                                                     <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
                                                 </Ellipse>
@@ -795,7 +795,7 @@
                                         <StackPanel x:Name="cardText" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding MachineName}" FontFamily="{StaticResource Font.Ui}" FontSize="13" FontWeight="SemiBold"
                                                        Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding RailStatus}" Margin="0,1,0,0" FontFamily="{StaticResource Font.Ui}" FontSize="11.5"
+                                            <TextBlock Text="{Binding RailStatus}" ToolTip="{Binding RailStatusTip}" Margin="0,1,0,0" FontFamily="{StaticResource Font.Ui}" FontSize="11.5"
                                                        Foreground="{StaticResource Brush.Mist}" TextTrimming="CharacterEllipsis"/>
                                             <TextBlock Text="{Binding RailDetail}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
                                                        FontFamily="{StaticResource Font.Data}" FontSize="10"
@@ -862,11 +862,13 @@
                             <Setter TargetName="find" Property="Margin" Value="10,0,10,6"/>
                             <Setter TargetName="cardText" Property="Visibility" Value="Collapsed"/>
                             <Setter TargetName="cardRow" Property="HorizontalAlignment" Value="Center"/>
+                            <!-- The compact rail leaves no room past the tile, so the dot sits inside its corner -->
+                            <Setter TargetName="machineDot" Property="Margin" Value="0,0,2,2"/>
                             <Setter TargetName="card" Property="ToolTip">
                                 <Setter.Value>
                                     <MultiBinding StringFormat="{}{0}: {1}">
                                         <Binding Path="MachineName"/>
-                                        <Binding Path="RailStatus"/>
+                                        <Binding Path="RailStatusTip"/>
                                     </MultiBinding>
                                 </Setter.Value>
                             </Setter>

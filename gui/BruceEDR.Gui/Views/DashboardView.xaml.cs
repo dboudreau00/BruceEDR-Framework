@@ -44,6 +44,29 @@ public partial class DashboardView : UserControl
         ShowSplitRow();
     }
 
+    private void SplitRow_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged) return;
+        double inspector = (double)FindResource(Nav.GetCompact(Inspector) ? "Layout.InspectorCompact" : "Layout.Inspector");
+        bool stack = DashboardSplit.ShouldStack(e.NewSize.Width, inspector, 18);
+        if (stack == (Grid.GetRow(Inspector) == 1)) return;
+        Grid.SetRow(Inspector, stack ? 1 : 0);
+        Grid.SetColumn(Inspector, stack ? 0 : 2);
+        Grid.SetColumnSpan(Inspector, stack ? 3 : 1);
+        if (stack)
+        {
+            Inspector.Width = double.NaN;
+            Inspector.Margin = new Thickness(0, 18, 0, 0);
+            SplitGap.Width = new GridLength(0);
+        }
+        else
+        {
+            Inspector.ClearValue(WidthProperty);
+            Inspector.ClearValue(MarginProperty);
+            SplitGap.Width = (GridLength)FindResource("Layout.GapColumn");
+        }
+    }
+
     /// <summary>The list and the detail scroll inside the page: at their end the wheel goes on to the page.</summary>
     private void Inner_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => WheelForward.Handle(sender, e, PageScroll);
 }

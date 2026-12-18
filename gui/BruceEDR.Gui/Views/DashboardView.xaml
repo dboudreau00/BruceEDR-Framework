@@ -535,10 +535,14 @@
             </Border>
 
             <!-- Threats table + details/actions -->
-            <Grid x:Name="SplitRow">
+            <Grid x:Name="SplitRow" SizeChanged="SplitRow_SizeChanged">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MinWidth="340"/>
-                    <ColumnDefinition Width="{StaticResource Layout.GapColumn}"/>
+                    <ColumnDefinition x:Name="SplitGap" Width="{StaticResource Layout.GapColumn}"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
@@ -567,12 +571,17 @@
                                          ToolTip="Filter by process, pid, path or state"
                                          AutomationProperties.Name="Filter process verdicts"
                                          Text="{Binding ThreatSearch, UpdateSourceTrigger=PropertyChanged}"/>
-                                <TextBlock Text="Filter processes" IsHitTestVisible="False" VerticalAlignment="Center" Margin="31,0,6,0" TextTrimming="CharacterEllipsis"
+                                <TextBlock IsHitTestVisible="False" VerticalAlignment="Center" Margin="31,0,6,0" TextTrimming="CharacterEllipsis"
                                            FontSize="{StaticResource Size.Control}" Foreground="{StaticResource Brush.Faint}">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Setter Property="Text" Value="Filter processes"/>
                                             <Style.Triggers>
+                                                <!-- A narrow box says just "Filter" rather than cutting the longer words -->
+                                                <DataTrigger Binding="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Grid}, Converter={StaticResource Nav.Short}, ConverterParameter=150}" Value="True">
+                                                    <Setter Property="Text" Value="Filter"/>
+                                                </DataTrigger>
                                                 <DataTrigger Binding="{Binding ThreatSearch}" Value="">
                                                     <Setter Property="Visibility" Value="Visible"/>
                                                 </DataTrigger>
@@ -706,7 +715,7 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTemplateColumn Header="FIRST SEEN" Width="84" SortMemberPath="FirstSeen">
+                                    <DataGridTemplateColumn Header="FIRST SEEN" Width="104" SortMemberPath="FirstSeen">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding FirstSeen}" FontFamily="{StaticResource Font.Data}"
@@ -837,7 +846,7 @@
                      three buttons that act on it (bottom). The reasons come right after the score, so on a short
                      window the first thing a reader sees under the number is why it is there. With nothing selected the
                      same card is the monitor health list. -->
-                <Border Grid.Column="2" Style="{StaticResource Inspector.Panel}" Padding="0" MinHeight="300" MaxHeight="660">
+                <Border x:Name="Inspector" Grid.Column="2" Style="{StaticResource Inspector.Panel}" Padding="0" MinHeight="300" MaxHeight="660">
                     <Grid>
                         <StackPanel Margin="20,18,20,20">
                             <StackPanel.Style>
@@ -849,15 +858,12 @@
                                     </Style.Triggers>
                                 </Style>
                             </StackPanel.Style>
-                            <Grid Margin="0,0,0,6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="Monitor health" Style="{StaticResource Section.Title}" VerticalAlignment="Center"/>
-                                <ContentControl Grid.Column="1" ContentTemplate="{StaticResource HealthChip}" Content="{Binding}"
-                                                Focusable="False" IsTabStop="False" VerticalAlignment="Center"/>
-                            </Grid>
+                            <!-- A wrap panel: a chip too long to sit beside the heading goes under it rather than squeezing it -->
+                            <WrapPanel Margin="0,-4,0,6">
+                                <TextBlock Text="Monitor health" Style="{StaticResource Section.Title}" VerticalAlignment="Center" Margin="0,4,12,0"/>
+                                <ContentControl ContentTemplate="{StaticResource HealthChip}" Content="{Binding}"
+                                                Focusable="False" IsTabStop="False" VerticalAlignment="Center" Margin="0,4,0,0"/>
+                            </WrapPanel>
 
                             <Border Style="{StaticResource Health.Row}" Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
                                 <Grid>
