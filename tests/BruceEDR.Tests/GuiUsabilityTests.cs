@@ -95,7 +95,7 @@ public class GuiUsabilityTests
     // ------------------------------------------------------------ W2: the reasons stay in view
 
     [Fact]
-    public void The_Detail_Shows_Why_It_Flagged_Before_The_Command_Line_And_Keeps_Only_Three_Buttons_Pinned()
+    public void The_Detail_Shows_Why_It_Flagged_Before_The_Command_Line_And_Keeps_The_Process_Controls_And_Allow_Pinned()
     {
         string xaml = Gui("Views", "DashboardView.xaml");
         string detail = After(xaml, "<!-- Details / actions");
@@ -105,13 +105,14 @@ public class GuiUsabilityTests
         int techniques = detail.IndexOf("MITRE ATT", StringComparison.Ordinal);
         Assert.True(why > 0 && cmd > why && techniques > cmd, "the reasons come first, then the facts, then the techniques");
 
-        // The pinned bottom bar holds Suspend, Release and End; everything else scrolls or is one click away in the menu.
+        // The pinned bottom bar holds Suspend, Release and End, and Allow in words beside them (3.11: a false positive is answered
+        // where people look, not only behind "more"); everything else scrolls or is one click away in the menu.
         string pinned = After(detail, "<Border DockPanel.Dock=\"Bottom\"");
         pinned = pinned[..pinned.IndexOf("<ScrollViewer", StringComparison.Ordinal)];
         Assert.Contains("SuspendCommand", pinned);
         Assert.Contains("ReleaseCommand", pinned);
         Assert.Contains("EndCommand", pinned);
-        Assert.DoesNotContain("AllowCommand", pinned);
+        Assert.Contains("AllowCommand", pinned);
         Assert.DoesNotContain("CopyReportCommand", pinned);
         Assert.DoesNotContain("OpenLocationCommand", pinned);
 

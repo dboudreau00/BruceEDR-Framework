@@ -170,6 +170,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         EndCommand     = new RelayCommand(EndSelected,                               () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanEnd);
         AllowCommand   = new RelayCommand(AllowSelected,
             () => HasSelection && !IsReplay && Path.IsPathFullyQualified(SelectedThreat?.ImagePath ?? ""));
+        // The same Allow on a Live events line: the line's own program file, the same confirmation and entry.
+        AllowEventCommand = new RelayCommandP(p => { if (p is EventRow { CanAllow: true } r) AllowProgram(r.Raw.Image, r.Process); },
+            p => p is EventRow { CanAllow: true } && !IsReplay);
         RefreshCommand = new RelayCommand(() => _ = RefreshAsync());
         ClearEventsCommand = new RelayCommand(ClearEvents);
         TogglePauseCommand = new RelayCommand(TogglePause);
@@ -953,6 +956,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>Stop scoring the selected program and take it off the list, through an allow entry on the watchlist.</summary>
     public ICommand AllowCommand { get; }
+
+    /// <summary>Allow from a Live events line (the parameter is its <see cref="EventRow"/>).</summary>
+    public ICommand AllowEventCommand { get; }
+
+    /// <summary>The tooltip of every Allow control for the selected row: what it does, or why it is off.</summary>
+    public string AllowHint => ProgramAllow.Hint(_selected is not null, _isReplay, _selected?.ImagePath ?? "", _selected?.Name ?? "");
 
     private void AllowSelected()
     {
@@ -1865,7 +1874,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ThreatRow? SelectedThreat
     {
         get => _selected;
-        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); Samples?.Select(SelectedSampleTarget); CommandManager.InvalidateRequerySuggested(); } }
+        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(HasSelection)); OnPropertyChanged(nameof(AllowHint)); Samples?.Select(SelectedSampleTarget); CommandManager.InvalidateRequerySuggested(); } }
     }
     public bool HasSelection => _selected is not null;
 
@@ -1886,6 +1895,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (!Set(ref _isReplay, value)) return;
             OnPropertyChanged(nameof(StopLabel));
             OnPropertyChanged(nameof(ActionsEnabled));
+            OnPropertyChanged(nameof(AllowHint));
             RaiseRail();
             CommandManager.InvalidateRequerySuggested();
         }

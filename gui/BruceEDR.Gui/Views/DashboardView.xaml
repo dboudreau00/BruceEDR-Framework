@@ -636,6 +636,12 @@
                                             <MenuItem.Icon><TextBlock Text="&#xE8CE;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                         </MenuItem>
                                         <Separator/>
+                                        <!-- Handling a false positive, where people look first: the same items as the "more" menu of the detail. -->
+                                        <MenuItem Header="Allow this program..." Command="{Binding AllowCommand}"
+                                                  ToolTip="{Binding AllowHint}" ToolTipService.ShowOnDisabled="True">
+                                            <MenuItem.Icon><TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                        </MenuItem>
+                                        <Separator/>
                                         <MenuItem Header="Copy incident report" Command="{Binding CopyReportCommand}">
                                             <MenuItem.Icon><TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                         </MenuItem>
@@ -960,8 +966,9 @@
                                                             <MenuItem.Icon><TextBlock Text="&#xE8CE;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                                         </MenuItem>
                                                         <Separator/>
-                                                        <MenuItem Header="Allow this program"
-                                                                  ToolTip="Stop scoring this program and take it off the list. Undo it on the Watchlist tab."
+                                                        <MenuItem Header="Allow this program..."
+                                                                  ToolTip="{Binding PlacementTarget.Tag.AllowHint, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                                  ToolTipService.ShowOnDisabled="True"
                                                                   Command="{Binding PlacementTarget.Tag.AllowCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
                                                             <MenuItem.Icon><TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                                         </MenuItem>
@@ -1083,6 +1090,18 @@
                                             </StackPanel>
                                         </Button>
                                     </Grid>
+                                    <!-- Allow, beside the controls and in words: the answer to a false positive is here, not only behind "more".
+                                         A row of its own, so four labels never squeeze into the compact inspector. -->
+                                    <Button Style="{StaticResource Btn.Secondary}" Padding="4,9" Margin="0,6,0,0" HorizontalAlignment="Stretch"
+                                            ToolTip="{Binding DataContext.AllowHint, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            ToolTipService.ShowOnDisabled="True"
+                                            AutomationProperties.Name="Allow this program"
+                                            Command="{Binding DataContext.AllowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,5,0"/>
+                                            <TextBlock Text="Allow this program..."/>
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
                             </Border>
 
