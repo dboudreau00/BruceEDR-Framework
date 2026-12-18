@@ -151,11 +151,25 @@ internal static class CompanionTestKit
         public void Dispose() { try { _stream.Dispose(); } catch { } }
     }
 
+    /// <summary>
+    /// A list the hub's threads append to while a test polls it: every read takes a copy, so a wait such as
+    /// <c>backend.Events.Any(...)</c> never meets "Collection was modified" (it failed a build once in a while).
+    /// </summary>
+    public sealed class SnapshotList<T> : System.Collections.Generic.IEnumerable<T>
+    {
+        private readonly List<T> _items = new();
+        public void Add(T item) { lock (this) _items.Add(item); }
+        public int Count { get { lock (this) return _items.Count; } }
+        public T[] ToArray() { lock (this) return _items.ToArray(); }
+        public System.Collections.Generic.IEnumerator<T> GetEnumerator() => ((System.Collections.Generic.IEnumerable<T>)ToArray()).GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     public sealed class FakeBackend : ICompanionBackend
     {
-        public readonly List<(string Companion, BruceEvent Event)> Events = new();
-        public readonly List<(string Companion, IngestDetectionMessage Detection)> Detections = new();
-        public readonly List<(string Companion, ActMessage Act)> Acts = new();
+        public readonly SnapshotList<(string Companion, BruceEvent Event)> Events = new();
+        public readonly SnapshotList<(string Companion, IngestDetectionMessage Detection)> Detections = new();
+        public readonly SnapshotList<(string Companion, ActMessage Act)> Acts = new();
         public Func<string, BruceEvent, CompanionResult>? OnEvent { get; set; }
         public Func<string, IngestDetectionMessage, CompanionResult>? OnDetection { get; set; }
         public Func<string, ActMessage, CompanionResult>? OnAct { get; set; }

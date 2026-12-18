@@ -306,7 +306,11 @@ public sealed class ForwarderTests : IDisposable
         }
         Assert.True(Summaries().Length == 2, rig.LogText() + $"\n[diag] received={rig.Counter("received")} webhookSent={rig.Counter("webhookSent")} webhookFailed={rig.Counter("webhookFailed")} queueDepth={rig.Counter("queueDepth")} problem={rig.Status().Status?.LastProblem} state={rig.Status().Status?.State} backoff[{rig.BackoffState()}] now={Interlocked.Read(ref now)}");
         Assert.Matches(@"\((7|8|9) event\(s\) lost\)", Summaries()[1]);
-        Assert.Contains("repeated after 2 min at the earliest", Summaries()[1]);
+        // The wait grows (1 min, then 2): the exact doubling is covered with a fake clock in CompanionRunnerTests. Here a busy
+        // machine may log the line a little later than the clock moved, which can double the wait once more, so any grown
+        // wait counts, and a failure shows the whole line (the assertion messages cut it short).
+        Assert.True(System.Text.RegularExpressions.Regex.IsMatch(Summaries()[1], @"repeated after (2|4|8) min at the earliest"),
+                    "the second summary did not carry a grown wait: " + Summaries()[1]);
 
         // Working again, then failing again: a new failure is logged at once.
         Volatile.Write(ref answer, 200);
