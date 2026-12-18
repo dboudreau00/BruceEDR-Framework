@@ -160,6 +160,7 @@ internal static class CompanionTestKit
         private readonly List<T> _items = new();
         public void Add(T item) { lock (this) _items.Add(item); }
         public int Count { get { lock (this) return _items.Count; } }
+        public T this[int index] { get { lock (this) return _items[index]; } }
         public T[] ToArray() { lock (this) return _items.ToArray(); }
         public System.Collections.Generic.IEnumerator<T> GetEnumerator() => ((System.Collections.Generic.IEnumerable<T>)ToArray()).GetEnumerator();
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
