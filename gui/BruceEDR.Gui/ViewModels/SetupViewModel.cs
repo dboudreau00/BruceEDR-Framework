@@ -96,7 +96,9 @@ public sealed class BaselineItemRow : ViewModelBase
         _loadedChoice = initialChoice;
         _onChanged = onChanged;
 
-        SetTrustedCommand = new RelayCommand(() => Choice = Choice == BaselineTrustChoice.Trusted ? BaselineTrustChoice.Default : BaselineTrustChoice.Trusted);
+        SetTrustedCommand = new RelayCommand(
+            () => { if (CanMarkTrusted) Choice = Choice == BaselineTrustChoice.Trusted ? BaselineTrustChoice.Default : BaselineTrustChoice.Trusted; },
+            () => CanMarkTrusted || Choice == BaselineTrustChoice.Trusted);
         SetDefaultCommand = new RelayCommand(() => Choice = BaselineTrustChoice.Default);
         SetUntrustedCommand = new RelayCommand(
             () => { if (CanMarkUntrusted) Choice = Choice == BaselineTrustChoice.Untrusted ? BaselineTrustChoice.Default : BaselineTrustChoice.Untrusted; },
@@ -118,6 +120,14 @@ public sealed class BaselineItemRow : ViewModelBase
     public bool IsInstalledApp => _entry.IsInstalledApp;
     public bool ProtectedSystem => _entry.ProtectedSystem;
     public bool CanMarkUntrusted => !_entry.ProtectedSystem;
+    /// <summary>A program that runs scripts is never allowed as a whole (BaselineEntry.RunsScripts).</summary>
+    public bool CanMarkTrusted => !_entry.RunsScripts;
+
+    public string TrustedTooltip => _entry.RunsScripts
+        ? $"{_entry.ProcessName} runs whatever script it is given, so allowing it would stop BruceEDR scoring every script on this PC. " +
+          "Stop one rule for it from the Dashboard instead."
+        : "Allowed: BruceEDR never scores this program. Named by its path where only administrators write; elsewhere by its path " +
+          "and publisher, or by its SHA-256 if it is unsigned.";
 
     public string UntrustedTooltip => _entry.ProtectedSystem
         ? "Core signed Windows system process; cannot be marked untrusted."
@@ -129,6 +139,7 @@ public sealed class BaselineItemRow : ViewModelBase
         set
         {
             if (value == BaselineTrustChoice.Untrusted && _entry.ProtectedSystem) return;
+            if (value == BaselineTrustChoice.Trusted && _entry.RunsScripts) return;
             if (!Set(ref _choice, value)) return;
             OnPropertyChanged(nameof(IsTrustedChoice));
             OnPropertyChanged(nameof(IsDefaultChoice));
@@ -448,6 +459,8 @@ public sealed class SetupViewModel : ViewModelBase
         {
             if (row.ProtectedSystem || !row.Signed) continue;
             if (row.Entry.Publisher.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase)) continue;
+            // Shells, script engines and interpreters are signed too, and allowing one would stop scoring every script on the PC.
+            if (row.Entry.RunsScripts) continue;
             if (row.Choice != BaselineTrustChoice.Trusted)
             {
                 row.Choice = BaselineTrustChoice.Trusted;
@@ -455,8 +468,8 @@ public sealed class SetupViewModel : ViewModelBase
             }
         }
         Message = count > 0
-            ? $"Marked {count} signed third-party app{(count == 1 ? "" : "s")} as Trusted."
-            : "All discovered signed third-party apps are already marked Trusted.";
+            ? $"Marked {count} signed third-party app{(count == 1 ? "" : "s")} Allowed (never scored). Programs that run scripts are left out."
+            : "All discovered signed third-party apps are already marked Allowed. Programs that run scripts are left out.";
     }
 
     private void ResetBaselineChoices()
@@ -771,10 +784,10 @@ public sealed class SetupViewModel : ViewModelBase
 
     public string BaselineSelectionSummary => (_trustedItemCount, _untrustedItemCount) switch
     {
-        (0, 0) => "Mark specific processes or installed programs Trusted (allowed: never scored) or Untrusted (contained on sight).",
-        (> 0, 0) => $"{_trustedItemCount} marked Trusted (saved to the watchlist as allowed when monitoring starts).",
+        (0, 0) => "Mark specific processes or installed programs Allowed (never scored) or Untrusted (contained on sight).",
+        (> 0, 0) => $"{_trustedItemCount} marked Allowed (saved to the watchlist as never scored when monitoring starts).",
         (0, > 0) => $"{_untrustedItemCount} marked Untrusted (saved to the watchlist as contain on sight when monitoring starts).",
-        _ => $"{_trustedItemCount} marked Trusted (allowed) · {_untrustedItemCount} marked Untrusted (contain on sight), saved to the watchlist on start."
+        _ => $"{_trustedItemCount} marked Allowed (never scored) · {_untrustedItemCount} marked Untrusted (contain on sight), saved to the watchlist on start."
     };
 
     private string _baselineSearch = "";

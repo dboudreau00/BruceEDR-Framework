@@ -87,7 +87,7 @@ public static class ProgramAllow
             return new AllowPlan
             {
                 How = "by its path",
-                Entry = Allow("path", imagePath, "", $"Allowed from the dashboard on {date}"),
+                Entry = Allow("path", imagePath, "", $"{SetupReset.DashboardAllowNote} on {date}"),
             };
 
         var (signed, publisher) = facts.Signature(imagePath);
@@ -95,7 +95,7 @@ public static class ProgramAllow
             return new AllowPlan
             {
                 How = $"by its path and its publisher ({publisher}), so its updates stay allowed",
-                Entry = Allow("path", imagePath, publisher, $"Allowed from the dashboard on {date}, signed by {publisher}"),
+                Entry = Allow("path", imagePath, publisher, $"{SetupReset.DashboardAllowNote} on {date}, signed by {publisher}"),
             };
 
         string sha = facts.Sha256(imagePath);
@@ -104,7 +104,7 @@ public static class ProgramAllow
         return new AllowPlan
         {
             How = "by the file's SHA-256, so it needs allowing again after an update",
-            Entry = Allow("hash", sha, "", $"{imagePath}, allowed from the dashboard on {date}"),
+            Entry = Allow("hash", sha, "", $"{imagePath}: {SetupReset.DashboardAllowNote} on {date}"),
         };
     }
 

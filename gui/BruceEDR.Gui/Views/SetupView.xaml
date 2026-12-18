@@ -879,7 +879,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="3*"/>
                                     <ColumnDefinition Width="2*"/>
-                                    <ColumnDefinition Width="236"/>
+                                    <ColumnDefinition Width="330"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="PROGRAM" Style="{StaticResource Table.HeaderText}"/>
                                 <TextBlock Grid.Column="1" Text="SIGNATURE" Style="{StaticResource Table.HeaderText}"/>
@@ -904,7 +904,7 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="3*"/>
                                             <ColumnDefinition Width="2*"/>
-                                            <ColumnDefinition Width="236"/>
+                                            <ColumnDefinition Width="330"/>
                                         </Grid.ColumnDefinitions>
 
                                         <StackPanel Grid.Column="0" Margin="0,0,14,0">
@@ -939,11 +939,11 @@
                                                        Foreground="{StaticResource Brush.Faint}" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
 
-                                        <!-- 3-state Trust Toggle: Trusted / Default / Untrusted -->
+                                        <!-- 3-state choice: Allowed (never scored; never offered for a program that runs scripts) / Default / Untrusted -->
                                         <Border Grid.Column="2" Style="{StaticResource Filter.Well}" HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal">
-                                                <Button AutomationProperties.Name="Trusted" Content="Trusted" Command="{Binding SetTrustedCommand}"
-                                                        ToolTip="Allow this program (by admin path, or SHA-256 if in a user-writable folder)">
+                                                <Button AutomationProperties.Name="Allowed (never scored)" Content="Allowed (never scored)" Command="{Binding SetTrustedCommand}"
+                                                        ToolTip="{Binding TrustedTooltip}" ToolTipService.ShowOnDisabled="True">
                                                     <Button.Style>
                                                         <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
                                                             <Style.Triggers>
@@ -998,9 +998,9 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding Setup.BaselineSelectionSummary}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center"/>
                             <WrapPanel Grid.Column="1" Margin="14,0,0,0" HorizontalAlignment="Right">
-                                <Button AutomationProperties.Name="Trust signed apps" Style="{StaticResource Btn.Subtle}" Margin="0,0,8,0" Command="{Binding Setup.TrustSignedAppsCommand}"
-                                        ToolTip="Mark every Authenticode-signed third-party app discovered on this PC as Trusted">
-                                    <TextBlock Text="Trust signed apps"/>
+                                <Button AutomationProperties.Name="Allow signed apps" Style="{StaticResource Btn.Subtle}" Margin="0,0,8,0" Command="{Binding Setup.TrustSignedAppsCommand}"
+                                        ToolTip="Mark every Authenticode-signed third-party app discovered on this PC Allowed (never scored). Programs that run scripts, such as shells and interpreters, are left out.">
+                                    <TextBlock Text="Allow signed apps"/>
                                 </Button>
                                 <Button AutomationProperties.Name="Reset choices" Style="{StaticResource Btn.Subtle}" Command="{Binding Setup.ResetBaselineChoicesCommand}"
                                         ToolTip="Reset Trusted / Untrusted overrides back to Default scoring">

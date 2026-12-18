@@ -151,6 +151,15 @@ public sealed class GuiAllowTests : IDisposable
     }
 
     [Fact]
+    public void Every_kind_of_allow_is_a_trust_mark_set_up_again_can_clear()
+    {
+        var facts = new FakeFacts();
+        facts.Publishers[UserApp] = "Vendor Ltd";
+        foreach (var path in new[] { AdminTool, UserApp, UserTool })
+            Assert.True(SetupReset.IsTrustMark(ProgramAllow.Plan(path, Path.GetFileName(path), facts, Today).Entry!), path);
+    }
+
+    [Fact]
     public void The_watchlist_editor_keeps_the_signer_when_it_saves_its_rows()
     {
         // The editor has no field for the signer. A Save & arm that dropped it would turn "this path, signed by this publisher" into
