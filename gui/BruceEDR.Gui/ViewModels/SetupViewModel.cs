@@ -252,6 +252,7 @@ public sealed class SetupViewModel : ViewModelBase
             finally { _loadingPublishers = false; }
             // What the scan proposed and the user has not saved yet stays in the box, still unsaved.
             if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
+            RaisePublisherRow();
             WarnThreshold = _loadedWarn = c.Detection.WarnThreshold;
             QuarantineThreshold = _loadedQuarantine = c.Detection.QuarantineThreshold;
             Profile = _loadedProfile = MonitoringProfiles.Normalize(c.Detection.Profile);
@@ -367,6 +368,7 @@ public sealed class SetupViewModel : ViewModelBase
             _proposal.Propose(result.Publishers.Where(p => p.VerifiedAdminInstall).Select(p => p.Name), Publishers);
             if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
             else MarkBaselineInitialized();
+            RaisePublisherRow();
         }
 
         var activePubs = new HashSet<string>(SplitLines(Publishers), StringComparer.OrdinalIgnoreCase);
@@ -508,7 +510,7 @@ public sealed class SetupViewModel : ViewModelBase
         || WarnThreshold != _loadedWarn
         || QuarantineThreshold != _loadedQuarantine
         || Profile != _loadedProfile
-        || !SplitLines(Publishers).SequenceEqual(SplitLines(_loadedPublishers))
+        || !_proposal.ToSave(Publishers).SequenceEqual(SplitLines(_loadedPublishers))
         || HasBaselineChanges;
 
     /// <summary>The config would silently clamp these, so say what is wrong before saving.</summary>
@@ -539,7 +541,9 @@ public sealed class SetupViewModel : ViewModelBase
         {
             var onDisk = ConfigLoader.Load(_configPath);
             onDisk.Response.Mode = Enforce ? ResponseModes.Enforce : ResponseModes.Monitor;
-            onDisk.Allowlist.Publishers = SplitLines(Publishers);
+            // The scan's proposals only once they were seen (the review page, or the tick on the set-up page): until then they are
+            // left out and stay proposed.
+            onDisk.Allowlist.Publishers = _proposal.ToSave(Publishers);
             onDisk.Detection.WarnThreshold = WarnThreshold;
             onDisk.Detection.QuarantineThreshold = QuarantineThreshold;
             onDisk.Detection.Profile = Profile;
@@ -744,7 +748,49 @@ public sealed class SetupViewModel : ViewModelBase
             // A proposed publisher the user took out of the box (or unticked) is not put back.
             if (!_loadingPublishers) _proposal.UserEdited(value);
             SyncPublisherChips();
+            RaisePublisherRow();
         }
+    }
+
+    /// <summary>
+    /// The "Trusted publishers" row of the set-up page: who is trusted now and, until they were seen, the publishers the first-start
+    /// scan found, by name (PublisherProposal.Describe).
+    /// </summary>
+    public string PublisherSummary => _proposal.Describe(Publishers);
+
+    /// <summary>The scan proposed publishers that are not saved yet: the row shows the tick that trusts them.</summary>
+    public bool HasProposedPublishers => !_proposal.IsEmpty;
+
+    public string TrustProposedLabel => _proposal.Pending.Count == 1
+        ? "Trust this publisher found on this PC"
+        : $"Trust these {_proposal.Pending.Count} publishers found on this PC";
+
+    /// <summary>The tick on the row: the proposed publishers are saved with Start only when it is ticked or the review page was opened.</summary>
+    public bool TrustProposedPublishers
+    {
+        get => _proposal.Accepted;
+        set
+        {
+            if (_proposal.Accepted == value) return;
+            _proposal.Accept(value);
+            RaisePublisherRow();
+        }
+    }
+
+    /// <summary>The review page was opened: the proposed publishers were seen, and Start saves them.</summary>
+    public void MarkPublishersSeen()
+    {
+        if (_proposal.IsEmpty || _proposal.Accepted) return;
+        _proposal.Accept();
+        RaisePublisherRow();
+    }
+
+    private void RaisePublisherRow()
+    {
+        OnPropertyChanged(nameof(PublisherSummary));
+        OnPropertyChanged(nameof(HasProposedPublishers));
+        OnPropertyChanged(nameof(TrustProposedLabel));
+        OnPropertyChanged(nameof(TrustProposedPublishers));
     }
 
     private string _profile = MonitoringProfiles.Aggressive;
