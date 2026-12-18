@@ -332,6 +332,39 @@ public sealed class QuietFirstInstallTests
         Assert.Equal(50, PointsOf(sim, 1000, "builtin-rat-module"));
     }
 
+    // ------------------------------------------------------------------ archive utilities over user data (E10)
+
+    [Theory]
+    // creating or updating an archive of the user's data: collection
+    [InlineData("7z.exe", "\"C:\\Program Files\\7-Zip\\7z.exe\" a C:\\Users\\lab\\Documents\\work-B\\docs.7z C:\\Users\\lab\\Documents\\work-B\\docs", 40)]
+    [InlineData("7z.exe", "7z.exe u C:\\Backups\\docs.7z C:\\Users\\alex\\Documents", 40)]
+    [InlineData("7za.exe", "C:\\Tools\\7za.exe a -tzip C:\\Users\\Public\\d.zip C:\\Users\\alex\\Desktop", 40)]
+    [InlineData("7zg.exe", "\"C:\\Program Files\\7-Zip\\7zG.exe\" a -ad C:\\Users\\alex\\Pictures\\holiday.7z", 40)]
+    [InlineData("rar.exe", "rar.exe a C:\\Temp\\b.rar C:\\Users\\alex\\Documents", 40)]
+    [InlineData("winrar.exe", "\"C:\\Program Files\\WinRAR\\WinRAR.exe\" m -ibck C:\\Temp\\b.rar C:\\Users\\alex\\Desktop\\notes", 40)]
+    [InlineData("tar.exe", "tar.exe -czf C:\\Temp\\out.tgz C:\\Users\\alex\\Documents", 40)]
+    [InlineData("tar.exe", "tar -cf C:\\Temp\\out.tar -C C:\\Users\\alex\\Documents .", 40)]
+    [InlineData("tar.exe", "tar czf C:\\Temp\\out.tgz C:\\Users\\alex\\Desktop", 40)]
+    [InlineData("tar.exe", "C:\\Windows\\System32\\tar.exe --create -f C:\\Temp\\o.tar C:\\Users\\alex\\Downloads", 40)]
+    [InlineData("tar.exe", "tar.exe -rf C:\\Temp\\o.tar C:\\Users\\alex\\.ssh\\id_ed25519", 40)]
+    [InlineData("makecab.exe", "makecab.exe C:\\Users\\alex\\Documents\\a.docx C:\\Temp\\a.cab", 40)]
+    // extracting, listing or testing an archive: not collection
+    [InlineData("7z.exe", "\"C:\\Program Files\\7-Zip\\7z.exe\" x C:\\Users\\alex\\Downloads\\photos.zip -oC:\\Users\\alex\\Downloads\\photos", 0)]
+    [InlineData("7z.exe", "7z.exe l C:\\Users\\alex\\Documents\\a.7z", 0)]
+    [InlineData("7z.exe", "7z t C:\\Users\\alex\\Downloads\\a backup.7z", 0)]
+    [InlineData("7zg.exe", "\"C:\\Program Files\\7-Zip\\7zG.exe\" x -o\"C:\\Users\\alex\\Downloads\\a\" -spe \"C:\\Users\\alex\\Downloads\\a.zip\"", 0)]
+    [InlineData("winrar.exe", "\"C:\\Program Files\\WinRAR\\WinRAR.exe\" x -iext -ver -imon1 -- \"C:\\Users\\alex\\Downloads\\b.rar\" C:\\Users\\alex\\Downloads\\", 0)]
+    [InlineData("tar.exe", "tar.exe -xf C:\\Users\\alex\\Downloads\\a.tar -C C:\\Users\\alex\\Documents\\x", 0)]
+    [InlineData("tar.exe", "tar -xzvf C:\\Users\\alex\\Downloads\\a.tgz --exclude=cache", 0)]
+    [InlineData("tar.exe", "tar tvf C:\\Users\\alex\\Downloads\\a.tar", 0)]
+    public void An_archive_utility_over_user_data_scores_only_when_it_creates_or_updates_an_archive(string name, string cmd, int points)
+    {
+        string image = name.StartsWith("7z", StringComparison.OrdinalIgnoreCase) ? @"C:\Program Files\7-Zip\" + name : @"C:\Tools\" + name;
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, name, image, Unsigned(true, image), cmd);
+        Assert.Equal(points, PointsOf(sim, 1000, "archive-utility-over-user-data"));
+    }
+
     [Fact]
     public void Telegram_resolving_its_own_api_is_still_left_alone()
     {

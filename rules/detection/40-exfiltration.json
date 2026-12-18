@@ -74,13 +74,35 @@
       "detection": [
         {
           "all": [
-            { "field": "processName", "op": "in", "values": ["7z.exe", "7za.exe", "rar.exe", "winrar.exe", "tar.exe", "makecab.exe", "zip.exe"] },
+            { "field": "processName", "op": "in", "values": ["7z.exe", "7za.exe", "7zg.exe"] },
+            { "field": "commandLine", "op": "regex", "value": "(?i)^\\s*\"?(?:[^\"]*\\\\)?7z[ag]?(?:\\.exe)?\"?(?:\\s+-\\S+)*\\s+[au](?:\\s|$)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:documents|desktop|downloads|pictures|user data|\\.ssh|onedrive)\\b" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "in", "values": ["rar.exe", "winrar.exe"] },
+            { "field": "commandLine", "op": "regex", "value": "(?i)^\\s*\"?(?:[^\"]*\\\\)?(?:win)?rar(?:\\.exe)?\"?(?:\\s+-\\S+)*\\s+(?:a|u|mf?)(?:\\s|$)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:documents|desktop|downloads|pictures|user data|\\.ssh|onedrive)\\b" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "equals", "value": "tar.exe" },
+            { "field": "commandLine", "op": "regex", "caseSensitive": true, "value": "(?:^|\\s)-[A-Za-z]*[cru][A-Za-z]*(?=\\s|$)|\\s--(?:create|append|update)\\b|^\\s*\"?(?i:[^\"]*\\\\)?(?i:tar(?:\\.exe)?)\"?\\s+[A-Za-z]*[cru][A-Za-z]*(?=\\s|$)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:documents|desktop|downloads|pictures|user data|\\.ssh|onedrive)\\b" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "in", "values": ["makecab.exe", "zip.exe"] },
             { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:documents|desktop|downloads|pictures|user data|\\.ssh|onedrive)\\b" }
           ]
         }
       ],
       "falsePositives": [
-        "Users and backup scripts archive their own Documents and Desktop folders legitimately, and developers tar source trees under their profile."
+        "Users and backup scripts archive their own Documents and Desktop folders legitimately, and developers tar source trees under their profile.",
+        "Only a command that creates or updates an archive matches: 7-Zip a and u, RAR a, u and m, tar -c, -r and -u (also inside a bundle such as -czf, and --create), makecab and zip. Extracting, listing or testing an archive the user downloaded does not."
       ]
     },
 
