@@ -2194,7 +2194,12 @@ public sealed class DetectionEngine
         if (string.Equals(fingerprint, p.WatchlistFingerprint, StringComparison.Ordinal)) return;
         p.WatchlistFingerprint = fingerprint;
 
-        var hit = list.Match(p.ProcessName, p.ImagePath, p.CommandLine, hash);
+        // Who signed the image is read only for an entry that names a signer (a per-user program allowed by path).
+        var hit = list.Match(p.ProcessName, p.ImagePath, p.CommandLine, hash, () =>
+        {
+            var standing = StandingOf(p);
+            return (standing.Signed, standing.Publisher);
+        });
         if (hit is null) return;
 
         // Quarantine is terminal; nothing weaker may overwrite it.
