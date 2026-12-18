@@ -229,8 +229,9 @@ reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the das
 - **Status bar** - monitor health, signals/sec, processed count, p95 detection
   latency, rules/IOCs loaded, uptime, and a dropped-signal warning when the
   pipeline sheds telemetry.
-- **Tray icon** - closing or minimizing the window while it monitors asks whether to keep
-  monitoring from the notification area. A new detection raises one notification per program at
+- **Tray icon** - minimizing keeps monitoring from the notification area, and closing the window
+  while it monitors asks first (keeping monitoring in the tray is the default). A new detection
+  raises one notification per program at
   most every ten minutes, and only while the window is hidden or minimized (switch it off in
   Settings); click it to open that process on the Dashboard.
 - **Quality of life** - window size/position and last tab persist, `F5`
