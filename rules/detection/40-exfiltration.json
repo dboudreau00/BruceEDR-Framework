@@ -121,6 +121,9 @@
         {
           "all": [
             { "field": "domain", "op": "regex", "value": "(?i)(?:^|\\.)(?:file\\.io|anonfiles\\.com|gofile\\.io|transfer\\.sh|temp\\.sh|bashupload\\.com|oshi\\.at|catbox\\.moe|uguu\\.se|litterbox\\.catbox\\.moe|filebin\\.net|send\\.vis\\.ee|tmpfiles\\.org|0x0\\.st)$" }
+          ],
+          "none": [
+            { "field": "browser", "op": "equals", "value": "true" }
           ]
         },
         {
@@ -130,7 +133,7 @@
         }
       ],
       "falsePositives": [
-        "Users share large files through these services when email attachment limits get in the way, and support engineers use transfer.sh for log bundles.",
+        "Users share large files through these services when email attachment limits get in the way, and support engineers use transfer.sh for log bundles. A browser at work (the browser field) is not scored for resolving one; a script, a command-line tool or an unknown program is, and so is any command line that names one.",
         "The list is a snapshot: these services appear and disappear monthly, so a miss proves nothing."
       ]
     },
@@ -299,12 +302,14 @@
             { "field": "domain", "op": "regex", "value": "^[a-f0-9]{32,63}\\.[a-z0-9-]{1,63}\\." }
           ],
           "none": [
-            { "field": "domain", "op": "regex", "value": "(?i)(?:^|\\.)(?:akamai(?:edge|hd)?\\.net|cloudfront\\.net|azureedge\\.net|edgekey\\.net|1e100\\.net|windowsupdate\\.com|sophosxl\\.net|avts\\.mcafee\\.com|spamhaus\\.org)$" }
+            { "field": "domain", "op": "regex", "value": "(?i)(?:^|\\.)(?:akamai(?:edge|hd)?\\.net|cloudfront\\.net|azureedge\\.net|edgekey\\.net|1e100\\.net|windowsupdate\\.com|sophosxl\\.net|avts\\.mcafee\\.com|spamhaus\\.org)$" },
+            { "field": "browser", "op": "equals", "value": "true" }
           ]
         }
       ],
       "falsePositives": [
-        "Several antivirus and anti-spam products encode reputation lookups as hex labels; the exclusion list names the ones this pack knows about and will need extending for your stack."
+        "Several antivirus and anti-spam products encode reputation lookups as hex labels; the exclusion list names the ones this pack knows about and will need extending for your stack.",
+        "A browser at work resolves whatever the pages it loads name, so it is not scored for this."
       ]
     },
 

@@ -269,18 +269,25 @@ public sealed class FirstInstallFixTests
             sim.Dns(1000, d);
         Assert.Equal(0, sim.Score(1000));               // was 180: 20 for each as "dynamic DNS"
 
-        sim.Dns(1000, "c2-node.duckdns.org");           // a real dynamic-DNS name still is one
-        Assert.True(sim.Score(1000) >= 20);
+        // 3.11: a person's browser opening a dynamic-DNS address is not scored for it either; a program that only has the
+        // browser's name still is.
+        sim.Dns(1000, "c2-node.duckdns.org");
+        Assert.Equal(0, sim.Score(1000));
+        string lookAlike = @"C:\Users\lab\AppData\Local\Temp\chrome.exe";
+        var copy = new Sim(Aggressive);
+        copy.Start(1000, 900, "chrome.exe", lookAlike, Unsigned(false, lookAlike));
+        copy.Dns(1000, "c2-node.duckdns.org");
+        Assert.True(copy.Score(1000) >= 20);
     }
 
     [Fact]
-    public void An_installed_browser_resolving_a_paste_site_again_and_again_scores_it_once()
+    public void An_installed_browser_resolving_a_paste_site_again_and_again_is_not_scored_for_it()
     {
         const string Chrome = @"C:\Program Files\Google\Chrome\Application\chrome.exe";
         var sim = new Sim(Aggressive);
         sim.Start(1000, 900, "chrome.exe", Chrome, SignedAdmin("Google LLC", Chrome));
         for (int i = 0; i < 4; i++) { sim.At(i * 75); sim.Dns(1000, "pastebin.com"); }
-        Assert.Equal(40, sim.Score(1000));              // was 160: 40 per lookup
+        Assert.Equal(0, sim.Score(1000));               // was 160: 40 per lookup; then 40 once; 3.11 the browser is not scored
     }
 
     [Fact]

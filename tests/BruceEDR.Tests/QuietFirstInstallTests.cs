@@ -182,4 +182,68 @@ public sealed class QuietFirstInstallTests
         ThreeArchives(sim, 1000);
         Assert.Equal(30, StagingPoints(sim, 1000));
     }
+
+    // ------------------------------------------------------------------ a person browsing (E5)
+
+    private const string ChromePf = @"C:\Program Files\Google\Chrome\Application\chrome.exe";
+    private const string ChromeUser = Alex + @"\AppData\Local\Google\Chrome\Application\chrome.exe";
+    private const string EdgePf = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+
+    /// <summary>Names a person visits on purpose, and names with the shapes the DNS rules look for.</summary>
+    private static readonly string[] Visited =
+    {
+        "pastebin.com", "gofile.io", "demo-app.ngrok-free.app", "myhome.duckdns.org", "api.telegram.org",
+        "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2.cdn.example.com", "0123456789abcdef0123456789abcdef.data.example.com",
+        "qwrtzpkx.com",
+    };
+
+    private static Sim Resolving(string name, string image, ImageStanding standing, bool trusted = false)
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, name, image, standing, trusted: trusted);
+        foreach (var d in Visited) { sim.Tick(60); sim.Dns(1000, d); }
+        return sim;
+    }
+
+    [Fact]
+    public void A_browser_resolving_the_names_its_user_visits_is_not_scored_for_them()
+    {
+        Assert.Equal(0, Resolving("chrome.exe", ChromePf, SignedAdmin("Google LLC", ChromePf)).Score(1000));          // was 170 and more
+        Assert.Equal(0, Resolving("msedge.exe", EdgePf, SignedAdmin("Microsoft Corporation", EdgePf), trusted: true).Score(1000));
+        Assert.Equal(0, Resolving("chrome.exe", ChromeUser, SignedUser("Google LLC", ChromeUser)).Score(1000));       // a per-user install
+    }
+
+    [Fact]
+    public void A_program_that_only_has_a_browser_name_still_scores_for_them()
+    {
+        string fake = Alex + @"\AppData\Local\Temp\chrome.exe";
+        var sim = Resolving("chrome.exe", fake, Unsigned(false, fake));
+        Assert.Equal(40, PointsOf(sim, 1000, "paste-service-contact"));
+        Assert.Equal(50, PointsOf(sim, 1000, "anonymous-file-drop-service"));
+        Assert.True(PointsOf(sim, 1000, "dns-dynamic-dns-provider") > 0);
+        Assert.Equal(50, PointsOf(sim, 1000, "webhook-messaging-c2"));
+    }
+
+    [Fact]
+    public void A_script_host_resolving_them_still_scores_and_command_lines_are_judged_as_before()
+    {
+        var sim = Resolving("powershell.exe", Ps, SignedAdmin("Microsoft Windows", Ps), trusted: true);
+        Assert.Equal(40, PointsOf(sim, 1000, "paste-service-contact"));
+        Assert.Equal(50, PointsOf(sim, 1000, "webhook-messaging-c2"));
+
+        // A browser started with a paste address on its command line is the command-line branch, which is unchanged.
+        var cmdline = new Sim(Neutral);
+        cmdline.Start(1000, 900, "chrome.exe", ChromePf, SignedAdmin("Google LLC", ChromePf), "chrome.exe https://pastebin.com/raw/abc123");
+        Assert.Equal(40, PointsOf(cmdline, 1000, "paste-service-contact"));
+    }
+
+    [Fact]
+    public void Telegram_resolving_its_own_api_is_still_left_alone()
+    {
+        string tg = Alex + @"\AppData\Roaming\Telegram Desktop\Telegram.exe";
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "telegram.exe", tg, Unsigned(false, tg));
+        sim.Dns(1000, "api.telegram.org");
+        Assert.Equal(0, PointsOf(sim, 1000, "webhook-messaging-c2"));
+    }
 }

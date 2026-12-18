@@ -1108,9 +1108,6 @@ public sealed class DetectionEngine
         "iexplore.exe", "msedgewebview2.exe"
     };
 
-    private bool IsInstalledBrowser(ThreatProfile p)
-        => BrowserProcessNames.Contains(p.ProcessName) && StandingOf(p).Installed;
-
     /// <summary>
     /// A web browser at work (the <c>browser</c> rule field): a known browser program that is an installed program, or
     /// whose valid signature names that browser's vendor, as a per-user Chrome's does. A program that only has the name is
@@ -1132,12 +1129,13 @@ public sealed class DetectionEngine
 
         if (!_opt.EnableDomainAnalysis) return;
 
-        // A genuine, Authenticode-signed browser installed in an admin-only directory resolves
-        // whatever third-party CDNs, ad networks and developer links appear on ordinary web pages.
-        // Recording p.Domains above preserves full surface inventory, timeline and IOC feed matching
-        // (MatchIndicators runs separately), while avoiding heuristic DGA/tunnel convictions on
-        // everyday browsing. Unsigned or user-writable look-alike "firefox.exe" copies still score.
-        if (IsInstalledBrowser(p)) return;
+        // A genuine browser (installed where only administrators write, or signed by its own vendor, as a
+        // per-user Chrome is) resolves whatever third-party CDNs, ad networks and developer links appear on
+        // ordinary web pages. Recording p.Domains above preserves full surface inventory, timeline and IOC
+        // feed matching (MatchIndicators runs separately), while avoiding heuristic DGA/tunnel convictions on
+        // everyday browsing. Unsigned or otherwise-signed look-alike "firefox.exe" copies still score. The
+        // rule packs' DNS branches ask the same question through the browser field.
+        if (IsBrowser(p)) return;
 
         var verdict = DomainAnalysis.Analyze(domain);
 
