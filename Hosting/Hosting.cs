@@ -325,6 +325,8 @@ public sealed partial class Composition : IDisposable
             ProcessCreated = ContainmentGuard.CreatedUtc,
             // The verifier's list is the one a config reload replaces, so the engine reads it live.
             TrustedPublisher = verifier.IsAllowlistedPublisher,
+            // Says when a process cannot be read (exited, access denied), so its file is judged by path instead.
+            ProcessTrust = verifier.TrustOfProcess,
             SelfPid = Environment.ProcessId
         };
 

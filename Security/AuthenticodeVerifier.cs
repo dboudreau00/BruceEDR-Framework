@@ -43,15 +43,23 @@ public sealed class AuthenticodeVerifier
     }
 
     /// <summary>Resolve the image for a PID and evaluate it against the policy.</summary>
-    public bool IsTrusted(int pid)
+    public bool IsTrusted(int pid) => TrustOfProcess(pid) == true;
+
+    /// <summary>
+    /// Whether the image of the process running as <paramref name="pid"/> is trusted, or null when that process cannot be
+    /// read: it has exited, or access to it is denied. Null says nothing about the file; the detection engine then judges
+    /// the file the process's own events named instead (only where no standard user could have put it).
+    /// </summary>
+    public bool? TrustOfProcess(int pid)
     {
+        string? path;
         try
         {
             using var p = Process.GetProcessById(pid);
-            string? path = p.MainModule?.FileName;
-            return !string.IsNullOrEmpty(path) && IsTrustedFile(path);
+            path = p.MainModule?.FileName;
         }
-        catch { return false; }
+        catch { return null; }
+        return string.IsNullOrEmpty(path) ? null : IsTrustedFile(path);
     }
 
     public bool IsTrustedFile(string path)

@@ -146,6 +146,15 @@ public sealed class EngineDependencies
     public Func<string, bool>? TrustedPublisher { get; init; }
 
     /// <summary>
+    /// Whether a publisher the operator trusts signed the image of the process running as a pid now, or null when that
+    /// process cannot be read (it has exited, or access is denied). Asked instead of the constructor's trust check when set.
+    /// On null the engine judges the file the process's own events named, by path, and only where no standard user could
+    /// have put it (<see cref="Standing"/> and <see cref="TrustedPublisher"/>). Null, the default, keeps the constructor's
+    /// check, which never says "cannot read".
+    /// </summary>
+    public Func<int, bool?>? ProcessTrust { get; init; }
+
+    /// <summary>
     /// True under the neutral monitoring profile: a program reading a folder named after itself is not scored for it. Read on
     /// every signal, so a profile change applies live. Null, the default, is the aggressive profile.
     /// </summary>
@@ -2094,6 +2103,8 @@ public sealed class DetectionEngine
         // the bare name and failed) before the real path was known; let them run once on the real path.
         p.ImageAnalyzed = false;
         p.HashChecked = false;
+        // So may the signature and location, when they were judged with no file to read: look once more.
+        if (p.Standing is { ImagePath.Length: 0 }) p.Standing = null;
     }
 
     /// <summary>
@@ -2245,31 +2256,9 @@ public sealed class DetectionEngine
         // would let a trusted process be contained before its signature came back, which
         // trades a latency problem for a false positive.
         //
-        // Never for an exited process: the image is resolved by pid, and that pid may belong
-        // to another binary by now, whose signature must not discount this one.
-        if (!p.SignatureChecked && p.Score >= _warn && !p.Exited && !LiveIsThisProcess(p.Pid, p.StartedUtc))
-            p.SignatureChecked = true;   // the pid already runs a younger process: its signature says nothing about this one
-        if (!p.SignatureChecked && p.Score >= _warn && !p.Exited)
-        {
-            bool trusted;
-            // An exception here (image still locked, transient access denied) used to be
-            // recorded as "checked: untrusted" forever, so a signed process never got its
-            // discount. Leave it unchecked and try again on a later signal, a few times.
-            try { trusted = _isTrusted(p.Pid); p.SignatureChecked = true; }
-            catch { trusted = false; if (++p.SignatureAttempts >= 3) p.SignatureChecked = true; }
-            if (trusted)
-            {
-                p.Trusted = true;
-                p.Reasons.Add($"[-{_trustDiscount}] Signed by a trusted publisher");
-                p.ReasonLog.Add(new ReasonEntry
-                {
-                    Points = -_trustDiscount,
-                    Text = "Signed by a trusted publisher",
-                    RuleId = "builtin-trust-discount",
-                    TimeUtc = nowUtc
-                });
-            }
-        }
+        // Never by pid for an exited process: that pid may belong to another binary by now, whose
+        // signature must not discount this one. See CheckTrust.
+        if (!p.SignatureChecked && p.Score >= _warn) CheckTrust(p, nowUtc);
 
         // The trust discount is a PERSISTENT offset applied at verdict time, not a
         // one-shot subtraction from Score. Subtracting once (at the first Decide) burned
@@ -2339,6 +2328,61 @@ public sealed class DetectionEngine
         if (v == Verdict.Quarantine && p.Exited) p.ContainmentSkipped = true;
         p.ReportedTechniques = p.Techniques.Count;
         return new DetectionResult { Verdict = v, Trigger = trigger, Snapshot = ToSnapshot(p) };
+    }
+
+    /// <summary>The discount line for a process judged by its file; it starts as the live one does.</summary>
+    private const string TrustReasonByFile =
+        "Signed by a trusted publisher (judged by its file, which only administrators can change: the process could not be read)";
+
+    /// <summary>
+    /// Whether a publisher the operator trusts signed this process's image, decided once (Decide asks when the score first
+    /// reaches the warn threshold). A process that still holds its pid is asked live. One that cannot be read that way (it
+    /// exited, its pid passed to a younger process, or access was denied) is judged by the file its own events named, by
+    /// path, and only when that file sits where only administrators write: a short-lived schtasks or reg.exe was judged
+    /// untrusted for good because it had exited before its events were scored. Never by pid for such a process.
+    /// </summary>
+    private void CheckTrust(ThreatProfile p, DateTime nowUtc)
+    {
+        bool? trusted = null;
+        if (!p.Exited && LiveIsThisProcess(p.Pid, p.StartedUtc))
+        {
+            // An exception here (image still locked, transient access denied) used to be recorded as "checked:
+            // untrusted" forever, so a signed process never got its discount. Leave it unchecked and try again on a
+            // later signal, a few times.
+            try { trusted = _deps.ProcessTrust is { } live ? live(p.Pid) : _isTrusted(p.Pid); }
+            catch
+            {
+                if (++p.SignatureAttempts >= 3) p.SignatureChecked = true;
+                return;
+            }
+        }
+        bool byFile = trusted is null && Path.IsPathFullyQualified(p.ImagePath);
+        if (byFile)
+        {
+            var standing = StandingOf(p);
+            trusted = standing.Signed && standing.AdminOnly && SignedByTrustedPublisher(p);
+        }
+        if (trusted is not { } known)
+        {
+            // Nothing can be judged yet: the process cannot be read and only its name is known. The load of its main image
+            // can still name the file, so a later signal asks again, a few times.
+            if (++p.SignatureAttempts >= 3) p.SignatureChecked = true;
+            return;
+        }
+        p.SignatureChecked = true;
+        if (!known) return;
+        p.Trusted = true;
+        // The desktop app recognises the discount by this line's start, so the by-file wording keeps it.
+        string text = byFile ? TrustReasonByFile : "Signed by a trusted publisher";
+        if (byFile) p.Reasons.Add($"[-{_trustDiscount}] {TrustReasonByFile}");
+        else p.Reasons.Add($"[-{_trustDiscount}] Signed by a trusted publisher");
+        p.ReasonLog.Add(new ReasonEntry
+        {
+            Points = -_trustDiscount,
+            Text = text,
+            RuleId = "builtin-trust-discount",
+            TimeUtc = nowUtc
+        });
     }
 
     /// <summary>
