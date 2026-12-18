@@ -42,6 +42,48 @@ public sealed partial class MainViewModel
         if (_serviceFeed is { } feed && (!want || !string.Equals(feed.Path, path, StringComparison.OrdinalIgnoreCase)))
             StopFollowingService(clearRows: !_isLive);
         if (want && _serviceFeed is null) StartFollowingService(path);
+        _runMode?.Refresh();
+    }
+
+    // -------------------------------------------------------------- monitor even when this app is closed (usage review U6)
+    private RunModeViewModel? _runMode;
+
+    /// <summary>The "When BruceEDR monitors" card on the set-up page and in Settings: installs the service from the app.</summary>
+    public RunModeViewModel RunMode => _runMode ??= CreateRunMode();
+
+    private RunModeViewModel CreateRunMode()
+    {
+        var installer = new ServiceInstaller(new AgentRunner(),
+            elevated: OperatingSystem.IsWindows() && BruceEDR.Security.SafePaths.ProcessIsAdministrative,
+            writeRisk: BruceEDR.Driver.KernelPolicy.WriteRisk,
+            findLink: BruceEDR.Security.SafePaths.FindLink);
+        return new RunModeViewModel(installer, AppContext.BaseDirectory, _configPath)
+        {
+            Confirm = async live => await Views.ChoiceCard.AskAsync(System.Windows.Application.Current?.MainWindow, RunModeViewModel.Title,
+                RunModeViewModel.ConfirmText(live), RunModeViewModel.ConfirmLabels, defaultIndex: 0, cancelIndex: 1) == 0,
+            StopEngine = StopEngineForServiceAsync,
+            ServiceChanged = RefreshServiceWatchAsync,
+            ServiceRunning = () => _serviceWatch.ServiceRunning,
+            EngineLiveHere = () => EngineLiveHere,
+            Log = AppLog.Info,
+        };
+    }
+
+    /// <summary>
+    /// Stops this app's engine before the service starts (one engine per PC, or the service would refuse to start) and waits until
+    /// it has let go. False when it still runs: its question about suspended processes was answered Cancel.
+    /// </summary>
+    private async Task<bool> StopEngineForServiceAsync()
+    {
+        if (!EngineLiveHere) return true;
+        StopEngine();
+        if (EngineLiveHere) return false;
+        if (_stopTask is { } stopping)
+        {
+            try { await stopping; }
+            catch (Exception ex) { AppLog.Error("stop before installing the service", ex); }
+        }
+        return true;
     }
 
     private void StartFollowingService(string path)

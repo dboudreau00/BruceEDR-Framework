@@ -363,6 +363,9 @@
                                 </StackPanel>
                             </Grid>
                         </HeaderedContentControl>
+
+                        <!-- The same card as on the set-up page (Views/RunModeCard.xaml): install the service from here too. -->
+                        <v:RunModeCard DataContext="{Binding DataContext.RunMode, RelativeSource={RelativeSource AncestorType=Window}}"/>
                     </StackPanel>
 
                     <!-- 1: Detection -->
