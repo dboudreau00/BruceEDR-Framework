@@ -164,6 +164,14 @@ public sealed class EngineDependencies
     public Func<int, bool?>? ProcessTrust { get; init; }
 
     /// <summary>
+    /// Reads who signed the file at a path, now, from the file itself: (a valid signature covers it, the publisher). Never
+    /// answered from a cache. An allow entry that names a signer asks this once for each new process, because a standard
+    /// user can put another file at a per-user program's path and the entry must not match it. Null, the default, falls back
+    /// to <see cref="Standing"/>, which tests fake.
+    /// </summary>
+    public Func<string, (bool Signed, string Publisher)>? FileSignature { get; init; }
+
+    /// <summary>
     /// Changes when a config reload changes who is trusted (the trusted-publisher list, pinned thumbprints). The engine then
     /// drops every process's signature verdict, discount line included, and judges the flagged ones again at once. Null,
     /// the default, never changes.
@@ -1341,6 +1349,22 @@ public sealed class DetectionEngine
         return Path.IsPathFullyQualified(p.ImagePath) ? p.ImagePath : "";
     }
 
+    /// <summary>
+    /// Who signed the file at the profile's path, read now. The cached standing answers by path for ten minutes, and the
+    /// folder of a per-user program is one a standard user can write: an allow entry that names a signer would match whatever
+    /// file had been put there since. A signature that cannot be read is no signature (fail closed).
+    /// </summary>
+    private (bool Signed, string Publisher) FreshSignatureOf(ThreatProfile p)
+    {
+        if (_deps.FileSignature is { } read && Path.IsPathFullyQualified(p.ImagePath))
+        {
+            try { return read(p.ImagePath); }
+            catch { return (false, ""); }
+        }
+        var standing = StandingOf(p);
+        return (standing.Signed, standing.Publisher);
+    }
+
     private bool IsBrowser(ThreatProfile p)
     {
         string name = p.ProcessName.Length > 0 ? p.ProcessName : Path.GetFileName(p.ImagePath);
@@ -2420,11 +2444,7 @@ public sealed class DetectionEngine
         p.WatchlistFingerprint = fingerprint;
 
         // Who signed the image is read only for an entry that names a signer (a per-user program allowed by path).
-        var hit = list.Match(p.ProcessName, p.ImagePath, p.CommandLine, hash, () =>
-        {
-            var standing = StandingOf(p);
-            return (standing.Signed, standing.Publisher);
-        });
+        var hit = list.Match(p.ProcessName, p.ImagePath, p.CommandLine, hash, () => FreshSignatureOf(p));
         if (hit is null) return;
 
         // Quarantine is terminal; nothing weaker may overwrite it.

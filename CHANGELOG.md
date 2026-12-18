@@ -41,6 +41,9 @@ Quiet out of the box. An audit ran 62 everyday activities (browsers, installers,
 - **One Allow could switch off detection for every script on the PC**: an allow entry for a shell, script engine or interpreter is now refused, in the app and in the config.
 - A trusted program that had already exited when its events were scored (a short `schtasks` or `cmd /c` run by a script) lost its trusted-publisher discount; its file is now judged instead, only where only administrators can change it.
 - Trusting a publisher, or removing one, while its programs run now applies to them at once.
+- **An allow by path and publisher no longer matches a different file put at that path.** Who signed a path was remembered by path for ten
+  minutes, so a standard user who replaced a per-user program with an unsigned file was not scored until the memory expired. The engine now
+  reads the file's signature itself for each new process an entry names a signer for, and the remembered answer belongs to the file it was read from.
 - The first Start trusted every software publisher found in Program Files without showing them.
 - `--doctor` said detections reach the Windows event log; they go to `incidents.jsonl` and the audit log. Its install tip now says what the service changes for the app.
 - Start refused for a copy unpacked in Downloads now leads with the fix that works (copy the folder to Program Files, or use the MSI).
