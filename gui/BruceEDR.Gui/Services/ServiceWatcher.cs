@@ -51,6 +51,20 @@ internal sealed class ServiceWatcher
         }
     }
 
+    /// <summary>
+    /// What the config says about the service (its events file, mode, thresholds, vault), read again only when the file changed.
+    /// The window follows the service's log with it. Safe on any thread; never throws.
+    /// </summary>
+    public ServiceWatchSettings Current()
+    {
+        try { return Settings(); }
+        catch (Exception ex)
+        {
+            AppLog.Error("service settings", ex);
+            return ServiceWatchSettings.Default(AppContext.BaseDirectory);
+        }
+    }
+
     private ServiceWatchSettings Settings()
     {
         lock (_gate)

@@ -45,11 +45,28 @@ public sealed record ServiceWatchSettings(string ServiceName, string HeartbeatPa
         return new ServiceWatchSettings(name, heartbeat, fallback, stale, Rooted(cfg.Telemetry.JsonlPath, baseDirectory))
         {
             ScansOnVerdict = cfg.Integrations.Scan.ScansOnVerdict,
+            MonitorOnly = !cfg.Response.IsEnforcing,
+            WarnAt = cfg.Detection.WarnThreshold,
+            ContainAt = cfg.Detection.QuarantineThreshold,
+            TrustDiscount = Math.Max(0, cfg.Detection.TrustDiscount),
+            VaultDirectory = cfg.Response.UseEncryptedVault ? Rooted(cfg.Response.QuarantineVaultPath, baseDirectory) : "",
         };
     }
 
     /// <summary>Whether the config asks for an antivirus scan on every verdict, for the Dashboard's queue line.</summary>
     public bool ScansOnVerdict { get; init; }
+
+    /// <summary>
+    /// The service's response mode, thresholds and trusted-signer discount, from the same config it reads: the Dashboard's rows while
+    /// the window follows the service are worded and coloured with the service's numbers, not this app's defaults.
+    /// </summary>
+    public bool MonitorOnly { get; init; } = true;
+    public int WarnAt { get; init; } = 40;
+    public int ContainAt { get; init; } = 70;
+    public int TrustDiscount { get; init; }
+
+    /// <summary>The service's quarantine vault folder (response.quarantineVaultPath), or "" when the encrypted vault is off.</summary>
+    public string VaultDirectory { get; init; } = "";
 
     /// <summary>What is used when the config cannot be read: the shipped defaults.</summary>
     public static ServiceWatchSettings Default(string baseDirectory) => From(new BruceConfig(), baseDirectory);
@@ -80,12 +97,16 @@ public sealed record ServiceWatchState(ServiceWatchKind Kind, string ServiceName
     public bool CanShowEvents => ServiceRunning && EventsPath.Length > 0;
 
     /// <summary>
-    /// The line under an empty list on a screen that only shows this app's own engine (Live events, API surface, Network map)
-    /// while no engine runs here. "No events yet" on its own read as "nothing has happened", which the app cannot know.
+    /// The line under an empty list on Live events, API surface and the Network map while no engine runs here. "No events yet" on
+    /// its own read as "nothing has happened", which the app cannot know. While the service runs, the window follows its event log:
+    /// what it writes from now on reaches the Dashboard and Live events, and the endpoints it sees stay with it.
     /// </summary>
     public string EmptyListNote => !ServiceRunning
         ? "Nothing is being monitored, so nothing will appear here. Set up and start, or replay a recorded attack."
-        : Headline + " What it sees is not shown in this window" + (EventsPath.Length > 0 ? "; it is written to " + EventsPath + "." : ".");
+        : EventsPath.Length == 0
+            ? Headline + " Its config names no events file (telemetry.jsonlPath), so nothing it finds can be shown in this window."
+            : Headline + " What it writes from now on appears on the Dashboard and on Live events; the network endpoints it sees are " +
+              "not shown in this window. Its earlier events are in " + EventsPath + ".";
 
     /// <summary>Nothing runs: the words the window used before it looked at the service.</summary>
     public static readonly ServiceWatchState NotRunning = new(ServiceWatchKind.NotRunning, "BruceEDR",
@@ -108,11 +129,15 @@ public static class ServiceWatch
             ? $"The service writes what it finds, and its own errors, to {s.EventsPath}."
             : "The service's config names no events file (telemetry.jsonlPath), so its findings go only to the outputs set up there.";
 
+        string follows = s.EventsPath.Length > 0
+            ? "This window runs no engine of its own while the service does the monitoring: it follows the service's event log, so " +
+              "what the service finds from now on appears here, on Live events and as a notification. The service owns those processes, " +
+              "so Suspend, Release and End stay with it. "
+            : "This window runs no engine of its own while the service does the monitoring. ";
         if (heartbeatAge is { } age && age <= TimeSpan.FromSeconds(s.StaleSeconds))
             return new ServiceWatchState(ServiceWatchKind.Monitoring, name,
                 $"The {name} service is monitoring this PC.",
-                "This window runs no engine of its own while the service does the monitoring, so the lists here stay empty. " +
-                events + " Scout runs are on the Scout tab.",
+                follows + events + " Scout runs are on the Scout tab.",
                 "Service is monitoring",
                 $"The {name} service is monitoring this PC.",
                 "BruceEDR: the service is monitoring",
@@ -125,7 +150,7 @@ public static class ServiceWatch
               "so this app cannot tell whether it is monitoring. A service that has only just started writes its first heartbeat within a few seconds.";
         return new ServiceWatchState(ServiceWatchKind.Unconfirmed, name,
             $"The {name} service is running, but this app cannot confirm that it is monitoring.",
-            why + " " + events,
+            why + " " + follows + events,
             "Service running, monitoring not confirmed",
             $"The {name} service is running, but this app cannot confirm that it is monitoring.",
             "BruceEDR: service running, monitoring not confirmed",

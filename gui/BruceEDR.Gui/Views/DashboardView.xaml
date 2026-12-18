@@ -1046,6 +1046,14 @@
                                         <TextBlock Text="Actions are off during a replay." FontSize="{StaticResource Size.Small}"
                                                    Foreground="{StaticResource Brush.Mist}"/>
                                     </StackPanel>
+                                    <!-- The rows are the service's while this window follows it: it owns the processes, so the buttons are off. -->
+                                    <DockPanel Margin="0,0,0,10"
+                                               Visibility="{Binding DataContext.FollowsService, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock DockPanel.Dock="Left" Text="&#xE946;" Style="{StaticResource Icon}" FontSize="11"
+                                                   Foreground="{StaticResource Brush.Info}" Margin="0,2,7,0" VerticalAlignment="Top"/>
+                                        <TextBlock Text="{Binding DataContext.ServiceControlsNote, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                   FontSize="{StaticResource Size.Small}" Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
+                                    </DockPanel>
                                     <TextBlock Text="PROCESS CONTROLS" Style="{StaticResource DetailLabel}" Margin="0,0,0,8"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -1056,7 +1064,7 @@
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <Button Grid.Column="0" Style="{StaticResource Btn.Suspend}" Padding="4,9"
-                                                ToolTip="Freeze the process until it is released. Off for a process that is already suspended or has ended, and during a replay."
+                                                ToolTip="{Binding DataContext.SuspendTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 ToolTipService.ShowOnDisabled="True"
                                                 Command="{Binding DataContext.SuspendCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
                                             <StackPanel Orientation="Horizontal">
@@ -1065,7 +1073,7 @@
                                             </StackPanel>
                                         </Button>
                                         <Button Grid.Column="2" Style="{StaticResource Btn.Release}" Padding="4,9"
-                                                ToolTip="Give back what BruceEDR holds: resume a process it suspended and remove its firewall block. Off when nothing is held, as on a row that is only Flagged, Would contain or Would not contain."
+                                                ToolTip="{Binding DataContext.ReleaseTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 ToolTipService.ShowOnDisabled="True"
                                                 Command="{Binding DataContext.ReleaseCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
                                             <StackPanel Orientation="Horizontal">
@@ -1074,7 +1082,7 @@
                                             </StackPanel>
                                         </Button>
                                         <Button Grid.Column="4" Style="{StaticResource Btn.Danger}" Padding="4,9"
-                                                ToolTip="End the process and its child tree. Off for a process that has already ended, and during a replay."
+                                                ToolTip="{Binding DataContext.EndTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 ToolTipService.ShowOnDisabled="True"
                                                 Command="{Binding DataContext.EndCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
                                             <StackPanel Orientation="Horizontal">
