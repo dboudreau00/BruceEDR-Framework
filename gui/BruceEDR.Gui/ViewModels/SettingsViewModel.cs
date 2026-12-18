@@ -226,6 +226,22 @@ public sealed class SettingsViewModel : ViewModelBase
         _ui = ui;
         _minimizeToTray = ui.MinimizeToTray;
         OnPropertyChanged(nameof(MinimizeToTray));
+        _showDetectionNotifications = ui.ShowDetectionNotifications;
+        OnPropertyChanged(nameof(ShowDetectionNotifications));
+    }
+
+    private bool _showDetectionNotifications = true;
+    /// <summary>Tray balloons for new detections (MainWindow's AlertThrottle reads it). Saved at once, like the tray switch.</summary>
+    public bool ShowDetectionNotifications
+    {
+        get => _showDetectionNotifications;
+        set
+        {
+            if (!Set(ref _showDetectionNotifications, value)) return;
+            if (_ui is null) return;
+            _ui.ShowDetectionNotifications = value;
+            _ui.Save();
+        }
     }
 
     /// <summary>Interface preference, saved immediately — no Save button round-trip.</summary>

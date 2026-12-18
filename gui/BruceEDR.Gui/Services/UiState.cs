@@ -22,6 +22,8 @@ public sealed class UiState
     /// <summary>Which sidebar order <see cref="LastTabIndex"/> was saved under; an older order is ignored, not misread.</summary>
     public int TabLayout { get; set; }
     public bool MinimizeToTray { get; set; } = true;
+    /// <summary>Tray balloons for new detections (Settings, Interface). Balloons about BruceEDR's own health are always shown.</summary>
+    public bool ShowDetectionNotifications { get; set; } = true;
 
     /// <summary>Incident triage assistant. The API key is not here: it is DPAPI-encrypted in its own file.</summary>
     public string AssistantProvider { get; set; } = "Claude";

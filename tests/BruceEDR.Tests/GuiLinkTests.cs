@@ -165,7 +165,9 @@ public class GuiLinkTests
         string window = Gui("MainWindow.xaml.cs");
         Assert.Contains("_tray.BalloonClicked += pid =>", window);
         Assert.Contains("_vm.ShowProcessOnDashboard(pid)", window);
-        Assert.Contains("_tray.Notify(title, message, _vm.LastAlertPid)", window);
+        // The pid rides through the balloon throttle (3.11) to the balloon it lets through.
+        Assert.Contains("new TrayAlert(title, message, _vm.LastAlertPid,", window);
+        Assert.Contains("_tray.Notify(balloon.Title, balloon.Message, balloon.Pid)", window);
     }
 
     [Fact]

@@ -10,6 +10,10 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm;
     private readonly UiState _ui;
     private TrayIcon? _tray;
+    // Which alerts become a balloon (one per program every few minutes, one summary for a burst, only while hidden), and the timer
+    // that turns a held burst into its summary.
+    private readonly AlertThrottle _alerts = new();
+    private System.Windows.Threading.DispatcherTimer? _alertTimer;
 
     private void CanFindPage(object sender, System.Windows.Input.CanExecuteRoutedEventArgs e)
         => e.CanExecute = Pages is { IsVisible: true, IsEnabled: true } && !Dialogs.IsOpen;
@@ -75,6 +79,9 @@ public partial class MainWindow : Window
                     if (e.PropertyName is nameof(ScoutViewModel.TrayLine)) UpdateTrayStatus();
                 };
                 _vm.AlertRaised += OnAlert;
+                _alertTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                _alertTimer.Tick += (_, _) => FlushAlerts();
+                _alertTimer.Start();
                 // The balloon says "pid N name: ..."; a click on it opens that process on the Dashboard.
                 _tray.BalloonClicked += pid => { if (pid > 0) _vm.ShowProcessOnDashboard(pid); };
                 // Deliberately no Start here: the window opens on the set-up stage and
@@ -96,7 +103,7 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
-            try { _vm.AlertRaised -= OnAlert; _tray?.Dispose(); }
+            try { _vm.AlertRaised -= OnAlert; _alertTimer?.Stop(); _tray?.Dispose(); }
             catch (Exception ex) { AppLog.Error("tray dispose", ex); }
             try { _vm.Dispose(); }
             catch (Exception ex) { AppLog.Error("window close", ex); }
@@ -137,14 +144,27 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    /// <summary>
+    /// The one place that decides whether an alert interrupts (AlertThrottle): only while the window is hidden in the tray or
+    /// minimized, not merely behind another window; one balloon per program every few minutes; one summary for a burst; and the
+    /// Settings switch for detections. The Dashboard and Live events still list everything.
+    /// </summary>
     private void OnAlert(string title, string message)
     {
-        // Balloon only when the analyst cannot already see the window; otherwise the
-        // posture ribbon and the feed carry the news without popup noise.
         if (_tray is null) return;
-        if (!IsVisible || WindowState == WindowState.Minimized || !IsActive)
-            _tray.Notify(title, message, _vm.LastAlertPid);
+        _alerts.Enabled = _vm.Settings.ShowDetectionNotifications;
+        var balloon = _alerts.Offer(new TrayAlert(title, message, _vm.LastAlertPid, _vm.LastAlertProgram, _vm.LastAlertKind), WindowIsHidden);
+        if (balloon is not null) _tray.Notify(balloon.Title, balloon.Message, balloon.Pid);
     }
+
+    private void FlushAlerts()
+    {
+        if (_tray is null) return;
+        _alerts.Enabled = _vm.Settings.ShowDetectionNotifications;
+        if (_alerts.Flush(WindowIsHidden) is { } summary) _tray.Notify(summary.Title, summary.Message, summary.Pid);
+    }
+
+    private bool WindowIsHidden => !IsVisible || WindowState == WindowState.Minimized;
 
     private void RestorePlacement()
     {

@@ -89,6 +89,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// </summary>
     public int LastAlertPid { get; private set; }
 
+    /// <summary>
+    /// The program the alert raised right now is about (its image path, else its name), or "" when it is about BruceEDR itself. The
+    /// window's AlertThrottle allows one balloon per program every few minutes by this.
+    /// </summary>
+    public string LastAlertProgram { get; private set; } = "";
+
+    /// <summary>What the alert raised right now is: a verdict, what the response did, or BruceEDR's own health.</summary>
+    public AlertKind LastAlertKind { get; private set; } = AlertKind.Health;
+
     // Events held back while the feed is paused, flushed in arrival order on resume.
     private readonly List<BruceEvent> _pendingWhilePaused = new();
     private const int FeedCap = 250;
@@ -1285,6 +1294,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     // verdict balloon used to say "Threat contained" even when the playbook only
                     // logged, the guard refused, or the suspend failed.
                     LastAlertPid = EventReason.PidOf(e.Pid, e.Message);
+                    LastAlertProgram = !string.IsNullOrWhiteSpace(e.Image) ? e.Image : e.Process ?? "";
+                    LastAlertKind = e.Level == "QUARANTINE" ? AlertKind.Detection : AlertKind.Response;
                     if (e.Level == "QUARANTINE" && !IsReplay)
                         AlertRaised?.Invoke(IsMonitorOnly ? "Threat detected (monitor only)" : "Threat detected",
                             e.Pid > 0 ? $"pid {e.Pid} {e.Process}: {(EventReason.Top(e.Reasons, isUpdate: false) is { Length: > 0 } why ? why : string.IsNullOrEmpty(e.Trigger) ? e.Message : e.Trigger)}" : e.Message);
@@ -1725,6 +1736,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 if (alertKey.Length > 0 && alertKey != _lastHealthAlert && !IsReplay)
                 {
                     LastAlertPid = 0;   // about the agent itself: a click on the balloon only brings the window forward
+                    LastAlertProgram = "";
+                    LastAlertKind = AlertKind.Health;
                     AlertRaised?.Invoke(notMonitoring ? "BruceEDR is not monitoring" : "BruceEDR needs attention",
                         lines[0]);
                 }
