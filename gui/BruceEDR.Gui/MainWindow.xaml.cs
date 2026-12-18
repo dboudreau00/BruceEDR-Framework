@@ -96,7 +96,8 @@ public partial class MainWindow : Window
             if (ClosePrompt.ShouldAsk(_vm.EngineLiveHere, _vm.IsReplay, _closeAnswered))
             {
                 e.Cancel = true;
-                _ = AskBeforeClosingAsync();
+                // After this event: a window that is closing may not be shown (the tray's Exit closes a hidden one) or closed again.
+                Dispatcher.BeginInvoke(new Action(() => _ = AskBeforeClosingAsync()));
                 return;
             }
             // Closing stops the engine, which never resumes what it suspended. (Answered "stop and close": asked already.)

@@ -50,7 +50,8 @@ public class GuiClosePromptTests
         string closing = window[window.IndexOf("Closing += (_, e) =>", StringComparison.Ordinal)..window.IndexOf("Closed += (_, _) =>", StringComparison.Ordinal)];
         Assert.Contains("if (ClosePrompt.ShouldAsk(_vm.EngineLiveHere, _vm.IsReplay, _closeAnswered))", closing);
         Assert.Contains("e.Cancel = true;", closing);
-        Assert.Contains("_ = AskBeforeClosingAsync();", closing);
+        // Asked after the Closing event: a closing window may not be shown again (the tray's Exit closes a hidden one).
+        Assert.Contains("Dispatcher.BeginInvoke(new Action(() => _ = AskBeforeClosingAsync()));", closing);
         Assert.Contains("_vm.ConfirmLeavingFrozen(\"Close BruceEDR\")", closing);   // closing with no question still offers to resume
 
         string ask = window[window.IndexOf("private async Task AskBeforeClosingAsync()", StringComparison.Ordinal)..window.IndexOf("private void OnAlert", StringComparison.Ordinal)];
