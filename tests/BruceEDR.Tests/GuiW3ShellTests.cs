@@ -214,6 +214,7 @@ public sealed class GuiW3ShellTests
     [InlineData("ViewModels/SurfaceRows.cs", "class TacticColumn")]
     [InlineData("ViewModels/Status/IntegrationsViewModel.cs", "class OutputStateRow")]
     [InlineData("ViewModels/InsightsViewModel.cs", "record ChartChoice")]
+    [InlineData("ViewModels/InsightsViewModel.cs", "record StatCard")]
     public void A_Row_Type_Shown_In_A_List_Reads_As_Its_Content_Not_As_Its_Type_Name(string file, string declaration)
     {
         // 3.10 lab: a screen reader announced "BruceEDR.Gui.ViewModels.ThreatRow" and similar for rows that had no automation name.

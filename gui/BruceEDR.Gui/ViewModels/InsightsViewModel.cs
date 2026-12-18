@@ -3,7 +3,11 @@ using BruceEDR.Activity;
 
 namespace BruceEDR.Gui.ViewModels;
 
-public sealed record StatCard(string Label, string Value, string Sub, string Level);
+public sealed record StatCard(string Label, string Value, string Sub, string Level)
+{
+    /// <summary>What a screen reader says for a number card: its label and value, not the type and its fields.</summary>
+    public override string ToString() => $"{Label}: {Value}";
+}
 
 public sealed record ChartChoice(string Key, string Title, string Blurb)
 {
