@@ -21,6 +21,12 @@ public sealed partial class MainViewModel
     /// <summary>True while this window follows the service's event log: the service is the engine and this app runs none.</summary>
     public bool FollowsService => _serviceFeed is not null;
 
+    /// <summary>
+    /// True while this app's own engine monitors this PC (not a replay, which watches nothing here). Closing the window then stops
+    /// monitoring, so the window asks first (ClosePrompt). False again the moment Stop, or a stop after repeated failures, lets go.
+    /// </summary>
+    public bool EngineLiveHere => _composition is not null;
+
     /// <summary>What the Dashboard's three process buttons say: how to act, and why they are off while the service owns the rows.</summary>
     public string SuspendTip => FollowsService ? ServiceControls.Suspend(_serviceWatch.ServiceName) : ServiceControls.SuspendLive;
     public string ReleaseTip => FollowsService ? ServiceControls.Release(_serviceWatch.ServiceName) : ServiceControls.ReleaseLive;

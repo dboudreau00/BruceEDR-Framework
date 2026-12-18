@@ -10,6 +10,8 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm;
     private readonly UiState _ui;
     private TrayIcon? _tray;
+    private bool _closeAnswered;    // "Stop monitoring and close" was chosen: the next Close goes through
+    private bool _askingToClose;
 
     private void CanFindPage(object sender, System.Windows.Input.CanExecuteRoutedEventArgs e)
         => e.CanExecute = Pages is { IsVisible: true, IsEnabled: true } && !Dialogs.IsOpen;
@@ -90,8 +92,15 @@ public partial class MainWindow : Window
         };
         Closing += (_, e) =>
         {
-            // Closing stops the engine, which never resumes what it suspended.
-            if (!_vm.ConfirmLeavingFrozen("Close BruceEDR")) { e.Cancel = true; return; }
+            // Closing stops this app's engine (usage review U6): ask first, in a card, and keep monitoring unless told otherwise.
+            if (ClosePrompt.ShouldAsk(_vm.EngineLiveHere, _vm.IsReplay, _closeAnswered))
+            {
+                e.Cancel = true;
+                _ = AskBeforeClosingAsync();
+                return;
+            }
+            // Closing stops the engine, which never resumes what it suspended. (Answered "stop and close": asked already.)
+            if (!_closeAnswered && !_vm.ConfirmLeavingFrozen("Close BruceEDR")) { e.Cancel = true; return; }
             SavePlacement();
         };
         Closed += (_, _) =>
@@ -135,6 +144,45 @@ public partial class MainWindow : Window
         if (e.Key != System.Windows.Input.Key.Enter) return;
         OnUnlockClick(sender, e);
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// Closing while this app's engine monitors: keep monitoring in the tray (the default), stop monitoring and close, or cancel. The
+    /// check for processes BruceEDR suspended runs once "stop and close" is chosen, before anything stops, so keeping monitoring
+    /// never resumes anything. The window is brought back first when it was in the tray (the tray's Exit).
+    /// </summary>
+    private async Task AskBeforeClosingAsync()
+    {
+        if (_askingToClose) return;
+        _askingToClose = true;
+        try
+        {
+            if (!IsVisible) Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            int? pressed = await Views.ChoiceCard.AskAsync(this, ClosePrompt.Title, ClosePrompt.Message, ClosePrompt.Labels,
+                ClosePrompt.DefaultIndex, ClosePrompt.CancelIndex);
+            switch (ClosePrompt.Choice(pressed))
+            {
+                case CloseChoice.KeepInTray:
+                    KeepMonitoringInTray();
+                    break;
+                case CloseChoice.StopAndClose:
+                    if (!_vm.ConfirmLeavingFrozen("Close BruceEDR")) return;   // its Cancel keeps monitoring
+                    _closeAnswered = true;
+                    Close();
+                    break;
+            }
+        }
+        catch (Exception ex) { AppLog.Error("close prompt", ex); }
+        finally { _askingToClose = false; }
+    }
+
+    private void KeepMonitoringInTray()
+    {
+        // Without a tray icon there is no way back from a hidden window, so it is minimized instead.
+        if (_tray is not null) _tray.HideToTray();
+        else WindowState = WindowState.Minimized;
     }
 
     private void OnAlert(string title, string message)
