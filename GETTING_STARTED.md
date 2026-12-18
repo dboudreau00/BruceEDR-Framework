@@ -589,7 +589,7 @@ Key settings:
 - `api.studio.allowedHosts` - API Studio sends nothing until a host is listed here.
 
 Editing the file **hot-reloads** the detection posture, the trusted-publisher list, **detection rules and
-indicator feeds** live (the console prints `config applied: ...` / `rules reloaded: N`).
+indicator feeds** live (the console prints one line, such as `config reloaded: watchlist.entries changed; watchlist: 1 entry armed`).
 Scan-engine, telemetry-format and control-API changes take effect on restart.
 
 ### 10b. Writing your own detections

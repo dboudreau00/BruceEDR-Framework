@@ -83,7 +83,7 @@ Scout is explained in [SCOUT.md](SCOUT.md).
 | **exfil** | Exfiltration: getting stolen data out of the machine. | Reasons, rule names. |
 | **false positive** | An alert on something harmless. Every rule says what its own look like. | WHAT A FALSE POSITIVE LOOKS LIKE. |
 | **forensic package** | A zip of evidence about one process, collected before anything destructive is done to it. | `triage N`. |
-| **HMAC hash chain** | How the audit log detects tampering: each record's keyed hash covers the one before it, so an edit, a reorder or a deleted record breaks the chain. The key sits beside the log, so it does not stop an attacker with the same rights. | `audit`. |
+| **HMAC hash chain** | How the audit log detects tampering: each record's keyed hash covers the one before it, so an edit, a reorder or a deleted record breaks the chain. The chain runs on across the rolled-over files (`audit.1.log` and on), so a missing file breaks it too. The key sits beside the log, so it does not stop an attacker with the same rights. | `audit`. |
 | **IOC** | Indicator of compromise: a known-bad hash, domain, address or string. | `intel/feeds`, "Command-line IOC". |
 | **lineage** | Who started whom: the parent chain of a process. | LINEAGE, Process map. |
 | **LOLBin** | A legitimate Windows program that attackers borrow (PowerShell, certutil, mshta...). Living off the land. | "LOLBin launched by an Office application". |

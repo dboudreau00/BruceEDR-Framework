@@ -233,8 +233,8 @@ Every finding comes with its fix. Exit code 0 is ready, 1 is ready with warnings
 - Uninstalling removes every firewall block BruceEDR added (and the service, if you installed it), and leaves your
   config, logs and quarantine vault in the install folder, and your app data in `%LOCALAPPDATA%\BruceEDR` and
   `%ProgramData%\BruceEDR`. To remove those too, run `BruceEDR.exe --purge` from an administrator prompt before
-  you uninstall: it lists what it will delete and asks first, keeps the config, and leaves the vault unless you add
-  `--include-vault`.
+  you uninstall, with monitoring and the companion services stopped (it names what still runs and how to stop it):
+  it lists what it will delete and asks first, keeps the config, and leaves the vault unless you add `--include-vault`.
 
 ### First run
 
