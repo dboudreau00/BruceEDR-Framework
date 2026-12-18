@@ -59,6 +59,8 @@ public enum LaunchMode
     Lookup,
     /// <summary>--submit &lt;file&gt; --service &lt;name&gt;: upload one file after a confirmation, when allowUpload is on. Starts no engine.</summary>
     Submit,
+    /// <summary>--purge [--include-vault] [--yes]: delete BruceEDR's data folders and run data after saying what and asking. Never the config or the program files.</summary>
+    Purge,
     /// <summary>--vault list | --vault restore &lt;id&gt; [--force]: the quarantine vault while no engine runs.</summary>
     Vault,
     /// <summary>
@@ -89,6 +91,7 @@ public static class LaunchModes
         if (Has(args, "--watchdog")) return LaunchMode.Watchdog;
         if (Has(args, "--cleanup")) return LaunchMode.Cleanup;
         if (Has(args, "--doctor")) return LaunchMode.Doctor;
+        if (Has(args, "--purge")) return LaunchMode.Purge;
         if (Has(args, "--vault")) return LaunchMode.Vault;
         if (Has(args, "--scout-test")) return LaunchMode.ScoutTest;
         if (Has(args, "--scout-set-password")) return LaunchMode.ScoutSetPassword;
@@ -120,7 +123,7 @@ public static class LaunchModes
 
     private static readonly string[] Commands =
     {
-        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor",
+        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor", "--purge",
         "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff",
         "--security-products",
         "--test-outputs", "--set-webhook-secret",
@@ -132,7 +135,7 @@ public static class LaunchModes
     private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
     /// <summary>Commands whose value may be left out: --exercise alone plays the whole set, --exercise 3 one incident.</summary>
     private static readonly string[] CommandsWithOptionalValue = { "--exercise", "--lessons", "--rule-challenge" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset", "--events", "--reveal", "--force" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset", "--events", "--reveal", "--include-vault", "--force" };
     /// <summary>The vault command: a verb, and for restore the item's id.</summary>
     private const string VaultCommand = "--vault";
     private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service", "--module", "--answers", "--hint", "--rule" };

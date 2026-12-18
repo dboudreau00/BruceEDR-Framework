@@ -1,0 +1,354 @@
+using System.Diagnostics;
+using BruceEDR.Companions;
+using BruceEDR.Configuration;
+using BruceEDR.Core;
+using BruceEDR.Security;
+using BruceEDR.Telemetry;
+using Microsoft.Win32;
+
+namespace BruceEDR.Hosting;
+
+/// <summary>The empty <c>HKLM\SOFTWARE\BruceEDR\Repair</c> key that a repair or an upgrade leaves behind (#109).</summary>
+internal interface IRepairKey
+{
+    /// <summary>True when the key is there and holds no value and no key.</summary>
+    bool ExistsEmpty { get; }
+
+    /// <summary>Deletes it if it is still empty, and then <c>HKLM\SOFTWARE\BruceEDR</c> if that is empty too. Null when done, otherwise why not.</summary>
+    string? Delete();
+}
+
+internal sealed class MachineRepairKey : IRepairKey
+{
+    private const string Parent = @"SOFTWARE\BruceEDR";
+
+    public bool ExistsEmpty
+    {
+        get
+        {
+            try
+            {
+                using var key = Registry.LocalMachine.OpenSubKey(RegistryServiceMemory.KeyPath);
+                return key is not null && key.ValueCount == 0 && key.SubKeyCount == 0;
+            }
+            catch { return false; }
+        }
+    }
+
+    public string? Delete()
+    {
+        try
+        {
+            // Checked again just before: a value written meanwhile (a repair) keeps the key.
+            if (!ExistsEmpty) return null;
+            Registry.LocalMachine.DeleteSubKey(RegistryServiceMemory.KeyPath, throwOnMissingSubKey: false);
+            // While BruceEDR is installed the parent holds the installer's Version value, so it stays.
+            using (var parent = Registry.LocalMachine.OpenSubKey(Parent))
+                if (parent is null || parent.ValueCount > 0 || parent.SubKeyCount > 0) return null;
+            Registry.LocalMachine.DeleteSubKey(Parent, throwOnMissingSubKey: false);
+            return null;
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+}
+
+/// <summary>What <c>--purge</c> reads from this PC, as seams a test replaces. Every member only reads, except <see cref="RepairKey"/>'s Delete.</summary>
+internal sealed record PurgeMachine
+{
+    /// <summary>The desktop app's data for the account that runs the command: <c>%LOCALAPPDATA%\BruceEDR</c>.</summary>
+    public required string UserData { get; init; }
+    /// <summary>The engine's data: <c>%ProgramData%\BruceEDR</c>.</summary>
+    public required string MachineData { get; init; }
+    /// <summary>The folder BruceEDR.exe runs from; relative paths in the config are resolved against it.</summary>
+    public required string InstallDirectory { get; init; }
+    public string GuardName { get; init; } = EngineGuard.MachineWideName;
+    /// <summary>The record of processes BruceEDR suspended: (records, waiting for a manual check), or null when it cannot be read.</summary>
+    public Func<(int Records, int PendingReview)?> Suspensions { get; init; } = () => null;
+    /// <summary>Whether a Scout lockdown is in place, or why that could not be read.</summary>
+    public Func<(bool Active, string? Problem)> ScoutLockdown { get; init; } = () => (false, "not read");
+    /// <summary>True while a BruceEDR desktop app window is open (it saves its settings when it closes).</summary>
+    public Func<bool> AppOpen { get; init; } = () => true;
+    /// <summary>The service names of the companions that run now.</summary>
+    public Func<IReadOnlyList<string>> RunningCompanions { get; init; } = Array.Empty<string>;
+    public required IRepairKey RepairKey { get; init; }
+
+    public static PurgeMachine ThisPc()
+    {
+        var doctor = new WindowsDoctorSystem();
+        return new PurgeMachine
+        {
+            UserData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BruceEDR"),
+            MachineData = FoldersCheck.DataFolder,
+            InstallDirectory = AppContext.BaseDirectory,
+            Suspensions = doctor.SuspensionRecords,
+            ScoutLockdown = () => { var (active, _, problem) = doctor.ScoutLockdown(); return (active, problem); },
+            AppOpen = () =>
+            {
+                var windows = Process.GetProcessesByName("BruceEDR.Gui");
+                foreach (var p in windows) p.Dispose();
+                return windows.Length > 0;
+            },
+            RunningCompanions = () => new[] { (CompanionNames.AvBridge, "BruceEDRAvBridge"), (CompanionNames.Forwarder, "BruceEDRForwarder"), (CompanionNames.Scout, "BruceEDRScout") }
+                .Where(c => CompanionStatusFile.Read(c.Item1).Running).Select(c => c.Item2).ToArray(),
+            RepairKey = new MachineRepairKey()
+        };
+    }
+}
+
+/// <summary>
+/// <c>BruceEDR.exe --purge [--include-vault] [--yes]</c>: deletes BruceEDR's data from this PC (U20). Uninstalling leaves the app's data,
+/// ProgramData and the logs, so a reinstall was not a fresh start. This lists exactly what it will delete and what it keeps, asks, and
+/// then deletes: <c>%LOCALAPPDATA%\BruceEDR</c> for the account that runs it, <c>%ProgramData%\BruceEDR</c>, the incident and audit logs
+/// with their rolled-over files, the audit key and anchor, triage packages and the service's spare heartbeat folder, and the quarantine
+/// vault only with <c>--include-vault</c>. Never the config or the program files: the installer owns them. A folder the config names
+/// outside BruceEDR's own folders is named and left alone. It holds the one-engine lock while it works and refuses while anything that
+/// would need the data runs or would put it back: an engine, the app, a companion, processes BruceEDR suspended, a Scout lockdown.
+/// </summary>
+public static class PurgeCommandLine
+{
+    /// <summary>One thing to delete: what it is in words, and its files or folders.</summary>
+    private sealed record Item(string Description, IReadOnlyList<string> Paths, bool Folder);
+
+    /// <summary>Folders the release ships under the install folder; a config path into one of them is never deleted.</summary>
+    private static readonly string[] Shipped =
+        { "rules", "safe-processes", "integrations", "scout", "Replay", "Education", "companions", "intel", "docs", "installer", "runtimes" };
+
+    public static int Run(string configPath, IReadOnlyList<string> args, TextReader input, TextWriter output)
+        => Run(configPath, args, input, output, PurgeMachine.ThisPc());
+
+    internal static int Run(string configPath, IReadOnlyList<string> args, TextReader input, TextWriter output, PurgeMachine pc)
+    {
+        bool Has(string flag) => args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+        bool includeVault = Has("--include-vault");
+        output.WriteLine("BruceEDR purge: remove BruceEDR's data from this PC");
+
+        // Strict: a config that does not parse must not send this to folders it does not name.
+        BruceConfig config;
+        try { config = ConfigLoader.Load(configPath); }
+        catch (Exception ex)
+        {
+            output.WriteLine(ConfigPreflight.Describe(configPath, ex));
+            return 1;
+        }
+
+        using var guard = EngineGuard.TryAcquire(EngineHolder.Cleanup, out _, pc.GuardName);
+        if (guard is null)
+        {
+            output.WriteLine("Nothing was deleted. " + HeldBy(EngineGuard.CurrentHolder(pc.GuardName)));
+            return 2;
+        }
+        if (Refusal(pc) is { } refused)
+        {
+            output.WriteLine("Nothing was deleted. " + refused);
+            return 2;
+        }
+
+        var (items, notDeleted, kept) = Plan(config, configPath, pc, includeVault);
+        bool repairKey = pc.RepairKey.ExistsEmpty;
+        if (items.Count == 0 && !repairKey)
+        {
+            output.WriteLine("There is nothing of BruceEDR's to delete on this PC.");
+            foreach (var line in kept) output.WriteLine("  It keeps " + line);
+            return 0;
+        }
+
+        output.WriteLine("It deletes:");
+        foreach (var item in items) output.WriteLine("  - " + item.Description);
+        if (repairKey) output.WriteLine(@"  - the empty registry key HKLM\SOFTWARE\BruceEDR\Repair, left by a repair or an upgrade");
+        output.WriteLine("It keeps:");
+        foreach (var line in kept) output.WriteLine("  - " + line);
+        foreach (var line in notDeleted) output.WriteLine("  - Not deleted: " + line);
+
+        if (!Has("--yes"))
+        {
+            output.Write("Type yes and press Enter to delete these, or anything else to stop: ");
+            string? answer = input.ReadLine();
+            if (!string.Equals(answer?.Trim(), "yes", StringComparison.OrdinalIgnoreCase))
+            {
+                output.WriteLine("Nothing was deleted.");
+                return 1;
+            }
+        }
+
+        var failed = new List<string>();
+        foreach (var item in items)
+            foreach (var path in item.Paths)
+            {
+                try
+                {
+                    if (item.Folder) { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+                    else if (File.Exists(path)) File.Delete(path);
+                }
+                catch (Exception ex) { failed.Add($"{path}: {ex.Message}"); }
+            }
+        if (repairKey && pc.RepairKey.Delete() is { } why) failed.Add(@"HKLM\SOFTWARE\BruceEDR\Repair: " + why);
+
+        if (failed.Count == 0)
+        {
+            output.WriteLine("Done: everything listed was deleted. The installer removes the program files and the config (Apps, BruceEDR, Uninstall).");
+            return 0;
+        }
+        output.WriteLine($"{failed.Count} item(s) could not be deleted:");
+        foreach (var f in failed) output.WriteLine("  - " + f);
+        output.WriteLine("A file in use is usually held by a BruceEDR program that is still open; close it and run BruceEDR.exe --purge again.");
+        return 1;
+    }
+
+    /// <summary>Why nothing may be deleted yet, or null. Each would leave something broken behind, or put the data straight back.</summary>
+    private static string? Refusal(PurgeMachine pc)
+    {
+        if (pc.AppOpen())
+            return "Close the BruceEDR app first (also from the tray icon): it saves its settings when it closes, which would put some of these files back.";
+        var companions = pc.RunningCompanions();
+        if (companions.Count > 0)
+            return $"The companion service(s) {string.Join(", ", companions)} are running and keep writing their status and logs in {pc.MachineData}. " +
+                   $"Stop them first, from an administrator prompt: {string.Join("   ", companions.Select(c => "sc stop " + c))}. Then run BruceEDR.exe --purge again (the installer removes them).";
+        switch (pc.Suspensions())
+        {
+            case null:
+                return "The record of processes BruceEDR suspended could not be read, so whether any are still frozen is not known. " +
+                       "Run BruceEDR.exe --cleanup first (it resumes them), then run --purge again.";
+            case { Records: > 0 } r:
+                return $"{r.Records} process(es) BruceEDR suspended are on its record. Deleting the record would leave them frozen with nothing " +
+                       "to resume them: run BruceEDR.exe --cleanup first (it resumes them), then run --purge again.";
+        }
+        var (active, problem) = pc.ScoutLockdown();
+        if (problem is not null)
+            return $"Whether a Scout lockdown is in place could not be read ({problem}). Lift any lockdown first with BruceEDR.exe --scout-unlock, then run --purge again.";
+        if (active)
+            return "A Scout lockdown is in place, and its record is what lifts it. Lift it first with BruceEDR.exe --scout-unlock, then run --purge again.";
+        return null;
+    }
+
+    private static (List<Item> Items, List<string> NotDeleted, List<string> Kept) Plan(BruceConfig config, string configPath, PurgeMachine pc, bool includeVault)
+    {
+        var items = new List<Item>();
+        var notDeleted = new List<string>();
+        string configFull = Full(configPath);
+        string install = Full(pc.InstallDirectory);
+        string Resolve(string p) => Full(Path.IsPathRooted(p) ? p : Path.Combine(install, p));
+
+        if (Directory.Exists(pc.UserData))
+            items.Add(new($"{pc.UserData} ({Size(pc.UserData)}): the app's data for this account, its saved runs, the incident library, " +
+                          "the assistant key, learning progress and the set-up state", new[] { pc.UserData }, true));
+        if (Directory.Exists(pc.MachineData))
+        {
+            var secrets = SafeFiles(pc.MachineData).Select(Path.GetFileName)
+                .Where(n => n!.EndsWith(".key", StringComparison.OrdinalIgnoreCase) || n.Contains("secret", StringComparison.OrdinalIgnoreCase)).ToList();
+            items.Add(new($"{pc.MachineData} ({Size(pc.MachineData)}): the engine's data, saved sessions, the heartbeat, Scout's files, the " +
+                          "companions' status and logs and the control token" +
+                          (secrets.Count > 0 ? $", and the keys and secrets stored there ({string.Join(", ", secrets)}), which the config may still name" : ""),
+                new[] { pc.MachineData }, true));
+        }
+
+        // The logs, with their rolled-over files; the audit log with its key, its anchor and any damaged records set aside.
+        void Logs(string what, string path, IEnumerable<string> beside)
+        {
+            if (IsProtected(path, configFull)) return;
+            var files = new[] { path }.Concat(LogRotation.RolledFiles(path, out _)).Concat(beside)
+                .Where(File.Exists).Where(f => !IsProtected(f, configFull)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (files.Count == 0) return;
+            items.Add(new(files[0] + (files.Count > 1 ? $" and beside it {string.Join(", ", files.Skip(1).Select(Path.GetFileName))}" : "") +
+                          $" ({Size(files.Sum(Length))}): {what}", files, false));
+        }
+        string incidents = Resolve(config.Telemetry.JsonlPath);
+        Logs("the incident log", incidents, Array.Empty<string>());
+        string audit = Resolve(config.Telemetry.AuditPath);
+        string auditDir = Path.GetDirectoryName(audit) ?? install;
+        var auditBeside = new[] { audit + ".key", audit + ".anchor", audit + ".anchor.tmp" }
+            .Concat(Directory.Exists(auditDir) ? SafeFiles(auditDir).Where(f => Path.GetFileName(f).StartsWith(Path.GetFileName(audit) + ".corrupt-", StringComparison.OrdinalIgnoreCase)) : Array.Empty<string>());
+        Logs("the audit log", audit, auditBeside);
+
+        // Folders the config names: deleted only when they are inside BruceEDR's own folders. One inside the app's or the engine's data
+        // folder goes with it; one of those folders themselves, or the install folder, is never a folder of this kind.
+        var roots = new[] { install, Full(pc.MachineData), Full(pc.UserData) };
+        var dataRoots = new[] { Full(pc.MachineData), Full(pc.UserData) };
+        void Folder(string what, string path)
+        {
+            if (!Directory.Exists(path) || roots.Any(r => Same(r, path)) || dataRoots.Any(r => Under(path, r))) return;
+            if (FolderProblem(path, install, roots, configFull) is { } why) { notDeleted.Add($"{path} ({what}): {why}"); return; }
+            items.Add(new($"{path} ({Size(path)}): {what}", new[] { path }, true));
+        }
+        Folder("triage packages", Resolve(config.Response.TriageOutputPath));
+        if (!string.IsNullOrWhiteSpace(config.Telemetry.SessionsPath)) Folder("saved sessions", Resolve(config.Telemetry.SessionsPath));
+        Folder("the service's spare heartbeat folder", Path.Combine(install, "state"));
+
+        var kept = new List<string>
+        {
+            $"the config {configFull} and the program files in {install} (the installer removes those)"
+        };
+        string vault = Resolve(config.Response.QuarantineVaultPath);
+        if (Directory.Exists(vault))
+        {
+            if (includeVault) Folder("the quarantine vault, with every file containment moved into it", vault);
+            else kept.Add($"the quarantine vault {vault}, which holds the files containment moved (add --include-vault to delete it too)");
+        }
+        return (items, notDeleted, kept);
+    }
+
+    /// <summary>Why a folder the config names is not deleted, or null when it may be.</summary>
+    private static string? FolderProblem(string path, string install, string[] roots, string configFull)
+    {
+        if (!roots.Any(r => Under(path, r)))
+            return "it is outside BruceEDR's own folders; delete it yourself if it holds only BruceEDR's files";
+        if (SafePaths.FindLink(path) is { } link)
+            return $"{link} is a link (a junction or symbolic link), which is not followed";
+        if (Under(path, install))
+        {
+            string top = Path.GetRelativePath(install, path).Split(Path.DirectorySeparatorChar)[0];
+            if (Shipped.Contains(top, StringComparer.OrdinalIgnoreCase)) return "it is part of the program files";
+        }
+        if (Under(configFull, path) || File.Exists(Path.Combine(path, "BruceEDR.exe")))
+            return "it holds the config or the program";
+        return null;
+    }
+
+    /// <summary>The config and anything that is a program is never deleted, whatever a path in the config says.</summary>
+    private static bool IsProtected(string path, string configFull)
+        => Same(path, configFull) || path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Why nothing may be deleted while an engine holds the lock, and how to stop it.</summary>
+    internal static string HeldBy(EngineHolder? holder) => holder switch
+    {
+        EngineHolder.DesktopApp => "The BruceEDR app is monitoring this PC. Press Stop monitoring there and close the app, then run BruceEDR.exe --purge again.",
+        EngineHolder.Service => "The BruceEDR service is monitoring this PC. Stop it first, from an administrator prompt: schtasks /End /TN BruceEDRWatchdog, " +
+                                "then sc stop BruceEDR. Then run BruceEDR.exe --purge again.",
+        EngineHolder.Console => "A BruceEDR console agent is monitoring this PC. Type quit in that console, then run BruceEDR.exe --purge again.",
+        EngineHolder.Cleanup => "A BruceEDR clean-up, purge or vault command is running. Wait for it to finish, then run BruceEDR.exe --purge again.",
+        _ => "A BruceEDR engine is monitoring this PC. Stop it, then run BruceEDR.exe --purge again."
+    };
+
+    private static string Full(string path) => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+    private static bool Same(string a, string b) => string.Equals(Full(a), Full(b), StringComparison.OrdinalIgnoreCase);
+
+    private static bool Under(string path, string root)
+        => Full(path).StartsWith(Full(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> SafeFiles(string folder)
+    {
+        try { return Directory.GetFiles(folder); }
+        catch { return Array.Empty<string>(); }
+    }
+
+    private static long Length(string file)
+    {
+        try { return new FileInfo(file).Length; } catch { return 0; }
+    }
+
+    /// <summary>The size of a folder, every file in it; a folder that cannot be read counts what could be.</summary>
+    private static string Size(string folder)
+    {
+        long bytes = 0;
+        try
+        {
+            foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                bytes += f.Length;
+        }
+        catch { }
+        return Size(bytes);
+    }
+
+    private static string Size(long bytes)
+        => bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.#} GB" : bytes >= 1L << 20 ? $"{bytes / (1L << 20)} MB" : bytes >= 1024 ? $"{bytes / 1024} KB" : bytes == 1 ? "1 byte" : $"{bytes} bytes";
+}
