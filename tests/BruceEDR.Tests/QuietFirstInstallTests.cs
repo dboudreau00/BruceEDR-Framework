@@ -294,6 +294,44 @@ public sealed class QuietFirstInstallTests
         Assert.Equal(40, PointsOf(sim, 1000, "c2-framework-default-port"));   // was 120
     }
 
+    // ------------------------------------------------------------------ remote-control module names (E9)
+
+    private const string UltraVnc = @"C:\Program Files\uvnc bvba\UltraVNC\winvnc.exe";
+
+    [Fact]
+    public void A_vnc_product_installed_by_it_loading_its_own_modules_is_not_scored()
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 700, "winvnc.exe", UltraVnc, SignedAdmin("uvnc bvba", UltraVnc), "winvnc.exe -service");
+        sim.Load(1000, UltraVnc);
+        sim.Load(1000, @"C:\Program Files\uvnc bvba\UltraVNC\vnchooks.dll");
+        sim.Load(1000, @"C:\Program Files\uvnc bvba\UltraVNC\tightvnc-compat.dll");
+        Assert.Equal(0, sim.Score(1000));                                  // was 50 to 100
+    }
+
+    [Fact]
+    public void A_vnc_module_still_scores_in_a_program_that_is_not_installed()
+    {
+        string tool = Alex + @"\AppData\Roaming\Support\agent.exe";
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "agent.exe", tool, SignedUser("Remote Support Ltd", tool));
+        sim.Load(1000, Alex + @"\AppData\Roaming\Support\vncsrv.dll");
+        Assert.Equal(50, PointsOf(sim, 1000, "builtin-rat-module"));
+    }
+
+    [Theory]
+    [InlineData("hvnc.dll")]                 // hidden VNC: its name contains "vnc", and the family name still scores
+    [InlineData("quasar_core.dll")]
+    [InlineData("asyncrat.dll")]
+    [InlineData("meterpreter_x64.dll")]
+    public void A_malware_family_module_scores_even_in_a_signed_installed_program(string module)
+    {
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 700, "winvnc.exe", UltraVnc, SignedAdmin("uvnc bvba", UltraVnc), "winvnc.exe -service");
+        sim.Load(1000, @"C:\Program Files\uvnc bvba\UltraVNC\" + module);
+        Assert.Equal(50, PointsOf(sim, 1000, "builtin-rat-module"));
+    }
+
     [Fact]
     public void Telegram_resolving_its_own_api_is_still_left_alone()
     {

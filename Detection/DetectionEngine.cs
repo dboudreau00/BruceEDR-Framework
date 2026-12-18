@@ -799,9 +799,15 @@ public sealed class DetectionEngine
         string file = (s.FilePath ?? "").ToLowerInvariant();
         // Once per fragment: a program loading its own vnc*.dll five times is one remote-control module, not five.
         foreach (var frag in IocDatabase.SuspiciousModuleFragments)
-            if (file.Contains(frag) && Repeats(p, "builtin-rat-module", frag))
+        {
+            if (!file.Contains(frag)) continue;
+            // A VNC server or viewer IT installed loads modules named after itself. A product name does not score in a
+            // signed program installed where only administrators write; a malware family's name always does.
+            if (Array.IndexOf(IocDatabase.RemoteControlProductFragments, frag) >= 0 && InstalledProgram(p)) continue;
+            if (Repeats(p, "builtin-rat-module", frag))
                 Observe(p, 50, $"Loaded remote-control/injection module '{frag}'", "builtin-rat-module",
                         Tech("T1219", "T1055"), s.TimestampUtc);
+        }
     }
 
     private void RuleFileCreate(ThreatProfile p, Signal s)

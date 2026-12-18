@@ -122,7 +122,7 @@ public static class BuiltinRuleText
         ["builtin-rat-module"] = E(
             "Remote-control module loaded",
             "A DLL whose name matches a well-known remote-access tool (vnc, remcos, quasar, asyncrat, njrat, meterpreter) was loaded into the process. The name is the strongest single clue in this check and also the easiest for an attacker to change.",
-            "Genuine VNC servers and remote-support products load modules with vnc in the name, and so does a security researcher's lab."),
+            "Genuine VNC servers and remote-support products load modules with vnc in the name, and so does a security researcher's lab. A VNC product signed and installed where only administrators write is not scored for its own modules; a malware family's module name (hidden VNC, Remcos, Quasar and the rest) always is."),
 
         ["builtin-credential-store"] = E(
             "Touched a credential or secret store",
