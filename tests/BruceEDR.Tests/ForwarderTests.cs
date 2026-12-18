@@ -121,6 +121,17 @@ public sealed class ForwarderTests : IDisposable
             return $"next={Get("_next")} wait={Get("_wait")} held={Get("_held")}";
         }
 
+        /// <summary>
+        /// True once the companion's health check has seen its outputs healthy and reset the problem-log back-off (read by
+        /// reflection). The status file is no proof of that: the companion replaces it while the test reads it, a write can fail
+        /// with an access error, and the file then still holds the state from before.
+        /// </summary>
+        public bool BackoffIsReset()
+        {
+            var f = typeof(ForwarderCompanion).GetField("_problemLog", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(_companion);
+            return f is not null && f.GetType().GetField("_next", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(f) is null;
+        }
+
         public Rig(CompanionHub hub, FakeBackend backend, string pipe, CompanionPaths paths, string config, ForwarderOptions options)
         {
             Hub = hub; Backend = backend; _pipe = pipe; Paths = paths; Config = config; _companion = new ForwarderCompanion(options);
@@ -315,7 +326,7 @@ public sealed class ForwarderTests : IDisposable
         // Working again, then failing again: a new failure is logged at once.
         Volatile.Write(ref answer, 200);
         rig.Hub.Emit(Event(8));
-        Assert.True(await WaitAsync(() => rig.Status().Status?.State == CompanionStates.Running, 10000), rig.LogText());
+        Assert.True(await WaitAsync(() => rig.BackoffIsReset(), 10000), rig.LogText() + $"\n[diag] backoff[{rig.BackoffState()}]");
         Volatile.Write(ref answer, 500);
         rig.Hub.Emit(Event(9));
         Assert.True(await WaitAsync(() => Summaries().Length == 3, 10000), rig.LogText());
