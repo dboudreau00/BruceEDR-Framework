@@ -184,17 +184,16 @@ public sealed class StartupNoticeTests : IDisposable
     {
         // At boot the bridge's service starts with a delay, after the core's: its status file still says it is stopped.
         var lines = new List<string>();
-        var state = CompanionFreshness.Stale;
-        var started = AvBridgeNotice.Start(BridgeWanted, m => { lock (lines) lines.Add(m); }, () => Reading(state), TimeSpan.FromMilliseconds(150));
+        int reads = 0;
+        // Stopped when the engine starts, running by the time the grace is over.
+        CompanionStatusReading Booting() => Interlocked.Increment(ref reads) == 1 ? Reading(CompanionFreshness.Stale) : Reading(CompanionFreshness.Fresh);
+        var started = AvBridgeNotice.Start(BridgeWanted, m => { lock (lines) lines.Add(m); }, Booting, TimeSpan.FromMilliseconds(100));
         Assert.NotNull(started);
-        Assert.Empty(lines);                                   // nothing at start
-        state = CompanionFreshness.Fresh;                      // it came up within the grace time
-        Thread.Sleep(600);
-        lock (lines) Assert.Empty(lines);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref reads) >= 2, 5000), "the bridge was not looked at again");
+        lock (lines) Assert.Empty(lines);                      // nothing at start, and nothing once it runs
         started!.Dispose();
 
-        state = CompanionFreshness.Stale;
-        using (AvBridgeNotice.Start(BridgeWanted, m => { lock (lines) lines.Add(m); }, () => Reading(state), TimeSpan.FromMilliseconds(100)))
+        using (AvBridgeNotice.Start(BridgeWanted, m => { lock (lines) lines.Add(m); }, () => Reading(CompanionFreshness.Stale), TimeSpan.FromMilliseconds(100)))
         {
             Assert.True(SpinWait.SpinUntil(() => { lock (lines) return lines.Count > 0; }, 3000));
             lock (lines) Assert.Contains("sc start BruceEDRAvBridge", Assert.Single(lines));
@@ -205,9 +204,9 @@ public sealed class StartupNoticeTests : IDisposable
     public void A_stopped_engine_says_nothing_later()
     {
         var lines = new List<string>();
-        var later = AvBridgeNotice.Start(BridgeWanted, m => { lock (lines) lines.Add(m); }, () => Reading(CompanionFreshness.Stale), TimeSpan.FromMilliseconds(100));
+        var later = AvBridgeNotice.Start(BridgeWanted, m => { lock (lines) lines.Add(m); }, () => Reading(CompanionFreshness.Stale), TimeSpan.FromSeconds(1));
         later!.Dispose();                                      // the composition is disposed before the grace time ends
-        Thread.Sleep(400);
+        Thread.Sleep(1500);
         lock (lines) Assert.Empty(lines);
     }
 
