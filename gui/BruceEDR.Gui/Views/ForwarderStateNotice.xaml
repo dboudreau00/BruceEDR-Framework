@@ -1,0 +1,36 @@
+<UserControl x:Class="BruceEDR.Gui.Views.ForwarderStateNotice"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Settings, Alert forwarding: syslog and the webhook are sent by the Forwarder companion, so its state is said above them
+         (usage review U11): running, installed but not running, or not installed and how to add it.
+         DataContext: MainViewModel.Companions (ViewModels/Status/CompanionStates.cs). -->
+    <Border Margin="{StaticResource Layout.SectionBelow}" AutomationProperties.Name="Forwarder companion">
+        <Border.Style>
+            <Style TargetType="Border" BasedOn="{StaticResource Notice.Info}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding ForwarderLevel}" Value="safe">
+                        <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
+                        <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
+                        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Safe}"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding ForwarderLevel}" Value="watch">
+                        <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
+                        <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
+                        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Watch}"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="&#xE724;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
+            <StackPanel Grid.Column="1">
+                <TextBlock Text="{Binding ForwarderTitle}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock Text="{Binding ForwarderText}" Style="{StaticResource Notice.Text}"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

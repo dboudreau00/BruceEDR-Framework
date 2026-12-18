@@ -21,7 +21,9 @@ The next four are easy to confuse with **trusted**:
 | Word | Means | Where |
 | --- | --- | --- |
 | **signed** | The program's file carries an Authenticode signature that verifies. Any publisher counts. | The Signature line on the Dashboard. |
-| **allowed** | This exact file is never scored and stays off the list: it is a blind spot you chose. Made by the Dashboard's **Allow** button or a watchlist `allow` entry, by full path or SHA-256. | Watchlist tab. |
+| **allowed** | This exact file is never scored and stays off the list: it is a blind spot you chose. Made by the Dashboard's **Allow** button or a watchlist `allow` entry, by full path (with its publisher, for a folder a standard user can write) or SHA-256. Never for a script host such as PowerShell. | Watchlist and exceptions page. |
+| **exception** | One rule stops counting for one program, and every other rule keeps watching it. Narrower than allowing it. Made by **Stop one rule for this program** or a `detection.exceptions` entry; a script host also needs the program that starts it or a part of its command line. | Watchlist and exceptions page. |
+| **reviewed** | You marked a detection a false positive: the row leaves the list and the incident is tagged, and no rule changes. It comes back if the process does something new. | The incident library. |
 | **safe process** | A program that containment never suspends, blocks or ends, listed by full path in `safe-processes\*.json`. It is still scored and its verdicts are still recorded. | `safe-processes/README.md`. |
 | **watchlist** | Your own detections by identity: name a process, path, SHA-256 or command-line fragment and choose **contain on sight**, warn, score or allow. | Watchlist tab. |
 
@@ -81,7 +83,7 @@ Scout is explained in [SCOUT.md](SCOUT.md).
 | **exfil** | Exfiltration: getting stolen data out of the machine. | Reasons, rule names. |
 | **false positive** | An alert on something harmless. Every rule says what its own look like. | WHAT A FALSE POSITIVE LOOKS LIKE. |
 | **forensic package** | A zip of evidence about one process, collected before anything destructive is done to it. | `triage N`. |
-| **HMAC hash chain** | How the audit log detects tampering: each record's keyed hash covers the one before it, so an edit, a reorder or a deleted record breaks the chain. The key sits beside the log, so it does not stop an attacker with the same rights. | `audit`. |
+| **HMAC hash chain** | How the audit log detects tampering: each record's keyed hash covers the one before it, so an edit, a reorder or a deleted record breaks the chain. The chain runs on across the rolled-over files (`audit.1.log` and on), so a missing file breaks it too. The key sits beside the log, so it does not stop an attacker with the same rights. | `audit`. |
 | **IOC** | Indicator of compromise: a known-bad hash, domain, address or string. | `intel/feeds`, "Command-line IOC". |
 | **lineage** | Who started whom: the parent chain of a process. | LINEAGE, Process map. |
 | **LOLBin** | A legitimate Windows program that attackers borrow (PowerShell, certutil, mshta...). Living off the land. | "LOLBin launched by an Office application". |

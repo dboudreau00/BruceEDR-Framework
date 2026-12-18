@@ -1,8 +1,7 @@
 # Detection lab: replay real Windows telemetry
 
-BruceEDR's replay engine plays a recorded attack through the same detection engine that watches a live machine. Until
-now a recording had to be a BruceEDR scenario (`.jsonl`, see `Replay/scenarios/README.md`). It can now also be real
-Windows telemetry:
+BruceEDR's replay engine plays a recorded attack through the same detection engine that watches a live machine. A
+recording can be a BruceEDR scenario (`.jsonl`, see `Replay/scenarios/README.md`) or real Windows telemetry:
 
 | File | What it is |
 | --- | --- |

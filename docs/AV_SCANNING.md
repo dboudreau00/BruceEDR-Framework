@@ -4,6 +4,8 @@ BruceEDR watches what programs do. An antivirus knows what files are. This page 
 BruceEDR that puts the two together: when a process earns a verdict, BruceEDR asks the antivirus that
 is already on the machine about the program's file and writes the answer on the incident. It is
 called the **second opinion**, and the settings live under `integrations.scan` in `bruce.config.json`.
+The **AvBridge** companion does the asking (the installer selects it; on an older install add it with
+Apps > BruceEDR > Modify), so without it nothing is scanned and the app says so.
 
 It works with whatever product is installed. BruceEDR does not replace it, does not switch any part
 of it off, and never adds an exclusion to it.

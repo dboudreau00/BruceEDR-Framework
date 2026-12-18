@@ -49,14 +49,14 @@ public sealed class OneObservationTests
     }
 
     [Fact]
-    public void Staging_scores_for_a_few_archives_and_every_archive_is_still_kept_for_the_vault()
+    public void Staging_scores_once_and_every_archive_is_still_kept_for_the_vault()
     {
         var sim = Dropping(out int pid);
         for (int i = 0; i < 6; i++) sim.File(pid, $@"C:\ProgramData\Package Cache\{{GUID{i}}}\payload{i}.cab", "create");
 
         var snap = sim.Engine.SnapshotOne(pid)!;
         Assert.Equal(6, snap.StagedArchives.Count);     // containment still quarantines all six
-        Assert.Equal(90, snap.Score);                    // was 360: 30 + 30 for each of six
+        Assert.Equal(30, snap.Score);                    // was 360: 30 + 30 for each of six; then 90 for the first three
     }
 
     [Fact]

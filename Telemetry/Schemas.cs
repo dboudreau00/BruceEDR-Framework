@@ -1221,16 +1221,18 @@ public sealed class FormattingSink : IEventSink, IHasSinkHealth
     private readonly object _gate = new();
     private readonly string _path;
     private readonly IEventFormatter _formatter;
+    private readonly LogRoller _roller;
     private long _errors;
 
     /// <summary>Whether lines reach the file; a counter nobody read used to be the only trace.</summary>
     public SinkHealth Health { get; }
 
-    /// <summary>Creates a sink writing <paramref name="path"/> in the given schema.</summary>
-    public FormattingSink(string path, IEventFormatter formatter)
+    /// <summary>Creates a sink writing <paramref name="path"/> in the given schema, rolled over as <paramref name="rotation"/> says (null never).</summary>
+    public FormattingSink(string path, IEventFormatter formatter, LogRotation? rotation = null)
     {
         _path = path ?? throw new ArgumentNullException(nameof(path));
         _formatter = formatter ?? throw new ArgumentNullException(nameof(formatter));
+        _roller = new LogRoller(rotation ?? LogRotation.Off);
         Health = new SinkHealth("event log " + path);
         try
         {
@@ -1270,7 +1272,11 @@ public sealed class FormattingSink : IEventSink, IHasSinkHealth
         {
             try
             {
-                File.AppendAllText(_path, line + Environment.NewLine);
+                // Rolled over on this thread, under this lock, before the line is written: the line goes whole into the new file.
+                string text = line + Environment.NewLine;
+                if (_roller.Rotation.Enabled)
+                    _roller.RollIfDue(_path, LogRoller.LengthOf(_path), System.Text.Encoding.UTF8.GetByteCount(text));
+                File.AppendAllText(_path, text);
                 Health.Ok();
             }
             catch (Exception ex)

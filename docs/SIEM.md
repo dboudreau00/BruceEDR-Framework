@@ -1,6 +1,7 @@
 # Sending BruceEDR events to a SIEM
 
-BruceEDR writes every event to a file on the PC (`incidents.jsonl`). A SIEM (see the
+BruceEDR writes every event to a file on the PC (`incidents.jsonl`, rolled over to `incidents.1.jsonl` and on at
+`telemetry.maxFileMegabytes`, 64 MB by default; a shipper that names the file exactly reads each line once). A SIEM (see the
 [glossary](GLOSSARY.md)) is where a team looks at the events of many machines at once, and it is the
 only copy an attacker who owns the PC cannot edit. This page takes you from a fresh install to "I can
 see the event in my SIEM" for Splunk, Elastic, Microsoft Sentinel and Wazuh, and for a plain syslog

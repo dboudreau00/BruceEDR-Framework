@@ -361,6 +361,14 @@
                                                           CommandParameter="{Binding}">
                                                     <MenuItem.Icon><TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                                 </MenuItem>
+                                                <Separator/>
+                                                <!-- The Dashboard's Allow for this line's program: the same confirmation and the same entry. -->
+                                                <MenuItem Header="Allow this program..."
+                                                          Command="{Binding PlacementTarget.Tag.AllowEventCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                          CommandParameter="{Binding}"
+                                                          ToolTip="{Binding AllowHint}" ToolTipService.ShowOnDisabled="True">
+                                                    <MenuItem.Icon><TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
+                                                </MenuItem>
                                             </ContextMenu>
                                         </Border.ContextMenu>
                                         <Border.Tag>

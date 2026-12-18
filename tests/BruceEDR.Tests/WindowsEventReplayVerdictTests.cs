@@ -33,6 +33,8 @@ public class WindowsEventReplayVerdictTests
         Start(0, 3120, 1044, Word, "\"" + Word + "\" /n \"C:\\Users\\student\\Downloads\\Remittance_Advice_0304.doc\"", 2),
         Start(1490, 4816, 3120, Shell, "powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA", 3),
         FileCreate(2698, 4816, Shell, 3, Temp + @"bd7f\ld.tmp"),
+        // The copy of Chrome's saved logins a stealer makes to read them: the collection the archive and the connection send.
+        FileCreate(3311, 4816, Shell, 3, Temp + @"bd7f\Login Data"),
         FileCreate(4062, 4816, Shell, 3, Temp + @"bd7f\rpt-0304.zip"),
         Reg(13, 4610, 4816, Shell, 3, "SetValue", RunKey + @"\ChromeUpdaterTask", "powershell.exe -w hidden -f " + Temp + "u.ps1"),
         Dns(5090, 4816, Shell, 3, "cdn-update-7f2.ddns.net"),

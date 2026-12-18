@@ -86,7 +86,13 @@ public sealed class DoctorTests : IDisposable
         public string? WebhookSecretProblem(WebhookConfig webhook) { SecretReads++; return SecretProblem; }
         /// <summary>The Forwarder's status file: a correct install that sends to a SIEM has it running and connected.</summary>
         public CompanionStatusReading Forwarder { get; set; } = ForwarderReading(CompanionFreshness.Fresh);
-        public CompanionStatusReading CompanionStatus(string name) => name == CompanionNames.Forwarder ? Forwarder : new(CompanionFreshness.Missing, null, null);
+        /// <summary>File sizes the doctor may ask about; a file not listed is not there.</summary>
+        public Dictionary<string, long> Sizes { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public long? FileSize(string path) => Sizes.TryGetValue(path, out var size) ? size : null;
+        /// <summary>The antivirus bridge's status file: not there, as on a PC that never had the bridge.</summary>
+        public CompanionStatusReading Bridge { get; set; } = new(CompanionFreshness.Missing, null, null);
+        public CompanionStatusReading CompanionStatus(string name)
+            => name == CompanionNames.Forwarder ? Forwarder : name == CompanionNames.AvBridge ? Bridge : new(CompanionFreshness.Missing, null, null);
         public static CompanionStatusReading ForwarderReading(CompanionFreshness freshness, string hub = "connected", string state = "running", string? problem = null)
             => freshness is CompanionFreshness.Fresh or CompanionFreshness.Stale
                 ? new(freshness, new CompanionStatus { Name = "forwarder", Version = "3.9.0", State = state, Hub = hub, LastProblem = problem, WrittenUtc = DateTime.UtcNow }, null)
@@ -153,7 +159,7 @@ public sealed class DoctorTests : IDisposable
         foreach (string heading in new[]
                  {
                      "Administrator rights", "Windows version", "Configuration", "Folders and permissions", "Service, watchdog and engine",
-                     "Event tracing (ETW)", "Kernel driver (optional)", "Outputs (where events go)", "Control API", "Scout (exact-name tripwires)", "Disk space",
+                     "Event tracing (ETW)", "Kernel driver (optional)", "Outputs (where events go)", "Incident and audit logs", "Control API", "Scout (exact-name tripwires)", "Disk space",
                      "Security products (antivirus)", "Security vendor list (programs containment leaves alone)",
                      "Antivirus bridge (second opinion, Microsoft Defender detections, VirusTotal)", "Sigma rules"
                  })
@@ -281,7 +287,7 @@ public sealed class DoctorTests : IDisposable
     [Fact]
     public void The_shipped_list_has_each_check_once_and_is_one_line_per_check_in_the_source()
     {
-        Assert.Equal(16, Doctor.Checks.Count);
+        Assert.Equal(17, Doctor.Checks.Count);
         Assert.Equal(3, AvBridgeDoctor.Checks.Count);
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.GetType()).Distinct().Count());
         Assert.Equal(Doctor.Checks.Count, Doctor.Checks.Select(c => c.Title).Distinct().Count());
@@ -406,6 +412,20 @@ public sealed class DoctorTests : IDisposable
         Assert.DoesNotContain(enforce, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
     }
 
+    [Fact]
+    public void Revocation_checking_off_is_a_note_with_its_trade_off_instead_of_a_line_at_every_start()
+    {
+        var off = Findings<ConfigCheck>(new FakePc(), Config("{ \"allowlist\": { \"checkRevocation\": false } }"));
+        var note = Assert.Single(off, f => f.Text.Contains("allowlist.checkRevocation", StringComparison.Ordinal));
+        Assert.Equal(DoctorLevel.Info, note.Level);
+        Assert.Contains("revoked", note.Text);
+        Assert.Contains("network", note.Fix);                       // the trade-off: checking it asks over the network
+        Assert.Contains("allowlist.checkRevocation to true", note.Fix);
+
+        var on = Findings<ConfigCheck>(new FakePc(), Config("{ \"allowlist\": { \"checkRevocation\": true } }"));
+        Assert.DoesNotContain(on, f => f.Text.Contains("checkRevocation", StringComparison.Ordinal) || f.Fix.Contains("checkRevocation", StringComparison.Ordinal));
+    }
+
     // ------------------------------------------------------------------ folders
 
     [Fact]
@@ -472,6 +492,16 @@ public sealed class DoctorTests : IDisposable
         Assert.DoesNotContain(findings, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
         Assert.Contains(findings, f => f.Text.Contains("is not installed", StringComparison.Ordinal) && f.Fix.Contains("--install", StringComparison.Ordinal));
         Assert.Contains(findings, f => f.Text == "No BruceEDR engine is monitoring right now.");
+    }
+
+    [Fact]
+    public void The_install_tip_says_what_the_service_changes_for_the_app()
+    {
+        // U5: with the service the app runs no engine of its own; from 3.11.0 it follows what the service finds.
+        var tip = Assert.Single(Findings<ServiceCheck>(new FakePc()), f => f.Fix.Contains("--install", StringComparison.Ordinal)).Fix;
+        Assert.StartsWith("For monitoring that starts with Windows and survives a sign-out: BruceEDR.exe --install, as administrator.", tip);
+        Assert.Contains("the app shows what the service finds", tip);
+        Assert.Contains("Start", tip);
     }
 
     [Fact]
@@ -609,6 +639,15 @@ public sealed class DoctorTests : IDisposable
     // ------------------------------------------------------------------ outputs
 
     [Fact]
+    public void Without_a_SIEM_output_events_stay_in_the_incident_and_audit_logs_and_not_in_the_Windows_event_log()
+    {
+        // U16: verdicts are never written to the Windows event log; only start and clean-up failures are.
+        var note = Assert.Single(Findings<OutputsCheck>(new FakePc()), f => f.Text.StartsWith("No SIEM output is on", StringComparison.Ordinal));
+        Assert.Contains("the incident log (incidents.jsonl) and the audit log (audit.log)", note.Text);
+        Assert.DoesNotContain("Windows event log", note.Text);
+    }
+
+    [Fact]
     public void No_SIEM_output_is_information_and_a_configured_one_is_named_without_sending_anything()
     {
         var none = Findings<OutputsCheck>(new FakePc());
@@ -650,8 +689,13 @@ public sealed class DoctorTests : IDisposable
         var failing = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, state: "degraded", problem: "syslog udp 10.0.0.5:514 is failing") };
         Assert.Contains(Findings<OutputsCheck>(failing, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning && f.Text.Contains("is failing", StringComparison.Ordinal));
 
-        var noCore = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, hub: "retrying") };
+        // Lost while an engine monitors: a warning. While nothing monitors, waiting for the core is what it should do.
+        const string away = "the core did not answer; it is probably not running";
+        var noCore = new FakePc { EngineHolder = EngineHolder.DesktopApp, Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, hub: "retrying", problem: away) };
         Assert.Contains(Findings<OutputsCheck>(noCore, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning && f.Text.Contains("not connected to the core", StringComparison.Ordinal));
+        var waiting = Findings<OutputsCheck>(new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, hub: "retrying", problem: away) }, Config(SyslogOn));
+        Assert.Contains(waiting, f => f.Level == DoctorLevel.Ok && f.Text.Contains("waits for the core", StringComparison.Ordinal));
+        Assert.DoesNotContain(waiting, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
     }
 
     [Fact]
@@ -751,6 +795,101 @@ public sealed class DoctorTests : IDisposable
         Assert.DoesNotContain(Findings<ScoutCheck>(pc), f => f.Text.Contains("companion", StringComparison.Ordinal));
         Assert.DoesNotContain(Findings<ScoutCheck>(pc, Config("""{ "scout": { "mode": "off", "rules": [ { "id": "r1", "mode": "armed", "names": ["a.exe"], "steps": [ { "id": "s1", "action": "Log" } ] } ] } }""")),
             f => f.Text.Contains("companion", StringComparison.Ordinal));
+    }
+
+    // ------------------------------------------------------------------ the antivirus bridge
+
+    [Fact]
+    public void A_bridge_that_is_not_installed_says_how_to_add_it_and_one_that_stopped_says_how_to_start_it()
+    {
+        // The shipped config switches on Defender's detections and the second opinion, which the bridge does.
+        string asks = Config("""{ "integrations": { "defenderEvents": { "enabled": true }, "scan": { "secondOpinion": "onVerdict" } } }""");
+
+        var missing = Assert.Single(Findings<AvBridgeCheck>(new FakePc(), asks));
+        Assert.Equal(DoctorLevel.Info, missing.Level);                                  // a core-only install is a choice
+        Assert.Contains("not installed", missing.Text);
+        Assert.Contains("Apps, BruceEDR, Modify", missing.Fix);
+
+        var pc = new FakePc { Bridge = new(CompanionFreshness.Stale, new CompanionStatus { Name = "avbridge", Version = "3.11.0", WrittenUtc = DateTime.UtcNow.AddHours(-3) }, null) };
+        var stopped = Assert.Single(Findings<AvBridgeCheck>(pc, asks));
+        Assert.Equal(DoctorLevel.Warning, stopped.Level);
+        Assert.Contains("is not running now", stopped.Text);
+        Assert.Contains("sc start BruceEDRAvBridge", stopped.Fix);
+        Assert.DoesNotContain("Modify", stopped.Fix);
+    }
+
+    [Fact]
+    public void A_fresh_install_whose_bridge_waits_for_the_core_is_ready_and_a_bridge_lost_while_monitoring_is_a_warning()
+    {
+        // The installer selects the bridge (D6), and until Start is pressed there is no core for it to connect to.
+        var waiting = new CompanionStatusReading(CompanionFreshness.Fresh, new CompanionStatus
+        {
+            Name = "avbridge", Version = "3.11.0", State = CompanionStates.Running, Hub = "retrying",
+            LastProblem = "the core did not answer; it is probably not running", WrittenUtc = DateTime.UtcNow
+        }, null);
+        var (exit, output) = Run(new FakePc { Bridge = waiting });
+        Assert.True(exit == Doctor.ExitReady, output);
+        Assert.Contains("waits for the core", output);
+
+        var lost = Assert.Single(Findings<AvBridgeCheck>(new FakePc { Bridge = waiting, EngineHolder = EngineHolder.Service }));
+        Assert.Equal(DoctorLevel.Warning, lost.Level);
+        Assert.Contains("not connected to the core", lost.Text);
+        Assert.Contains("the core did not answer", lost.Text);
+
+        var degraded = Assert.Single(Findings<AvBridgeCheck>(new FakePc { Bridge = waiting with { Status = waiting.Status! with { State = CompanionStates.Degraded, LastProblem = "the Defender log cannot be read" } } }));
+        Assert.Equal(DoctorLevel.Warning, degraded.Level);
+        Assert.Contains("the Defender log cannot be read", degraded.Text);
+    }
+
+    // ------------------------------------------------------------------ the size of the logs
+
+    private string IncidentLog => Path.Combine(_dir, "incidents.jsonl");
+    private string AuditLog => Path.Combine(_dir, "audit.log");
+
+    [Fact]
+    public void Logs_that_roll_over_are_fine_and_one_past_half_of_the_limit_is_a_note()
+    {
+        var fresh = Assert.Single(Findings<LogFilesCheck>(new FakePc()));
+        Assert.Equal(DoctorLevel.Ok, fresh.Level);
+        Assert.Contains("roll over at 64 MB, keeping 5 older file(s)", fresh.Text);
+
+        var pc = new FakePc();
+        pc.Sizes[IncidentLog] = 40L << 20;
+        pc.Sizes[AuditLog] = 10L << 20;
+        var half = Assert.Single(Findings<LogFilesCheck>(pc));
+        Assert.Equal(DoctorLevel.Info, half.Level);
+        Assert.Contains(IncidentLog, half.Text);
+        Assert.Contains("40 MB", half.Text);
+        Assert.Contains("incidents.1.jsonl", half.Text);
+    }
+
+    [Fact]
+    public void A_log_that_could_not_roll_over_is_a_warning_with_the_way_to_find_who_holds_it()
+    {
+        var pc = new FakePc();
+        pc.Sizes[AuditLog] = 200L << 20;                    // more than twice the 64 MB it rolls over at
+        var stuck = Assert.Single(Findings<LogFilesCheck>(pc));
+        Assert.Equal(DoctorLevel.Warning, stuck.Level);
+        Assert.Contains(AuditLog, stuck.Text);
+        Assert.Contains("Resource Monitor", stuck.Fix);
+    }
+
+    [Fact]
+    public void With_rolling_over_off_a_log_over_512_MB_is_a_warning_and_a_smaller_one_a_note()
+    {
+        string off = Config("""{ "telemetry": { "maxFileMegabytes": 0 } }""");
+        var pc = new FakePc();
+        pc.Sizes[IncidentLog] = 100L << 20;
+        var note = Assert.Single(Findings<LogFilesCheck>(pc, off));
+        Assert.Equal(DoctorLevel.Info, note.Level);
+        Assert.Contains("telemetry.maxFileMegabytes is 0", note.Text);
+
+        pc.Sizes[IncidentLog] = 600L << 20;
+        var big = Assert.Single(Findings<LogFilesCheck>(pc, off));
+        Assert.Equal(DoctorLevel.Warning, big.Level);
+        Assert.Contains(IncidentLog, big.Text);
+        Assert.Contains("never rolls over", big.Text);
+        Assert.Contains("telemetry.maxFileMegabytes", big.Fix);
     }
 
     // ------------------------------------------------------------------ disk

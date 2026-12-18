@@ -121,6 +121,17 @@ public sealed class ForwarderTests : IDisposable
             return $"next={Get("_next")} wait={Get("_wait")} held={Get("_held")}";
         }
 
+        /// <summary>
+        /// True once the companion's health check has seen its outputs healthy and reset the problem-log back-off (read by
+        /// reflection). The status file is no proof of that: the companion replaces it while the test reads it, a write can fail
+        /// with an access error, and the file then still holds the state from before.
+        /// </summary>
+        public bool BackoffIsReset()
+        {
+            var f = typeof(ForwarderCompanion).GetField("_problemLog", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(_companion);
+            return f is not null && f.GetType().GetField("_next", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(f) is null;
+        }
+
         public Rig(CompanionHub hub, FakeBackend backend, string pipe, CompanionPaths paths, string config, ForwarderOptions options)
         {
             Hub = hub; Backend = backend; _pipe = pipe; Paths = paths; Config = config; _companion = new ForwarderCompanion(options);
@@ -306,12 +317,16 @@ public sealed class ForwarderTests : IDisposable
         }
         Assert.True(Summaries().Length == 2, rig.LogText() + $"\n[diag] received={rig.Counter("received")} webhookSent={rig.Counter("webhookSent")} webhookFailed={rig.Counter("webhookFailed")} queueDepth={rig.Counter("queueDepth")} problem={rig.Status().Status?.LastProblem} state={rig.Status().Status?.State} backoff[{rig.BackoffState()}] now={Interlocked.Read(ref now)}");
         Assert.Matches(@"\((7|8|9) event\(s\) lost\)", Summaries()[1]);
-        Assert.Contains("repeated after 2 min at the earliest", Summaries()[1]);
+        // The wait grows (1 min, then 2): the exact doubling is covered with a fake clock in CompanionRunnerTests. Here a busy
+        // machine may log the line a little later than the clock moved, which can double the wait once more, so any grown
+        // wait counts, and a failure shows the whole line (the assertion messages cut it short).
+        Assert.True(System.Text.RegularExpressions.Regex.IsMatch(Summaries()[1], @"repeated after (2|4|8) min at the earliest"),
+                    "the second summary did not carry a grown wait: " + Summaries()[1]);
 
         // Working again, then failing again: a new failure is logged at once.
         Volatile.Write(ref answer, 200);
         rig.Hub.Emit(Event(8));
-        Assert.True(await WaitAsync(() => rig.Status().Status?.State == CompanionStates.Running, 10000), rig.LogText());
+        Assert.True(await WaitAsync(() => rig.BackoffIsReset(), 10000), rig.LogText() + $"\n[diag] backoff[{rig.BackoffState()}]");
         Volatile.Write(ref answer, 500);
         rig.Hub.Emit(Event(9));
         Assert.True(await WaitAsync(() => Summaries().Length == 3, 10000), rig.LogText());

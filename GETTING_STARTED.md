@@ -101,18 +101,18 @@ under `gui\BruceEDR.Gui\bin\x64\Release\net8.0-windows\`.
 
 ## Desktop GUI (BruceEDR.Gui)
 
-Besides the console, the solution includes a **WPF desktop app** — a dark
+Besides the console, the solution includes a **WPF desktop app**: a dark
 instrument-panel dashboard. It shows current posture, a live table of contained and
 flagged processes with one-click **Release / Suspend / End process** and **Allow** (for a
 program you trust: it is no longer scored and leaves the list), a live event
 feed, and a Settings editor that writes `bruce.config.json` (threshold and
 trusted-publisher changes apply live).
 
-### Watchlist — writing your own detections
+### Watchlist: writing your own detections
 
 The **Watchlist** tab is where you name things you have already decided do not belong on
-your estate. Each entry matches on one of four things — process **name**, image **path**,
-image **SHA-256**, or a **command-line** fragment (names and paths accept `*`/`?` globs) —
+your estate. Each entry matches on one of four things: process **name**, image **path**,
+image **SHA-256**, or a **command-line** fragment (names and paths accept `*`/`?` globs),
 and picks one of four actions:
 
 | Action | What happens |
@@ -125,7 +125,7 @@ and picks one of four actions:
 Two things make this more than a blocklist:
 
 - **A `quarantine` entry overrides a trusted signature.** If you name a binary by hand, a
-  valid Authenticode chain does not excuse it — that is the whole point of naming it.
+  valid Authenticode chain does not excuse it: that is the whole point of naming it.
 - **It cannot be aimed at Windows itself.** Entries resolving to a protected system process
   (`lsass.exe`, `csrss.exe`, `services.exe`, `svchost.exe`, …) are still *reported*, but
   containment is refused, so a typo in a rule cannot bugcheck the host it is defending.
@@ -138,7 +138,7 @@ otherwise by the SHA-256 of the file as it is now, so allow it again after an up
 Watchlist tab warns about an allow path a standard user could write to. Remove the entry to
 have the program scored again.
 
-Entries live in `bruce.config.json` under `watchlist` and are **hot-reloaded** — saving in
+Entries live in `bruce.config.json` under `watchlist` and are **hot-reloaded**: saving in
 the GUI arms them within a second or two, no restart. Invalid entries are rejected
 individually with the reason, and a pattern that would match everything (`*`, `*.exe`) is
 refused outright.
@@ -164,7 +164,7 @@ side list and vice versa; markers are coloured by severity, and a **dashed ring 
 destination reached over plaintext HTTP**. Traffic that cannot be placed (local network,
 IPv6, unallocated space) is counted in a tray rather than silently dropped.
 
-Geolocation is **fully offline** — BruceEDR makes no network call to build this view,
+Geolocation is **fully offline**: BruceEDR makes no network call to build this view,
 because asking a third party where an address is would tell them exactly which
 infrastructure you are investigating. It resolves the country an address block is
 *registered* to, at `/16` resolution, so CDNs and anycast land in the wrong place. Read
@@ -211,36 +211,44 @@ reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the das
   first, then its parent, start time, image, command line (all selectable, so a pid or a
   path can be copied), ancestry chain and ATT&CK technique chips. **Suspend**, **Release**
   (only for a process BruceEDR suspended) and **End** are pinned at the bottom, and the
-  result of the last one stays beside them. The **...** button and the row's right-click
-  menu hold **Allow**, **Copy report** (a plain-text hand-off for the clipboard) and
-  **Open location** (reveals the image in Explorer).
+  result of the last one stays beside them, with **Allow** for a program you trust. The
+  **...** button and the row's right-click menu also hold **Allow**, **Stop one rule for this
+  program** (one rule stops counting for it, every other rule keeps watching), **Mark reviewed
+  (false positive)**, **Copy report** (a plain-text hand-off for the clipboard) and **Open
+  location** (reveals the image in Explorer). Allow is refused for a script host or interpreter
+  (PowerShell, cmd, Python and the like), because it would cover every script on the PC; stop
+  one rule for it instead, narrowed to the program that starts it or a part of its command line.
+  Both kinds of entry live in `bruce.config.json` and on the **Watchlist and exceptions** page,
+  where each can be undone.
 - **Live events** - each row leads with the reason that scored it, and its process (with
   the pid) is a link that opens it on the Dashboard; search box, severity filter chips with
   live counts, **Pause/Resume** (buffered while paused), **Export** to CSV/JSON, per-row copy.
-- **API surface** — search, an *only beaconing* switch, CSV export.
-- **Coverage** — techniques grouped by tactic with per-tactic coverage bars and
+- **API surface** - search, an *only beaconing* switch, CSV export.
+- **Coverage** - techniques grouped by tactic with per-tactic coverage bars and
   links to each MITRE page.
-- **Status bar** — monitor health, signals/sec, processed count, p95 detection
+- **Status bar** - monitor health, signals/sec, processed count, p95 detection
   latency, rules/IOCs loaded, uptime, and a dropped-signal warning when the
   pipeline sheds telemetry.
-- **Tray icon** — minimizing keeps monitoring from the notification area and
-  containments raise a balloon alert (toggle in Settings → Interface); click the balloon to
-  open that process on the Dashboard.
-- **Quality of life** — window size/position and last tab persist, `F5`
+- **Tray icon** - minimizing keeps monitoring from the notification area, and closing the window
+  while it monitors asks first (keeping monitoring in the tray is the default). A new detection
+  raises one notification per program at
+  most every ten minutes, and only while the window is hidden or minimized (switch it off in
+  Settings); click it to open that process on the Dashboard.
+- **Quality of life** - window size/position and last tab persist, `F5`
   refreshes, `Ctrl+1…0` switch views and `Ctrl+,` opens Settings.
 
 The app opens on a **set-up screen** and monitors nothing until you press **Start
 monitoring**. **Stop monitoring** in the status bar returns to set-up, and offers to resume
 any process BruceEDR suspended (stopping never resumes them by itself).
 
-Step 3 of the set-up screen is the **monitoring profile**: **Aggressive** (warn at 40, contain at
+The set-up screen's **Sensitivity** section is the **monitoring profile**: **Aggressive** (warn at 40, contain at
 70; flags an unsigned program even for reading its own cookies or settings) or
 **Neutral** (warn at 50, contain at 80; a program reading a folder named after itself, such as
 `AppData\Roaming\Example Bot\Network\Cookies` for `Example Bot.exe`, is not flagged). Choosing one fills the
 two scores, which you can still edit. Neutral still flags that program for reading a browser's or
 another app's cookies.
 
-**Set up again** (bottom bar) is for starting over without uninstalling. It asks first, then puts
+**Set up again** (on the set-up screen) is for starting over without uninstalling. It asks first, then puts
 the response mode (monitor), profile (neutral), scores (50 and 80) and trusted publishers back to a fresh
 install's, scans what is installed again as on a first start, and saves the config you had as
 `bruce.config.json.bak-<date>-<time>` beside it. **Yes** keeps the programs you marked trusted or
@@ -254,14 +262,14 @@ Build the solution (section 3), then run it either way:
 - **Or** run `BruceEDR.Gui.exe` from
   `gui\BruceEDR.Gui\bin\x64\Release\net8.0-windows\`.
 
-It drives the same engine as the console — use whichever you prefer. The
+It drives the same engine as the console; use whichever you prefer. The
 detection walkthrough below works with either front-end.
 
 ---
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 5,732 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 6,081 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -269,7 +277,7 @@ detection walkthrough below works with either front-end.
   tamper detection), config clamping, the firewall-name sanitizer, the routable-IP check,
   and the pattern matcher.
 
-> CLI equivalent — or just run everything at once:
+> CLI equivalent, or just run everything at once:
 > ```
 > dotnet test tests\BruceEDR.Tests\BruceEDR.Tests.csproj -c Release
 > .\tools\verify.ps1        # build + tests + rule validation + scenario replay
@@ -581,7 +589,7 @@ Key settings:
 - `api.studio.allowedHosts` - API Studio sends nothing until a host is listed here.
 
 Editing the file **hot-reloads** the detection posture, the trusted-publisher list, **detection rules and
-indicator feeds** live (the console prints `config applied: ...` / `rules reloaded: N`).
+indicator feeds** live (the console prints one line, such as `config reloaded: watchlist.entries changed; watchlist: 1 entry armed`).
 Scan-engine, telemetry-format and control-API changes take effect on restart.
 
 ### 10b. Writing your own detections
@@ -589,7 +597,7 @@ Scan-engine, telemetry-format and control-API changes take effect on restart.
 Rules are JSON and need no rebuild. Copy one out of `rules\detection\`, edit it, and type
 `reload` at the `bruce>` prompt. The schema, every field and operator, and the
 contribution guide are in `rules\detection\README.md`. Test with a replay scenario rather
-than with live malware — see `Replay\scenarios\README.md`.
+than with live malware; see `Replay\scenarios\README.md`.
 
 ### 10c. API Studio
 
@@ -616,12 +624,12 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
   (or `AuditLogSink.Verify`) to detect alteration, reordering, interior deletion, tail
   truncation, and emptying.
   - **Honest scope:** the key lives on disk next to the log. This defeats an attacker who
-    has only a copy of the log, or who cannot read the key — so **protect the audit
+    has only a copy of the log, or who cannot read the key, so **protect the audit
     directory with an admin-only ACL**. It does *not* defeat a same-privilege attacker who
     can read the key (BruceEDR runs elevated, so a same-integrity RAT can re-forge the
     chain). For proof against an equal-privilege adversary, forward every event off-box to
     an append-only SIEM (enable the `syslog`/`webhook` sinks) and reconcile against that
-    remote head — the local chain is evidence, not a guarantee, once the host is owned.
+    remote head: the local chain is evidence, not a guarantee, once the host is owned.
 - Sending events to Splunk, Elastic, Microsoft Sentinel, Wazuh or a plain syslog server is
   walked through in [`docs/SIEM.md`](docs/SIEM.md); check the result with
   `BruceEDR.exe --test-outputs` (section 4d).
@@ -649,11 +657,11 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
 | `--install` says it needs a self-contained exe | You ran it from a framework-dependent build; publish self-contained first (section 8). |
 | YARA build errors | Only happens with `-p:EnableYara=true`; the default build doesn't reference dnYara. |
 | Nothing detects during the sim | Confirm the agent started ETW (not WMI) and that you ran the sim **after** the agent. |
-| GUI shows a red banner, a warning dialog, or won't start | It logs to `%LOCALAPPDATA%\BruceEDR\gui.log` — open that for the exact error. The banner usually means "not running as Administrator." |
+| GUI shows a red banner, a warning dialog, or won't start | It logs to `%LOCALAPPDATA%\BruceEDR\gui.log`; open that for the exact error. The banner usually means "not running as Administrator." |
 | `rules: '...' not found; running with builtin detections only` | The `rules/detection` folder didn't reach the output directory. Rebuild, or point `detection.rulesPath` at an absolute path. |
 | The **API surface** tab is empty | It needs the DNS/network ETW monitors, which need elevation, plus some actual traffic. Check `stats` shows `DNS` among the active monitors. |
 | `api send` says *blocked by API safety policy* | By design. Add the host to `api.studio.allowedHosts`, and set `allowMutatingMethods` if you need a non-GET. |
-| A monitor is missing from `stats` | Each extended ETW monitor degrades independently — the startup log says which one failed and why. The agent is still detecting on everything else. |
+| A monitor is missing from `stats` | Each extended ETW monitor degrades independently: the startup log says which one failed and why. The agent is still detecting on everything else. |
 | `--selftest` fails after editing a rule | It prints the exact validation error and which scenario expectation went unmet. That is the intended feedback loop. |
 
 ---
@@ -666,9 +674,9 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-The verification script checks that the solution builds and runs 5,732 tests.
+The verification script checks that the solution builds and runs 6,081 tests.
 The release check loaded 80 pack rules and three Sigma rules. All 32 replay scenarios met their
-expectations — including the benign one that must produce no verdicts at all.
+expectations, including the benign one that must produce no verdicts at all.
 
 What is **not** verified: the four extended ETW monitors (registry, DNS, AMSI,
 process-access) have not been soak-tested against a live fleet; host isolation and triage

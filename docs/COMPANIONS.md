@@ -1,7 +1,8 @@
 # Companion programs
 
-BruceEDR 3.9 keeps its core small. The parts that talk to other products, or that act on the PC by their own rules, run
-as separate programs next to the core. They are called **companions**:
+BruceEDR keeps its core small. The parts that talk to other products, or that act on the PC by their own rules, run
+as separate programs next to the core. The installer selects the antivirus bridge; Scout and the Forwarder are
+optional (add them with Apps > BruceEDR > Modify). They are called **companions**:
 
 | Companion | Program | Windows service | What it handles |
 | --- | --- | --- | --- |
@@ -123,9 +124,10 @@ treats an event it has already handled as harmless.
 A companion writes each gap as a `WARN` event (trigger `forwarder gap` or `antivirus bridge gap`), so it is in the incident file.
 The numbers themselves are not on the events in that file, so the core writes them beside them, and a gap can be read there:
 
-- when the core starts: `companion hub: the events of this run are numbered from N`;
-- when it stops: `companion hub stopped after event number S`, and how far each companion that follows the stream had been
-  handed it ("had been handed every event", or "up to number L");
+- when the first companion connects in a run: `companion hub: the events of this run are numbered from N` (a run no
+  companion connects to writes no hub lines at all);
+- when it stops, in a run a companion connected to: `companion hub stopped after event number S`, and how far each
+  companion that follows the stream had been handed it ("had been handed every event", or "up to number L");
 - if a companion had not been handed every event by then, one `WARN` line with the trigger `unconfirmed at shutdown` names
   them: "Events numbered L+1 to S (up to ...) had not been handed to the Forwarder when BruceEDR stopped". They are the last
   lines of that run in the file.

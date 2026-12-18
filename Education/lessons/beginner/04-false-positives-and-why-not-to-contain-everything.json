@@ -20,7 +20,7 @@
     },
     {
       "heading": "Closing it and tuning it",
-      "text": "Close the alert as a false positive with a note that says what you checked. Then fix the noise so that you do not have to read it again, and fix it narrowly. A good exception names the tool, the server and the folder, so that a download from anywhere else still alerts.\n\nA bad exception is wide. Switching off the rule, or allowing curl.exe everywhere by name, also silences the same rule for the attacker who uses curl.exe to download their own tool tomorrow. A fix for a false positive must not become a hiding place."
+      "text": "Close the alert as a false positive with a note that says what you checked. Then fix the noise so that you do not have to read it again, and fix it narrowly. A good exception names the tool, the server and the folder, so that a download from anywhere else still alerts.\n\nA bad exception is wide. Switching off the rule, or allowing curl.exe everywhere by name, also silences the same rule for the attacker who uses curl.exe to download their own tool tomorrow. A fix for a false positive must not become a hiding place. In BruceEDR, the narrow tool is Stop one rule for this program, on the Dashboard: one rule stops for that program, and for a tool such as curl.exe it must also name the program that starts it or a part of its command line. Allow is refused for such tools for this reason."
     },
     {
       "heading": "How the exercise scores it",

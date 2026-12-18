@@ -40,14 +40,29 @@ internal sealed class ServiceWatcher
         try
         {
             var s = Settings();
-            // Both are read-only file reads: the record of suspended processes and the antivirus bridge's status file.
+            // Read-only file reads: the record of suspended processes, the antivirus bridge's status file, and whether the bridge is installed.
             return ServiceWatch.Read(s, _probe, DateTimeOffset.UtcNow,
-                () => ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict));
+                () => ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict,
+                    BridgeCommand.Installed));
         }
         catch (Exception ex)
         {
             AppLog.Error("service state", ex);
             return ServiceWatchState.NotRunning;
+        }
+    }
+
+    /// <summary>
+    /// What the config says about the service (its events file, mode, thresholds, vault), read again only when the file changed.
+    /// The window follows the service's log with it. Safe on any thread; never throws.
+    /// </summary>
+    public ServiceWatchSettings Current()
+    {
+        try { return Settings(); }
+        catch (Exception ex)
+        {
+            AppLog.Error("service settings", ex);
+            return ServiceWatchSettings.Default(AppContext.BaseDirectory);
         }
     }
 

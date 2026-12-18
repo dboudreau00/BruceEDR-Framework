@@ -77,7 +77,9 @@ public class GuiServiceWatchTests
         Assert.Equal("The BruceEDR service is monitoring this PC.", state.Headline);
         Assert.DoesNotContain("Not monitoring", state.Headline + state.Detail + state.Short + state.IdleSentence, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Nothing is being", state.Headline + state.Detail + state.IdleSentence, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("runs no engine of its own", state.Detail);     // why the lists in this window are empty
+        Assert.Contains("runs no engine of its own", state.Detail);
+        Assert.Contains("follows the service's event log", state.Detail);   // what the service finds reaches this window (U5)
+        Assert.DoesNotContain("stay empty", state.Detail);
         Assert.Contains(t.File("incidents.jsonl"), state.Detail);        // where the service's events are
         Assert.Contains("Scout tab", state.Detail);
         Assert.Equal("Service is monitoring", state.Short);
@@ -233,7 +235,8 @@ public class GuiServiceWatchTests
 
         // Read off the UI thread with the rest of the service state, from the files only.
         string watcher = Gui("Services", "ServiceWatcher.cs");
-        Assert.Contains("ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict)", watcher);
+        Assert.Contains("ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict,", watcher);
+        Assert.Contains("BridgeCommand.Installed));", watcher);   // the queue is left off the row when the bridge is not installed (U14)
 
         string dash = Gui("Views", "DashboardView.xaml");
         Assert.Contains("<DataTrigger Binding=\"{Binding DashboardHealth}\" Value=\"{x:Null}\">", dash);
@@ -314,7 +317,8 @@ public class GuiServiceWatchTests
         Assert.Equal("Nothing is being monitored, so nothing will appear here. Set up and start, or replay a recorded attack.",
             ServiceWatchState.NotRunning.EmptyListNote);
         var monitoring = ServiceWatch.Describe(true, TimeSpan.FromSeconds(2), Settings(t));
-        Assert.Equal("The BruceEDR service is monitoring this PC. What it sees is not shown in this window; it is written to " + t.File("incidents.jsonl") + ".",
+        Assert.Equal("The BruceEDR service is monitoring this PC. What it writes from now on appears on the Dashboard and on Live events; the " +
+                     "network endpoints it sees are not shown in this window. Its earlier events are in " + t.File("incidents.jsonl") + ".",
             monitoring.EmptyListNote);
 
         // "No events yet", "Nothing observed yet" and "Nothing plotted yet" promised something that cannot come without an engine.
@@ -347,14 +351,17 @@ public class GuiServiceWatchTests
     public void A_Greyed_Out_Action_Button_Says_Why_And_Release_Describes_What_It_Really_Releases()
     {
         string dash = Gui("Views", "DashboardView.xaml");
-        foreach (var command in new[] { "SuspendCommand", "ReleaseCommand", "EndCommand" })
+        foreach (var (command, tip) in new[] { ("SuspendCommand", "SuspendTip"), ("ReleaseCommand", "ReleaseTip"), ("EndCommand", "EndTip") })
         {
             int at = dash.IndexOf("Command=\"{Binding DataContext." + command + ",", StringComparison.Ordinal);
             Assert.True(at > 0, command);
             string before = dash[(at - 420)..at];
             Assert.Contains("ToolTipService.ShowOnDisabled=\"True\"", before);
-            Assert.Contains("Off ", before);
+            // The words are the view model's: why the button is off with this app's engine, and with the service's rows.
+            Assert.Contains("ToolTip=\"{Binding DataContext." + tip + ", RelativeSource={RelativeSource AncestorType=UserControl}}\"", before);
         }
+        foreach (var words in new[] { ServiceControls.SuspendLive, ServiceControls.ReleaseLive, ServiceControls.EndLive })
+            Assert.Contains("Off ", words);
         // Release is also offered for Contained, Not contained and ended rows (a firewall block may be left), not only suspended ones.
         Assert.DoesNotContain("Only a suspended process can be released", dash);
     }

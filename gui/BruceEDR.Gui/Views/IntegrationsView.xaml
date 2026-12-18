@@ -612,6 +612,9 @@
                             </v:FlowPanel>
                             <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0"
                                        Text="Sends one event, marked as a test and not a detection, to each output that is switched on in the saved config. It uses what is on disk: save your changes in Settings first. No monitoring is started, and no test line is written to the event log or the audit log."/>
+                            <!-- Why Send test event is off: the Forwarder, which sends syslog and the webhook, is not installed. -->
+                            <TextBlock Text="{Binding SendTestHint}" Style="{StaticResource Caption}" Margin="0,8,0,0" Foreground="{StaticResource Brush.Watch}"
+                                       Visibility="{Binding SendTestHint, Converter={StaticResource NonEmptyToVis}}"/>
 
                             <StackPanel Margin="0,14,0,0" Visibility="{Binding TestSummary, Converter={StaticResource NonEmptyToVis}}">
                                 <ItemsControl ItemsSource="{Binding TestResults}" Focusable="False">

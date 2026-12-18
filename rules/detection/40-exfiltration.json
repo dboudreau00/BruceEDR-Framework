@@ -12,7 +12,7 @@
       "techniques": ["T1074.001", "T1074", "T1560"],
       "references": ["https://attack.mitre.org/techniques/T1074/001/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["FileCreate"],
       "detection": [
         {
@@ -22,12 +22,14 @@
           ],
           "none": [
             { "field": "detail", "op": "in", "values": ["open", "dir"] },
-            { "field": "processName", "op": "in", "values": ["msiexec.exe", "trustedinstaller.exe", "tiworker.exe", "setup.exe", "wusa.exe"] }
+            { "field": "processName", "op": "in", "values": ["msiexec.exe", "trustedinstaller.exe", "tiworker.exe", "setup.exe", "wusa.exe"] },
+            { "field": "signedProgram", "op": "equals", "value": "true" }
           ]
         }
       ],
       "falsePositives": [
-        "Installers, updaters and browsers unpack and produce archives in temp directories constantly. Any build system does the same. This rule is designed to contribute to a score, not to alert alone."
+        "Installers, updaters and browsers unpack and produce archives in temp directories constantly. Any build system does the same. This rule is designed to contribute to a score, not to alert alone.",
+        "It scores once per process however many archives are made, and not at all for a signed program that is not a shell, script engine or proxy program: the built-in staging check counts that one, at a lower score."
       ]
     },
 
@@ -72,13 +74,35 @@
       "detection": [
         {
           "all": [
-            { "field": "processName", "op": "in", "values": ["7z.exe", "7za.exe", "rar.exe", "winrar.exe", "tar.exe", "makecab.exe", "zip.exe"] },
+            { "field": "processName", "op": "in", "values": ["7z.exe", "7za.exe", "7zg.exe"] },
+            { "field": "commandLine", "op": "regex", "value": "(?i)^\\s*\"?(?:[^\"]*\\\\)?7z[ag]?(?:\\.exe)?\"?(?:\\s+-\\S+)*\\s+[au](?:\\s|$)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:documents|desktop|downloads|pictures|user data|\\.ssh|onedrive)\\b" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "in", "values": ["rar.exe", "winrar.exe"] },
+            { "field": "commandLine", "op": "regex", "value": "(?i)^\\s*\"?(?:[^\"]*\\\\)?(?:win)?rar(?:\\.exe)?\"?(?:\\s+-\\S+)*\\s+(?:a|u|mf?)(?:\\s|$)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:documents|desktop|downloads|pictures|user data|\\.ssh|onedrive)\\b" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "equals", "value": "tar.exe" },
+            { "field": "commandLine", "op": "regex", "caseSensitive": true, "value": "(?:^|\\s)-[A-Za-z]*[cru][A-Za-z]*(?=\\s|$)|\\s--(?:create|append|update)\\b|^\\s*\"?(?i:[^\"]*\\\\)?(?i:tar(?:\\.exe)?)\"?\\s+[A-Za-z]*[cru][A-Za-z]*(?=\\s|$)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:documents|desktop|downloads|pictures|user data|\\.ssh|onedrive)\\b" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "in", "values": ["makecab.exe", "zip.exe"] },
             { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:documents|desktop|downloads|pictures|user data|\\.ssh|onedrive)\\b" }
           ]
         }
       ],
       "falsePositives": [
-        "Users and backup scripts archive their own Documents and Desktop folders legitimately, and developers tar source trees under their profile."
+        "Users and backup scripts archive their own Documents and Desktop folders legitimately, and developers tar source trees under their profile.",
+        "Only a command that creates or updates an archive matches: 7-Zip a and u, RAR a, u and m, tar -c, -r and -u (also inside a bundle such as -czf, and --create), makecab and zip. Extracting, listing or testing an archive the user downloaded does not."
       ]
     },
 
@@ -119,6 +143,9 @@
         {
           "all": [
             { "field": "domain", "op": "regex", "value": "(?i)(?:^|\\.)(?:file\\.io|anonfiles\\.com|gofile\\.io|transfer\\.sh|temp\\.sh|bashupload\\.com|oshi\\.at|catbox\\.moe|uguu\\.se|litterbox\\.catbox\\.moe|filebin\\.net|send\\.vis\\.ee|tmpfiles\\.org|0x0\\.st)$" }
+          ],
+          "none": [
+            { "field": "browser", "op": "equals", "value": "true" }
           ]
         },
         {
@@ -128,7 +155,7 @@
         }
       ],
       "falsePositives": [
-        "Users share large files through these services when email attachment limits get in the way, and support engineers use transfer.sh for log bundles.",
+        "Users share large files through these services when email attachment limits get in the way, and support engineers use transfer.sh for log bundles. A browser at work (the browser field) is not scored for resolving one; a script, a command-line tool or an unknown program is, and so is any command line that names one.",
         "The list is a snapshot: these services appear and disappear monthly, so a miss proves nothing."
       ]
     },
@@ -297,12 +324,14 @@
             { "field": "domain", "op": "regex", "value": "^[a-f0-9]{32,63}\\.[a-z0-9-]{1,63}\\." }
           ],
           "none": [
-            { "field": "domain", "op": "regex", "value": "(?i)(?:^|\\.)(?:akamai(?:edge|hd)?\\.net|cloudfront\\.net|azureedge\\.net|edgekey\\.net|1e100\\.net|windowsupdate\\.com|sophosxl\\.net|avts\\.mcafee\\.com|spamhaus\\.org)$" }
+            { "field": "domain", "op": "regex", "value": "(?i)(?:^|\\.)(?:akamai(?:edge|hd)?\\.net|cloudfront\\.net|azureedge\\.net|edgekey\\.net|1e100\\.net|windowsupdate\\.com|sophosxl\\.net|avts\\.mcafee\\.com|spamhaus\\.org)$" },
+            { "field": "browser", "op": "equals", "value": "true" }
           ]
         }
       ],
       "falsePositives": [
-        "Several antivirus and anti-spam products encode reputation lookups as hex labels; the exclusion list names the ones this pack knows about and will need extending for your stack."
+        "Several antivirus and anti-spam products encode reputation lookups as hex labels; the exclusion list names the ones this pack knows about and will need extending for your stack.",
+        "A browser at work resolves whatever the pages it loads name, so it is not scored for this."
       ]
     },
 

@@ -387,6 +387,9 @@ public sealed class EducationRuleChallengeTests : IDisposable
         yield return W("rc-01", "program name only",
             Rule("w01a", """[{"all":[{"field":"processName","op":"in","values":["vssadmin.exe"]}]}]"""),
             "quiet-look-alikes,quiet-day,specific", "loads,fires,documented,score", false);
+        yield return W("rc-01", "program name plus who signed it: still a name",
+            Rule("w01g", """[{"all":[{"field":"processName","op":"in","values":["vssadmin.exe"]},{"field":"signedProgram","op":"equals","value":"false"}]}]"""),
+            "quiet-look-alikes,quiet-day,specific", "loads,fires,documented,score", false);
         yield return W("rc-01", "too broad: one word",
             Rule("w01b", """[{"all":[{"field":"commandLine","op":"regex","value":"(?i)shadow"}]}]"""),
             "quiet-look-alikes,quiet-day", "loads,fires,specific", false);

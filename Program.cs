@@ -130,6 +130,25 @@ if (mode == LaunchMode.Cleanup)
     return cleaned.Ok && resumed.Ok ? 0 : 1;
 }
 
+// The quarantine vault while no engine runs (U12): list what containment moved, or put one file back where it was.
+// Takes the one-engine lock and refuses while an engine holds the vault. 0 done, 1 nothing done, 2 an engine holds it.
+if (mode == LaunchMode.Vault)
+{
+    if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
+    int rc = VaultCommandLine.Run(configPath, args, Console.Out);
+    WaitForKeyIfOwnConsole();
+    return rc;
+}
+// Remove BruceEDR's data from this PC (U20): lists what it deletes and what it keeps, and asks (--yes skips the question).
+// Never the config or the program files. 0 done, 1 declined or not all deleted, 2 refused (something still runs).
+if (mode == LaunchMode.Purge)
+{
+    if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
+    int rc = PurgeCommandLine.Run(configPath, args, Console.In, Console.Out);
+    WaitForKeyIfOwnConsole();
+    return rc;
+}
+
 // The preflight. Read-only: it starts no monitor, session or service and changes nothing, so it needs no
 // administrator (it says which checks it could not make without one). 0 ready, 1 warnings, 2 problems.
 if (mode == LaunchMode.Doctor)
@@ -485,6 +504,15 @@ static void PrintUsage()
         "  BruceEDR.exe --cleanup          remove every firewall rule BruceEDR created and resume every process it suspended (admin)\n" +
         "  BruceEDR.exe --doctor           check whether this PC is ready, with a fix per finding; starts and changes nothing\n" +
         "                                  (exit code 0 ready, 1 warnings, 2 problems; run it as administrator to check everything)\n" +
+        "  BruceEDR.exe --vault <command>  the quarantine vault, with no engine monitoring (admin):\n" +
+        "                                  list            the files containment moved into it, with their ids\n" +
+        "                                  restore <id>    put one back where it was; never over a file that is there now\n" +
+        "      --force                          with restore: move a file that is there now aside first (its name gets .before-restore- and the time)\n" +
+        "  BruceEDR.exe --purge            delete BruceEDR's data from this PC: the app's data for this account, %ProgramData%\\BruceEDR,\n" +
+        "                                  the incident and audit logs, triage packages; lists them and asks first; keeps the config and\n" +
+        "                                  the program files (admin, with nothing of BruceEDR's running)\n" +
+        "      --include-vault                  also delete the quarantine vault\n" +
+        "      --yes                            skip the question (scripts)\n" +
         "  BruceEDR.exe --selftest         check the config, rule packs, Sigma rules and safe-process lists, and replay the scenarios (no admin)\n" +
         "      --allow-empty                    pass even when a folder or file to check is missing\n" +
         "      --rules <dir>                    override the detection rule directory\n" +
