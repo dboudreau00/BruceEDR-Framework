@@ -689,8 +689,13 @@ public sealed class DoctorTests : IDisposable
         var failing = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, state: "degraded", problem: "syslog udp 10.0.0.5:514 is failing") };
         Assert.Contains(Findings<OutputsCheck>(failing, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning && f.Text.Contains("is failing", StringComparison.Ordinal));
 
-        var noCore = new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, hub: "retrying") };
+        // Lost while an engine monitors: a warning. While nothing monitors, waiting for the core is what it should do.
+        const string away = "the core did not answer; it is probably not running";
+        var noCore = new FakePc { EngineHolder = EngineHolder.DesktopApp, Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, hub: "retrying", problem: away) };
         Assert.Contains(Findings<OutputsCheck>(noCore, Config(SyslogOn)), f => f.Level == DoctorLevel.Warning && f.Text.Contains("not connected to the core", StringComparison.Ordinal));
+        var waiting = Findings<OutputsCheck>(new FakePc { Forwarder = FakePc.ForwarderReading(CompanionFreshness.Fresh, hub: "retrying", problem: away) }, Config(SyslogOn));
+        Assert.Contains(waiting, f => f.Level == DoctorLevel.Ok && f.Text.Contains("waits for the core", StringComparison.Ordinal));
+        Assert.DoesNotContain(waiting, f => f.Level is DoctorLevel.Warning or DoctorLevel.Problem);
     }
 
     [Fact]
@@ -811,6 +816,29 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains("is not running now", stopped.Text);
         Assert.Contains("sc start BruceEDRAvBridge", stopped.Fix);
         Assert.DoesNotContain("Modify", stopped.Fix);
+    }
+
+    [Fact]
+    public void A_fresh_install_whose_bridge_waits_for_the_core_is_ready_and_a_bridge_lost_while_monitoring_is_a_warning()
+    {
+        // The installer selects the bridge (D6), and until Start is pressed there is no core for it to connect to.
+        var waiting = new CompanionStatusReading(CompanionFreshness.Fresh, new CompanionStatus
+        {
+            Name = "avbridge", Version = "3.11.0", State = CompanionStates.Running, Hub = "retrying",
+            LastProblem = "the core did not answer; it is probably not running", WrittenUtc = DateTime.UtcNow
+        }, null);
+        var (exit, output) = Run(new FakePc { Bridge = waiting });
+        Assert.True(exit == Doctor.ExitReady, output);
+        Assert.Contains("waits for the core", output);
+
+        var lost = Assert.Single(Findings<AvBridgeCheck>(new FakePc { Bridge = waiting, EngineHolder = EngineHolder.Service }));
+        Assert.Equal(DoctorLevel.Warning, lost.Level);
+        Assert.Contains("not connected to the core", lost.Text);
+        Assert.Contains("the core did not answer", lost.Text);
+
+        var degraded = Assert.Single(Findings<AvBridgeCheck>(new FakePc { Bridge = waiting with { Status = waiting.Status! with { State = CompanionStates.Degraded, LastProblem = "the Defender log cannot be read" } } }));
+        Assert.Equal(DoctorLevel.Warning, degraded.Level);
+        Assert.Contains("the Defender log cannot be read", degraded.Text);
     }
 
     // ------------------------------------------------------------------ the size of the logs

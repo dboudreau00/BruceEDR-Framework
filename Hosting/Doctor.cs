@@ -747,7 +747,7 @@ internal sealed class OutputsCheck : IDoctorCheck
         }
         // Since 3.9 the core sends nothing to a SIEM itself: the Forwarder companion does (BruceEDR.Forwarder.exe --doctor checks its side).
         if (any)
-            foreach (var finding in ForwarderFindings(c.System.CompanionStatus(CompanionNames.Forwarder)))
+            foreach (var finding in ForwarderFindings(c.System.CompanionStatus(CompanionNames.Forwarder), c.System.EngineRunning))
                 yield return finding;
         // Verdicts never reach the Windows event log: only a start or a clean-up that failed is written there (U16).
         if (!any)
@@ -756,16 +756,23 @@ internal sealed class OutputsCheck : IDoctorCheck
                 "To send them to a SIEM, see telemetry.syslog and telemetry.webhook in bruce.config.json.");
     }
 
-    internal static IEnumerable<DoctorFinding> ForwarderFindings(CompanionStatusReading forwarder)
+    /// <param name="engineRunning">Whether an engine monitors now: until one does, a companion waiting for the core is what it should do.</param>
+    internal static IEnumerable<DoctorFinding> ForwarderFindings(CompanionStatusReading forwarder, bool engineRunning)
     {
         if (forwarder.Running && forwarder.Status is { } s)
         {
-            if (s.State == CompanionStates.Degraded || !string.IsNullOrWhiteSpace(s.LastProblem))
+            if (s.State == CompanionStates.Degraded)
                 yield return DoctorFinding.Warning($"The Forwarder is running but reports a problem: {s.LastProblem}",
                     "BruceEDR.Forwarder.exe --doctor says what to fix; BruceEDR.exe --test-outputs sends a test event.");
+            else if (s.Hub != "connected" && !engineRunning)
+                yield return DoctorFinding.Ok($"The Forwarder (version {s.Version}) is running and waits for the core: it connects by itself within 30 seconds after monitoring starts.");
             else if (s.Hub != "connected")
-                yield return DoctorFinding.Warning("The Forwarder is running but is not connected to the core, so it receives no events to send.",
-                    "Start BruceEDR (the core): the Forwarder connects by itself within 30 seconds.");
+                yield return DoctorFinding.Warning("The Forwarder is running but is not connected to the core, so it receives no events to send" +
+                                                   (string.IsNullOrWhiteSpace(s.LastProblem) ? "." : $" ({s.LastProblem})."),
+                    "BruceEDR.Forwarder.exe --doctor says why. It connects by itself within 30 seconds of the core answering.");
+            else if (!string.IsNullOrWhiteSpace(s.LastProblem))
+                yield return DoctorFinding.Warning($"The Forwarder is running but reports a problem: {s.LastProblem}",
+                    "BruceEDR.Forwarder.exe --doctor says what to fix; BruceEDR.exe --test-outputs sends a test event.");
             else
                 yield return DoctorFinding.Ok($"The Forwarder (version {s.Version}) is running and connected to the core: it sends the events to the outputs above.");
             yield break;
@@ -1080,12 +1087,20 @@ internal sealed class AvBridgeCheck : IDoctorCheck
 
         if (bridge.Running && bridge.Status is { } s)
         {
-            if (s.State == CompanionStates.Degraded || !string.IsNullOrWhiteSpace(s.LastProblem))
+            // The installer selects the bridge (D6) and it starts with Windows, so until monitoring starts it waits for the core:
+            // that is fine while nothing monitors, and a fault once something does.
+            if (s.State == CompanionStates.Degraded)
                 yield return DoctorFinding.Warning($"The antivirus bridge is running but reports a problem: {s.LastProblem}",
                     "BruceEDR.AvBridge.exe --doctor says what to fix.");
+            else if (s.Hub != "connected" && !c.System.EngineRunning)
+                yield return DoctorFinding.Ok($"The antivirus bridge (version {s.Version}) is running and waits for the core: it connects by itself within 30 seconds after monitoring starts.");
             else if (s.Hub != "connected")
-                yield return DoctorFinding.Warning("The antivirus bridge is running but is not connected to the core, so it receives no verdicts to ask about.",
-                    "Start BruceEDR (the core): the bridge connects by itself within 30 seconds.");
+                yield return DoctorFinding.Warning("The antivirus bridge is running but is not connected to the core, so it receives no verdicts to ask about" +
+                                                   (string.IsNullOrWhiteSpace(s.LastProblem) ? "." : $" ({s.LastProblem})."),
+                    "BruceEDR.AvBridge.exe --doctor says why. It connects by itself within 30 seconds of the core answering.");
+            else if (!string.IsNullOrWhiteSpace(s.LastProblem))
+                yield return DoctorFinding.Warning($"The antivirus bridge is running but reports a problem: {s.LastProblem}",
+                    "BruceEDR.AvBridge.exe --doctor says what to fix.");
             else
                 yield return DoctorFinding.Ok($"The antivirus bridge (version {s.Version}) is running and connected to the core. {Describe(s)}");
             yield break;
