@@ -104,8 +104,10 @@ public sealed partial class MainViewModel
                 VaultFiles.ConfirmText(files), VaultFiles.ConfirmLabels, defaultIndex: 0, cancelIndex: 0) == VaultFiles.RestoreIndex,
             Log = AppLog.Info,
         };
-        // The section follows the selection, like the rest of the inspector.
+        // The section follows the selection, like the rest of the inspector, from the row selected now on.
         PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SelectedThreat)) _ = ShowVaultFilesAsync(); };
+        _vault = vault;
+        _ = ShowVaultFilesAsync();
         return vault;
     }
 
