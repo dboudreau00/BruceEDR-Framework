@@ -133,12 +133,12 @@
       "techniques": ["T1571", "T1095"],
       "references": ["https://attack.mitre.org/techniques/T1571/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["NetworkConnect"],
       "detection": [
         {
           "all": [
-            { "field": "remotePort", "op": "in", "values": ["4444", "4445", "1337", "31337", "50050", "9001", "6666", "8081", "5552", "7777"] }
+            { "field": "remotePort", "op": "in", "values": ["4444", "4445", "1337", "31337", "50050", "6666", "5552"] }
           ],
           "none": [
             { "field": "remoteAddress", "op": "cidrIn", "values": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"] }
@@ -146,7 +146,7 @@
         }
       ],
       "falsePositives": [
-        "8081 and 9001 are common for development servers, proxies and Tor directory ports; 7777 is used by several games. Any competent operator changes the default, so a miss here means nothing.",
+        "Ports that ordinary software uses every day are left out: 8081 (development servers and proxies), 9001 (Tor relays) and 7777 (game servers). 6666 is also an IRC port. Any competent operator changes the default, so a miss here means nothing, and the rule scores once per process however many addresses it reaches.",
         "Developers running local tooling against a public staging host will fire this."
       ]
     },

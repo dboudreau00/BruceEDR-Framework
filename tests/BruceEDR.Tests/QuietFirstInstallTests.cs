@@ -272,6 +272,28 @@ public sealed class QuietFirstInstallTests
         Assert.Equal(50, regExe.Score(1000));
     }
 
+    // ------------------------------------------------------------------ default C2 ports (E8)
+
+    [Fact]
+    public void Game_and_development_server_ports_are_not_c2_defaults()
+    {
+        string game = @"C:\Program Files (x86)\Steam\steamapps\common\Terraria\Terraria.exe";
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "Terraria.exe", game, SignedUser("Re-Logic", game));
+        sim.Net(1000, "203.0.113.10", 7777); sim.Net(1000, "198.51.100.20", 8081); sim.Net(1000, "198.51.100.21", 9001);
+        Assert.Equal(0, sim.Score(1000));                                  // was 80 to 120
+    }
+
+    [Fact]
+    public void A_c2_default_port_scores_once_per_process()
+    {
+        string tool = Alex + @"\AppData\Local\Temp\x.exe";
+        var sim = new Sim(Neutral);
+        sim.Start(1000, 900, "x.exe", tool, Unsigned(false, tool));
+        sim.Net(1000, "203.0.113.90", 4444); sim.Net(1000, "203.0.113.91", 4444); sim.Net(1000, "203.0.113.92", 50050);
+        Assert.Equal(40, PointsOf(sim, 1000, "c2-framework-default-port"));   // was 120
+    }
+
     [Fact]
     public void Telegram_resolving_its_own_api_is_still_left_alone()
     {
