@@ -112,6 +112,14 @@ public sealed class ForwarderTests : IDisposable
         public readonly CompanionPaths Paths;
         public readonly StringWriter Out = new();
         public readonly string Config;
+        /// <summary>Diagnostics only: the state of the companion's problem-log back-off, read by reflection.</summary>
+        public string BackoffState()
+        {
+            var f = typeof(ForwarderCompanion).GetField("_problemLog", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(_companion);
+            if (f is null) return "n/a";
+            string Get(string n) => f.GetType().GetField(n, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(f)?.ToString() ?? "null";
+            return $"next={Get("_next")} wait={Get("_wait")} held={Get("_held")}";
+        }
 
         public Rig(CompanionHub hub, FakeBackend backend, string pipe, CompanionPaths paths, string config, ForwarderOptions options)
         {
@@ -292,10 +300,11 @@ public sealed class ForwarderTests : IDisposable
         int next = 7;
         for (int attempt = 0; attempt < 3 && Summaries().Length < 2; attempt++)
         {
+            Interlocked.Exchange(ref now, 61_000L * (attempt + 1));   // every attempt is at least a minute past the last logged line
             rig.Hub.Emit(Event(next++));
             await WaitAsync(() => Summaries().Length == 2, 4000);
         }
-        Assert.True(Summaries().Length == 2, rig.LogText() + $"\n[diag] received={rig.Counter("received")} webhookSent={rig.Counter("webhookSent")} webhookFailed={rig.Counter("webhookFailed")} queueDepth={rig.Counter("queueDepth")} problem={rig.Status().Status?.LastProblem} state={rig.Status().Status?.State}");
+        Assert.True(Summaries().Length == 2, rig.LogText() + $"\n[diag] received={rig.Counter("received")} webhookSent={rig.Counter("webhookSent")} webhookFailed={rig.Counter("webhookFailed")} queueDepth={rig.Counter("queueDepth")} problem={rig.Status().Status?.LastProblem} state={rig.Status().Status?.State} backoff[{rig.BackoffState()}] now={Interlocked.Read(ref now)}");
         Assert.Matches(@"\((7|8|9) event\(s\) lost\)", Summaries()[1]);
         Assert.Contains("repeated after 2 min at the earliest", Summaries()[1]);
 
