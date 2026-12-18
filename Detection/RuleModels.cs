@@ -257,6 +257,25 @@ public sealed record RuleContext
     /// </summary>
     public Func<string?, bool>? OwnStoreLookup { get; init; }
 
+    /// <summary>
+    /// The engine's answer to "is this a web browser at work": a known browser program that is an installed program, or
+    /// whose valid signature names that browser's vendor (a per-user Chrome). Read only when a rule names the
+    /// <c>browser</c> field, because it reads the image's signature. Unset, the field is "false".
+    /// </summary>
+    public Func<bool>? BrowserLookup { get; init; }
+
+    /// <summary>
+    /// The engine's answer to "does a valid signature cover the image, and is it not a shell, script engine, interpreter or
+    /// proxy program" (the <c>signedProgram</c> field). Unset, the field is "false".
+    /// </summary>
+    public Func<bool>? SignedProgramLookup { get; init; }
+
+    /// <summary>
+    /// The engine's answer to "is it signed and installed where only administrators write, or run protected, and not a
+    /// shell, script engine, interpreter or proxy program" (the <c>installedProgram</c> field). Unset, the field is "false".
+    /// </summary>
+    public Func<bool>? InstalledProgramLookup { get; init; }
+
     /// <summary>Context for a signal with no known process history.</summary>
     public static readonly RuleContext Empty = new();
 }
@@ -267,7 +286,7 @@ internal enum RuleField
     Kind, Pid, ParentPid, TargetPid, ProcessName, ImagePath, CommandLine, FilePath,
     FileName, FileExtension, RemoteAddress, RemotePort, Domain, RegistryKey, RegistryValue,
     PipeName, ScriptText, User, Detail, PrimaryTarget, ParentName, Ancestry, Score,
-    DesiredAccess, Trusted, Platform, OwnStore
+    DesiredAccess, Trusted, Platform, OwnStore, Browser, SignedProgram, InstalledProgram
 }
 
 /// <summary>
@@ -361,7 +380,10 @@ internal static class RuleFields
         ["desiredAccess"] = RuleField.DesiredAccess,
         ["trusted"] = RuleField.Trusted,
         ["platform"] = RuleField.Platform,
-        ["ownStore"] = RuleField.OwnStore
+        ["ownStore"] = RuleField.OwnStore,
+        ["browser"] = RuleField.Browser,
+        ["signedProgram"] = RuleField.SignedProgram,
+        ["installedProgram"] = RuleField.InstalledProgram
     };
 
     private static readonly string[] Canonical = BuildCanonical();
@@ -429,6 +451,9 @@ internal static class RuleFields
                     ? lookup(s.FilePath)
                     : ctx.OwnStoreExemption && OwnStores.IsOwn(ctx.ProcessName, ctx.ImagePath, s.FilePath);
                 return FieldValues.One(own ? "true" : "false");
+            case RuleField.Browser: return FieldValues.One(ctx.BrowserLookup?.Invoke() == true ? "true" : "false");
+            case RuleField.SignedProgram: return FieldValues.One(ctx.SignedProgramLookup?.Invoke() == true ? "true" : "false");
+            case RuleField.InstalledProgram: return FieldValues.One(ctx.InstalledProgramLookup?.Invoke() == true ? "true" : "false");
             default: return FieldValues.None;
         }
     }

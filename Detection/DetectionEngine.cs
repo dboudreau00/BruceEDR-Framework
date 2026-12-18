@@ -1078,6 +1078,19 @@ public sealed class DetectionEngine
     private bool IsInstalledBrowser(ThreatProfile p)
         => BrowserProcessNames.Contains(p.ProcessName) && StandingOf(p).Installed;
 
+    /// <summary>
+    /// A web browser at work (the <c>browser</c> rule field): a known browser program that is an installed program, or
+    /// whose valid signature names that browser's vendor, as a per-user Chrome's does. A program that only has the name is
+    /// not one.
+    /// </summary>
+    private bool IsBrowser(ThreatProfile p)
+    {
+        string name = p.ProcessName.Length > 0 ? p.ProcessName : Path.GetFileName(p.ImagePath);
+        if (!BrowserProcessNames.Contains(name)) return false;
+        var standing = StandingOf(p);
+        return standing.Installed || (standing.Signed && OwnStores.IsBrowserVendor(name, standing.Publisher));
+    }
+
     private void RuleDns(ThreatProfile p, Signal s)
     {
         string domain = (s.Domain ?? "").Trim().ToLowerInvariant();
@@ -1348,6 +1361,24 @@ public sealed class DetectionEngine
     }
 
     /// <summary>
+    /// A shell, script engine, interpreter or proxy program (Security/ProgramHosts), by the name it was started under or
+    /// its image's file name. It runs whatever it is handed, so the relief a signed or installed program gets never
+    /// covers it.
+    /// </summary>
+    private static bool IsHost(ThreatProfile p)
+        => Security.ProgramHosts.IsHost(p.ProcessName) || Security.ProgramHosts.IsHost(p.ImagePath);
+
+    /// <summary>A valid signature covers the image and it is not a host (the <c>signedProgram</c> rule field).</summary>
+    private bool SignedProgram(ThreatProfile p) => !IsHost(p) && StandingOf(p).Signed;
+
+    /// <summary>
+    /// Signed and installed where only administrators write, or run protected, and not a host (the <c>installedProgram</c>
+    /// rule field). Security, monitoring and overlay software is this; PowerShell and rundll32 are signed and sit in
+    /// System32 too, but they run whatever they are given, so they are never relieved as one.
+    /// </summary>
+    private bool InstalledProgram(ThreatProfile p) => !IsHost(p) && StandingOf(p).Installed;
+
+    /// <summary>
     /// The Windows component this process verifiably is, or "". Resolved once per process, the first
     /// time a rule would score it, because the check reads the image's permissions from disk. An exited
     /// process is never identified by its pid, which may belong to something else by now; one of the
@@ -1522,7 +1553,10 @@ public sealed class DetectionEngine
             Trusted = p.Trusted,
             OwnStoreExemption = _deps.OwnStoreExemption?.Invoke() == true,
             OwnStoreLookup = path => OwnsStore(p, path),
-            PlatformLookup = () => PlatformOf(p)
+            PlatformLookup = () => PlatformOf(p),
+            BrowserLookup = () => IsBrowser(p),
+            SignedProgramLookup = () => SignedProgram(p),
+            InstalledProgramLookup = () => InstalledProgram(p)
         };
 
         try { return engine.Evaluate(s, ctx); }
