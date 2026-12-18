@@ -399,7 +399,7 @@
                 </Border>
 
                 <!-- Monitoring from this app lasts while it is open; the service monitors from Windows start-up (Views/RunModeCard.xaml). -->
-                <v:RunModeCard DataContext="{Binding DataContext.RunMode, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <v:RunModeCard/>
 
                 <Grid>
                     <Grid.ColumnDefinitions>

@@ -158,8 +158,8 @@ public class GuiCompanionStatesTests
         Assert.Contains("BruceEDR.Companions.CompanionPassThrough.Find(name, AppContext.BaseDirectory) is not null", service);
         Assert.Contains("BruceEDR.Companions.CompanionStatusFile.Read(name).Running", service);
 
-        Assert.Contains("<v:ForwarderStateNotice DataContext=\"{Binding DataContext.Companions, RelativeSource={RelativeSource AncestorType=Window}}\"/>",
-            Gui("Views", "SettingsView.xaml"));
+        Assert.Contains("<v:ForwarderStateNotice/>", Gui("Views", "SettingsView.xaml"));
+        Assert.Contains("if (Window.GetWindow(this)?.DataContext is MainViewModel vm) DataContext = vm.Companions;", Gui("Views", "ForwarderStateNotice.xaml.cs"));
         string notice = Gui("Views", "ForwarderStateNotice.xaml");
         Assert.Contains("Text=\"{Binding ForwarderTitle}\"", notice);
         Assert.Contains("Text=\"{Binding ForwarderText}\"", notice);

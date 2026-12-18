@@ -365,7 +365,7 @@
                         </HeaderedContentControl>
 
                         <!-- The same card as on the set-up page (Views/RunModeCard.xaml): install the service from here too. -->
-                        <v:RunModeCard DataContext="{Binding DataContext.RunMode, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        <v:RunModeCard/>
                     </StackPanel>
 
                     <!-- 1: Detection -->
@@ -483,7 +483,7 @@
                     <!-- 3: Alert forwarding -->
                     <StackPanel Style="{StaticResource Group.Host}" Tag="3">
                         <!-- Syslog and the webhook are sent by the Forwarder companion: its state first (Views/ForwarderStateNotice.xaml). -->
-                        <v:ForwarderStateNotice DataContext="{Binding DataContext.Companions, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        <v:ForwarderStateNotice/>
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Syslog">
                             <HeaderedContentControl.Tag>
                                 <Grid>

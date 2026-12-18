@@ -188,7 +188,9 @@ public class GuiRunModeTests
         Assert.Contains("psi.UseShellExecute = false;", runner);
 
         foreach (var view in new[] { "SetupView.xaml", "SettingsView.xaml" })
-            Assert.Contains("<v:RunModeCard DataContext=\"{Binding DataContext.RunMode, RelativeSource={RelativeSource AncestorType=Window}}\"/>", Gui("Views", view));
+            Assert.Contains("<v:RunModeCard/>", Gui("Views", view));
+        // The card takes the window's view model itself, so the page around it keeps its own (Settings binds SettingsViewModel).
+        Assert.Contains("if (Window.GetWindow(this)?.DataContext is MainViewModel vm) DataContext = vm.RunMode;", Gui("Views", "RunModeCard.xaml.cs"));
         string card = Gui("Views", "RunModeCard.xaml");
         Assert.Contains("Command=\"{Binding InstallCommand}\"", card);
         Assert.Contains("AutomationProperties.Name=\"Monitor even when this app is closed\"", card);
