@@ -88,6 +88,7 @@ public sealed class PurgeCommandLineTests : IDisposable
             Assert.Contains(listed, output);
         Assert.Contains("virustotal.key", output);                 // a stored key is named before it goes
         Assert.Contains(Config, output);                           // ...and what it keeps
+        Assert.Contains("uninstalling removes the program files and keeps the config", output);   // the config component is Permanent
         Assert.Contains("--include-vault", output);
 
         Assert.False(Directory.Exists(UserData));

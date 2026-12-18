@@ -144,6 +144,7 @@ public static class PurgeCommandLine
         }
 
         var (items, notDeleted, kept) = Plan(config, configPath, pc, includeVault);
+        string configFull = Full(configPath);
         bool repairKey = pc.RepairKey.ExistsEmpty;
         if (items.Count == 0 && !repairKey)
         {
@@ -185,7 +186,9 @@ public static class PurgeCommandLine
 
         if (failed.Count == 0)
         {
-            output.WriteLine("Done: everything listed was deleted. The installer removes the program files and the config (Apps, BruceEDR, Uninstall).");
+            output.WriteLine("Done: everything listed was deleted. To remove BruceEDR as well, uninstall it now (Apps, BruceEDR, Uninstall) and then " +
+                             $"delete {configFull} by hand: uninstalling keeps the config. To keep using BruceEDR, start any companion service you " +
+                             "stopped for this (for example: sc start BruceEDRAvBridge) and open the app, which opens as on a first start.");
             return 0;
         }
         output.WriteLine($"{failed.Count} item(s) could not be deleted:");
@@ -275,7 +278,7 @@ public static class PurgeCommandLine
 
         var kept = new List<string>
         {
-            $"the config {configFull} and the program files in {install} (the installer removes those)"
+            $"the config {configFull} and the program files in {install}: uninstalling removes the program files and keeps the config, so for a completely fresh start delete the config by hand after uninstalling"
         };
         string vault = Resolve(config.Response.QuarantineVaultPath);
         if (Directory.Exists(vault))
