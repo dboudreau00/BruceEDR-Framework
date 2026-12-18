@@ -126,6 +126,13 @@ may be true).
 `primaryTarget` is whichever path-like field the signal actually carries, so one rule can
 cover files, registry keys, pipes and domains at once.
 
+> **`imagePath` on a live process start is read from the process.** The kernel's start event names only the file
+> (`svchost.exe`), not its folder. When a rule asks for `imagePath` and the signal carries a bare name, the engine reads
+> the full path from the process itself, once, while the process exists. A process that had already exited has no path,
+> so a rule that judges a folder (a `none` list of paths, or a negative match such as "not under C:\Windows\System32")
+> must also require a full path (`^[a-z]:\\`), or it reads a bare name as "the wrong folder". Replays and recordings
+> carry full paths, so only a live run shows the difference.
+
 > **`NamedPipe` has no live producer.** No shipped monitor emits it; it exists for replay
 > traces and tests, and the builtin named-pipe C2 heuristic is dead on a running agent.
 > A rule written against `pipeName` will validate and replay, but never fire live until a

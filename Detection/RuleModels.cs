@@ -265,6 +265,13 @@ public sealed record RuleContext
     public Func<bool>? BrowserLookup { get; init; }
 
     /// <summary>
+    /// Late-bound full image path. The kernel's process start event names the image without its folder, so a rule that judges
+    /// where a program runs from reads the path from the process itself, once per process, and only while it still exists.
+    /// Empty when it cannot be read.
+    /// </summary>
+    public Func<string>? ImagePathLookup { get; init; }
+
+    /// <summary>
     /// The engine's answer to "does a valid signature cover the image, and is it not a shell, script engine, interpreter or
     /// proxy program" (the <c>signedProgram</c> field). Unset, the field is "false".
     /// </summary>
@@ -423,7 +430,12 @@ internal static class RuleFields
             case RuleField.ProcessName:
                 return FieldValues.One(string.IsNullOrEmpty(s.ProcessName) ? ctx.ProcessName : s.ProcessName);
             case RuleField.ImagePath:
-                return FieldValues.One(string.IsNullOrEmpty(s.ImagePath) ? ctx.ImagePath : s.ImagePath);
+            {
+                string image = string.IsNullOrEmpty(s.ImagePath) ? ctx.ImagePath : s.ImagePath;
+                if (image.Length > 0 && !Path.IsPathFullyQualified(image) && ctx.ImagePathLookup?.Invoke() is { Length: > 0 } full)
+                    image = full;
+                return FieldValues.One(image);
+            }
             case RuleField.CommandLine:
                 return FieldValues.One(string.IsNullOrEmpty(s.CommandLine) ? ctx.CommandLine : s.CommandLine);
             case RuleField.FilePath: return FieldValues.One(s.FilePath);

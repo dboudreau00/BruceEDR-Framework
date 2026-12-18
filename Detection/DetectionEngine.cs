@@ -1327,6 +1327,20 @@ public sealed class DetectionEngine
     /// whose valid signature names that browser's vendor, as a per-user Chrome's does. A program that only has the name is
     /// not one.
     /// </summary>
+    /// <summary>
+    /// The program's full path for a rule that judges where it runs from. A live process start names only the file
+    /// ("svchost.exe"), so the path is read from the process itself the first time a rule asks (the live lookup that names the
+    /// file promotes it onto the profile). A process that has exited, or whose pid passed to another, has none: "" then, and a
+    /// rule must not read a bare name as a wrong folder.
+    /// </summary>
+    private string FullImagePathOf(ThreatProfile p)
+    {
+        if (Path.IsPathFullyQualified(p.ImagePath)) return p.ImagePath;
+        if (p.Exited || !OwnsPid(p)) return "";
+        StandingOf(p);
+        return Path.IsPathFullyQualified(p.ImagePath) ? p.ImagePath : "";
+    }
+
     private bool IsBrowser(ThreatProfile p)
     {
         string name = p.ProcessName.Length > 0 ? p.ProcessName : Path.GetFileName(p.ImagePath);
@@ -1850,6 +1864,7 @@ public sealed class DetectionEngine
             OwnStoreLookup = path => OwnsStore(p, path),
             PlatformLookup = () => PlatformOf(p),
             BrowserLookup = () => IsBrowser(p),
+            ImagePathLookup = () => FullImagePathOf(p),
             SignedProgramLookup = () => SignedProgram(p),
             InstalledProgramLookup = () => InstalledProgram(p)
         };
