@@ -172,10 +172,11 @@ infrastructure you are investigating. It resolves the country an address block i
 
 ### Process map, file map and Insights
 
-The sidebar groups the screens: **Investigate** (incident triage, process map, file map),
-**Monitor** (dashboard, live events, insights), **Network** and **Configure**. A number on an
-entry says there is something to look at there. `Ctrl+1` to `Ctrl+0` switch screens in sidebar
-order and `Ctrl+,` opens Settings.
+The sidebar groups the screens: **Monitor** (dashboard, live events, insights), **Investigate**
+(incident triage, process map, file map), **Network**, **Learn** and **Configure**. A number on an
+entry says there is something to look at there. `Ctrl+K` finds a page by name. `Ctrl+1` to `Ctrl+0`
+reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the dashboard), Learn is
+`Ctrl+Shift+H` and `Ctrl+,` opens Settings.
 
 - **Process map** - who started what. Anything flagged, or that made or removed a file, is lit
   up; the colour says whether the engine would contain it. Pick a layout: **Outline** (one row
