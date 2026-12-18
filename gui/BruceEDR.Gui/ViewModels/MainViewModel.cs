@@ -1835,6 +1835,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(NeedsReview));
         OnPropertyChanged(nameof(RailStatus));
         OnPropertyChanged(nameof(RailDetail));
+        OnPropertyChanged(nameof(RailStatusTip));
     }
 
     private void RaiseBadges()
@@ -1900,10 +1901,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool NeedsReview => _isLive && !_isReplay && (HasProblem || DashboardHealth?.NeedsAttention == true);
     public string RailStatus => _isReplay ? "Replay" : _isLive
         ? NeedsReview ? "Needs attention" : _isRunning ? "Monitoring" : "Starting"
-        : _serviceWatch.Short;
+        : _serviceWatch.RailShort;
     public string RailDetail => _isReplay ? _replayDetail
                               : _isLive ? $"{(_isMonitorOnly ? "monitor only" : "enforcing")} · up {_uptime}"
-                              : "set-up open";
+                              : ShowSetup ? "set-up open" : "";
+    /// <summary>The whole state for the rail card's tooltip: the rail line itself is shortened to fit.</summary>
+    public string RailStatusTip => _isReplay || _isLive ? RailStatus : _serviceWatch.Short;
 
     // ---- charts ----
     private ActivityBucket[] _timelineBuckets = Array.Empty<ActivityBucket>();
@@ -2031,6 +2034,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             if (!Set(ref _isSetupOpen, value)) return;
             OnPropertyChanged(nameof(ShowSetup));
+            OnPropertyChanged(nameof(RailDetail));
             OnPropertyChanged(nameof(ShowStartPrompt));
             OnPropertyChanged(nameof(TabsEnabled));
         }

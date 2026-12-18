@@ -85,7 +85,7 @@
                                     Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
                 <StackPanel>
                     <TextBlock Text="Charts build as the machine is monitored. Start monitoring, replay a recorded attack from the set-up screen, or open an earlier session."
-                               MaxWidth="460"/>
+                               MaxWidth="460" TextWrapping="Wrap" TextAlignment="Center"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
                         <Button Content="Open an earlier session..." Style="{StaticResource Btn.Primary}" Command="{Binding Hub.OpenFileCommand}" Margin="0,0,8,0"/>
                         <Button Content="Go to set-up" Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.OpenSetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"

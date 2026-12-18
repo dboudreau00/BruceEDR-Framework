@@ -1,3 +1,4 @@
+using BruceEDR.Gui.ViewModels;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Xunit;
@@ -211,7 +212,7 @@ public class GuiMonitorViewsTests
     }
 
     [Fact]
-    public void The_Verdict_List_Fits_Beside_The_Detail_At_The_Smallest_Window_Without_A_Sideways_Scroll()
+    public void The_Verdict_List_Fits_At_The_Smallest_Window_Without_A_Sideways_Scroll()
     {
         // 980 DIP is the window's MinWidth. There the rail is the 68 DIP icon column, the page has its 30 DIP insets, the detail is the
         // 280 DIP compact inspector and 18 DIP separate it from the list. The columns that have a fixed width, and the least the
@@ -229,7 +230,12 @@ public class GuiMonitorViewsTests
             used += width == "*" ? double.Parse((string)c.Attribute("MinWidth")!, System.Globalization.CultureInfo.InvariantCulture)
                                  : double.Parse(width, System.Globalization.CultureInfo.InvariantCulture);
         }
-        Assert.True(used <= list, $"the list columns need {used} DIP and the list is {list} DIP wide at {minWidth} DIP");
+        // Below the width the columns need beside the detail, the detail goes under the list (DashboardSplit), and the list has the whole row.
+        Assert.True(used <= DashboardSplit.TableNeeds, $"the list columns need {used} DIP, more than the {DashboardSplit.TableNeeds} DIP the split allows");
+        double row = list + Number("Layout.SectionGap") + Number("Layout.InspectorCompact");
+        bool stacked = DashboardSplit.ShouldStack(row, Number("Layout.InspectorCompact"), Number("Layout.SectionGap"));
+        double room = stacked ? row : list;
+        Assert.True(used <= room, $"the list columns need {used} DIP and the list is {room} DIP wide at {minWidth} DIP");
     }
 
     [Fact]

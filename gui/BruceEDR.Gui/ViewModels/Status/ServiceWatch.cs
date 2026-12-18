@@ -71,6 +71,8 @@ public sealed record ServiceWatchState(ServiceWatchKind Kind, string ServiceName
 {
     public bool ServiceRunning => Kind != ServiceWatchKind.NotRunning;
     public bool HasDetail => Detail.Length > 0;
+    /// <summary>The state in a few words for the rail card and the health chip, where the full <see cref="Short"/> does not fit.</summary>
+    public string RailShort => Kind == ServiceWatchKind.Unconfirmed ? "Monitoring unconfirmed" : Short;
 
     /// <summary>The Dashboard's health row while the service runs (suspensions on record, the antivirus queue); null while it does not.</summary>
     public DashboardHealth? Health { get; init; }
