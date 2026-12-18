@@ -72,6 +72,66 @@ public sealed partial class MainViewModel
         };
     }
 
+    // -------------------------------------------------------------- vaulted files of the selected process (usage review U12)
+    private VaultFilesViewModel? _vault;
+
+    /// <summary>The inspector's "In the vault" section for the selected process.</summary>
+    public VaultFilesViewModel Vault => _vault ??= CreateVault();
+
+    private VaultFilesViewModel CreateVault()
+    {
+        var vault = new VaultFilesViewModel
+        {
+            Confirm = async files => await Views.ChoiceCard.AskAsync(System.Windows.Application.Current?.MainWindow, VaultFiles.ConfirmTitle,
+                VaultFiles.ConfirmText(files), VaultFiles.ConfirmLabels, defaultIndex: 0, cancelIndex: 0) == VaultFiles.RestoreIndex,
+            Log = AppLog.Info,
+        };
+        // The section follows the selection, like the rest of the inspector.
+        PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SelectedThreat)) _ = ShowVaultFilesAsync(); };
+        return vault;
+    }
+
+    private async Task ShowVaultFilesAsync()
+    {
+        if (_vault is not { } vault) return;
+        var row = SelectedThreat;
+        try
+        {
+            if (row is null || IsReplay) vault.Clear();
+            else await vault.ShowAsync(VaultAccess(), row.Pid, row.StartUtc, _serviceWatch.ServiceName);
+        }
+        catch (Exception ex) { AppLog.Error("vault files", ex); }
+    }
+
+    /// <summary>The vault of this app's engine (list and restore), the service's (list only, from its manifest), or none.</summary>
+    private IVaultAccess? VaultAccess()
+    {
+        if (_composition?.Vault is { } own) return new EngineVault(own);
+        if (FollowsService && _serviceWatcher.Current().VaultDirectory is { Length: > 0 } folder) return new ServiceVault(folder);
+        return null;
+    }
+
+    /// <summary>Release, and when the process has files in the vault, a line saying so and where Restore files is.</summary>
+    private void ReleaseSelected()
+    {
+        var row = SelectedThreat;
+        if (row is null) return;
+        int pid = row.Pid;
+        var start = row.StartUtc;
+        var vault = VaultAccess();
+        Act((p, g) =>
+        {
+            var released = _host!.Resume(p, g);
+            if (!released.Ok || vault is not { CanRestore: true }) return released;
+            int files;
+            try { files = VaultFiles.Of(vault.List(), pid, start).Count; }
+            catch (Exception) { return released; }
+            if (files == 0) return released;
+            string message = released.Message.TrimEnd('.') + ". " + VaultFiles.ReleaseOffer(files);
+            return released.Incomplete ? BruceEDR.Core.ActionResult.Partial(message) : BruceEDR.Core.ActionResult.Success(message);
+        });
+    }
+
     /// <summary>
     /// Stops this app's engine before the service starts (one engine per PC, or the service would refuse to start) and waits until
     /// it has let go. False when it still runs: its question about suspended processes was answered Cancel.

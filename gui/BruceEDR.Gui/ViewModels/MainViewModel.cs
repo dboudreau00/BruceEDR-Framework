@@ -165,7 +165,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
         // Every action names the row's process by pid AND generation: the engine refuses it once the pid belongs to
         // another process. A row whose process has ended has nothing left to suspend or end.
-        ReleaseCommand = new RelayCommand(() => Act((p, g) => _host!.Resume(p, g)), () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanRelease);
+        ReleaseCommand = new RelayCommand(ReleaseSelected, () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanRelease);
         SuspendCommand = new RelayCommand(() => Act((p, g) => _host!.Suspend(p, g)), () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanSuspend);
         EndCommand     = new RelayCommand(EndSelected,                               () => HasSelection && IsRunning && !IsReplay && SelectedThreat!.CanEnd);
         AllowCommand   = new RelayCommand(AllowSelected,

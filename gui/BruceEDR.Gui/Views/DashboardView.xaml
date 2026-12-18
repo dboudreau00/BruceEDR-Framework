@@ -1278,6 +1278,9 @@
                                         </ItemsControl>
                                     </StackPanel>
 
+                                    <!-- The files containment moved to the vault for this process, and Restore files (Views/VaultFilesPanel.xaml). -->
+                                    <v:VaultFilesPanel DataContext="{Binding DataContext.Vault, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+
                                     <!-- The same two actions as the "more" menu and the row menu, in plain view. What they do, and why they may be off, is the
                                          sample service's own hint; the answer and the progress are shown beside the buttons at the foot. -->
                                     <StackPanel Margin="0,18,0,0">
