@@ -145,7 +145,7 @@ public sealed class GuiDiscountedScoreTests : IDisposable
         Assert.Contains("Reasons = s.Reasons,", logger);
 
         string rows = Gui("ViewModels", "Rows.cs");
-        Assert.Contains("Score = VerdictDisplay.EventScore(e.Score, e.Reasons);", rows);
+        Assert.Contains("Score = VerdictDisplay.EventScore(e.Score, e.TrustDiscount, e.Reasons);", rows);   // GuiEventVerdictScoreTests: the event records what came off
         Assert.Contains("(e.Score > 0 ? $\"  (score {Score})\" : \"\")", rows);       // the copied line says the same number as the row
         Assert.Contains("if (scoreNote.Length > 0) sb.Append(\"\\nScore: \").Append(scoreNote);", rows);
     }

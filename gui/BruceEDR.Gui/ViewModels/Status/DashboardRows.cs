@@ -31,7 +31,7 @@ public static class DashboardRows
     /// <summary>
     /// A row built from the service's incident log. That log gets a line when the service decides a verdict (at warn or contain) and
     /// none when a score later falls, so such a row holds the number of its verdict and not today's: this list cannot say it fell
-    /// under warn. (Its counted score and discount are also only what the line printed, which is not always what the engine used.)
+    /// under warn. (A line written before 3.11.1 also has only the usual discount its reason lists, not the one the engine took.)
     /// The log's rows are numbered from <see cref="ServiceIncidentBook.GenerationBase"/>, apart from an engine of this app's.
     /// </summary>
     public static bool IsServiceRow(ProfileSnapshot s) => s.Generation >= ServiceIncidentBook.GenerationBase;

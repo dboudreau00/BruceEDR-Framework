@@ -286,7 +286,7 @@ public sealed class EventRow
     public string PidText => (Process.Length > 0 ? "" : "pid ") + LinkedPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
     /// <summary>Why the row is there: the reason that added the most points (the newest one for an update), else the signal kind or the message.</summary>
     public string Detail { get; }
-    /// <summary>The score the verdict used: the event's counted score minus the trusted-signer discount the event records (<see cref="VerdictDisplay.EventScore"/>).</summary>
+    /// <summary>The score the verdict used: the event's counted score minus what the verdict took off for a trusted publisher's signature, as the event records it (<see cref="VerdictDisplay.EventScore(int, int?, IReadOnlyList{string}?)"/>).</summary>
     public int Score { get; }
     /// <summary>A trusted program whose discount brings it to 0 still scored: the number stays on the row.</summary>
     public bool HasScore => Raw.Score > 0;
@@ -328,8 +328,8 @@ public sealed class EventRow
         // that verdict, so "would run 'x' -> Log" does not read as a containment that would happen.
         StateWord = VerdictDisplay.MonitorActionWord(e.Message);
         Detail = why.Length > 0 ? why : StateWord.Length > 0 ? StateWord + ": " + signal : signal;
-        Score = VerdictDisplay.EventScore(e.Score, e.Reasons);
-        string scoreNote = VerdictDisplay.EventScoreNote(e.Score, e.Reasons);
+        Score = VerdictDisplay.EventScore(e.Score, e.TrustDiscount, e.Reasons);
+        string scoreNote = VerdictDisplay.EventScoreNote(e.Score, e.TrustDiscount, e.Reasons);
         Text = HasProcess
             ? $"pid {e.Pid} {e.Process}: {signal}" + (e.Score > 0 ? $"  (score {Score})" : "")
             : e.Message;

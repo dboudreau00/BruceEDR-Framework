@@ -108,16 +108,29 @@ public static class VerdictDisplay
         return 0;
     }
 
-    /// <summary>The score a Live events row shows: the event's counted score minus the discount the event itself records.</summary>
-    public static int EventScore(int counted, IReadOnlyList<string>? reasons)
-        => Math.Max(0, counted - EventDiscount(reasons));
+    /// <summary>
+    /// What the verdict took off an event's score: the discount the event records (<see cref="BruceEDR.Telemetry.BruceEvent.TrustDiscount"/>),
+    /// which is less than the reason says when part of the score is one a signature does not excuse; for a line written before the event
+    /// carried it, the reason's own points.
+    /// </summary>
+    public static int EventDiscount(int? recorded, IReadOnlyList<string>? reasons)
+        => recorded is { } taken ? Math.Max(0, taken) : EventDiscount(reasons);
 
-    /// <summary>The same sentence as <see cref="ScoreNote(int, bool, int)"/>, for the hover text of a Live events row. "" when nothing was taken off.</summary>
-    public static string EventScoreNote(int counted, IReadOnlyList<string>? reasons)
+    /// <summary>The score a Live events row shows: the event's counted score minus what the verdict took off, as the event records it.</summary>
+    public static int EventScore(int counted, int? recorded, IReadOnlyList<string>? reasons)
+        => Math.Max(0, counted - EventDiscount(recorded, reasons));
+
+    /// <summary>The score of a line that records no discount of its own: the reason's points are what came off.</summary>
+    public static int EventScore(int counted, IReadOnlyList<string>? reasons) => EventScore(counted, null, reasons);
+
+    /// <summary>The same sentences as <see cref="ScoreNote(int, bool, int, int)"/>, for the hover text of a Live events row. "" for a program nobody trusts.</summary>
+    public static string EventScoreNote(int counted, int? recorded, IReadOnlyList<string>? reasons)
     {
-        int off = EventDiscount(reasons);
-        return off > 0 ? ScoreNote(counted, true, off, off) : "";
+        int usual = EventDiscount(reasons);
+        return ScoreNote(counted, trusted: recorded.HasValue || usual > 0, takenOff: EventDiscount(recorded, reasons), usual);
     }
+
+    public static string EventScoreNote(int counted, IReadOnlyList<string>? reasons) => EventScoreNote(counted, null, reasons);
 
     /// <summary>
     /// The state word for the line the engine writes in monitor mode after a contain verdict ("monitor mode, nothing done;

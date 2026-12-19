@@ -175,14 +175,15 @@ public sealed class ServiceIncidentBook
     private static ProfileSnapshot Snapshot(Incident i, Func<string, string?>? titleOf)
     {
         var e = i.Latest;
-        int discount = VerdictDisplay.EventDiscount(e.Reasons);
+        // What the verdict really took off is on the line; a line written before it was recorded has only the reason's points.
+        int discount = VerdictDisplay.EventDiscount(e.TrustDiscount, e.Reasons);
         return new ProfileSnapshot
         {
             Pid = e.Pid,
             ProcessName = e.Process,
             ImagePath = e.Image,
             Score = e.Score,
-            Trusted = discount > 0,
+            Trusted = e.TrustDiscount.HasValue || discount > 0,
             TrustDiscount = discount,
             Contained = i.Contained,
             SuspendedByAnalyst = i.Suspended,

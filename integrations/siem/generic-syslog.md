@@ -132,8 +132,10 @@ syslog-ng relay (above) in front of Graylog and let it forward plain lines.
   `TimeUtc`, `Pid`, `Process`, `Image`, `Score`, `Trigger`, `Reasons`, `StagedArchives`, `Message`,
   `IncidentId`, `Techniques`, `RuleIds`, `ParentPid`, `CommandLine`, `User`, `Ancestry`,
   `RemoteEndpoints`, `Domains` and `Sha256` are always present (empty when unknown);
-  `ProcessStartUtc` only when the start of the process was seen, and `Source` only when a companion
-  program (`scout`, `forwarder` or `avbridge`) sent the event to the core, which names it there.
+  `ProcessStartUtc` only when the start of the process was seen, `TrustDiscount` only when a trusted publisher
+  signed the program (the points the verdict took off `Score`: the usual 30 of the reason `[-30] Signed by a
+  trusted publisher`, less when part of the score is one a signature does not excuse, or 0), and `Source` only
+  when a companion program (`scout`, `forwarder` or `avbridge`) sent the event to the core, which names it there.
 - Group by `IncidentId` to follow one incident: the warning, the verdict, the response and any
   analyst action all carry it.
 - `Level` `QUARANTINE` is the decision to contain. Whether containment happened is the `ACTION`
