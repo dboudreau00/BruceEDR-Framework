@@ -2306,13 +2306,25 @@ public sealed class DetectionEngine
         // reading this repository. Those alone no longer score: a stealer-specific string or a YARA rule
         // has to be among the hits, or three of the common words at once.
         var distinct = hits.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        int common = distinct.Count(h => IocDatabase.CommonMemoryStrings.Contains(h, StringComparer.OrdinalIgnoreCase));
-        if (common == distinct.Count && common < 3) return results;
+        var specific = distinct.Where(h => !IocDatabase.CommonMemoryStrings.Contains(h, StringComparer.OrdinalIgnoreCase)).ToList();
+        // A shell, script engine or proxy program's memory holds whatever text it handled: its own command line, the script it
+        // runs, a file it read (a flagged PowerShell in the lab held "exfil" and "getasynckeystate" though its scripts did not).
+        // Common words never score for it, however many; it needs a stealer-specific string or a YARA rule, and only those
+        // add to the points (#130). Another program is read as before.
+        bool host = IsHost(p);
+        if (specific.Count == 0 && (host || distinct.Count < 3)) return results;
         // A signed program installed where only administrators write is not scored for what its memory holds; a shell,
         // script engine or proxy program is: its memory holds whatever script it is running.
         if (InstalledProgram(p)) return results;
-        Score(p, 20 + 5 * Math.Min(hits.Count, 6), "Memory IOC(s): " + string.Join(", ", hits.Select(DefangMemoryHit)),
-              "builtin-memory-ioc", Tech("T1055", "T1005"), now);
+        int counted = host ? specific.Count : hits.Count;
+        string line = host
+            ? "Memory IOC(s): " + string.Join(", ", specific.Select(DefangMemoryHit)) +
+              (distinct.Count > specific.Count
+                  ? " (not counted in a script host's memory: " +
+                    string.Join(", ", distinct.Except(specific, StringComparer.OrdinalIgnoreCase).Select(DefangMemoryHit)) + ")"
+                  : "")
+            : "Memory IOC(s): " + string.Join(", ", hits.Select(DefangMemoryHit));
+        Score(p, 20 + 5 * Math.Min(counted, 6), line, "builtin-memory-ioc", Tech("T1055", "T1005"), now);
         var r = Decide(p, "MemoryScan", now);
         if (r is not null) results.Add(r);
         return results;
