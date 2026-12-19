@@ -73,6 +73,12 @@ public static class PlatformImages
         // Tool, which Windows Update runs as SYSTEM, scans LSASS's memory. Neither may open it with rights that change it.
         new("taskmgr.exe", new[] { @"%win%\System32", @"%win%\SysWOW64" }, ReadsLsass: true),
         new("mrt.exe", System32, ReadsLsass: true),
+        // Windows Error Reporting: WerFault opens the process that failed to write its crash dump, wermgr queues the reports.
+        // The LSASS rule packs used to skip both by name, so a program copied to either name was never seen by them; they ask
+        // for the verified image now, and these two are what that check has to know. Not a reading exemption for the built-in
+        // LSASS check (no ReadsLsass): a dump taken through error reporting is still scored there.
+        new("werfault.exe", new[] { @"%win%\System32", @"%win%\SysWOW64" }),
+        new("wermgr.exe", new[] { @"%win%\System32", @"%win%\SysWOW64" }),
         // The WebView2 runtime that Widgets, Search and the Start menu host their pages in.
         new("msedgewebview2.exe", new[] { @"%pf86%\Microsoft\EdgeWebView\Application\*", @"%pf%\Microsoft\EdgeWebView\Application\*" }),
         new("widgets.exe", new[] { @"%pf%\WindowsApps\MicrosoftWindows.Client.WebExperience_*\Dashboard" }),
