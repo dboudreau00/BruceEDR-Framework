@@ -160,7 +160,8 @@ public sealed partial class Composition : IDisposable
     /// </summary>
     public static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink = null)
     {
-        var comp = BuildForMonitoring(configPath, holder, extraSink, EngineGuard.MachineWideName, p => ConfigLoader.TrustProblem(p));
+        var comp = BuildForMonitoring(configPath, holder, extraSink, EngineGuard.MachineWideName, p => ConfigLoader.TrustProblem(p),
+            packWriteRisk: KernelPolicy.WriteRisk);
         // From here on every suspend is written to disk, so --cleanup can resume exactly what this engine froze
         // after it has stopped or crashed. Only the real engine does this; the test seam below records nothing.
         SuspendLedger.UseMachineFile();
@@ -184,7 +185,7 @@ public sealed partial class Composition : IDisposable
 
     /// <summary>Test seam: a guard name of the test's own and a stand-in for the ACL check.</summary>
     internal static Composition BuildForMonitoring(string configPath, EngineHolder holder, IEventSink? extraSink,
-        string guardName, Func<string, string?> trustProblem)
+        string guardName, Func<string, string?> trustProblem, Func<string, string?>? packWriteRisk = null)
     {
         var guard = EngineGuard.TryAcquire(holder, out string refusal, guardName)
                     ?? throw new EngineStartRefusedException(refusal);
@@ -192,7 +193,8 @@ public sealed partial class Composition : IDisposable
         {
             if (trustProblem(configPath) is { } trust)
                 throw new EngineStartRefusedException(ConfigTrustRefusal(configPath, trust));
-            var comp = Build(configPath, extraSink);
+            var comp = Build(configPath, extraSink, packWriteRisk);
+            comp.PackWriteRisk = packWriteRisk;
             // The antivirus second opinion, Microsoft Defender's events and VirusTotal are the AvBridge companion's since 3.9: it
             // follows the hub's event stream. The core only says what it reads about it from its status file.
             comp.LogAvBridgeNotice();
@@ -233,7 +235,13 @@ public sealed partial class Composition : IDisposable
                "that folder for everyone but SYSTEM and Administrators, and from the config file, from an administrator prompt:  " + icacls;
     }
 
-    public static Composition Build(string configPath, IEventSink? extraSink = null)
+    public static Composition Build(string configPath, IEventSink? extraSink = null) => Build(configPath, extraSink, packWriteRisk: null);
+
+    /// <param name="packWriteRisk">
+    /// The check that keeps a rule pack a standard user can change from running, for a composition that will monitor. Null, as for a
+    /// replay, a test or the self-test, loads whatever the rules folder holds.
+    /// </param>
+    internal static Composition Build(string configPath, IEventSink? extraSink, Func<string, string?>? packWriteRisk)
     {
         var log = new Logger();
         // Nothing can be logged to a sink before the sinks exist, and the sinks need the config.
@@ -279,7 +287,7 @@ public sealed partial class Composition : IDisposable
 
         // --- optional analytics -------------------------------------------------
         var ruleHolder = new RuleEngineHolder();
-        var ruleSet = LoadRules(cfg.Detection, log, out var packs);
+        var ruleSet = LoadRules(cfg.Detection, log, out var packs, packWriteRisk: packWriteRisk);
         ruleHolder.BudgetExhaustedAlert = msg => log.Info("WARNING: " + msg);
         ruleHolder.Set(ruleSet);
 
@@ -329,6 +337,7 @@ public sealed partial class Composition : IDisposable
             AnalyzeImage = cfg.Detection.EnablePeAnalysis ? images.Analyze : null,
             IdentifyPlatform = PlatformImages.Identify,
             IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
+            IdentifyInstallerService = PlatformImages.IsInstallerService,
             Standing = ImageStanding.Of,
             ProcessCreated = ContainmentGuard.CreatedUtc,
             // The verifier's list is the one a config reload replaces, so the engine reads it live.
@@ -565,9 +574,14 @@ public sealed partial class Composition : IDisposable
 
     /// <param name="packs">The JSON packs alone: the "detection rules:" line describes them, the Sigma line the rest.</param>
     /// <param name="writeRisk">The Sigma folder trust check; null is the real one (tests pass their own).</param>
-    internal static RuleSet LoadRules(DetectionConfig d, Logger log, out RuleSet packs, Func<string, string?>? writeRisk = null)
+    /// <param name="packWriteRisk">
+    /// The check for the JSON packs, passed only by an engine that will monitor (see <see cref="Build(string, IEventSink?, Func{string, string?})"/>):
+    /// a pack file a standard user can change is not loaded when it is outside the install folder. Null asks nothing.
+    /// </param>
+    internal static RuleSet LoadRules(DetectionConfig d, Logger log, out RuleSet packs, Func<string, string?>? writeRisk = null,
+                                      Func<string, string?>? packWriteRisk = null)
     {
-        packs = LoadPacks(d, log);
+        packs = LoadPacks(d, log, packWriteRisk);
         if (!d.EnableRuleEngine) return packs;
         return BruceEDR.Detection.Sigma.SigmaLoader.Merge(packs, LoadSigma(d, log, writeRisk));
     }
@@ -600,7 +614,7 @@ public sealed partial class Composition : IDisposable
         return sigma;
     }
 
-    private static RuleSet LoadPacks(DetectionConfig d, Logger log)
+    private static RuleSet LoadPacks(DetectionConfig d, Logger log, Func<string, string?>? packWriteRisk = null)
     {
         if (!d.EnableRuleEngine) return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
         var dir = ResolveContentDir(d.RulesPath, "rules", log, problemsAreWarnings: true);
@@ -611,7 +625,11 @@ public sealed partial class Composition : IDisposable
         }
         // A rule that was rejected is a detection the operator thinks they have, so it is a warning (it
         // reaches the event feed and the GUI), with the file, the rule id and the reason. Notes are advice.
-        var set = RuleEngine.LoadDirectory(dir);
+        // A pack is policy: it can add detections and, with a negative score, switch them off for a program. The install folder is
+        // refused for monitoring unless only administrators can write it, so a pack under it is as trustworthy as the program; a
+        // folder anywhere else that detection.rulesPath names is asked, file by file, as the Sigma rules are (#116).
+        var askWhoCanChange = packWriteRisk is not null && !IsUnder(Path.GetFullPath(AppContext.BaseDirectory), dir) ? packWriteRisk : null;
+        var set = RuleEngine.LoadDirectory(dir, null, askWhoCanChange);
         foreach (var note in set.Errors.Where(e => !e.IsBlocking).Take(20))
             log.Info("rules: " + note);
         var blocking = set.BlockingErrors.ToList();
@@ -1110,6 +1128,12 @@ public sealed partial class Composition : IDisposable
     /// </summary>
     public Func<string, string?>? ConfigTrustCheck { get; set; }
 
+    /// <summary>
+    /// The pack check this composition was built with (see <see cref="Build(string, IEventSink?, Func{string, string?})"/>), asked again at
+    /// every reload: an ACL that is loosened while the agent runs must not let a pack in. Null for a composition that does not monitor.
+    /// </summary>
+    internal Func<string, string?>? PackWriteRisk { get; set; }
+
     /// <summary>Manual reload trigger (console 'reload'). Keeps the current config on a
     /// parse/read failure instead of failing open to defaults.</summary>
     public void ReloadConfig()
@@ -1177,7 +1201,7 @@ public sealed partial class Composition : IDisposable
             // the loaded packs. Keeping the previous set when the new one is empty would make
             // "turn the rule engine off" a silent no-op with the old rules still firing.
             int rulesBefore = Rules.Rules.Count;
-            var rules = LoadRules(next.Detection, reloadLog.Logger, out var packs);
+            var rules = LoadRules(next.Detection, reloadLog.Logger, out var packs, packWriteRisk: PackWriteRisk);
             _ruleHolder.BudgetExhaustedAlert = msg => Log.Info("WARNING: " + msg);
             _ruleHolder.Set(rules);
             Rules = rules;

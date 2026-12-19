@@ -141,7 +141,12 @@ public sealed class RuleEngine
     /// the corpus from loading.
     /// </summary>
     /// <param name="warn">Optional per-problem callback, for logging as loading proceeds.</param>
-    public static RuleSet LoadDirectory(string dir, Action<string>? warn = null)
+    /// <param name="writeRisk">
+    /// Null for a file only administrators can change, otherwise why not (<see cref="BruceEDR.Driver.KernelPolicy.WriteRisk"/>). A file it
+    /// objects to is not loaded and is counted as rejected. Null, the default, skips the check, which is right for a source tree that is
+    /// replayed or tested and wrong for an engine that will monitor.
+    /// </param>
+    public static RuleSet LoadDirectory(string dir, Action<string>? warn = null, Func<string, string?>? writeRisk = null)
     {
         var rules = new List<DetectionRule>();
         var errors = new List<RuleValidationError>();
@@ -180,6 +185,21 @@ public sealed class RuleEngine
             string name = Path.GetFileName(file);
             if (name.StartsWith('_') || name.EndsWith(".schema.json", StringComparison.OrdinalIgnoreCase))
                 continue;
+
+            // A pack is policy (a negative score is an allowlist), so a live engine asks who else can change the file, as the Sigma
+            // loader does, and a check that cannot answer is a refusal.
+            if (writeRisk is not null)
+            {
+                string? risk;
+                try { risk = writeRisk(file); }
+                catch (Exception ex) { risk = $"its permissions could not be read ({ex.GetType().Name})"; }
+                if (risk is not null)
+                {
+                    Record(new RuleValidationError("", $"{name}: a standard user can change it ({risk}); only files administrators alone can change are loaded"));
+                    rejected++;
+                    continue;
+                }
+            }
 
             string text;
             try
@@ -363,6 +383,12 @@ public sealed class RuleEngine
 
         if (rule.Score is < -100 or > 100)
             errors.Add(new RuleValidationError(id, $"score {rule.Score} is outside the supported range -100..100"));
+
+        // The property keeps the points a rule adds from being reduced by a trusted signer; a rule that adds none has none to keep.
+        if (rule.Undiscounted && rule.Score <= 0)
+            errors.Add(new RuleValidationError(id, RuleValidationError.NotePrefix +
+                $"undiscounted keeps the points a rule adds from the trusted-signer discount, and this rule adds no points (score {rule.Score}); " +
+                "the property has no effect here"));
 
         foreach (string kind in rule.Kinds)
         {
@@ -1098,7 +1124,7 @@ public sealed class RuleEngine
     private static readonly string[] RuleFieldNames =
     {
         "id", "title", "description", "author", "severity", "score", "techniques", "references", "enabled",
-        "oncePerProcess", "kinds", "detection", "falsePositives"
+        "oncePerProcess", "undiscounted", "kinds", "detection", "falsePositives"
     };
     private static readonly string[] ClauseFieldNames = { "all", "none" };
     private static readonly string[] ConditionFieldNames = { "field", "op", "value", "values", "caseSensitive" };
@@ -1155,6 +1181,7 @@ public sealed class RuleEngine
         int score = ReadInt(el, "score", 0, label, errors, "a whole number from -100 to 100");
         bool enabled = ReadBool(el, "enabled", true, label, errors);
         bool oncePerProcess = ReadBool(el, "oncePerProcess", false, label, errors);
+        bool undiscounted = ReadBool(el, "undiscounted", false, label, errors);
         // A setting that could not be read is not guessed at: the rule is dropped, with the reason on record.
         if (errors.Skip(before).Any(e => e.IsBlocking)) return null;
 
@@ -1170,6 +1197,7 @@ public sealed class RuleEngine
             References = ReadStringList(el, "references"),
             Enabled = enabled,
             OncePerProcess = oncePerProcess,
+            Undiscounted = undiscounted,
             Kinds = ReadStringList(el, "kinds"),
             Detection = detection,
             FalsePositives = ReadStringList(el, "falsePositives")

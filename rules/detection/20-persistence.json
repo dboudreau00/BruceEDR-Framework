@@ -20,13 +20,15 @@
             { "field": "registryKey", "op": "regex", "value": "(?i)\\\\currentversion\\\\run(?:once|services|servicesonce)?(?:ex)?(?:\\\\|$)" }
           ],
           "none": [
-            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] },
+            { "field": "platform", "op": "in", "values": ["tiworker.exe", "trustedinstaller.exe"] }
           ]
         }
       ],
       "falsePositives": [
         "Installers, updaters, sync clients and OEM utilities write Run keys as a matter of course. On a freshly imaged machine this rule fires dozens of times before the user logs in for the first time.",
-        "Only a value written into the key matches. The registry monitor also reports create-key, which is how RegCreateKeyEx opens a key that already exists, and sihost, Explorer and the driver installer do that to the Run keys all day."
+        "Only a value written into the key matches. The registry monitor also reports create-key, which is how RegCreateKeyEx opens a key that already exists, and sihost, Explorer and the driver installer do that to the Run keys all day.",
+        "Windows servicing (TrustedInstaller and its worker TiWorker) registers the autostart entries of the Windows components it installs. A verified instance of either, the genuine file at its own place under a service account, is left out by the platform field and not by name: a copy of either anywhere else is scored."
       ]
     },
 
@@ -108,12 +110,13 @@
             { "field": "registryValue", "op": "in", "values": ["ImagePath", "ServiceDll", "ServiceManifest"] }
           ],
           "none": [
-            { "field": "processName", "op": "in", "values": ["services.exe", "msiexec.exe", "trustedinstaller.exe", "tiworker.exe"] }
+            { "field": "platform", "op": "in", "values": ["services.exe", "tiworker.exe", "trustedinstaller.exe"] }
           ]
         }
       ],
       "falsePositives": [
-        "Every driver and service installation writes ImagePath. Windows Update, MSI installers and TrustedInstaller are excluded, but third-party installers that write the key directly are not."
+        "Every driver and service installation writes ImagePath, and most do it through the service control manager, which writes the key for whoever asked. The service control manager and Windows servicing (TrustedInstaller, TiWorker) are left out as verified components (the platform field), not by name: a copy of one of them anywhere else is scored.",
+        "The Windows Installer is not left out. It is a program that runs whatever a package says, so an installer that writes the key itself scores here (a trusted signer's discount still applies), and so does any third-party installer that does."
       ]
     },
 

@@ -474,6 +474,55 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains(findings, f => f.Level == DoctorLevel.Problem && f.Text.Contains("is owned by LAB\\student", StringComparison.Ordinal));
     }
 
+    // ------------------------------------------------------------------ rule packs a standard user can change (#116)
+
+    private const string OutsideRules = @"D:\Policy\rules\detection";
+    private string OutsideConfig(bool ruleEngine = true)
+        => Config("{ \"detection\": { \"enableRuleEngine\": " + (ruleEngine ? "true" : "false") + ", \"rulesPath\": \"D:\\\\Policy\\\\rules\\\\detection\" } }");
+
+    [Fact]
+    public void A_rules_folder_outside_the_install_folder_that_a_standard_user_can_change_is_a_problem_with_the_fix()
+    {
+        var pc = new FakePc();
+        pc.Risks[OutsideRules] = OutsideRules + @" can be changed by BUILTIN\Users";
+
+        var finding = Assert.Single(Findings<FoldersCheck>(pc, OutsideConfig()),
+            f => f.Level == DoctorLevel.Problem && f.Text.Contains("rule packs folder", StringComparison.Ordinal) && f.Text.Contains("can change it", StringComparison.Ordinal));
+        Assert.Contains(@"can be changed by BUILTIN\Users", finding.Text);
+        Assert.Contains("does not load the rule packs", finding.Text);
+        Assert.Contains("Program Files", finding.Fix);
+        // A problem makes the whole answer "not ready", so it cannot be missed.
+        var (exit, output) = Run(pc, OutsideConfig());
+        Assert.Equal(2, exit);
+        Assert.Contains("does not load the rule packs", output);
+    }
+
+    [Fact]
+    public void The_same_folder_is_fine_when_only_administrators_can_change_it()
+    {
+        var findings = Findings<FoldersCheck>(new FakePc(), OutsideConfig());
+        Assert.DoesNotContain(findings, f => f.Level == DoctorLevel.Problem && f.Text.Contains("rule packs", StringComparison.Ordinal));
+        Assert.Contains(findings, f => f.Level == DoctorLevel.Ok && f.Text.Contains("rule packs folder", StringComparison.Ordinal) &&
+                                       f.Text.Contains("Only SYSTEM and administrators can change", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_shipped_rules_folder_under_the_install_folder_is_not_asked_about_here()
+    {
+        // The install folder has its own finding: a user-writable one is refused for monitoring altogether.
+        var pc = new FakePc();
+        pc.Risks[Path.Combine(_dir, "rules", "detection")] = "can be changed by BUILTIN\\Users";
+        Assert.DoesNotContain(Findings<FoldersCheck>(pc), f => f.Level == DoctorLevel.Problem && f.Text.Contains("rule packs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void With_the_rule_engine_off_no_pack_is_loaded_so_nothing_is_said_about_the_folder()
+    {
+        var pc = new FakePc();
+        pc.Risks[OutsideRules] = OutsideRules + @" can be changed by BUILTIN\Users";
+        Assert.DoesNotContain(Findings<FoldersCheck>(pc, OutsideConfig(ruleEngine: false)), f => f.Text.Contains("rule packs", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_data_folder_that_does_not_exist_yet_is_only_information()
     {

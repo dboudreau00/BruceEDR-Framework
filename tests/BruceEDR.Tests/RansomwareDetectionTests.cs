@@ -105,7 +105,6 @@ public sealed class RansomwareDetectionTests
     [InlineData("vssadmin.exe", "vssadmin.exe delete shadows /all /quiet", ShadowRule)]
     [InlineData("vssadmin.exe", "\"C:\\Windows\\system32\\vssadmin.exe\" Delete Shadows /For=C: /All", ShadowRule)]
     [InlineData("vssadmin.exe", "vssadmin delete shadows /for=c: /shadow={6f8b3c2a-1111-2222-3333-444455556666}", ShadowRule)]
-    [InlineData("cmd.exe", "cmd.exe /c vssadmin.exe delete shadows /all /quiet & echo done", ShadowRule)]
     [InlineData("wmic.exe", "wmic.exe shadowcopy delete /nointeractive", ShadowRule)]
     [InlineData("wmic.exe", "wmic shadowcopy where \"ID='{6f8b3c2a}'\" delete", ShadowRule)]
     [InlineData("powershell.exe", "powershell.exe -Command \"Get-WmiObject Win32_Shadowcopy | ForEach-Object { $_.Delete() }\"", ShadowRule)]
@@ -151,6 +150,86 @@ public sealed class RansomwareDetectionTests
         foreach (var rule in new[] { ShadowRule, CatalogRule, BootRule })
             Assert.False(rig.Scored(4301, rule), $"{rule} scored: {commandLine}");
         Assert.Empty(rig.Verdicts);
+    }
+
+    // ================================================================ a command prompt that only launches the tool (#111)
+
+    [Theory]
+    [InlineData("vssadmin.exe", "vssadmin.exe delete shadows /all /quiet", "cmd.exe /c vssadmin.exe delete shadows /all /quiet & echo done", ShadowRule)]
+    [InlineData("wbadmin.exe", "wbadmin.exe delete catalog -quiet", "cmd.exe /c wbadmin.exe delete catalog -quiet", CatalogRule)]
+    [InlineData("bcdedit.exe", "bcdedit.exe /set {default} recoveryenabled No", "cmd.exe /c bcdedit.exe /set {default} recoveryenabled No", BootRule)]
+    [InlineData("bcdedit.exe", "bcdedit.exe /set {default} bootstatuspolicy ignoreallfailures",
+        "cmd.exe /c bcdedit.exe /set {default} bootstatuspolicy ignoreallfailures", BootRule)]
+    public void A_command_wrapped_in_cmd_exe_c_is_one_warning_on_the_program_that_runs_it_and_none_on_the_prompt(string tool, string toolLine, string wrapperLine, string rule)
+    {
+        foreach (var (warn, contain) in new[] { (40, 70), (50, 80) })
+        {
+            var rig = Make(warn: warn, contain: contain);
+            rig.Feed(Start(4300, 4000, "cmd.exe", wrapperLine, 1));
+            rig.Feed(Start(4301, 4300, tool, toolLine, 1.2));
+
+            Assert.False(rig.Scored(4300, rule));                       // the prompt only launched it
+            Assert.Equal(0, rig.Of(4300).Score);
+            Assert.Equal(50, rig.Points(4301, rule));                   // the program that ran the command is what is scored
+            var verdict = Assert.Single(rig.Verdicts);                  // one command, one warning
+            Assert.Equal(4301, verdict.Snapshot.Pid);
+            Assert.Equal(Verdict.Warn, verdict.Verdict);
+        }
+    }
+
+    [Fact]
+    public void The_prompt_between_the_encryptor_and_the_command_does_not_break_the_ransomware_chain()
+    {
+        // Recovery switched off through cmd /c marks the program that ran it and the two above it, so the chain still joins the
+        // encryptor two levels up, though the prompt in the middle scores nothing for it.
+        var rig = Make();
+        StartEncryptor(rig);
+        rig.Feed(Start(7200, Encryptor, "cmd.exe", "cmd.exe /c vssadmin.exe delete shadows /all /quiet", 2));
+        rig.Feed(Start(7210, 7200, "vssadmin.exe", "vssadmin.exe delete shadows /all /quiet", 2.2));
+        for (int i = 0; i < 10; i++) rig.Feed(Rename(Encryptor, Doc(i), Doc(i) + ".locked", 60 + i * 0.4));
+
+        Assert.False(rig.Scored(7200, ShadowRule));
+        Assert.Equal(30, rig.Points(Encryptor, Chain));
+        Assert.Contains(rig.Verdicts, v => v.Snapshot.Pid == Encryptor && v.Verdict == Verdict.Quarantine);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\alex\AppData\Local\Temp\cmd.exe")]       // a copy of the prompt in a folder a user can write
+    [InlineData(@"C:\Windows\Temp\cmd.exe")]
+    [InlineData(@"C:\Windows\System32\wbem\cmd.exe")]
+    public void A_cmd_exe_that_is_not_the_genuine_file_still_matches_on_its_own_command_line(string image)
+    {
+        var rig = Make();
+        rig.Feed(Start(4300, 4000, "cmd.exe", "cmd.exe /c vssadmin.exe delete shadows /all /quiet", 1, image));
+        Assert.Equal(50, rig.Points(4300, ShadowRule));
+    }
+
+    [Fact]
+    public void Another_program_that_wraps_the_command_is_still_scored_on_its_own_command_line()
+    {
+        // Only the command prompt is let off: PowerShell can delete the copies itself, and a script host or a program under any other
+        // name that carries the command on its command line is the evidence there is.
+        foreach (var (name, line) in new[]
+        {
+            ("powershell.exe", "powershell.exe -Command \"vssadmin delete shadows /all /quiet\""),
+            ("cmd2.exe", "cmd2.exe /c vssadmin.exe delete shadows /all /quiet"),
+            ("invoice.exe", "invoice.exe vssadmin.exe delete shadows /all /quiet"),
+        })
+        {
+            var rig = Make();
+            rig.Feed(Start(4300, 4000, name, line, 1));
+            Assert.Equal(50, rig.Points(4300, ShadowRule));
+        }
+    }
+
+    [Fact]
+    public void A_prompt_that_had_exited_before_its_folder_could_be_read_is_taken_for_the_launcher_it_is()
+    {
+        // A live process start names only the file; the engine reads the folder from the process, and a prompt that has already
+        // gone cannot be read. It is not judged by a folder it has not been shown to be in, as the other path rules do not.
+        var rig = Make();
+        rig.Feed(Start(4300, 4000, "cmd.exe", "cmd.exe /c vssadmin.exe delete shadows /all /quiet", 1, image: "cmd.exe"));
+        Assert.False(rig.Scored(4300, ShadowRule));
     }
 
     [Fact]
