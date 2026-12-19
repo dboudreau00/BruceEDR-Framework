@@ -1633,8 +1633,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 Activity.TrustDiscount = _trustDiscount;
             }
             // MergeThreats lists all but what was set aside by hand (an exception that took it under the warn score, a review) while it
-            // scores nothing new, and returns what it listed: the counts and the header below follow the list. The incident library and
-            // the maps still get every verdict.
+            // scores nothing new, and what no longer reaches warn while nothing holds it, and returns what it listed: the counts and the
+            // header below follow the list. The incident library and the maps still get every verdict.
             var every = snaps;
             snaps = MergeThreats(every);
             CaptureIncidents(every);
@@ -1817,8 +1817,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// Brings the Dashboard list in line with <paramref name="snaps"/> and returns the verdicts it lists. Every source of rows goes
-    /// through here (this app's engine, the service's incident log), so this is where a program just allowed, and a verdict set aside
-    /// by hand that has scored nothing new (Mark reviewed, or an exception that took it under the warn score), are kept off the list.
+    /// through here (this app's engine, a replay, the service's incident log), so this is where a program just allowed, a verdict set
+    /// aside by hand that has scored nothing new (Mark reviewed, or an exception that took it under the warn score), and a row that no
+    /// longer reaches warn while nothing holds its process (<see cref="DashboardRows"/>), are kept off the list.
     /// </summary>
     private IReadOnlyList<ProfileSnapshot> MergeThreats(IReadOnlyList<ProfileSnapshot> snaps)
     {
@@ -1832,6 +1833,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 snaps = snaps.Where(s => !_justAllowed.ContainsKey(s.ImagePath)).ToList();
             }
             snaps = WithoutSetAside(snaps);
+            // A row whose verdict no longer reaches warn, and whose process nothing holds, leaves too: the engine lists a process by
+            // its counted score, so a trusted program the discount took under warn stayed at "Ended, score 25" (issue 131).
+            snaps = DashboardRows.Listed(snaps, WarnAt);
             foreach (var s in snaps)
             {
                 // By generation, not pid: a pid that passed to another process is another row, and a process that
