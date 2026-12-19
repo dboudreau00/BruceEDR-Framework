@@ -2435,15 +2435,17 @@ public sealed class DetectionEngine
                   ruleId, Array.Empty<string>(), nowUtc);
             return;
         }
+        int before = p.Score;
         p.Add(points, reason, ruleId, techniques, nowUtc);
+        int added = Math.Max(0, p.Score - before);
         // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check. Its
         // points are not taken away again for a trusted signer: vssadmin, wbadmin and bcdedit are all signed by Microsoft.
         bool recovery = points > 0 && !string.Equals(ruleId, RansomwareChainRuleId, StringComparison.Ordinal) &&
                         techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase);
         // A rule marked undiscounted (#114, #129) is explicit abuse: a valid signature of the tool is no evidence that this use is
         // innocent, so its points are kept in the same way. Remembered by rule, so an exception that takes them back can say so.
-        if (points > 0 && undiscounted) p.FiredOnce.Add(UndiscountedKey + ruleId);
-        if (recovery || (points > 0 && undiscounted)) p.UndiscountedPoints += points;
+        if (added > 0 && undiscounted) p.FiredOnce.Add(UndiscountedKey + ruleId);
+        if (recovery || (added > 0 && undiscounted)) p.UndiscountedPoints += added;
         if (recovery) RecoveryInhibited(p, nowUtc);
     }
 
@@ -3056,6 +3058,7 @@ public sealed class DetectionEngine
             long steps = (long)(elapsed.Ticks / interval.Ticks);
             int shed = (int)Math.Min(int.MaxValue, steps * _opt.ScoreDecayPoints);
             p.Score = Math.Max(0, p.Score - shed);
+            p.UndiscountedPoints = Math.Min(p.UndiscountedPoints, p.Score);
             p.LastDecayUtc = now;
         }
     }
@@ -3122,7 +3125,7 @@ public sealed class DetectionEngine
     /// </summary>
     private bool OwnsStore(ThreatProfile p, string? filePath)
     {
-        if (string.IsNullOrEmpty(filePath)) return false;
+        if (string.IsNullOrEmpty(filePath) || IsHost(p)) return false;
         if (OwnsWebViewStore(p, filePath.ToLowerInvariant())) return true;
         var standing = StandingOf(p);
         if (standing.Signed &&

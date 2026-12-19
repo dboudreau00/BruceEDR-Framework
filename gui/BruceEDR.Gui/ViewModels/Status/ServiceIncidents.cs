@@ -234,7 +234,7 @@ public sealed class ServiceIncidentBook
 
     private static string RuleOf(string text, IReadOnlyList<string> ruleIds, Func<string, string?>? titleOf)
     {
-        if (text == VerdictDisplay.TrustReason && ruleIds.Contains(TrustDiscountRuleId, StringComparer.Ordinal)) return TrustDiscountRuleId;
+        if (text.StartsWith(VerdictDisplay.TrustReason, StringComparison.Ordinal) && ruleIds.Contains(TrustDiscountRuleId, StringComparer.Ordinal)) return TrustDiscountRuleId;
         if (titleOf is null) return "";
         string? found = null;
         foreach (var id in ruleIds)

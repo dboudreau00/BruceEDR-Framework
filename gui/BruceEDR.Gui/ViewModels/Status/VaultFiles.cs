@@ -199,6 +199,7 @@ public sealed class VaultFilesViewModel : ScoutObservable
     /// <summary>Nothing selected, or nothing to look in.</summary>
     public void Clear()
     {
+        Interlocked.Increment(ref _showing);
         _vault = null;
         _pid = 0;
         Files.Clear();
@@ -236,27 +237,38 @@ public sealed class VaultFilesViewModel : ScoutObservable
     public async Task RestoreAsync()
     {
         if (!CanRestore || _vault is not { } vault) return;
+        int pid = _pid;
+        DateTime startUtc = _startUtc;
+        int ticket = Volatile.Read(ref _showing);
         var files = Files.ToList();
-        bool yes;
-        try { yes = Confirm is { } confirm && await confirm(files); }
-        catch (Exception) { yes = false; }
-        if (!yes) return;
-
         _isRestoring = true;
         Raise();
         try
         {
+            bool yes;
+            try { yes = Confirm is { } confirm && await confirm(files); }
+            catch (Exception) { yes = false; }
+            if (!yes || ticket != Volatile.Read(ref _showing) || !ReferenceEquals(vault, _vault)) return;
+
             var lines = await Task.Run(() => files.Select(f => vault.Restore(f.Id, f.OriginalPath, out string error)
                 ? $"{f.Name}: restored to {f.OriginalPath}" + (error.Length > 0 ? $" ({error})" : "") + "."
                 : $"{f.Name}: not restored: {error}.").ToList());
-            Result = string.Join(Environment.NewLine, lines);
+            if (ticket == Volatile.Read(ref _showing))
+                Result = string.Join(Environment.NewLine, lines);
             Log?.Invoke("restore from the vault: " + string.Join(" | ", lines));
         }
-        catch (Exception ex) { Result = "The files could not be restored: " + ex.Message; }
+        catch (Exception ex)
+        {
+            if (ticket == Volatile.Read(ref _showing))
+                Result = "The files could not be restored: " + ex.Message;
+        }
         finally
         {
             _isRestoring = false;
-            await ShowAsync(vault, _pid, _startUtc, "");
+            if (ticket == Volatile.Read(ref _showing) && ReferenceEquals(vault, _vault))
+                await ShowAsync(vault, pid, startUtc, "");
+            else
+                Raise();
         }
     }
 

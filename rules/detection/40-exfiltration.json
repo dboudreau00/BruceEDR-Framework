@@ -150,6 +150,7 @@
         },
         {
           "all": [
+            { "field": "kind", "op": "equals", "value": "ProcessStart" },
             { "field": "commandLine", "op": "regex", "value": "(?i)https?://(?:[a-z0-9-]+\\.)?(?:file\\.io|anonfiles\\.com|gofile\\.io|transfer\\.sh|temp\\.sh|bashupload\\.com|catbox\\.moe|filebin\\.net|tmpfiles\\.org|0x0\\.st)/" }
           ]
         }
@@ -232,7 +233,7 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "curl.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:\\s-F\\s|--form|--upload-file|\\s-T\\s|--data-binary\\s*@)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:(?-i:\\s-[FT]\\s)|--form|--upload-file|--data-binary\\s*@)" }
           ]
         },
         {
@@ -298,6 +299,9 @@
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "curl.exe"] },
             { "field": "remotePort", "op": "in", "values": ["25", "465", "587", "2525"] }
+          ],
+          "none": [
+            { "field": "remoteAddress", "op": "cidrIn", "values": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128"] }
           ]
         }
       ],
@@ -373,7 +377,7 @@
       "kinds": ["ScriptContent", "ProcessStart"],
       "detection": [
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)(?:copyfromscreen|get-clipboard|\\[windows\\.forms\\.clipboard\\]|system\\.windows\\.forms\\.clipboard)" }] },
-        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)(?:copyfromscreen|get-clipboard)" }] }
+        { "all": [{ "field": "kind", "op": "equals", "value": "ProcessStart" }, { "field": "commandLine", "op": "regex", "value": "(?i)(?:copyfromscreen|get-clipboard)" }] }
       ],
       "falsePositives": [
         "Screenshot utilities, clipboard managers and helpdesk diagnostic scripts use these APIs for their stated purpose."

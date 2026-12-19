@@ -36,7 +36,12 @@ public static class ScoutUnlockCommand
         else
         {
             var status = service.Status();
-            if (status.Lockdown is null) { output.WriteLine("This machine is not in a Scout lockdown. Nothing to unlock."); return 0; }
+            if (status.Lockdown is null)
+            {
+                new ScoutLockdownStore(paths ?? ScoutPaths.Machine).SyncMarker();
+                output.WriteLine("This machine is not in a Scout lockdown. Nothing to unlock.");
+                return 0;
+            }
             output.WriteLine($"LOCKDOWN since {status.Lockdown.SinceUtc.ToLocalTime():yyyy-MM-dd HH:mm} by rule '{status.Lockdown.RuleId}':");
             foreach (var c in status.Lockdown.Changes) output.WriteLine("  - " + c);
             output.WriteLine(ScoutWarnings.UnlockIsNotABoundary);

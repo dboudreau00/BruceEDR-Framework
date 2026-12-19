@@ -81,6 +81,7 @@ public sealed class NetworkIsolation
     };
 
     private readonly object _gate = new();
+    private readonly object _opGate = new();
     private readonly Logger _log;
     private readonly IClock _clock;
     private IsolationState _state = new();
@@ -134,24 +135,27 @@ public sealed class NetworkIsolation
 
         var commands = BuildIsolateCommands(allowed);
 
-        // Ordered, fail-fast. Because the allow rules come first in the list, an abort
-        // here can never leave the host blocked without its allowlist in place.
-        for (int i = 0; i < commands.Count; i++)
+        lock (_opGate)
         {
-            if (RunNetsh(commands[i], out string detail, out _)) continue;
-
-            _log.Action($"isolation aborted at step {i + 1}/{commands.Count}: {detail}");
-            return ActionResult.Fail(AbortMessage(commands, i, detail));
-        }
-
-        lock (_gate)
-        {
-            _state = new IsolationState
+            // Ordered, fail-fast. Because the allow rules come first in the list, an abort
+            // here can never leave the host blocked without its allowlist in place.
+            for (int i = 0; i < commands.Count; i++)
             {
-                Active = true,
-                AppliedUtc = _clock.UtcNow,
-                AllowedRemoteAddresses = allowed.ToArray()
-            };
+                if (RunNetsh(commands[i], out string detail, out _)) continue;
+
+                _log.Action($"isolation aborted at step {i + 1}/{commands.Count}: {detail}");
+                return ActionResult.Fail(AbortMessage(commands, i, detail));
+            }
+
+            lock (_gate)
+            {
+                _state = new IsolationState
+                {
+                    Active = true,
+                    AppliedUtc = _clock.UtcNow,
+                    AllowedRemoteAddresses = allowed.ToArray()
+                };
+            }
         }
         WriteAppliedMarker();
 
@@ -227,30 +231,34 @@ public sealed class NetworkIsolation
     {
         var commands = BuildReleaseCommands();
         var failures = new List<string>();
+        bool policyRestored;
 
-        for (int i = 0; i < commands.Count; i++)
+        lock (_opGate)
         {
-            if (RunNetsh(commands[i], out string detail, out int exitCode)) continue;
-
-            // netsh cannot be asked "delete this rule if it exists"; it reports the empty
-            // case as an error. exitCode > 0 means netsh ran and declined, which for a
-            // cleanup delete is indistinguishable from, and usually is, "nothing to do".
-            if (IsCleanupDelete(commands[i]) && exitCode > 0) continue;
-
-            failures.Add($"step {i + 1} ('{string.Join(" ", commands[i])}'): {detail}");
-        }
-
-        // Step 0 is the policy restore. If that one worked the host has connectivity
-        // again, which is what "released" means; the rule deletes are cleanup.
-        bool policyRestored = failures.Count == 0 || !failures[0].StartsWith("step 1 ", StringComparison.Ordinal);
-
-        if (policyRestored)
-        {
-            lock (_gate)
+            for (int i = 0; i < commands.Count; i++)
             {
-                _state = new IsolationState { Active = false, AppliedUtc = _state.AppliedUtc };
+                if (RunNetsh(commands[i], out string detail, out int exitCode)) continue;
+
+                // netsh cannot be asked "delete this rule if it exists"; it reports the empty
+                // case as an error. exitCode > 0 means netsh ran and declined, which for a
+                // cleanup delete is indistinguishable from, and usually is, "nothing to do".
+                if (IsCleanupDelete(commands[i]) && exitCode > 0) continue;
+
+                failures.Add($"step {i + 1} ('{string.Join(" ", commands[i])}'): {detail}");
             }
-            ClearAppliedMarker();
+
+            // Step 0 is the policy restore. If that one worked the host has connectivity
+            // again, which is what "released" means; the rule deletes are cleanup.
+            policyRestored = failures.Count == 0 || !failures[0].StartsWith("step 1 ", StringComparison.Ordinal);
+
+            if (policyRestored)
+            {
+                lock (_gate)
+                {
+                    _state = new IsolationState { Active = false, AppliedUtc = _state.AppliedUtc };
+                }
+                ClearAppliedMarker();
+            }
         }
 
         if (failures.Count == 0)
@@ -460,7 +468,8 @@ public sealed class NetworkIsolation
         exitCode = -1;
         try
         {
-            var psi = new ProcessStartInfo("netsh")
+            string netsh = Path.Combine(Environment.SystemDirectory, "netsh.exe");
+            var psi = new ProcessStartInfo(netsh)
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,

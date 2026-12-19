@@ -108,7 +108,7 @@ public partial class MainWindow : Window
                 return;
             }
             // Closing stops the engine, which never resumes what it suspended. (Answered "stop and close": asked already.)
-            if (!_closeAnswered && !_vm.ConfirmLeavingFrozen("Close BruceEDR")) { e.Cancel = true; return; }
+            if (!_closeAnswered && !_vm.IsReplay && !_vm.ConfirmLeavingFrozen("Close BruceEDR")) { e.Cancel = true; return; }
             SavePlacement();
         };
         Closed += (_, _) =>

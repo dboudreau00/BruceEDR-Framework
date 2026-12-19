@@ -236,6 +236,58 @@ public sealed class KernelPolicyTests : IDisposable
         Assert.NotNull(risk);
     }
 
+    private static readonly System.Security.Principal.SecurityIdentifier AdminsSid = new("S-1-5-32-544");
+    private static readonly System.Security.Principal.SecurityIdentifier SystemSid = new("S-1-5-18");
+
+    private static System.Security.AccessControl.DirectorySecurity AdminOnlyFolder()
+    {
+        var sec = new System.Security.AccessControl.DirectorySecurity();
+        sec.SetOwner(AdminsSid);
+        sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        var both = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
+        foreach (var sid in new[] { AdminsSid, SystemSid })
+            sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(sid,
+                System.Security.AccessControl.FileSystemRights.FullControl, both,
+                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+        return sec;
+    }
+
+    [Fact]
+    public void An_Inherit_Only_Creator_Owner_Ace_Does_Not_Make_A_Folder_User_Writable()
+    {
+        var sec = AdminOnlyFolder();
+        var creatorOwner = new System.Security.Principal.SecurityIdentifier("S-1-3-0");
+        sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(creatorOwner,
+            System.Security.AccessControl.FileSystemRights.FullControl,
+            System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+            System.Security.AccessControl.PropagationFlags.InheritOnly, System.Security.AccessControl.AccessControlType.Allow));
+
+        Assert.Null(KernelPolicy.Risk(sec, KernelPolicy.FolderRights, includeInheritOnly: true));
+
+        // The same inherit-only grant to a real user is still a risk, so the skip is not a blanket one.
+        var users = new System.Security.Principal.SecurityIdentifier("S-1-5-32-545");
+        sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(users,
+            System.Security.AccessControl.FileSystemRights.FullControl,
+            System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+            System.Security.AccessControl.PropagationFlags.InheritOnly, System.Security.AccessControl.AccessControlType.Allow));
+        Assert.NotNull(KernelPolicy.Risk(sec, KernelPolicy.FolderRights, includeInheritOnly: true));
+    }
+
+    [Fact]
+    public void A_Null_Dacl_Reads_As_A_Risk()
+    {
+        var raw = new System.Security.AccessControl.RawSecurityDescriptor(
+            System.Security.AccessControl.ControlFlags.None, AdminsSid, null, null, null);
+        var bytes = new byte[raw.BinaryLength];
+        raw.GetBinaryForm(bytes, 0);
+        var sec = new System.Security.AccessControl.DirectorySecurity();
+        sec.SetSecurityDescriptorBinaryForm(bytes);
+
+        var risk = KernelPolicy.Risk(sec, KernelPolicy.FolderRights);
+        Assert.NotNull(risk);
+        Assert.Contains("NULL DACL", risk);
+    }
+
     [Fact]
     public void A_Windows_Binary_Is_Safe_To_Trust()
     {

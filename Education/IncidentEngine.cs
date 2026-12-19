@@ -30,7 +30,7 @@ public sealed class IncidentEngine
 {
     private readonly ManualClock _clock;
     private readonly DetectionEngine _engine;
-    private readonly Dictionary<int, int> _reasonCounts = new();
+    private readonly Dictionary<int, (long Generation, int Count)> _reasonCounts = new();
     private TimeSpan _cursor = TimeSpan.Zero;
 
     public IncidentEngine(TraceScenario scenario, RuleSet? rules)
@@ -74,19 +74,22 @@ public sealed class IncidentEngine
         foreach (var (pid, score) in after.OrderBy(kv => kv.Key))
         {
             before.TryGetValue(pid, out int was);
-            _reasonCounts.TryGetValue(pid, out int known);
+            bool hasPrev = _reasonCounts.TryGetValue(pid, out var prev);
+            int known = hasPrev ? prev.Count : 0;
             // Only a process whose score or reasons moved has anything to report: snapshotting every process on every
             // signal made a recording with thousands of events and hundreds of processes take minutes.
-            if (score == was && (!reasons.TryGetValue(pid, out int count) || count <= known)) continue;
+            // Check count != known (not just >) so a recycled PID with fewer reasons is also detected.
+            if (score == was && (!reasons.TryGetValue(pid, out int count) || count == known)) continue;
             var snap = _engine.SnapshotOne(pid);
             if (snap is null) continue;
-            _reasonCounts.TryGetValue(pid, out int seen);
+            int seen = hasPrev && prev.Generation == snap.Generation ? prev.Count : 0;
             if (snap.ReasonLog.Count > seen)
             {
                 foreach (var r in snap.ReasonLog.Skip(seen))
                     hits.Add(new RuleHit(pid, snap.ProcessName, r.RuleId, r.Points, r.Text));
-                _reasonCounts[pid] = snap.ReasonLog.Count;
             }
+            if (!hasPrev || prev.Generation != snap.Generation || prev.Count != snap.ReasonLog.Count)
+                _reasonCounts[pid] = (snap.Generation, snap.ReasonLog.Count);
             if (score != was) changes.Add(new ScoreChange(pid, snap.ProcessName, was, score));
         }
 

@@ -18,11 +18,14 @@ public class FirewallCleanupTests
         public readonly List<string> Rules;
         public int RemoveCalls;
         public bool RemoveIsBroken;
+        public string? FailOn;
+        public Exception? FailWith;
         public FakeStore(params string[] rules) => Rules = rules.ToList();
         public IReadOnlyList<string> RuleNames() => Rules.ToArray();
         public void Remove(string name)
         {
             RemoveCalls++;
+            if (FailOn == name && FailWith is not null) throw FailWith;
             if (RemoveIsBroken) return;
             int i = Rules.IndexOf(name);
             if (i >= 0) Rules.RemoveAt(i);
@@ -58,6 +61,37 @@ public class FirewallCleanupTests
         Assert.True(r.Ok, r.Message);
         Assert.Contains("removed 4", r.Message);
         Assert.Equal(new[] { "Core Networking - DNS (UDP-Out)", "BruceEDR Blocklist" }, store.Rules);
+    }
+
+    [Fact]
+    public void One_Failing_Rule_Does_Not_Stop_The_Rest_From_Being_Removed()
+    {
+        var store = new FakeStore("BruceEDR Block a.exe 1", "BruceEDR Block b.exe 2", "BruceEDR Block c.exe 3");
+        store.FailOn = "BruceEDR Block a.exe 1";
+        store.FailWith = new InvalidOperationException("rule is busy");
+
+        var r = FirewallCleanup.RemoveAll(store, NotApplied, NotCalled);
+
+        Assert.False(r.Ok);
+        Assert.Contains("1 block(s) could not be removed", r.Message);
+        Assert.Equal(new[] { "BruceEDR Block a.exe 1" }, store.Rules);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Access_Denied_Still_Surfaces_As_Needing_Administrator_Rights(bool com)
+    {
+        var store = new FakeStore("BruceEDR Block a.exe 1", "BruceEDR Block b.exe 2");
+        store.FailOn = "BruceEDR Block a.exe 1";
+        store.FailWith = com
+            ? new System.Runtime.InteropServices.COMException("denied", unchecked((int)0x80070005))
+            : new UnauthorizedAccessException();
+
+        var r = FirewallCleanup.RemoveAll(store, NotApplied, NotCalled);
+
+        Assert.False(r.Ok);
+        Assert.Contains("needs administrator rights", r.Message);
     }
 
     [Fact]

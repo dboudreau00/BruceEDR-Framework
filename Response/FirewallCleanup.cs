@@ -49,6 +49,10 @@ public static class FirewallCleanup
         return RemoveAll(store, NetworkIsolation.WasAppliedByBruceEdr, () => new NetworkIsolation(log).Release());
     }
 
+    /// <summary>Access denied must still surface as "needs administrator rights", so it is never swallowed per rule.</summary>
+    internal static bool IsAccessDenied(Exception ex) =>
+        ex is UnauthorizedAccessException || (ex is COMException com && (uint)com.HResult == 0x80070005);
+
     internal static ActionResult RemoveAll(IFirewallRuleStore store, Func<bool> isolationApplied, Func<ActionResult> releaseIsolation)
     {
         try
@@ -77,7 +81,11 @@ public static class FirewallCleanup
                 if (names.Count == 0) break;
                 // Remove's behaviour with duplicate names is unspecified, so re-enumerate
                 // until nothing of ours is left instead of trusting one call per name.
-                foreach (var name in names) store.Remove(name);
+                foreach (var name in names)
+                {
+                    try { store.Remove(name); }
+                    catch (Exception ex) when (!IsAccessDenied(ex)) { /* keep removing the rest */ }
+                }
             }
             int left = store.RuleNames().Count(IsBlockRule);
 

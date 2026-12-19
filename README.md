@@ -8,10 +8,10 @@
 recorded attacks, work incidents against the clock and write your own detections.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-8B7CF6.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-3.11.1-8B7CF6.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.11.2-8B7CF6.svg)](CHANGELOG.md)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-1B1A2E.svg)](#install)
-[![Tests](https://img.shields.io/badge/tests-6544%20passing-3FA9B8.svg)](#verifying-a-build)
+[![Tests](https://img.shields.io/badge/tests-6580%20passing-3FA9B8.svg)](#verifying-a-build)
 [![Build warnings](https://img.shields.io/badge/build%20warnings-0-3FA9B8.svg)](#verifying-a-build)
 [![Rules](https://img.shields.io/badge/rules-80%20%2B%203%20Sigma-3FA9B8.svg)](#writing-detections)
 [![Replays](https://img.shields.io/badge/replay%20scenarios-32-3FA9B8.svg)](#verifying-a-build)
@@ -427,7 +427,7 @@ undo a lockdown.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every detection scenario.
 As of this commit:
 
-- **6,544 tests passing**, 0 skipped
+- **6,580 tests passing**, 0 skipped
 - **0 build warnings**
 - 80 pack rules and 3 example Sigma rules loaded
 - 32/32 replay scenarios passing: 23 education incidents, 5 rule challenge replays and 4 others

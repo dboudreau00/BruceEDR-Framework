@@ -195,6 +195,7 @@
         },
         {
           "all": [
+            { "field": "kind", "op": "equals", "value": "ProcessStart" },
             { "field": "commandLine", "op": "regex", "value": "(?i)https?://(?:[a-z0-9-]+\\.)?(?:pastebin\\.com|paste\\.ee|hastebin\\.com|ghostbin\\.com|controlc\\.com|rentry\\.co|0x0\\.st|termbin\\.com)/" }
           ]
         }
@@ -217,7 +218,7 @@
       "oncePerProcess": false,
       "kinds": ["ProcessStart", "ScriptContent", "DnsQuery"],
       "detection": [
-        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)(?:api\\.telegram\\.org/bot|discord(?:app)?\\.com/api/webhooks|hooks\\.slack\\.com/services)" }] },
+        { "all": [{ "field": "kind", "op": "equals", "value": "ProcessStart" }, { "field": "commandLine", "op": "regex", "value": "(?i)(?:api\\.telegram\\.org/bot|discord(?:app)?\\.com/api/webhooks|hooks\\.slack\\.com/services)" }] },
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)(?:api\\.telegram\\.org/bot|discord(?:app)?\\.com/api/webhooks|hooks\\.slack\\.com/services)" }] },
         {
           "all": [{ "field": "domain", "op": "regex", "value": "(?i)^api\\.telegram\\.org$" }],

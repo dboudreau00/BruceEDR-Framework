@@ -457,6 +457,27 @@ public static class SafePaths
         catch { return sid.Value; }
     }
 
+    /// <summary>Applies a protected DACL to an existing file via a verified handle so links cannot be followed.</summary>
+    internal static string? ProtectFile(string path, FileSecurity sec)
+    {
+        using var handle = OpenVerified(path, READ_CONTROL | WRITE_DAC, directory: false, out string? error);
+        if (handle is null) return error;
+        byte[] sd = sec.GetSecurityDescriptorBinaryForm();
+        return SetKernelObjectSecurity(handle, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd)
+            ? null
+            : $"cannot apply permissions to {path} (Win32 error {Marshal.GetLastWin32Error()})";
+    }
+
+    /// <summary>True when <paramref name="handle"/> resolves to a local path rather than a UNC share or device path.</summary>
+    internal static bool TryLocalFinalPath(SafeFileHandle handle, out string? actual)
+    {
+        actual = FinalPath(handle);
+        if (string.IsNullOrEmpty(actual)) return false;
+        if (actual.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return false;
+        string normalized = Normalize(actual);
+        return normalized.Length >= 3 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':' && normalized[2] == '\\';
+    }
+
     /// <summary>Opens <paramref name="path"/> following links, then refuses the handle unless its final path is the path itself.</summary>
     internal static SafeFileHandle? OpenVerified(string path, uint access, bool directory, out string? error)
     {

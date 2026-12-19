@@ -82,7 +82,7 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
                 // The live process runs another program than the one this process's own events named: the pid has
                 // passed to something else. Judge the known file, as for an exited process.
                 if (!string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(knownImagePath) && Path.IsPathFullyQualified(knownImagePath) &&
-                    !string.Equals(Path.GetFileName(path), Path.GetFileName(knownImagePath), StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(SafePaths.Normalize(path), SafePaths.Normalize(knownImagePath), StringComparison.OrdinalIgnoreCase))
                 {
                     path = null;
                     isProtected = false;

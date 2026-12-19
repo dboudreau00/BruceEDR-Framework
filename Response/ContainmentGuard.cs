@@ -137,23 +137,35 @@ public static class ContainmentGuard
 
     internal static LiveProcess? Describe(int pid)
     {
-        string name;
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            name = process.ProcessName;
-        }
-        catch (ArgumentException) { return null; }
-        catch (InvalidOperationException) { return null; }
-
+        // Open the process handle FIRST so Windows cannot recycle the PID between reading its name
+        // and reading its image path, protection, account, parent and creation time.
         // PROCESS_QUERY_LIMITED_INFORMATION is still granted by protected processes (csrss, smss,
-        // services, a PPL lsass, the antivirus). MainModule needs VM_READ and fails on exactly the
-        // processes this guard exists for.
+        // services, a PPL lsass, the antivirus).
         IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (handle == IntPtr.Zero) return new LiveProcess(name, null);
+        if (handle == IntPtr.Zero)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                return new LiveProcess(process.ProcessName, null);
+            }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+        }
         try
         {
-            return new LiveProcess(name, ImagePath(handle), IsProtected(handle), IsServiceAccount(handle),
+            string? imagePath = ImagePath(handle);
+            string name = !string.IsNullOrEmpty(imagePath) ? Path.GetFileNameWithoutExtension(imagePath) : "";
+            if (name.Length == 0)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(pid);
+                    name = process.ProcessName;
+                }
+                catch { name = ""; }
+            }
+            return new LiveProcess(name, imagePath, IsProtected(handle), IsServiceAccount(handle),
                 IsStartedByServices(handle), Created(handle));
         }
         finally { CloseHandle(handle); }

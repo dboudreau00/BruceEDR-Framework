@@ -816,7 +816,15 @@ public sealed class ScoutEngine : IDisposable
         {
             if (want && _diskWatch is null)
             {
-                try { _diskWatch = _o.Actuators.WatchDiskArrivals(() => ThreadPool.QueueUserWorkItem(_ => { lock (_hostLock) _lockdown.OnDiskArrival(); })); }
+                try
+                {
+                    _diskWatch = _o.Actuators.WatchDiskArrivals(() => ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        if (_disposed) return;
+                        try { lock (_hostLock) _lockdown.OnDiskArrival(); }
+                        catch (Exception ex) { _o.Emit(Error($"Scout disk arrival check: {ex.GetType().Name}: {ex.Message}")); }
+                    }));
+                }
                 catch { _diskWatch = null; }
                 if (_diskWatch is null) _o.Emit(Error("Scout UsbLock: the USB disk arrival watch could not be set; a newly plugged stick may be usable until the 30 s check"));
             }

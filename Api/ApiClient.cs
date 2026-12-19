@@ -630,19 +630,25 @@ public sealed class ApiClient : IApiClient
     /// a junction under the root is how the root gets escaped.
     /// </summary>
     internal static string? ValidateBodyFilePath(string path, string root)
+        => ValidateBodyFilePath(path, root, out _);
+
+    internal static string? ValidateBodyFilePath(string path, string root, out string resolvedPath)
     {
+        resolvedPath = "";
         if (string.IsNullOrWhiteSpace(root))
             return "file bodies are disabled: set api.studio.fileBodyRoot to the directory request files may be read from";
 
         string p = path.Trim();
         if (p.StartsWith(@"\\", StringComparison.Ordinal) || p.StartsWith("//", StringComparison.Ordinal))
             return "UNC and device paths are not allowed as request bodies";
+        if (Path.IsPathRooted(p) && !Path.IsPathFullyQualified(p))
+            return "drive-relative or root-relative paths are not allowed as request bodies";
 
         string fullRoot, full;
         try
         {
             fullRoot = Path.GetFullPath(root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
-            full = Path.GetFullPath(Path.IsPathRooted(p) ? p : Path.Combine(fullRoot, p));
+            full = Path.GetFullPath(Path.IsPathFullyQualified(p) ? p : Path.Combine(fullRoot, p));
         }
         catch (Exception ex) { return "path could not be resolved: " + ex.Message; }
 
@@ -665,6 +671,7 @@ public sealed class ApiClient : IApiClient
             }
             catch (Exception ex) { return "path could not be inspected: " + ex.Message; }
         }
+        resolvedPath = full;
         return null;
     }
 
@@ -753,7 +760,7 @@ public sealed class ApiClient : IApiClient
                 }
                 // Policy BEFORE FileInfo: touching a UNC path with Exists() is already a
                 // network round-trip carrying this process's credentials.
-                string? refusal = ValidateBodyFilePath(path, policy?.FileBodyRoot ?? "");
+                string? refusal = ValidateBodyFilePath(path, policy?.FileBodyRoot ?? "", out string resolvedPath);
                 if (refusal is not null)
                 {
                     error = refusal;
@@ -761,7 +768,7 @@ public sealed class ApiClient : IApiClient
                 }
                 try
                 {
-                    var info = new FileInfo(path);
+                    var info = new FileInfo(resolvedPath);
                     if (!info.Exists)
                     {
                         error = $"request body file not found: {path}";
@@ -772,7 +779,7 @@ public sealed class ApiClient : IApiClient
                         error = $"request body file is too large ({info.Length} bytes, limit {MaxRequestFileBytes})";
                         return false;
                     }
-                    payload = File.ReadAllBytes(path);
+                    payload = File.ReadAllBytes(resolvedPath);
                     contentType = body.EffectiveContentType();
                     return true;
                 }
@@ -933,6 +940,7 @@ public sealed class ApiClient : IApiClient
                 request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
             foreach (var h in headers ?? Array.Empty<ApiKeyValue>())
             {
+                if (!h.Enabled || string.IsNullOrWhiteSpace(h.Name)) continue;
                 if (ContentHeaders.Contains(h.Name))
                 {
                     if (request.Content is null) continue;
@@ -953,17 +961,19 @@ public sealed class ApiClient : IApiClient
                 return ApiStreamResult.Failed($"HTTP {status}", status, text);
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            long read = 0;
+            long maxBytes = _policy.MaxResponseBytes > 0 ? _policy.MaxResponseBytes : 8L * 1024 * 1024;
+            await using var rawStream = await response.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
+            using var bounded = new BoundedReadStream(rawStream, maxBytes);
+            using var reader = new StreamReader(bounded, Encoding.UTF8);
             string? line;
             while ((line = await reader.ReadLineAsync(linked.Token).ConfigureAwait(false)) is not null)
             {
-                read += line.Length + 1;
-                if (read > _policy.MaxResponseBytes)
+                if (bounded.Exceeded)
                     return ApiStreamResult.Failed("response exceeded the size cap", status);
                 if (!onLine(line)) break;
             }
+            if (bounded.Exceeded)
+                return ApiStreamResult.Failed("response exceeded the size cap", status);
             return new ApiStreamResult { Ok = true, Status = status };
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
@@ -977,6 +987,65 @@ public sealed class ApiClient : IApiClient
         catch (HttpRequestException ex)
         {
             return ApiStreamResult.Failed(ex.InnerException is null ? ex.Message : ex.Message + " (" + ex.InnerException.Message + ")");
+        }
+        catch (Exception ex)
+        {
+            return ApiStreamResult.Failed(Flatten(ex));
+        }
+    }
+
+    internal sealed class BoundedReadStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly long _limit;
+        private long _read;
+        public bool Exceeded { get; private set; }
+
+        public BoundedReadStream(Stream inner, long limit)
+        {
+            _inner = inner;
+            _limit = limit;
+        }
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _read; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (Exceeded) return 0;
+            if (_read >= _limit)
+            {
+                Span<byte> probe = stackalloc byte[1];
+                if (_inner.Read(probe) > 0) Exceeded = true;
+                return 0;
+            }
+            int take = (int)Math.Min(count, _limit - _read);
+            int n = _inner.Read(buffer, offset, take);
+            _read += n;
+            return n;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Exceeded) return 0;
+            if (_read >= _limit)
+            {
+                byte[] probe = new byte[1];
+                if (await _inner.ReadAsync(probe.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) > 0)
+                    Exceeded = true;
+                return 0;
+            }
+            int take = (int)Math.Min(buffer.Length, _limit - _read);
+            int n = await _inner.ReadAsync(buffer[..take], cancellationToken).ConfigureAwait(false);
+            _read += n;
+            return n;
         }
     }
 

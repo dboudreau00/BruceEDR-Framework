@@ -57,6 +57,7 @@ public sealed partial class ScoutViewModel
     private readonly ObservableCollection<ScoutHoldRow> _held = new();
     private string _lastRunId = "";
     private bool _historyLoaded;
+    private int _statusRefreshing;
     private bool _diskArmedHost;
     private IReadOnlyList<string> _diskPowerOffRules = Array.Empty<string>();
 
@@ -101,13 +102,21 @@ public sealed partial class ScoutViewModel
     /// <summary>The same, with the reads off the UI thread. The result is shown where the call was awaited, and dropped if the service was swapped meanwhile.</summary>
     public async Task RefreshStatusAsync()
     {
-        var svc = _service;
-        if (svc is null) return;
-        string last = _lastRunId;
-        bool loaded = _historyLoaded;
-        var snap = await Task.Run(() => Read(svc, last, loaded));
-        if (!ReferenceEquals(svc, _service)) return;
-        ApplySnapshot(snap);
+        if (Interlocked.Exchange(ref _statusRefreshing, 1) != 0) return;
+        try
+        {
+            var svc = _service;
+            if (svc is null) return;
+            string last = _lastRunId;
+            bool loaded = _historyLoaded;
+            var snap = await Task.Run(() => Read(svc, last, loaded));
+            if (!ReferenceEquals(svc, _service)) return;
+            ApplySnapshot(snap);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _statusRefreshing, 0);
+        }
     }
 
     private void ApplySnapshot(Snapshot snap)
