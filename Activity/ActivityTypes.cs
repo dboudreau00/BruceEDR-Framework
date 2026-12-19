@@ -98,6 +98,12 @@ public sealed record ProcessInfo
     public string Level { get; init; } = "info";
     public string State { get; init; } = "";
     public bool Trusted { get; init; }
+    /// <summary>
+    /// What the verdict took off <see cref="Score"/> for a trusted publisher's signature, as the engine took it: the usual discount, less when
+    /// part of the score is one a signature does not excuse, or 0. Null for a program nobody trusted, and for a session saved before this was
+    /// recorded (the map then uses the config's discount for a trusted program).
+    /// </summary>
+    public int? TrustDiscount { get; init; }
     /// <summary>Who signed the image ("signed by Mozilla Corporation", "unsigned"), or "" when it was not looked at.</summary>
     public string Signature { get; init; } = "";
     public IReadOnlyList<string> Reasons { get; init; } = Array.Empty<string>();

@@ -322,20 +322,23 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>Every flagged profile becomes (or refreshes) a library entry the analyst can replay later.</summary>
+    /// <summary>
+    /// Every profile the engine raised a verdict about becomes (or refreshes) a library entry the analyst can replay later
+    /// (<see cref="DashboardRows.IsIncident"/>): not one the engine lists only because its counted score reaches warn.
+    /// </summary>
     private void CaptureIncidents(IReadOnlyList<ProfileSnapshot> snaps)
     {
         try
         {
             string source = IsReplay ? "Replay · " + ReplayName : "Live";
             foreach (var s in snaps)
-                if ((s.Contained || s.Score >= WarnAt) && s.ReasonLog.Count > 0)
-                    // The case carries the score the verdict used, as the Dashboard row does: for a trusted program the counted
-                    // score is higher than the number that was compared with the contain score beside it.
+                if (DashboardRows.IsIncident(s) && s.ReasonLog.Count > 0)
+                    // The case carries the score the verdict used, as the Dashboard row does, read from the snapshot: for a trusted
+                    // program the counted score is higher than the number that was compared with the contain score beside it.
                     // A verdict marked reviewed keeps its tag while the engine updates it; one that came back loses it.
                     Triage.Upsert(IncidentCase.From(s, source, IsReplay, _startedUtc, ContainAt, IsMonitorOnly)
                         with { Disposition = DispositionOf(s) }
-                        with { Score = VerdictDisplay.Score(s, _trustDiscount) });
+                        with { Score = VerdictDisplay.Score(s) });
         }
         catch (Exception ex) { AppLog.Error("capture incidents", ex); }
     }
@@ -603,6 +606,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             _detection = () => session.Config.Detection;
             ReplayName = pick.Title;
             ReplayDescription = pick.Description;
+            // The session judged the scenario by the lesson scores or this PC's; the banner says which, in plain words.
+            ReplayScoringText = ReplayScoringWords.Sentence(session.Scoring);
             IsReplay = true;
             IsLive = true;
             IsMonitorOnly = true;
@@ -1633,8 +1638,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 Activity.TrustDiscount = _trustDiscount;
             }
             // MergeThreats lists all but what was set aside by hand (an exception that took it under the warn score, a review) while it
-            // scores nothing new, and returns what it listed: the counts and the header below follow the list. The incident library and
-            // the maps still get every verdict.
+            // scores nothing new, and what no longer reaches warn while nothing holds it, and returns what it listed: the counts and the
+            // header below follow the list. The incident library and the maps still get every verdict.
             var every = snaps;
             snaps = MergeThreats(every);
             CaptureIncidents(every);
@@ -1817,8 +1822,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// Brings the Dashboard list in line with <paramref name="snaps"/> and returns the verdicts it lists. Every source of rows goes
-    /// through here (this app's engine, the service's incident log), so this is where a program just allowed, and a verdict set aside
-    /// by hand that has scored nothing new (Mark reviewed, or an exception that took it under the warn score), are kept off the list.
+    /// through here (this app's engine, a replay, the service's incident log), so this is where a program just allowed, a verdict set
+    /// aside by hand that has scored nothing new (Mark reviewed, or an exception that took it under the warn score), and a row that no
+    /// longer reaches warn while nothing holds its process (<see cref="DashboardRows"/>), are kept off the list.
     /// </summary>
     private IReadOnlyList<ProfileSnapshot> MergeThreats(IReadOnlyList<ProfileSnapshot> snaps)
     {
@@ -1832,13 +1838,16 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 snaps = snaps.Where(s => !_justAllowed.ContainsKey(s.ImagePath)).ToList();
             }
             snaps = WithoutSetAside(snaps);
+            // A row whose verdict no longer reaches warn, and whose process nothing holds, leaves too: the engine lists a process by
+            // its counted score, so a trusted program the discount took under warn stayed at "Ended, score 25" (issue 131).
+            snaps = DashboardRows.Listed(snaps, WarnAt);
             foreach (var s in snaps)
             {
                 // By generation, not pid: a pid that passed to another process is another row, and a process that
                 // ended keeps its own row (marked Ended) instead of turning into the next one.
                 var row = Threats.FirstOrDefault(r => r.Generation == s.Generation);
-                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount));
-                else row.Update(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount);
+                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer));
+                else row.Update(s, ContainAt, IsMonitorOnly, _explainer);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
                 if (!snaps.Any(s => s.Generation == Threats[i].Generation))
@@ -2130,6 +2139,15 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         private set { if (Set(ref _replayDescription, value)) OnPropertyChanged(nameof(HasReplayDescription)); }
     }
     public bool HasReplayDescription => _replayDescription.Length > 0;
+
+    private string _replayScoringText = "";
+    /// <summary>Whose scores judge the replay that is playing (the lessons', or this PC's), shown in the replay banner.</summary>
+    public string ReplayScoringText
+    {
+        get => _replayScoringText;
+        private set { if (Set(ref _replayScoringText, value)) OnPropertyChanged(nameof(HasReplayScoring)); }
+    }
+    public bool HasReplayScoring => _replayScoringText.Length > 0;
 
     private string _replayDetail = "";
     public string ReplayDetail { get => _replayDetail; private set { if (Set(ref _replayDetail, value)) RaiseRail(); } }
