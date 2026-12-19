@@ -497,16 +497,25 @@
         {
           "all": [
             { "field": "commandLine", "op": "regex", "value": "(?i)\\bdelete\\s+shadows\\b(?![^&|\\r\\n]*/oldest\\b)" }
+          ],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         },
         {
           "all": [
             { "field": "commandLine", "op": "regex", "value": "(?i)\\bshadowcopy\\b[^&|\\r\\n]{0,200}?\\bdelete\\b" }
+          ],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         },
         {
           "all": [
             { "field": "commandLine", "op": "regex", "value": "(?i)win32_shadowcopy[\\s\\S]{0,300}?(?:\\.delete\\s*\\(|remove-ciminstance|remove-wmiobject|\\brcim\\b|\\brwmi\\b)|(?:remove-ciminstance|remove-wmiobject)[\\s\\S]{0,300}?win32_shadowcopy" }
+          ],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         },
         {
@@ -518,7 +527,8 @@
       "falsePositives": [
         "An administrator deleting every shadow copy to free disk space or before re-imaging a machine. Deleting only the oldest copy (vssadmin delete shadows /oldest) is housekeeping and is not scored.",
         "A backup or imaging script that clears old shadow copies from the command line before it makes a new one. Backup products that manage their copies through the VSS programming interface run no command and are not seen here.",
-        "A renamed copy of vssadmin.exe still matches, because the command line is matched and not the program name; deleting copies from a diskshadow script file is not seen, because the commands are in the file and not on the command line."
+        "A renamed copy of vssadmin.exe still matches, because the command line is matched and not the program name; deleting copies from a diskshadow script file is not seen, because the commands are in the file and not on the command line.",
+        "The genuine command prompt is not scored for a command it only launches: cmd /c vssadmin delete shadows is one warning, on the vssadmin process that runs it, and the ransomware chain still joins the program above the prompt, because the command marks the process that ran it and the two above it. A cmd.exe anywhere but System32 or SysWOW64, and a PowerShell or any other program that carries the command on its own command line, is still scored."
       ]
     },
 
@@ -541,12 +551,16 @@
         {
           "all": [
             { "field": "commandLine", "op": "regex", "value": "(?i)\\bwbadmin(?:\\.exe)?\"?\\s+delete\\s+(?:catalog\\b|(?:systemstatebackup|backup)\\b(?![^&|\\r\\n]*-keepversions\\s*:\\s*[1-9]))" }
+          ],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         }
       ],
       "falsePositives": [
         "An administrator rebuilding a damaged backup catalog deletes it first (wbadmin delete catalog), then restores it with wbadmin restore catalog.",
-        "Removing old system state backups with -deleteOldest to free space. Keeping the newest ones with -keepVersions is housekeeping and is not scored."
+        "Removing old system state backups with -deleteOldest to free space. Keeping the newest ones with -keepVersions is housekeeping and is not scored.",
+        "The genuine command prompt is not scored for a command it only launches (cmd /c wbadmin delete catalog is one warning, on wbadmin); a cmd.exe anywhere but System32 or SysWOW64 is."
       ]
     },
 
@@ -566,11 +580,22 @@
       "oncePerProcess": true,
       "kinds": ["ProcessStart"],
       "detection": [
-        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)\\brecoveryenabled\\s+(?:no|off|false|0)\\b" }] },
-        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)\\bbootstatuspolicy\\s+ignoreallfailures\\b" }] }
+        {
+          "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)\\brecoveryenabled\\s+(?:no|off|false|0)\\b" }],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
+          ]
+        },
+        {
+          "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)\\bbootstatuspolicy\\s+ignoreallfailures\\b" }],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
+          ]
+        }
       ],
       "falsePositives": [
-        "Kiosk, classroom and lab images switch automatic repair off on purpose so that a power cut does not leave the machine at a recovery screen. Those changes are made by the imaging script once, when the machine is built."
+        "Kiosk, classroom and lab images switch automatic repair off on purpose so that a power cut does not leave the machine at a recovery screen. Those changes are made by the imaging script once, when the machine is built.",
+        "The genuine command prompt is not scored for a command it only launches (cmd /c bcdedit /set ... recoveryenabled no is one warning, on bcdedit); a cmd.exe anywhere but System32 or SysWOW64 is."
       ]
     },
 
