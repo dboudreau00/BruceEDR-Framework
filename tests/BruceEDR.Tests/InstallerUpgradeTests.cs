@@ -420,6 +420,29 @@ public class InstallerUpgradeTests
         }
     }
 
+    [Fact]
+    public void The_Companions_Page_Says_Plainly_What_An_Upgrade_Does_To_A_Stopped_Service_And_The_Words_It_Quotes_Are_The_Code_s()
+    {
+        string page = File.ReadAllText(TeachingFixtures.RepoFile("docs", "COMPANIONS.md"));
+        Assert.Contains("A companion service you stopped stays stopped through a repair or an upgrade", page);
+        Assert.Contains("an upgrade from 3.9.2 or earlier (those versions keep no record, so their stopped services are started again)", page);
+        Assert.Contains("A fresh install, and a feature added later, always start the service", page);
+        Assert.Contains("The core service is not a companion and does not follow this rule", page);
+        Assert.Contains("whether they were running or not", page);
+        Assert.Contains("A new MSI install selects the antivirus bridge and leaves Scout and the Forwarder out", page);
+        Assert.DoesNotContain("A new MSI install defaults to core only", page);   // true until 3.11.0 (the bridge is selected now)
+
+        // The sentence the installer's log shows is quoted from the code, not remembered.
+        string code = File.ReadAllText(TeachingFixtures.RepoFile("Companions", "CompanionService.cs"));
+        Assert.Contains("installed and left stopped, as it was before the upgrade", code);
+        Assert.Contains("installed and left stopped, as it was before the upgrade", page);
+        Assert.Contains("(a version before 3.9.3 keeps none)", code);
+
+        // The core service really is started every time (ServiceControl.Install ends in sc start), which is what the page says.
+        string hosting = File.ReadAllText(TeachingFixtures.RepoFile("Hosting", "Hosting.cs"));
+        Assert.Contains("int start = Sc(\"start\", svc);", hosting);
+    }
+
     // ------------------------------------------------------------ things XML itself rejects
 
     [Fact]

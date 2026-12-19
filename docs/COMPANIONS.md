@@ -19,7 +19,7 @@ your own. Read it next to `docs/ARCHITECTURE.md`.
 
 ## Choose features
 
-A new MSI install defaults to core only. Upgrading from 3.8.0 selects all three companions so existing integrations remain available. The configuration needs no migration. Selecting a feature installs its service without enabling any disabled rules or outputs.
+A new MSI install selects the antivirus bridge and leaves Scout and the Forwarder out: the shipped config switches on Microsoft Defender's detections and the antivirus second opinion, which are the bridge's work. An upgrade keeps each companion as the installed version had it, except that upgrading from 3.8.0 or earlier, which had no companions, selects all three so existing integrations remain available. The configuration needs no migration. Selecting a feature installs its service without enabling any disabled rules or outputs.
 
 In the feature tree select the services you need. For a silent install with Scout alone, pass `ADDLOCAL=Core,Scout`. The other feature names are `Forwarder` and `AvBridge`. To remove only Scout, run the MSI in maintenance mode with `REMOVE=Scout`. First run `BruceEDR.exe --scout-unlock` if a lockdown is active. Keep the Scout executable installed until unlock succeeds. All services can be stopped during unlock.
 
@@ -28,6 +28,8 @@ While a lockdown is in force the installer refuses to remove Scout, alone or wit
 The companions share one runtime in the companions directory. Removing the last companion removes that runtime. Forwarder reloads the webhook secret after `--set-webhook-secret` without a restart.
 
 **A companion service you stopped stays stopped through a repair or an upgrade.** Both take the services away and put them back, and both remember first whether each one was running: a service that was stopped is set up again and left stopped, and the installer's log says so (`installed and left stopped, as it was before the upgrade`). A fresh install, and a feature added later, always start the service. So does any doubt: an upgrade from 3.9.2 or earlier (those versions keep no record, so their stopped services are started again), or a record that cannot be read, is not from this upgrade, or is not understood. A security service comes back unless it is known that you stopped it. The record is a value under `HKLM\SOFTWARE\BruceEDR\Repair`, which only SYSTEM and Administrators can change; it is read once and believed for one hour. A stopped service still starts again at the next boot, because it is set to start automatically. To keep a companion off for good, remove its feature.
+
+The core service is not a companion and does not follow this rule. An upgrade or a repair of an install that had the BruceEDR service puts the service and its watchdog task back and starts them, whether they were running or not: the watchdog restarts a stopped service anyway. To stop the core for good, remove it with `BruceEDR.exe --uninstall` (administrator).
 
 ## The door: a local pipe
 
