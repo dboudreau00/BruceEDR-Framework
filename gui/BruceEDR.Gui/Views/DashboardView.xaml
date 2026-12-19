@@ -631,6 +631,7 @@
                             <DataGrid ItemsSource="{Binding Threats}"
                                       SelectedItem="{Binding SelectedThreat, Mode=TwoWay}"
                                       SelectionChanged="Threats_SelectionChanged"
+                                      PreviewMouseRightButtonDown="Threats_PreviewMouseRightButtonDown"
                                       PreviewMouseWheel="Inner_PreviewMouseWheel"
                                       AutomationProperties.Name="Process verdicts"
                                       RowStyle="{StaticResource VerdictRow}"

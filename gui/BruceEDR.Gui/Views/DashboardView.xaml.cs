@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using BruceEDR.Gui.ViewModels;
 
@@ -20,6 +21,31 @@ public partial class DashboardView : UserControl
         if (sender is not DataGrid { SelectedItem: { } item } grid) return;
         grid.ScrollIntoView(item);
         if (!grid.IsMouseOver && !grid.IsKeyboardFocusWithin) ShowSplitRow();
+    }
+
+    /// <summary>
+    /// A right-click chooses the row under the pointer, as it does in a file list. The grid selects on the left button only, and the row
+    /// menu (Allow this program, Stop one rule, Mark reviewed, the copies) is the grid's own and acts on the selected row: a right-click
+    /// on a row that was not selected opened it for whichever row was selected before, and for none once the row just allowed had left the
+    /// list, when every item was greyed out (the 3.11.0 lab: no usable "Allow this program..." on an older row). The event is left
+    /// unhandled, so the menu still opens when the button comes up, now with the row's own items enabled.
+    /// </summary>
+    private void Threats_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not DataGrid grid) return;
+        var row = RowAt(e.OriginalSource as DependencyObject);
+        if (row?.Item is not ThreatRow item || ReferenceEquals(grid.SelectedItem, item)) return;
+        grid.SelectedItem = item;
+    }
+
+    /// <summary>The grid row a click landed in: up from what was hit, by the visual tree and, for the words in a cell (a Run is no Visual), the logical one.</summary>
+    private static DataGridRow? RowAt(DependencyObject? source)
+    {
+        while (source is not null and not DataGridRow)
+            source = source is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(source)
+                : LogicalTreeHelper.GetParent(source);
+        return source as DataGridRow;
     }
 
     /// <summary>Scrolls the page to the list and the detail once the page has been laid out (a tab that is only now opening has no layout yet).</summary>
