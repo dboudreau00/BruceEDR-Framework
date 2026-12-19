@@ -238,6 +238,26 @@ public sealed class ReplayScoringTests : IDisposable
     }
 
     [Fact]
+    public void The_First_Rule_Guide_Says_Which_Scores_The_Set_Up_Replay_And_Live_Monitoring_Use()
+    {
+        // docs/FIRST_RULE.md step 7 had the learner check the saved warn score for a replay, which a scenario file no longer depends on.
+        string guide = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(TeachingFixtures.RepoFile("docs", "FIRST_RULE.md")), @"\s+", " ");
+        int step = guide.IndexOf("## 7. See it in the app", StringComparison.Ordinal);
+        int next = guide.IndexOf("## 8.", step, StringComparison.Ordinal);
+        string seven = guide[step..next];
+        Assert.Contains($"replays your scenario at a warn score of {ReplayScoring.LessonWarn} and a contain score of {ReplayScoring.LessonContain}, whatever your configuration says", seven);
+        Assert.Contains("**Start monitoring** is different: it uses this PC's own scores", seven);
+        Assert.Contains("`detection.warnThreshold` and `detection.quarantineThreshold`", seven);
+        Assert.Contains("a new install warns at 50 and contains at 80", seven);
+        Assert.Contains("is replayed at this PC's scores too", seven);
+        Assert.DoesNotContain("check that the warn score saved in your configuration", seven);
+        // What it says about a new install is what the shipped config has.
+        string shipped = File.ReadAllText(TeachingFixtures.RepoFile("bruce.config.json"));
+        Assert.Contains("\"warnThreshold\": 50", shipped);
+        Assert.Contains("\"quarantineThreshold\": 80", shipped);
+    }
+
+    [Fact]
     public void The_Window_Shows_The_Sentence_In_The_Replay_Banner_And_Under_The_Set_Up_List_And_Wraps_It()
     {
         string vm = Gui("ViewModels", "MainViewModel.cs");
