@@ -144,6 +144,12 @@ cover files, registry keys, pipes and domains at once.
 > must also require a full path (`^[a-z]:\\`), or it reads a bare name as "the wrong folder". Replays and recordings
 > carry full paths, so only a live run shows the difference.
 
+> **A replay cannot read a signature.** The self-test, the Detection lab and a replay file give the engine no way to open an
+> image, so there `signedProgram`, `installedProgram`, `parentSigned` and `parentInstalled` are all `false`, and no publisher
+> is trusted. A rule that is quiet only for a signed parent fires for every parent in a replay, the genuine one included:
+> what a replay can show is that nothing else is covered. Only a live engine reads signatures, so test the quiet half of a
+> rule like that on a live machine.
+
 > **`NamedPipe` has no live producer.** No shipped monitor emits it; it exists for replay
 > traces and tests, and the builtin named-pipe C2 heuristic is dead on a running agent.
 > A rule written against `pipeName` will validate and replay, but never fire live until a
