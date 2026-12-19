@@ -10,6 +10,13 @@ build made under `bin\`, so editing the repository file changes nothing until yo
 To try a rule without touching either, keep it in a scratch folder and run
 `BruceEDR.exe --selftest --rules <folder> --scenarios <folder>`.
 
+**Where the running agent reads rules from.** A rule pack is policy: it adds detections, and a negative score lets a program
+through. The agent that monitors (the service, `--console` and the desktop app's Start) therefore loads packs only from a place
+no standard user can write. The packs under the install folder are covered by the check that refuses to monitor from a folder
+a standard user can write. If `detection.rulesPath` names another folder, each pack file in it is checked, as Sigma rules are:
+a file a standard user can change is not loaded, and the log says which file and why. `BruceEDR.exe --doctor` reports such a
+folder as a problem. Replay, the Detection lab and `--selftest` read any folder you give them, because they act on nothing.
+
 This is deliberate. The hardcoded C# rules in `Detection/DetectionEngine.cs` cover the
 classic infostealer and RAT chains, but the interesting detections are the ones *you* need
 for the threats *you* see. Those should not require a pull request against the engine.
