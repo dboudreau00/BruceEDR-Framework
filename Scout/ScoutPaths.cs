@@ -17,14 +17,19 @@ public sealed class ScoutPaths
 {
     public const string MachineMutexName = @"Global\BruceEDR-Scout-State";
 
-    public ScoutPaths(string root, string mutexName = MachineMutexName, Func<string, string?>? folderCheck = null)
+    /// <param name="folderCheck">Test seam for the private folders. Null is <see cref="SafePaths.EnsurePrivateDirectory"/>.</param>
+    /// <param name="publicFolderCheck">Test seam for <see cref="PublicFolder"/>. Null is the real check, with read access for every
+    /// account; when a test supplies only <paramref name="folderCheck"/>, that one stands in for both.</param>
+    public ScoutPaths(string root, string mutexName = MachineMutexName, Func<string, string?>? folderCheck = null, Func<string, string?>? publicFolderCheck = null)
     {
         Root = Path.GetFullPath(root);
         MutexName = mutexName;
         _folderCheck = folderCheck ?? (p => SafePaths.EnsurePrivateDirectory(p, requireAdministrativeOwner: true));
+        _publicFolderCheck = publicFolderCheck ?? folderCheck ?? (p => SafePaths.EnsurePrivateDirectory(p, requireAdministrativeOwner: true, usersMayRead: true));
     }
 
     private readonly Func<string, string?> _folderCheck;
+    private readonly Func<string, string?> _publicFolderCheck;
 
     /// <summary>The machine's folder.</summary>
     public static ScoutPaths Machine { get; } = new(Path.Combine(
@@ -47,6 +52,34 @@ public sealed class ScoutPaths
     public string Status => Path.Combine(Root, "status.json");
     public string Dumps => Path.Combine(Root, "dumps");
     public string Runs => Path.Combine(Root, "runs");
+
+    /// <summary>
+    /// The one folder in here that every account may list and read, and only SYSTEM and Administrators change. It holds
+    /// <see cref="LockdownMarker"/> and nothing else, so a standard user can learn that a lockdown is active (the installer's window is
+    /// often not elevated) without being able to see the lockdown record, the unlock key or anything else in the private folder.
+    /// A window that is not elevated cannot even list the private folder, so a note left in it would stay invisible: a folder of its own is needed.
+    /// </summary>
+    public string PublicFolder => Path.Combine(Root, "public");
+
+    /// <summary>
+    /// The note that says "a lockdown is in force" and since when, and nothing else: no secret, no list of what was changed. Present
+    /// while the lockdown record (<see cref="State"/>) exists. The installer looks for it by name before it removes Scout.
+    /// </summary>
+    public string LockdownMarker => Path.Combine(PublicFolder, MarkerFileName);
+
+    /// <summary>The file name the installer's search (installer/Package.wxs) looks for; a test keeps the two equal.</summary>
+    public const string MarkerFileName = "scout-lockdown.flag";
+
+    /// <summary>
+    /// Creates <see cref="PublicFolder"/> if needed and checks it, after the private folder above it; null when it can be trusted,
+    /// otherwise why not (a link, a folder a standard user owns, a DACL that could not be applied).
+    /// </summary>
+    public string? PublicFolderProblem()
+    {
+        if (FolderProblem() is { } parent) return parent;
+        try { return _publicFolderCheck(PublicFolder); }
+        catch (Exception ex) { return $"{PublicFolder}: {ex.GetType().Name}: {ex.Message}"; }
+    }
 
     /// <summary>Creates the folder if needed and checks it; null when it can be trusted, otherwise why not.</summary>
     public string? FolderProblem()

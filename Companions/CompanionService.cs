@@ -29,6 +29,7 @@ public interface ICompanionServiceMemory
     object? Read(string name);
     /// <summary>An int is written as a DWORD, a string as text.</summary>
     void Write(string name, object value);
+    /// <summary>Deletes the value. The registry's memory also removes its key when that was the last value (#109).</summary>
     void Delete(string name);
 }
 
@@ -45,24 +46,44 @@ public sealed class RegistryServiceMemory : ICompanionServiceMemory
                                            RegistryRights.Delete | RegistryRights.ChangePermissions | RegistryRights.TakeOwnership;
     private static readonly SecurityIdentifier CreatorOwner = new(WellKnownSidType.CreatorOwnerSid, null);
 
+    private readonly RegistryKey _root;
+    private readonly string _keyPath;
+    private readonly Func<RegistrySecurity, string?> _trust;
+    private readonly MachineRepairKey _tidy;
+
+    public RegistryServiceMemory() : this(Registry.LocalMachine, KeyPath, WriteProblem) { }
+
+    /// <summary>The same memory on a scratch key, and what it trusts: a test passes one under HKCU in place of the machine's.</summary>
+    internal RegistryServiceMemory(RegistryKey root, string keyPath, Func<RegistrySecurity, string?> trust)
+    {
+        _root = root;
+        _keyPath = keyPath;
+        _trust = trust;
+        _tidy = new MachineRepairKey(root, keyPath, keyPath[..keyPath.LastIndexOf('\\')]);
+    }
+
     public object? Read(string name)
     {
-        using var key = Registry.LocalMachine.OpenSubKey(KeyPath);
+        using var key = _root.OpenSubKey(_keyPath);
         if (key is null) return null;
-        if (WriteProblem(key.GetAccessControl()) is { } problem) throw new UnauthorizedAccessException($@"HKLM\{KeyPath} {problem}");
+        if (_trust(key.GetAccessControl()) is { } problem) throw new UnauthorizedAccessException($@"HKLM\{_keyPath} {problem}");
         return key.GetValue(name);
     }
 
     public void Write(string name, object value)
     {
-        using var key = Registry.LocalMachine.CreateSubKey(KeyPath);
+        using var key = _root.CreateSubKey(_keyPath);
         key.SetValue(name, value);
     }
 
     public void Delete(string name)
     {
-        using var key = Registry.LocalMachine.OpenSubKey(KeyPath, writable: true);
-        key?.DeleteValue(name, false);
+        using (var key = _root.OpenSubKey(_keyPath, writable: true))
+            key?.DeleteValue(name, false);
+        // The key goes with its last value, and HKLM\SOFTWARE\BruceEDR with it when nothing else is in it, so an upgrade, a repair or an
+        // uninstall leaves no BruceEDR key behind (#109). Best effort and never a failure of the step that forgot the value: an empty key
+        // left behind is harmless, a repair that fails over it is not. Whoever writes next creates the key again.
+        _ = _tidy.Delete();
     }
 
     /// <summary>Null when only SYSTEM, Administrators or TrustedInstaller own the key and can change it; otherwise who else can.</summary>
@@ -92,7 +113,8 @@ public sealed class RegistryServiceMemory : ICompanionServiceMemory
 /// A repair and an upgrade take the service away and put it back. Both remember, in <see cref="ICompanionServiceMemory"/>, whether it was
 /// running, so a service an administrator stopped stays stopped: a repair through <c>--pause-for-repair</c> and
 /// <c>--resume-after-repair</c>, an upgrade through <c>--uninstall --remember-for-upgrade</c> in the version being replaced and
-/// <c>--install --after-upgrade</c> in the new one. Anything less certain than "it was stopped" starts it.
+/// <c>--install --after-upgrade</c> in the new one. Anything less certain than "it was stopped" starts it. A repair that is cancelled
+/// after its services were started again is undone with <c>--stop-for-rollback</c> before the old files come back (#108).
 /// </para>
 /// </summary>
 public sealed class CompanionServiceInstaller
@@ -239,6 +261,41 @@ public sealed class CompanionServiceInstaller
     }
 
     /// <summary>
+    /// What a rolled-back repair does to a service the repair had already started again (<c>--stop-for-rollback</c>). The repair resumes a
+    /// service right after its files are written, from the NEW files. When the repair is then cancelled, Windows Installer has to put the
+    /// old files back, and a file the running service holds cannot be replaced: it is moved aside to a TBD*.tmp file that only a reboot
+    /// deletes (75 of them, and a pending restart, in the 3.9.3 lab). The rollback script runs this first, then restores the files, and
+    /// only then the repair's own rollback resume (<c>--resume-after-repair</c>) starts the service again, from the old files.
+    /// <para>
+    /// A running service is recorded as running and stopped, so that resume starts it again: the resume that just ran deleted the record
+    /// when it started the service. A service that is not running is left alone, and so is any record there is: a record without a
+    /// running service means the repair's resume could not start it, and the rollback's resume must still act on that. This never deletes
+    /// a record, which is why it is not <see cref="Repair"/>'s pause. If the record cannot be written the service is NOT stopped:
+    /// a security service that is not started again afterwards is worse than files left for the next restart.
+    /// </para>
+    /// </summary>
+    public int StopForRollback(CompanionDescriptor d)
+    {
+        if (QueryState(d.ServiceName) != StateRunning)
+        {
+            _out.WriteLine($"Service '{d.ServiceName}' is not running; nothing to stop before the files are put back.");
+            return 0;
+        }
+        try { _memory.Write(d.ServiceName, 1); }
+        catch (Exception ex)
+        {
+            _out.WriteLine($"Service '{d.ServiceName}' is left running: that it was running could not be recorded ({ex.Message}), so a stopped service might not be started again.");
+            return 1;
+        }
+        _run("sc", new[] { "stop", d.ServiceName });
+        bool stopped = WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20));
+        _out.WriteLine(stopped
+            ? $"Service '{d.ServiceName}' stopped so the old files can be put back; it is started again after they are."
+            : $"Service '{d.ServiceName}' did not stop in 20 seconds; Windows may keep files it holds until the next restart.");
+        return stopped ? 0 : 1;
+    }
+
+    /// <summary>
     /// Stops and deletes the service. With <paramref name="rememberForUpgrade"/> (the MSI passes it when an upgrade removes this version) it
     /// first records whether the service was stopped or running, for the new version's <c>--install --after-upgrade</c>.
     /// </summary>
@@ -246,6 +303,7 @@ public sealed class CompanionServiceInstaller
     {
         int? before = QueryState(d.ServiceName);
         if (rememberForUpgrade) RememberForUpgrade(d, before);
+        else ForgetRecords(d);       // a removal that is not an upgrade leaves nothing recorded for this service, and no key behind (#109)
         if (before == StateRunning)
         {
             _run("sc", new[] { "stop", d.ServiceName });
@@ -261,6 +319,13 @@ public sealed class CompanionServiceInstaller
         }
         _out.WriteLine(rc == 0 ? $"Service '{d.ServiceName}' removed." : $"Service '{d.ServiceName}' could not be removed (sc exit {rc}).");
         return rc;
+    }
+
+    /// <summary>Drops both records of this service: the repair's and the upgrade's. A failure is said, never thrown.</summary>
+    private void ForgetRecords(CompanionDescriptor d)
+    {
+        ForgetQuietly(d.ServiceName);
+        ForgetQuietly(UpgradeRecordName(d));
     }
 
     /// <summary>Records "stopped" only for a service that is stopped; any other state is "running", so a doubt starts it again.</summary>

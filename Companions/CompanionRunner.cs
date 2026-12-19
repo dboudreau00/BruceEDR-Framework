@@ -173,13 +173,19 @@ public static class CompanionRunner
             using var hub = new CompanionClient(new CompanionClientOptions { Name = d.Name, Version = version, Subscribe = false });
             return await companion.DoctorAsync(env.Out, Context(CancellationToken.None, hub)).ConfigureAwait(false);
         }
-        // The installer's own words: --pause-for-repair and --resume-after-repair around a repair, --remember-for-upgrade with the
-        // --uninstall of the version an upgrade replaces and --after-upgrade with the new version's --install (CompanionServiceInstaller).
+        // The installer's own words: --pause-for-repair and --resume-after-repair around a repair, --stop-for-rollback when a cancelled repair
+        // is undone, --remember-for-upgrade with the --uninstall of the version an upgrade replaces and --after-upgrade with the new
+        // version's --install (CompanionServiceInstaller).
         CompanionServiceInstaller Installer() => new(env.Out, env.Error, env.ServiceTool, memory: env.ServiceMemory);
         if (Has("--pause-for-repair") || Has("--resume-after-repair"))
         {
             if (!env.IsElevated()) return 1;
             return Installer().Repair(d, Has("--resume-after-repair"));
+        }
+        if (Has("--stop-for-rollback"))
+        {
+            if (!env.IsElevated()) return 1;
+            return Installer().StopForRollback(d);
         }
         if (Has("--install"))
         {
