@@ -24,6 +24,8 @@ public static class SecretFiles
         new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier Administrators =
         new(WellKnownSidType.BuiltinAdministratorsSid, null);
+    private static readonly SecurityIdentifier Users =
+        new(WellKnownSidType.BuiltinUsersSid, null);
 
     /// <summary>
     /// The identity doing the creating, when SYSTEM and Administrators do not already cover
@@ -96,6 +98,20 @@ public static class SecretFiles
     }
 
     /// <summary>
+    /// The DACL of a folder that SYSTEM and Administrators change and every account may list and read, nothing from the parent
+    /// (<see cref="SafePaths.EnsurePrivateDirectory"/> with usersMayRead). Only for a folder that holds a note meant to be seen by a
+    /// standard user, such as the Scout lockdown marker the installer reads: the Users rule is for the folder itself and is not inherited.
+    /// </summary>
+    internal static DirectorySecurity ReadableDirectorySecurity()
+    {
+        var sec = new DirectorySecurity();
+        sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        GrantCore(sec, inherit: true);
+        sec.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.ReadAndExecute, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
+        return sec;
+    }
+
+    /// <summary>
     /// Creates a file with the restrictive DACL applied atomically at creation, so there is
     /// no window in which it exists with inherited permissions. Overwrites are refused.
     /// </summary>
@@ -105,7 +121,13 @@ public static class SecretFiles
     /// As <see cref="CreateProtected(string, byte[])"/>; with <paramref name="flushToDisk"/> the bytes are on the disk
     /// (FlushFileBuffers) before this returns, which a write-then-rename replace needs.
     /// </summary>
-    public static void CreateProtected(string path, byte[] content, bool flushToDisk)
+    public static void CreateProtected(string path, byte[] content, bool flushToDisk) => CreateProtected(path, content, flushToDisk, usersMayRead: false);
+
+    /// <summary>
+    /// As above; with <paramref name="usersMayRead"/> BUILTIN\Users also get read access (never write, delete or change the DACL).
+    /// For a note that holds nothing secret and that an account without administrator rights has to see; see <see cref="SafePaths.ReplaceReadableFile"/>.
+    /// </summary>
+    public static void CreateProtected(string path, byte[] content, bool flushToDisk, bool usersMayRead)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -119,6 +141,8 @@ public static class SecretFiles
         var sec = new FileSecurity();
         sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         GrantCore(sec, inherit: false);
+        if (usersMayRead)
+            sec.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.Read | FileSystemRights.Synchronize, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
 
         var info = new FileInfo(path);
         using var fs = info.Create(FileMode.CreateNew,

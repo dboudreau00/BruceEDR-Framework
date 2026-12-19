@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using BruceEDR.Security;
 
 namespace BruceEDR.Scout;
@@ -57,6 +59,13 @@ public sealed record LockdownState
 /// atomically and flushed BEFORE the change is made, then updated to <c>applied</c>. A crash between the two leaves an
 /// intent entry, which unlock undoes like an applied one. If the intent cannot be written the change is not made.
 /// Every read-modify-write holds the machine-wide Scout mutex.
+/// <para>
+/// While the record exists, a marker (<see cref="ScoutPaths.LockdownMarker"/>) says so too, and nothing more: it holds no secret and no
+/// list of changes, any account may read it and only SYSTEM and Administrators change it. The installer looks for it before it
+/// removes Scout, from a window that is not elevated and so cannot see the private folder (#102). The record stays the truth: the marker
+/// is written after it and removed before it, so the worst a crash leaves is a record without a marker, which the installer's later check
+/// (run as SYSTEM) still refuses on, and <see cref="SyncMarker"/> puts right. A marker that cannot be written never stops a change.
+/// </para>
 /// </summary>
 public sealed class ScoutLockdownStore
 {
@@ -66,6 +75,14 @@ public sealed class ScoutLockdownStore
     public ScoutLockdownStore(ScoutPaths paths) => _paths = paths;
 
     public ScoutPaths Paths => _paths;
+
+    private volatile string? _markerProblem;
+
+    /// <summary>
+    /// Why the marker could not be kept right at the last attempt (a link where its folder should be, a folder a standard user
+    /// owns, a write that failed), or null. The lockdown itself is recorded all the same; only the installer's early warning is missing.
+    /// </summary>
+    public string? MarkerProblem => _markerProblem;
 
     /// <summary>Runs <paramref name="work"/> under the machine-wide Scout mutex. Re-entrant on the same thread.</summary>
     public T WithLock<T>(Func<T> work)
@@ -102,6 +119,7 @@ public sealed class ScoutLockdownStore
     {
         if (_paths.FolderProblem() is { } problem) throw new IOException("the Scout folder cannot be trusted: " + problem);
         SafePaths.ReplacePrivateFile(_paths.State, ScoutJson.Bytes(state));
+        PublishMarker(state.SinceUtc);
     }
 
     /// <summary>
@@ -149,16 +167,91 @@ public sealed class ScoutLockdownStore
         var state = Read();
         if (state is null) return;
         var left = state.Entries.Where(e => e.Seq != seq).ToArray();
-        if (left.Length == 0) SafePaths.DeleteFile(_paths.State);
+        if (left.Length == 0) DeleteState();
         else Write(state with { Entries = left });
     });
 
-    /// <summary>Deletes an empty state file. Never deletes one that still lists a change.</summary>
+    /// <summary>
+    /// Deletes an empty state file. Never deletes one that still lists a change. With no state file at all it puts the marker right
+    /// (a record deleted by hand leaves no lockdown for it to speak of).
+    /// </summary>
     public void DeleteIfEmpty() => WithLock(() =>
     {
         var state = Read();
-        if (state is not null && state.Entries.Length == 0) SafePaths.DeleteFile(_paths.State);
+        if (state is not null && state.Entries.Length == 0) DeleteState();
+        else if (state is null) SyncMarker();
     });
+
+    /// <summary>Deletes the record. The marker goes first, so a marker never outlives the record it speaks for.</summary>
+    private void DeleteState()
+    {
+        RemoveMarker();
+        SafePaths.DeleteFile(_paths.State);
+    }
+
+    // ------------------------------------------------------------------ the marker the installer reads
+
+    /// <summary>
+    /// Makes the marker say what the record says: present while a record exists, absent while none does. Called by the engine on
+    /// its 30 s tick and by unlock, so a marker left behind or missing (an upgrade from a version that kept none, a record deleted by
+    /// hand, a failed write) is put right. Does nothing, and takes no lock, when they already agree; leaves the marker alone when
+    /// whether a record exists cannot be told (a process without the rights to see the private folder). Never throws.
+    /// </summary>
+    public void SyncMarker()
+    {
+        try
+        {
+            if (StateExists() is not { } exists) return;
+            if (exists == File.Exists(_paths.LockdownMarker) && _markerProblem is null) return;
+            WithLock(() =>
+            {
+                if (StateExists() is true) PublishMarker(StateSince());
+                else if (StateExists() is false) RemoveMarker();
+            });
+        }
+        catch (Exception ex) { _markerProblem = $"the lockdown marker could not be put right ({ex.GetType().Name}: {ex.Message})"; }
+    }
+
+    private void PublishMarker(DateTime sinceUtc)
+    {
+        try
+        {
+            if (_paths.PublicFolderProblem() is { } problem) { _markerProblem = problem; return; }
+            SafePaths.ReplaceReadableFile(_paths.LockdownMarker, MarkerBytes(sinceUtc));
+            _markerProblem = null;
+        }
+        catch (Exception ex) { _markerProblem = $"{_paths.LockdownMarker} could not be written ({ex.GetType().Name}: {ex.Message})"; }
+    }
+
+    private void RemoveMarker()
+    {
+        try
+        {
+            SafePaths.DeleteFile(_paths.LockdownMarker);
+            _markerProblem = null;
+        }
+        catch (Exception ex) { _markerProblem = $"{_paths.LockdownMarker} could not be removed ({ex.GetType().Name}: {ex.Message})"; }
+    }
+
+    /// <summary>True when the record file exists, false when it does not, null when that cannot be told (a missing file is the only safe "no").</summary>
+    private bool? StateExists()
+    {
+        try { _ = File.GetAttributes(_paths.State); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        catch { return null; }
+    }
+
+    private DateTime StateSince()
+    {
+        var state = TryRead(out _);
+        return state is not null && state.SinceUtc != default ? state.SinceUtc : DateTime.UtcNow;
+    }
+
+    /// <summary>What the marker says: that a lockdown is in force and since when, and how to lift it. Nothing else, so nothing in it is secret.</summary>
+    internal static byte[] MarkerBytes(DateTime sinceUtc) => new UTF8Encoding(false).GetBytes(
+        "A BruceEDR Scout lockdown has been in force since " + sinceUtc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture) + ".\r\n" +
+        "This note holds nothing else, and the installer only looks for it. To lift the lockdown, run BruceEDR.Scout.exe --scout-unlock as an administrator.\r\n");
 
     private static string StripReason(string detail)
     {

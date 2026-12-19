@@ -403,6 +403,18 @@ internal sealed class ConfigCheck : IDoctorCheck
 /// <summary>The install folder, the shipped content, and BruceEDR's data folder under ProgramData.</summary>
 internal sealed class FoldersCheck : IDoctorCheck
 {
+    /// <summary>True when <paramref name="candidate"/> is <paramref name="folder"/> or sits below it (Windows paths compare without case).</summary>
+    private static bool IsInside(string folder, string candidate)
+    {
+        try
+        {
+            string f = Path.GetFullPath(folder).TrimEnd('\\', '/');
+            string c = Path.GetFullPath(candidate).TrimEnd('\\', '/');
+            return string.Equals(f, c, StringComparison.OrdinalIgnoreCase) || c.StartsWith(f + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
     public string Title => "Folders and permissions";
 
     internal static string DataFolder => Path.Combine(
@@ -426,6 +438,16 @@ internal sealed class FoldersCheck : IDoctorCheck
                 ? DoctorFinding.Ok($"Detection rule packs folder found: {rules}.")
                 : DoctorFinding.Problem($"The detection rule packs folder {rules} is missing, so only the built-in checks would run.",
                     "Restore the rules folder from the release, or correct detection.rulesPath.");
+
+            // A rule pack is policy: it adds detections and, with a negative score, lets a program through. The running agent loads
+            // packs only from where no standard user can write them when that is outside the install folder (the install folder has its
+            // own finding above), as it does for Sigma rules (#116).
+            if (sys.DirectoryExists(rules) && !IsInside(c.InstallDirectory, rules))
+                yield return sys.WriteRisk(rules) is { } packRisk
+                    ? DoctorFinding.Problem(
+                        $"The detection rule packs folder {rules} is outside the install folder and a standard user can change it ({packRisk}), so the running BruceEDR does not load the rule packs from it. A rule pack anyone can edit could make BruceEDR score, and in enforce mode contain, any program, or let any program through (a negative score is an allowlist).",
+                        @"Keep the rule packs where only administrators can write: the rules\detection folder of a BruceEDR installed under C:\Program Files (the MSI puts it there), or take the write permission away from that folder for everyone but SYSTEM and Administrators, or set detection.rulesPath back to rules/detection.")
+                    : DoctorFinding.Ok($"Only SYSTEM and administrators can change the rule packs folder {rules}.");
         }
         if (!string.IsNullOrWhiteSpace(c.Config.Response.SafeProcessesPath))
         {

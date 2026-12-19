@@ -758,17 +758,18 @@
                                 <!-- A line and a gap above the status box, so a tab cut off at the bottom of the scrolling list
                                      reads as "scroll for more", not as hidden behind the box. On a short rail (a small window, or
                                      150 % scaling on a 1600 x 900 screen) the box keeps one line and the version moves into its
-                                     tooltip, to leave the tabs as much room as it can. -->
+                                     tooltip, to leave the tabs as much room as it can. The box is never shorter than the measure
+                                     below, and as tall as its words need: the state sentence wraps rather than end in an ellipsis (#110). -->
                                 <Border x:Name="card" DockPanel.Dock="Bottom" BorderBrush="{StaticResource Brush.Line}" BorderThickness="0,1,0,0"
                                         AutomationProperties.Name="{Binding MachineName}" AutomationProperties.HelpText="{Binding RailStatus}">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Height" Value="{StaticResource Nav.CardHeight}"/>
+                                            <Setter Property="MinHeight" Value="{StaticResource Nav.CardHeight}"/>
                                             <Setter Property="Padding" Value="16,8"/>
                                             <Setter Property="ToolTip" Value="{Binding AppVersion}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=DockPanel}, Converter={StaticResource Nav.Short}, ConverterParameter=620}" Value="True">
-                                                    <Setter Property="Height" Value="{StaticResource Nav.CardHeightShort}"/>
+                                                    <Setter Property="MinHeight" Value="{StaticResource Nav.CardHeightShort}"/>
                                                     <Setter Property="Padding" Value="16,6"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -796,8 +797,8 @@
                                             <TextBlock Text="{Binding MachineName}" FontFamily="{StaticResource Font.Ui}" FontSize="13" FontWeight="SemiBold"
                                                        Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
                                             <TextBlock Text="{Binding RailStatus}" ToolTip="{Binding RailStatusTip}" Margin="0,1,0,0" FontFamily="{StaticResource Font.Ui}" FontSize="11.5"
-                                                       Foreground="{StaticResource Brush.Mist}" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding RailDetail}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                                       Foreground="{StaticResource Brush.Mist}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding RailDetail}" Margin="0,3,0,0" TextWrapping="Wrap"
                                                        FontFamily="{StaticResource Font.Data}" FontSize="10"
                                                        Foreground="{StaticResource Brush.Faint}" Style="{StaticResource Nav.ShortHidden}"/>
                                         </StackPanel>

@@ -719,6 +719,7 @@ public sealed class ScoutEngine : IDisposable
         foreach (var r in set.Rules.Where(r => ScoutPlanner.EffectiveMode(set.Scout, r) == ScoutModes.Armed))
             problems.AddRange(ScoutPlanner.RunGate(GateContext(set, r, false, false, false) with { FolderProblem = _o.Paths.ExistingFolderProblem() }).Problems);
         if (_o.Paths.ExistingFolderProblem() is { } folder) problems.Add("the Scout folder cannot be trusted: " + folder);
+        if (_lockdown.Store.MarkerProblem is { } marker) problems.Add("the note the installer reads to learn of a lockdown could not be kept: " + marker);
         if (_o.Paths.LockProblem() is { } squatted) problems.Add(squatted);
         foreach (var id in set.Invalid)
             problems.Add($"rule '{id}' did not load: " + (set.Issues.FirstOrDefault(i => i.Severity == ScoutIssueSeverity.Error && i.RuleId == id)?.Message ?? "it has an error"));
@@ -798,6 +799,7 @@ public sealed class ScoutEngine : IDisposable
         if (_disposed) return;
         try
         {
+            _lockdown.Store.SyncMarker();   // the installer's note follows the record, whichever version or hand left it wrong
             if (_lockdown.Store.TryRead(out _) is not null || _lockdown.Drift.Count > 0) _lockdown.CheckDrift(reapply: true);
             RefreshUsbWatcher();
             ForwardOfflineEvents();

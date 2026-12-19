@@ -287,7 +287,7 @@ public class GuiUsabilityTests
     public void A_Process_That_Was_Ended_Is_Grey_Not_Green()
     {
         // The row's colour is decided in ViewModels/Status/VerdictDisplay.cs, which WouldContainHonestyTests runs.
-        Assert.Contains("Severity = VerdictDisplay.Severity(s, containAt, trustDiscount);", Gui("ViewModels", "Rows.cs"));
+        Assert.Contains("Severity = VerdictDisplay.Severity(s, containAt);", Gui("ViewModels", "Rows.cs"));
         Assert.Contains("=> s.Terminated || s.Exited ? \"ended\"", Gui("ViewModels", "Status", "VerdictDisplay.cs"));
         string xaml = Gui("Views", "DashboardView.xaml");
         foreach (var style in new[] { "SeverityFg", "SeverityFill", "ScoreMeter" })

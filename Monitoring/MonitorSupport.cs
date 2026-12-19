@@ -25,20 +25,22 @@ public static class MonitorSupport
     /// <summary>
     /// Rebuilds the best available printable name for a registry write.
     ///
-    /// The kernel ETW Registry keyword does NOT hand out full paths. Each event
-    /// carries a Key Control Block handle plus a name that is relative to that KCB,
-    /// and TraceEvent only resolves the parent portion when it saw the matching
-    /// KCBCreate/KCBRundown event. A real-time session that starts after the key was
-    /// first opened therefore sees a PARTIAL name -- sometimes as little as the leaf.
-    /// That limitation is the whole reason <see cref="IsPersistenceKey"/> matches on
-    /// substrings instead of comparing against exact, anchored paths.
+    /// The kernel ETW Registry keyword does NOT hand out a full path on every event. A
+    /// key operation carries the name it was given, which can be relative to the key it
+    /// was opened under, and a value operation carries only the value's name and the
+    /// handle of its key's control block (<see cref="RegistryKeyNames"/> turns that handle
+    /// back into the key). What reaches this method can be a full NT path, the tail of
+    /// one, or nothing for the key at all. That is the reason <see cref="IsPersistenceKey"/>
+    /// matches on substrings instead of comparing against exact, anchored paths.
     ///
     /// What this method does do: trim whitespace and stray NULs (ETW strings are
     /// frequently NUL padded), fold forward slashes to backslashes, collapse repeated
     /// separators, map the NT object-manager hive prefixes onto the familiar Win32
-    /// abbreviations, and append the value name when the event carried one. Case is
-    /// preserved everywhere except the hive token, because the original casing is
-    /// useful evidence in an alert and registry paths are case-insensitive anyway.
+    /// abbreviations, show the user's class root (<c>HKU\&lt;sid&gt;_Classes</c>) as the
+    /// <c>Software\Classes</c> key of that user's hive, which is the key it is, and append
+    /// the value name when the event carried one. Case is preserved everywhere except the
+    /// hive token, because the original casing is useful evidence in an alert and registry
+    /// paths are case-insensitive anyway.
     /// </summary>
     /// <param name="keyName">Key name as reported by the event; may be partial or empty.</param>
     /// <param name="valueName">Value name as reported by the event; empty for key operations.</param>
@@ -50,7 +52,7 @@ public static class MonitorSupport
     /// </returns>
     public static string NormalizeRegistryKey(string? keyName, string? valueName)
     {
-        string key = MapHive(CollapsePath(keyName));
+        string key = MapUserClasses(MapHive(CollapsePath(keyName)));
         string value = CollapsePath(valueName).Trim('\\');
 
         if (key.Length == 0) return value;
@@ -114,6 +116,24 @@ public static class MonitorSupport
             (s.Length == token.Length || s[token.Length] == '\\');
     }
 
+    private const string ClassesHiveSuffix = "_Classes";
+
+    /// <summary>
+    /// The kernel reports what a program reaches as <c>HKCU\Software\Classes</c> under the user's class root,
+    /// <c>\REGISTRY\USER\&lt;sid&gt;_Classes</c>, and Sysmon does the same. It is the one key: this shows it as
+    /// <c>HKU\&lt;sid&gt;\Software\Classes</c>, the form the rule packs and the Sigma rules are written for, so that a
+    /// COM server or <c>ms-settings</c> hijack written live is the key those rules name. Any other path is returned as it came.
+    /// </summary>
+    private static string MapUserClasses(string key)
+    {
+        if (key.Length <= 4 || !key.StartsWith(@"HKU\", StringComparison.OrdinalIgnoreCase)) return key;
+        int end = key.IndexOf('\\', 4);
+        string account = end < 0 ? key[4..] : key[4..end];
+        if (account.Length <= ClassesHiveSuffix.Length ||
+            !account.EndsWith(ClassesHiveSuffix, StringComparison.OrdinalIgnoreCase)) return key;
+        return key[..4] + account[..^ClassesHiveSuffix.Length] + @"\Software\Classes" + (end < 0 ? "" : key[end..]);
+    }
+
     /// <summary>
     /// Autostart / execution-hijack locations, matched as case-insensitive substrings
     /// against the output of <see cref="NormalizeRegistryKey"/>.
@@ -151,9 +171,11 @@ public static class MonitorSupport
     /// execution-hijack location: Run keys, service registration, Image File Execution
     /// Options, Winlogon, AppInit/AppCert DLLs, or a COM server hijack.
     ///
-    /// Known blind spot: if ETW handed us only a leaf name such as <c>Updater</c>, no
-    /// fragment can match and the write is silently dropped. This monitor is a
-    /// supplement to, not a replacement for, a kernel callback based registry filter.
+    /// A partial name may begin at a fragment (<c>CurrentVersion\Run\Updater</c>): the start of the name
+    /// counts as a separator. Known blind spot: if ETW handed us only a leaf name such as
+    /// <c>Updater</c>, no fragment can match and the write is dropped, never guessed (the monitor
+    /// counts it). This monitor is a supplement to, not a replacement for, a kernel callback based
+    /// registry filter.
     /// </summary>
     public static bool IsPersistenceKey(string keyPath)
     {
@@ -161,7 +183,7 @@ public static class MonitorSupport
         string p = keyPath.IndexOf('/') >= 0 ? keyPath.Replace('/', '\\') : keyPath;
 
         foreach (string fragment in PersistenceFragments)
-            if (p.Contains(fragment, StringComparison.OrdinalIgnoreCase)) return true;
+            if (HasFragment(p, fragment)) return true;
 
         // Service registration. Requires both tokens so that an unrelated path
         // containing "\Services\" (there are many) does not match on its own.
@@ -170,7 +192,7 @@ public static class MonitorSupport
 
         // COM hijack: rewriting the server DLL/EXE behind a CLSID, or aliasing the
         // whole class with TreatAs. HKCU wins over HKLM for per-user hijacks.
-        if (p.Contains(@"\clsid\", StringComparison.OrdinalIgnoreCase) &&
+        if (HasFragment(p, @"\clsid\") &&
             (p.Contains(@"\inprocserver", StringComparison.OrdinalIgnoreCase) ||
              p.Contains(@"\localserver", StringComparison.OrdinalIgnoreCase) ||
              p.Contains(@"\treatas", StringComparison.OrdinalIgnoreCase))) return true;
@@ -178,14 +200,47 @@ public static class MonitorSupport
         return false;
     }
 
+    /// <summary>
+    /// True when the path holds the fragment, case aside. A fragment that begins with a separator is also found
+    /// at the very start of the path, because a name the system gave without its beginning starts at a label:
+    /// <c>CurrentVersion\Run\Updater</c> is as much the Run key as <c>HKCU\...\CurrentVersion\Run\Updater</c>.
+    /// </summary>
+    internal static bool HasFragment(string path, string fragment)
+        => path.Contains(fragment, StringComparison.OrdinalIgnoreCase) ||
+           (fragment.Length > 1 && fragment[0] == '\\' &&
+            path.AsSpan().StartsWith(fragment.AsSpan(1), StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] HiveRoots =
+    {
+        "HKLM", "HKU", "HKCU", "HKCR", "HKCC",
+        "HKEY_LOCAL_MACHINE", "HKEY_USERS", "HKEY_CURRENT_USER", "HKEY_CLASSES_ROOT", "HKEY_CURRENT_CONFIG"
+    };
+
+    /// <summary>
+    /// A path that starts below a hive (the end of a path, as the system sometimes gives it) begins with a separator, so
+    /// that every pattern written for <c>\CurrentVersion\Run</c>, in the engine and in the rule packs, meets it at its
+    /// first label as it does anywhere else. A path with a hive, a separator already, or no separator at all (a bare value
+    /// name) is returned as it came.
+    /// </summary>
+    internal static string AnchorPartialRegistryPath(string path)
+    {
+        if (path.Length == 0 || path[0] == '\\' || path.IndexOf('\\') < 0) return path;
+        int end = path.IndexOf('\\');
+        var first = path.AsSpan(0, end);
+        foreach (string root in HiveRoots)
+            if (first.Equals(root, StringComparison.OrdinalIgnoreCase)) return path;
+        return "\\" + path;
+    }
+
     private static readonly Regex RunKeyPattern = new(
-        @"\\currentversion\\run(?:once|services|servicesonce)?(?:ex)?(?:\\|$)",
+        @"(?:^|\\)currentversion\\run(?:once|services|servicesonce)?(?:ex)?(?:\\|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>
     /// True when the path is a Run, RunOnce, RunOnceEx or RunServices key or a value under one. The
     /// whole key name has to match: a bare substring test also matched RunNotification, which sihost
-    /// opens, and every other key that merely starts with "Run".
+    /// opens, and every other key that merely starts with "Run". A name that begins at
+    /// <c>CurrentVersion</c> counts: the start of the name is a separator.
     /// </summary>
     public static bool IsRunKeyPath(string? keyPath)
         => !string.IsNullOrEmpty(keyPath) && RunKeyPattern.IsMatch(keyPath);

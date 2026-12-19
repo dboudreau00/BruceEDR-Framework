@@ -88,7 +88,7 @@ public sealed record IncidentCase
         bool crossed = false;
         foreach (var group in s.ReasonLog.GroupBy(r => r.TimeUtc.Ticks / TimeSpan.TicksPerMillisecond).OrderBy(g => g.Key))
         {
-            var entries = group.ToList();
+            var entries = group.Select(e => AsTaken(s, e)).ToList();
             int points = entries.Sum(e => e.Points);
             int before = score;
             score = Math.Max(0, score + points);
@@ -143,7 +143,7 @@ public sealed record IncidentCase
             ImagePath = s.ImagePath,
             CommandLine = s.CommandLine,
             Lineage = s.Ancestry.Reverse().Append(s.ProcessName).ToArray(),
-            Score = s.Score,
+            Score = s.VerdictScore,
             PeakScore = s.PeakScore,
             ContainAt = containAt,
             State = state,
@@ -154,6 +154,31 @@ public sealed record IncidentCase
             StagedArchives = s.StagedArchives,
             Steps = steps,
         };
+    }
+
+    /// <summary>The <c>RuleId</c> the engine gives the reason it logs when it finds a trusted publisher's signature.</summary>
+    private const string TrustDiscountRuleId = "builtin-trust-discount";
+
+    /// <summary>The words of that reason. A step that holds only that line starts with them, which the explainer looks for.</summary>
+    internal const string TrustLine = "Signed by a trusted publisher";
+
+    /// <summary>
+    /// A reason as the verdict counted it. The trust line is logged with the usual discount (-30) the moment a trusted signature is found, but
+    /// the verdict takes off only what the snapshot says it took (<see cref="ProfileSnapshot.TrustDiscount"/>): less than the usual when part of
+    /// the score is one a signature does not excuse, such as deleting the shadow copies. The steps add up to the verdict, so that line shows what
+    /// really came off, and says why when it is less than the usual. Every other reason is returned as it is.
+    /// </summary>
+    private static ReasonEntry AsTaken(ProfileSnapshot s, ReasonEntry e)
+    {
+        if (!s.Trusted || e.Points >= 0 || !string.Equals(e.RuleId, TrustDiscountRuleId, StringComparison.Ordinal)) return e;
+        int usual = -e.Points;
+        int taken = Math.Max(0, s.TrustDiscount);
+        // All of it came off, or all there was to take (a score counted under the discount comes off whole): nothing to explain.
+        if (taken >= Math.Min(usual, s.Score)) return e with { Points = -taken };
+        string why = taken == 0
+            ? "nothing came off, because a signature does not excuse what these rules found"
+            : $"only {taken} came off, not the usual {usual}, because a signature does not excuse every rule";
+        return e with { Points = -taken, Text = $"{e.Text}; {why}" };
     }
 
     private static string StageOf(IReadOnlyList<string> techniques)

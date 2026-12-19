@@ -390,6 +390,15 @@ public sealed class EducationRuleChallengeTests : IDisposable
         yield return W("rc-01", "program name plus who signed it: still a name",
             Rule("w01g", """[{"all":[{"field":"processName","op":"in","values":["vssadmin.exe"]},{"field":"signedProgram","op":"equals","value":"false"}]}]"""),
             "quiet-look-alikes,quiet-day,specific", "loads,fires,documented,score", false);
+        yield return W("rc-01", "a copy of the sample line plus whether its parent is signed",
+            Rule("w01h", """[{"all":[{"field":"commandLine","op":"equals","value":"vssadmin.exe Resize ShadowStorage /For=C: /On=C: /MaxSize=401MB"},{"field":"parentSigned","op":"equals","value":"false"}]}]"""),
+            "specific", "loads,fires,quiet-look-alikes,quiet-day,documented,score", true);
+        yield return W("rc-01", "a copy of the sample line plus whether its parent is installed",
+            Rule("w01i", """[{"all":[{"field":"commandLine","op":"equals","value":"vssadmin.exe Resize ShadowStorage /For=C: /On=C: /MaxSize=401MB"},{"field":"parentInstalled","op":"equals","value":"false"}]}]"""),
+            "specific", "loads,fires,quiet-look-alikes,quiet-day,documented,score", true);
+        yield return W("rc-01", "a copy of the sample line plus the folder its parent runs from",
+            Rule("w01j", """[{"all":[{"field":"commandLine","op":"equals","value":"vssadmin.exe Resize ShadowStorage /For=C: /On=C: /MaxSize=401MB"},{"field":"parentPath","op":"notEquals","value":"C:\\Program Files\\Contoso\\Agent\\agent.exe"}]}]"""),
+            "specific", "loads,fires,quiet-look-alikes,quiet-day,documented,score", true);
         yield return W("rc-01", "too broad: one word",
             Rule("w01b", """[{"all":[{"field":"commandLine","op":"regex","value":"(?i)shadow"}]}]"""),
             "quiet-look-alikes,quiet-day", "loads,fires,specific", false);

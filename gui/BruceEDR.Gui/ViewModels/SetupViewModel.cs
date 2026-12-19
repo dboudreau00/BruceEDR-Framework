@@ -667,6 +667,9 @@ public sealed class SetupViewModel : ViewModelBase
     public ScenarioInfo? SelectedScenario { get => _selectedScenario; set => Set(ref _selectedScenario, value); }
     public bool HasScenarios => Scenarios.Count > 0;
 
+    /// <summary>Under the list: which scores a replay is judged by (the lessons' for a scenario file, this PC's for a Windows event recording you add).</summary>
+    public string ReplayScoringNote => ReplayScoringWords.SetupNote;
+
     private static bool IsEducationIncident(string path)
         => string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "education", StringComparison.OrdinalIgnoreCase);
 

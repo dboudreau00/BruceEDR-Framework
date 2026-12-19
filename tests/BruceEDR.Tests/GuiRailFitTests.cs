@@ -55,9 +55,10 @@ public class GuiRailFitTests
         Assert.Equal("{StaticResource Nav.FindHeight}", (string?)find.Attribute("Height"));
         double search = Number("Nav.FindHeight") + Vertical(Margin((string?)find.Attribute("Margin")));
 
-        // The card: its height is a style setter (a tall rail), the border is inside it.
+        // The card: its least height is a style setter (a tall rail), the border is inside it. It grows when the state sentence wraps (#110),
+        // which a 1440 x 960 window has room for: the fit below is the card at its least.
         var card = Named("card");
-        var setter = card.Descendants(Wpf + "Setter").First(s => (string?)s.Attribute("Property") == "Height");
+        var setter = card.Descendants(Wpf + "Setter").First(s => (string?)s.Attribute("Property") == "MinHeight");
         Assert.Equal("{StaticResource Nav.CardHeight}", (string?)setter.Attribute("Value"));
         double cardHeight = Number("Nav.CardHeight");
 

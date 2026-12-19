@@ -30,6 +30,21 @@ public static class SafePaths
         new("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
 
     /// <summary>
+    /// <see cref="Path.GetFullPath(string)"/> by the spelling of the path alone: "." and ".." segments and separators are resolved
+    /// and nothing is looked up. The usual call is not that: for a name with a tilde in it, which might be the short form of a
+    /// longer name, it asks the file system, which opens the file and each folder above it. The Windows catalog files have tildes
+    /// in their names, and an agent that read the disk to name the path of every file event it saw, its own reads included, was
+    /// reading the disk to name the path of its own reads. The tilde is hidden from the call and put back.
+    /// </summary>
+    public static string SpelledFullPath(string path)
+    {
+        if (path.IndexOf('~') < 0) return Path.GetFullPath(path);
+        char stand = '\uE000';
+        while (path.IndexOf(stand) >= 0) stand++;
+        return Path.GetFullPath(path.Replace('~', stand)).Replace(stand, '~');
+    }
+
+    /// <summary>
     /// The first component of <paramref name="path"/> (the path itself or any folder above it)
     /// that is a symbolic link or a junction, or null when there is none. Cloud-file and
     /// other non-link reparse points are not links and are not reported.
@@ -84,9 +99,11 @@ public static class SafePaths
     /// when it or its parent is owned by anyone but SYSTEM, Administrators or TrustedInstaller:
     /// a standard user who created the folder first owns it and could undo any ACL set on it.
     /// The DACL is applied through a handle whose final path was checked, so a junction swapped
-    /// in after the check cannot redirect it.
+    /// in after the check cannot redirect it. With <paramref name="usersMayRead"/> the folder also lets every
+    /// account list and read it (never change it), for a note a standard user has to see; its parent is still
+    /// checked and left private, and a standard user reaches such a folder only by naming it.
     /// </summary>
-    public static string? EnsurePrivateDirectory(string path, bool requireAdministrativeOwner, bool allowCurrentUserOwner = false)
+    public static string? EnsurePrivateDirectory(string path, bool requireAdministrativeOwner, bool allowCurrentUserOwner = false, bool usersMayRead = false)
     {
         string full;
         try { full = Path.GetFullPath(path); }
@@ -123,7 +140,7 @@ public static class SafePaths
                 OwnerProblem(parent, directory: true) is { } parentProblem)
                 return parentProblem;
 
-            var sec = SecretFiles.PrivateDirectorySecurity();
+            var sec = usersMayRead ? SecretFiles.ReadableDirectorySecurity() : SecretFiles.PrivateDirectorySecurity();
             if (!Directory.Exists(full))
             {
                 // Created with its DACL in one step: there is no moment in which the folder
@@ -376,14 +393,23 @@ public static class SafePaths
     /// </summary>
     public static void ReplacePrivateFile(string path, byte[] content) => ReplacePrivateFile(path, content, null);
 
+    /// <summary>
+    /// As <see cref="ReplacePrivateFile(string, byte[])"/> for a note that holds nothing secret and that any account may read
+    /// (SYSTEM and Administrators alone change it): the Scout lockdown marker, which the installer reads from a window that is
+    /// not elevated. The folder must be one <see cref="EnsurePrivateDirectory"/> accepted with usersMayRead.
+    /// </summary>
+    public static void ReplaceReadableFile(string path, byte[] content) => Replace(path, content, null, usersMayRead: true);
+
     /// <summary>Test seam: <paramref name="beforeRename"/> runs after the temp file is flushed and before the rename.</summary>
-    internal static void ReplacePrivateFile(string path, byte[] content, Action? beforeRename)
+    internal static void ReplacePrivateFile(string path, byte[] content, Action? beforeRename) => Replace(path, content, beforeRename, usersMayRead: false);
+
+    private static void Replace(string path, byte[] content, Action? beforeRename, bool usersMayRead)
     {
         string full = Path.GetFullPath(path);
         string dir = Path.GetDirectoryName(full) ?? throw new IOException($"refusing to write {full}: it has no folder");
         if (FindLink(dir) is { } link) throw new IOException($"refusing to write {full}: {link} is a link");
         string temp = Path.Combine(dir, "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N") + ".tmp");
-        SecretFiles.CreateProtected(temp, content, flushToDisk: true);
+        SecretFiles.CreateProtected(temp, content, flushToDisk: true, usersMayRead);
         try
         {
             beforeRename?.Invoke();

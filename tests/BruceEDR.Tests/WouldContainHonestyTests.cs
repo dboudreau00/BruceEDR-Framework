@@ -130,7 +130,7 @@ public sealed class WouldContainHonestyTests : IDisposable
         Assert.Equal("Enforce mode would not contain this process: the containment guard would refuse: it is a test stand-in. The verdict is recorded either way.",
             VerdictDisplay.StateNote(snap, monitorOnly: true));
         Assert.Equal(0, VerdictDisplay.WouldContainCount(new[] { snap }));
-        Assert.Equal("threat", VerdictDisplay.Severity(snap, 70, 30));  // still a contain verdict, still red
+        Assert.Equal("threat", VerdictDisplay.Severity(snap, 70));      // still a contain verdict, still red
         Assert.False(ActionNotice.CanRelease("Would not contain"));     // nothing is held, so there is nothing to release
         Assert.True(ActionNotice.CanSuspend("Would not contain"));
     }
@@ -177,12 +177,14 @@ public sealed class WouldContainHonestyTests : IDisposable
 
     private static readonly DateTime T0 = new(2026, 12, 12, 10, 0, 0, DateTimeKind.Utc);
 
+    // A trusted program carries the discount the engine took off: the usual 30, or all there was to take when less was counted.
     private static ProfileSnapshot Snap(int score, bool trusted = false, bool contained = false, bool skipped = false, string wouldNot = "") => new()
     {
         Pid = 100, ProcessName = "app.exe", ImagePath = @"C:\Program Files\App\app.exe", Score = score, PeakScore = score,
         Contained = contained, ContainmentSkipped = skipped, WouldNotContain = wouldNot, Trusted = trusted,
+        TrustDiscount = trusted ? Math.Min(30, score) : 0,
         SuspendedByAnalyst = false, Terminated = false,
-        Reasons = Array.Empty<string>(), StagedArchives = Array.Empty<string>(),
+        Reasons = trusted ? new[] { "[-30] Signed by a trusted publisher" } : Array.Empty<string>(), StagedArchives = Array.Empty<string>(),
         FirstSeenUtc = T0, LastUpdatedUtc = T0, StartedUtc = T0, StartSeen = true,
     };
 
@@ -221,18 +223,20 @@ public sealed class WouldContainHonestyTests : IDisposable
     public void A_Trusted_Program_Shows_The_Score_After_The_Discount_And_Says_How_It_Adds_Up()
     {
         var signed = Snap(85, trusted: true);
-        Assert.Equal(55, VerdictDisplay.Score(signed, 30));
-        Assert.Equal("85 points of activity, minus 30 because a trusted publisher signed it. The verdict uses 55.", VerdictDisplay.ScoreNote(signed, 30));
+        Assert.Equal(55, VerdictDisplay.Score(signed));
+        Assert.Equal("85 points of activity, minus 30 because a trusted publisher signed it. The verdict uses 55.", VerdictDisplay.ScoreNote(signed));
 
         var low = Snap(20, trusted: true);                               // never below zero, as in the engine
-        Assert.Equal(0, VerdictDisplay.Score(low, 30));
-        Assert.Equal("20 points of activity, minus 20 because a trusted publisher signed it. The verdict uses 0.", VerdictDisplay.ScoreNote(low, 30));
+        Assert.Equal(0, VerdictDisplay.Score(low));
+        Assert.Equal("20 points of activity, minus 20 because a trusted publisher signed it. The verdict uses 0.", VerdictDisplay.ScoreNote(low));
 
         var unsigned = Snap(85);
-        Assert.Equal(85, VerdictDisplay.Score(unsigned, 30));
-        Assert.Equal("", VerdictDisplay.ScoreNote(unsigned, 30));
-        Assert.Equal("", VerdictDisplay.ScoreNote(signed, 0));          // a discount of zero takes nothing off
-        Assert.Equal(85, VerdictDisplay.Score(signed, -5));
+        Assert.Equal(85, VerdictDisplay.Score(unsigned));
+        Assert.Equal("", VerdictDisplay.ScoreNote(unsigned));
+        // A discount of zero takes nothing off and the snapshot lists no signature discount: nothing to explain.
+        var none = signed with { TrustDiscount = 0, Reasons = Array.Empty<string>() };
+        Assert.Equal("", VerdictDisplay.ScoreNote(none));
+        Assert.Equal(85, VerdictDisplay.Score(none));
     }
 
     [Fact]
@@ -260,12 +264,13 @@ public sealed class WouldContainHonestyTests : IDisposable
         Assert.True(snap.Trusted);
         Assert.False(snap.Contained);                                    // the verdict used the discounted score
         Assert.True(snap.Score >= 70, $"raw score {snap.Score} should be at or over the contain score");
-        Assert.Equal(snap.Score - 30, VerdictDisplay.Score(snap, 30));
-        Assert.True(VerdictDisplay.Score(snap, 30) < 70);
+        Assert.Equal(30, snap.TrustDiscount);                            // the engine says what it took off: the row reads it
+        Assert.Equal(snap.Score - 30, VerdictDisplay.Score(snap));
+        Assert.True(VerdictDisplay.Score(snap) < 70);
         // A flagged row is never "safe": a trusted program is grey, so green stays the colour of what is healthy.
-        Assert.Equal("neutral", VerdictDisplay.Severity(snap, 70, 30));
+        Assert.Equal("neutral", VerdictDisplay.Severity(snap, 70));
         // The reasons the row lists add up to the number it shows.
-        Assert.Equal(VerdictDisplay.Score(snap, 30), snap.ReasonLog.Sum(r => r.Points));
+        Assert.Equal(VerdictDisplay.Score(snap), snap.ReasonLog.Sum(r => r.Points));
     }
 
     // ================================================================ the Dashboard is wired to it
@@ -274,15 +279,15 @@ public sealed class WouldContainHonestyTests : IDisposable
     public void The_Dashboard_Row_Takes_Its_Score_State_And_Colour_From_This_Logic()
     {
         string rows = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "Rows.cs"));
-        Assert.Contains("Score = VerdictDisplay.Score(s, trustDiscount);", rows);
+        Assert.Contains("Score = VerdictDisplay.Score(s);", rows);
         Assert.Contains("State = VerdictDisplay.State(s, monitorOnly);", rows);
-        Assert.Contains("Severity = VerdictDisplay.Severity(s, containAt, trustDiscount);", rows);
+        Assert.Contains("Severity = VerdictDisplay.Severity(s, containAt);", rows);
         Assert.DoesNotContain("        Score = s.Score;", rows);
 
         string vm = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "MainViewModel.cs"));
         Assert.Contains("_trustDiscount = Math.Max(0, detection.TrustDiscount);", vm);
-        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount)", vm);
-        Assert.Contains("row.Update(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount)", vm);
+        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer)", vm);
+        Assert.Contains("row.Update(s, ContainAt, IsMonitorOnly, _explainer)", vm);
         Assert.Contains("ContainedCount = IsMonitorOnly ? VerdictDisplay.WouldContainCount(snaps) : contained;", vm);
 
         string dash = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "DashboardView.xaml"));

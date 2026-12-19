@@ -22,7 +22,7 @@ public class InstallerUpgradeTests
     {
         var doc = Package();
         var feature = doc.Descendants(Wix + "Feature").Single(x => Attr(x, "Id") == name);
-        Assert.Equal("Companions", Attr(feature.Parent!, "Id"));
+        Assert.Equal("Package", feature.Parent!.Name.LocalName);     // a feature of its own, not a child of a group (#105, InstallerLookTests)
         if (name == "AvBridge")
         {
             // Selected on every install (decision D6): the shipped config's Defender detections and second opinion need it.
@@ -81,7 +81,6 @@ public class InstallerUpgradeTests
         var shipped = BruceEDR.Configuration.ConfigLoader.Load(TeachingFixtures.RepoFile("bruce.config.json"));
         Assert.NotEmpty(BruceEDR.Security.AvBridgeNotice.Wanted(shipped.Integrations));
         Assert.Equal("1", Attr(Feature("AvBridge"), "Level"));
-        Assert.Equal("1", Attr(Feature("Companions"), "Level"));
         Assert.DoesNotContain(doc.Descendants(Wix + "Property"), p => Attr(p, "Id") == "INSTALLLEVEL");
 
         // Scout and the Forwarder stay out of a fresh install; nothing in the shipped config needs them.
@@ -337,7 +336,8 @@ public class InstallerUpgradeTests
         var step = actions.Single(c => Attr(c, "Action") == "RefuseScoutRemoval");
         Assert.Equal("CostFinalize", Attr(step, "After"));
         var check = actions.Single(c => Attr(c, "Action") == "CheckScoutRemoval");
-        Assert.Equal("BRUCE_SCOUT_LOCKDOWN AND " + Attr(check, "Condition"), Attr(step, "Condition"));
+        // Either the record (an elevated window can see it) or the note any window can see (the next test).
+        Assert.Equal("(BRUCE_SCOUT_LOCKDOWN OR BRUCE_SCOUT_LOCKDOWN_NOTE) AND " + Attr(check, "Condition"), Attr(step, "Condition"));
         Assert.Equal("!Scout=3 AND &Scout=2", Attr(check, "Condition"));
 
         // The check as SYSTEM stays and fails closed: it also sees the file when the wizard could not (a window without elevation).
@@ -348,6 +348,46 @@ public class InstallerUpgradeTests
         Assert.Equal("RemoveScoutService", Attr(check, "Before"));
         Assert.EndsWith("BruceEDR.Scout.exe\" --lockdown-active",
             Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "CheckScoutRemoval"), "Value"));
+    }
+
+    [Fact]
+    public void The_Lockdown_Note_Is_Searched_For_Where_A_Window_That_Is_Not_Elevated_Can_Look()
+    {
+        // #102: the Scout folder is SYSTEM and Administrators only, and a process that is not elevated gets access denied from FindFirstFile
+        // there even for an exact name (proved with a medium-integrity process), so the search for state.json finds nothing from such a
+        // window. The note is in a folder of its own that every account may list; this is the package's half of that, the store's half is in
+        // ScoutLockdownMarkerTests.
+        var doc = Package();
+        var prop = doc.Descendants(Wix + "Property").Single(p => Attr(p, "Id") == "BRUCE_SCOUT_LOCKDOWN_NOTE");
+        Assert.Equal("yes", Attr(prop, "Secure"));          // found by the wizard (client side), used by the server's sequence
+        var folder = Assert.Single(prop.Elements(Wix + "DirectorySearch"));
+        Assert.Equal(@"[CommonAppDataFolder]BruceEDR\scout\public", Attr(folder, "Path"));
+        Assert.Equal("0", Attr(folder, "Depth"));
+        Assert.Equal(BruceEDR.Scout.ScoutPaths.MarkerFileName, Attr(Assert.Single(folder.Elements(Wix + "FileSearch")), "Name"));
+
+        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var machine = BruceEDR.Scout.ScoutPaths.Machine;
+        Assert.Equal(Path.Combine(programData, "BruceEDR", "scout", "public", "scout-lockdown.flag"), machine.LockdownMarker, ignoreCase: true);
+        // A folder of its own, one level below the private one: searching the private folder itself would find nothing from such a window.
+        Assert.Equal(machine.Root, Path.GetDirectoryName(machine.PublicFolder), ignoreCase: true);
+        Assert.NotEqual(Attr(doc.Descendants(Wix + "DirectorySearch").Single(d => Attr(d, "Id") == "ScoutStateFolder"), "Path"), Attr(folder, "Path"));
+
+        // The searches are public, upper case and secure, so the server side sees what the client side found.
+        var secure = doc.Descendants(Wix + "Property").Where(p => Attr(p, "Id").StartsWith("BRUCE_SCOUT_LOCKDOWN", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, secure.Count);
+        Assert.All(secure, p => { Assert.Equal("yes", Attr(p, "Secure")); Assert.Equal(Attr(p, "Id").ToUpperInvariant(), Attr(p, "Id")); });
+    }
+
+    [Fact]
+    public void The_Companions_Page_Says_What_The_Installer_Does_When_A_Lockdown_Is_In_Force()
+    {
+        string page = File.ReadAllText(TeachingFixtures.RepoFile("docs", "COMPANIONS.md"));
+        // The note the installer looks for, under the folder and the name the code and the package use.
+        Assert.Contains(@"scout\public\" + BruceEDR.Scout.ScoutPaths.MarkerFileName, page);
+        Assert.Contains("works from a window that is not elevated too", page);
+        Assert.Contains("holds no secret", page);
+        Assert.Contains("still refuses, a step later and as SYSTEM", page);
+        Assert.DoesNotContain("The installer can only see the lockdown record when it runs with administrator rights", page);   // the limit it had
     }
 
     // ------------------------------------------------------------ #103: an upgrade keeps a stopped companion stopped
@@ -377,6 +417,105 @@ public class InstallerUpgradeTests
             Assert.Equal("CostFinalize", Attr(arg, "After"));                    // set before the commands that use them are put together
             Assert.Contains(Attr(arg, "Id"), char.IsLower);                       // private: a command line cannot add words to a SYSTEM command
         }
+    }
+
+    [Fact]
+    public void The_Companions_Page_Says_Plainly_What_An_Upgrade_Does_To_A_Stopped_Service_And_The_Words_It_Quotes_Are_The_Code_s()
+    {
+        string page = File.ReadAllText(TeachingFixtures.RepoFile("docs", "COMPANIONS.md"));
+        Assert.Contains("A companion service you stopped stays stopped through a repair or an upgrade", page);
+        Assert.Contains("an upgrade from 3.9.2 or earlier (those versions keep no record, so their stopped services are started again)", page);
+        Assert.Contains("A fresh install, and a feature added later, always start the service", page);
+        Assert.Contains("The core service is not a companion and does not follow this rule", page);
+        Assert.Contains("A repair you cancel half way is undone the same way", page);
+        Assert.Contains("leave no BruceEDR key in the registry", page);
+        Assert.Contains("An empty key that 3.9.3 to 3.11.0 left behind", page);
+        Assert.Contains("no file is left to be deleted at the next restart", page);
+        Assert.Contains("whether they were running or not", page);
+        Assert.Contains("A new MSI install selects the antivirus bridge and leaves Scout and the Forwarder out", page);
+        Assert.DoesNotContain("A new MSI install defaults to core only", page);   // true until 3.11.0 (the bridge is selected now)
+
+        // The sentence the installer's log shows is quoted from the code, not remembered.
+        string code = File.ReadAllText(TeachingFixtures.RepoFile("Companions", "CompanionService.cs"));
+        Assert.Contains("installed and left stopped, as it was before the upgrade", code);
+        Assert.Contains("installed and left stopped, as it was before the upgrade", page);
+        Assert.Contains("(a version before 3.9.3 keeps none)", code);
+
+        // The core service really is started every time (ServiceControl.Install ends in sc start), which is what the page says.
+        string hosting = File.ReadAllText(TeachingFixtures.RepoFile("Hosting", "Hosting.cs"));
+        Assert.Contains("int start = Sc(\"start\", svc);", hosting);
+    }
+
+    // ------------------------------------------------------------ #108: a cancelled repair does not leave a service holding files
+
+    [Theory]
+    [InlineData("Scout")]
+    [InlineData("Forwarder")]
+    [InlineData("AvBridge")]
+    public void A_Service_A_Repair_Starts_Again_Is_Stopped_Before_A_Rollback_Puts_The_Old_Files_Back(string name)
+    {
+        var doc = Package();
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
+        XElement Set(string id) => doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id);
+        string undo = "RollbackResume" + name + "Service", resume = "Resume" + name + "Service";
+
+        // A rollback action: runs only when the install is rolled back, as SYSTEM, never fatal. Windows Installer wants it to PRECEDE the
+        // deferred action it undoes, and a rollback runs in the reverse order, so it runs before the files are put back.
+        var action = CustomAction(doc, undo);
+        Assert.Equal("rollback", Attr(action, "Execute"));
+        Assert.Equal("no", Attr(action, "Impersonate"));
+        Assert.Equal("ignore", Attr(action, "Return"));
+        var step = actions.Single(c => Attr(c, "Action") == undo);
+        Assert.Equal(resume, Attr(step, "Before"));
+        var resumeStep = actions.Single(c => Attr(c, "Action") == resume);
+        Assert.Equal("InstallFiles", Attr(resumeStep, "After"));              // it undoes a start that happens once the files are written
+        Assert.Equal(Attr(resumeStep, "Condition"), Attr(step, "Condition"));
+        Assert.Equal(Attr(step, "Condition"), Attr(Set(undo), "Condition"));
+        Assert.Equal("execute", Attr(Set(undo), "Sequence"));
+        string command = Attr(Set(undo), "Value").Replace("&quot;", "\"");
+        Assert.Equal("\"[CompanionDir]BruceEDR." + name + ".exe\" --stop-for-rollback", command);
+
+        // It stops the service and does nothing else: the rollback resume (scheduled before the pause) starts it again from the old files,
+        // so it must not remove the service, and it must not be the pause, which deletes the record that resume needs.
+        Assert.DoesNotContain("--uninstall", command);
+        Assert.DoesNotContain("--pause-for-repair", command);
+        var restart = actions.Single(c => Attr(c, "Action") == "Rollback" + name + "Repair");
+        Assert.Equal("Pause" + name + "Service", Attr(restart, "Before"));
+        Assert.Contains("--resume-after-repair", Attr(Set("Rollback" + name + "Repair"), "Value"));
+    }
+
+    [Fact]
+    public void The_Core_Service_A_Repair_Starts_Again_Is_Removed_Before_A_Rollback_Puts_The_Old_Files_Back()
+    {
+        var doc = Package();
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
+        XElement Set(string id) => doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id);
+
+        var action = CustomAction(doc, "RollbackRestoreBruceService");
+        Assert.Equal("rollback", Attr(action, "Execute"));
+        Assert.Equal("no", Attr(action, "Impersonate"));
+        Assert.Equal("ignore", Attr(action, "Return"));
+        var step = actions.Single(c => Attr(c, "Action") == "RollbackRestoreBruceService");
+        Assert.Equal("RestoreBruceService", Attr(step, "Before"));
+        // Repair only (the condition of StopBruceForRepair): an upgrade is a different rollback and is left as it was.
+        Assert.Equal(Attr(actions.Single(c => Attr(c, "Action") == "StopBruceForRepair"), "Condition"), Attr(step, "Condition"));
+        Assert.Equal(Attr(step, "Condition"), Attr(Set("RollbackRestoreBruceService"), "Condition"));
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause", Attr(Set("RollbackRestoreBruceService"), "Value").Replace("&quot;", "\""));
+        // RollbackBruceRepair (create and start it again) is scheduled before StopBruceForRepair, so a rollback runs it after the files are back.
+        Assert.Equal("StopBruceForRepair", Attr(actions.Single(c => Attr(c, "Action") == "RollbackBruceRepair"), "Before"));
+        Assert.Equal("--install --no-pause", Attr(Set("RollbackBruceRepair"), "Value").Replace("&quot;", "\"").Split("BruceEDR.exe\" ")[1]);
+    }
+
+    [Fact]
+    public void Every_Action_That_Starts_A_Service_After_The_Files_Are_Written_In_A_Repair_Has_A_Rollback_Stop_Scheduled_Before_It()
+    {
+        // The drift guard: a companion added to the package later gets the same pair, or this names it.
+        var doc = Package();
+        var ids = doc.Descendants(Wix + "CustomAction").Select(c => Attr(c, "Id")).ToHashSet();
+        var resumes = ids.Where(i => i.StartsWith("Resume", StringComparison.Ordinal) && i.EndsWith("Service", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, resumes.Count);
+        foreach (string resume in resumes) Assert.Contains("Rollback" + resume, ids);
+        Assert.Contains("RollbackRestoreBruceService", ids);
     }
 
     // ------------------------------------------------------------ things XML itself rejects

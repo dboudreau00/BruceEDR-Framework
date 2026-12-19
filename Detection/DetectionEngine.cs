@@ -142,6 +142,14 @@ public sealed class EngineDependencies
     public Func<string, string?>? IdentifyPlatformImage { get; init; }
 
     /// <summary>
+    /// True when the process running as a pid now is the Windows Installer's own service instance: the genuine msiexec.exe at its
+    /// own place, running under a service account and started by the real services.exe (Security/PlatformImages). The engine adds
+    /// the one fact the process-access signal does not carry, the command line, before it lets that instance open LSASS. Null, the
+    /// default, means nothing is ever treated as one, so a test or a replay scores everything.
+    /// </summary>
+    public Func<int, bool>? IdentifyInstallerService { get; init; }
+
+    /// <summary>
     /// The signature, publisher, location and protection of a process's image (pid 0 for one that has
     /// exited: judged by its own path alone). Null, the default, knows nothing, so a test or a replay,
     /// whose pids are not this machine's, scores everything.
@@ -366,6 +374,12 @@ public sealed class DetectionEngine
 
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
             return results;
+
+        // The agent's own file events say nothing about any program, and answering one must cost no disk access: what the agent
+        // reads to answer is a file event of its own, which comes back here, and an answer that reads the disk for every one of
+        // its own events never ends (it ran the idle agent at one full core once a path with a tilde in it, a Windows catalog
+        // file, had been touched). They are dropped before their path is looked at.
+        if (s.Kind is SignalKind.FileCreate && s.Pid > 0 && s.Pid == _deps.SelfPid) return results;
 
         // Only BruceEDR's own writes are excused there: an unattributed watcher event (pid 0, the session save) or a
         // write by this process. Another process writing into BruceEDR's folders is still seen and scored.
@@ -648,7 +662,8 @@ public sealed class DetectionEngine
             if (onlyContained) { if (!p.Contained) continue; }
             // A watchlist conviction is contained at score 0, so "all flagged" must not filter
             // on score alone: it hid those processes from the GUI table and `list all`.
-            else if (p.Score < _warn && !p.Contained) continue;
+            // A program the analyst froze stays listed whatever its score has become: Release is offered on its row.
+            else if (p.Score < _warn && !p.Contained && !HeldByAnalyst(p)) continue;
             list.Add(ToSnapshot(p));
         }
         // A flagged process that exited and whose pid another process then took is a tombstone. It stays listed (as
@@ -738,7 +753,7 @@ public sealed class DetectionEngine
             int back = Math.Min(points, p.Score);
             if (back <= 0) continue;
             p.Add(-back, $"Taken back: your exception for {rule} on this program{NoteOf(exception)}", rule, Array.Empty<string>(), now);
-            if (recovery) p.UndiscountedPoints = Math.Max(0, p.UndiscountedPoints - back);
+            if (recovery || p.FiredOnce.Contains(UndiscountedKey + rule)) p.UndiscountedPoints = Math.Max(0, p.UndiscountedPoints - back);
             taken = true;
         }
         if (!taken) return;
@@ -848,6 +863,20 @@ public sealed class DetectionEngine
         return parent is null ? "" : FullImageOf(parent);
     }
 
+    /// <summary>
+    /// The program that started <paramref name="p"/> as a live profile: the one the process tree's start- and exit-checked lineage
+    /// names, still running under the pid it had. Null when that cannot honestly be told (no tree, a parent the tree never saw, a
+    /// parent that has exited, whose file can no longer be asked, a pid that now holds another process). The parent fields of a
+    /// rule (<c>parentSigned</c>, <c>parentInstalled</c>) read its signature and place; a fact that cannot be told is false, so an
+    /// exception written on one never covers a parent nobody could name.
+    /// </summary>
+    private ThreatProfile? ParentProfileOf(ThreatProfile p)
+    {
+        if (p.ParentPid <= 0 || _deps.Tree is not { } tree || !OwnsPid(p) || tree.Get(p.Pid) is null) return null;
+        var parent = tree.Ancestors(p.Pid, 1).FirstOrDefault();
+        return parent is null ? null : NodeProfile(parent);
+    }
+
     /// <summary>The image's SHA-256 through the host's cached hasher, or null when it cannot be read.</summary>
     private string? ImageSha256(ThreatProfile p)
     {
@@ -936,7 +965,15 @@ public sealed class DetectionEngine
     // has exited after monitor mode merely reported it holds none, and keeping it would grow
     // the store with every short-lived process a monitor-mode workstation flags.
     private static bool HoldsContainment(ThreatProfile p)
-        => p.Contained && !p.Terminated && !(p.Exited && p.ContainmentSkipped);
+        => (p.Contained && !p.Terminated && !(p.Exited && p.ContainmentSkipped)) || HeldByAnalyst(p);
+
+    /// <summary>
+    /// A program an analyst froze from the Dashboard (Suspend) that is still there to be released. It is held like a contained
+    /// one: not pruned, not evicted at the profile cap, not decayed and not dropped from the list, whatever its score, because the
+    /// row is where Release is offered and a process the agent forgot stays frozen. A process that has gone cannot be frozen, and
+    /// one the analyst ended is not suspended any more, so neither is held.
+    /// </summary>
+    private static bool HeldByAnalyst(ThreatProfile p) => p.SuspendedByAnalyst && !p.Terminated && !p.Exited;
 
     public bool SetTerminated(int pid)
     {
@@ -1298,7 +1335,10 @@ public sealed class DetectionEngine
             // Opening or deleting the key is not persistence; a value written into it is. Every per-user app that starts
             // with Windows writes its own Run value, so a signed program that is not a shell, script engine or proxy program
             // scores as the pack rule does (25); a shell or reg.exe doing it is the pack's run-key-write-from-lolbin (50).
-            if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail) && Repeats(p, "builtin-run-key", target))
+            // Windows servicing registers the autostart entries of the components it installs: a verified instance of it is the
+            // system doing that, as the pack rule says (the platform field).
+            if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail) && !WindowsWrites(p, Security.RegistryAreas.Autostart) &&
+                Repeats(p, "builtin-run-key", target))
                 Observe(p, SignedProgram(p) ? 25 : 40, $"Wrote an autostart registry key: {Trim(s.RegistryKey)}",
                         "builtin-run-key", Tech("T1547.001"), s.TimestampUtc);
         }
@@ -1310,18 +1350,33 @@ public sealed class DetectionEngine
         }
         else if (key.Contains(@"\services\") && key.Contains(@"\imagepath"))
         {
-            if (Repeats(p, "builtin-service-persistence", target))
+            // The service control manager writes the key for whoever created the service, and servicing for the services it
+            // installs: verified, they are not the program that asked. Any other program that writes it is, an installer included.
+            if (!WindowsWrites(p, Security.RegistryAreas.Services) && Repeats(p, "builtin-service-persistence", target))
                 Observe(p, 40, $"Created or repointed a service image path: {Trim(s.RegistryKey)}",
                         "builtin-service-persistence", Tech("T1543.003"), s.TimestampUtc);
         }
         else if (key.Contains(@"\windows\currentversion\policies\system") ||
                  key.Contains(@"\windows defender\") || key.Contains(@"\policies\microsoft\windows defender"))
         {
-            if (Repeats(p, "builtin-impair-defenses", target))
+            // Group Policy and device management apply these values, servicing sets Defender's defaults, Defender keeps its own state
+            // (and updates its signatures through MpCmdRun): a verified instance of one of them is the system at work. Never for the
+            // exclusions: a path added there is scored whoever writes it, because Defender writes it for whoever asked it to.
+            bool exclusions = key.Contains(@"\windows defender\exclusions\");
+            if ((exclusions || !WindowsWrites(p, Security.RegistryAreas.Settings)) && Repeats(p, "builtin-impair-defenses", target))
                 Observe(p, 35, $"Modified a security policy key: {Trim(s.RegistryKey)}",
                         "builtin-impair-defenses", Tech("T1562.001"), s.TimestampUtc);
         }
     }
+
+    /// <summary>
+    /// A verified Windows component, writing a part of the registry as part of its ordinary work (<see cref="Security.PlatformImages.Writes"/>):
+    /// the genuine file at its own place, started the way Windows starts it. Never a process name, and never a program that
+    /// runs whatever it is handed (those are not in the table), so a copy of a Windows file and a shell writing the same value
+    /// are scored as before.
+    /// </summary>
+    private bool WindowsWrites(ThreatProfile p, Security.RegistryAreas area)
+        => !IsHost(p) && Security.PlatformImages.Writes(PlatformOf(p), area);
 
     private static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -1420,6 +1475,10 @@ public sealed class DetectionEngine
         bool changesTarget = Monitoring.MonitorSupport.IsInjectionCapableAccess(s.DesiredAccess);
         if (target.Contains("lsass"))
         {
+            // The Windows Installer's own service instance opens every process, LSASS included, with full rights to see which files
+            // are in use (#96): any mask, but only that instance and only LSASS. The msiexec a user starts, msiexec run as SYSTEM
+            // by anything but the service control manager and a copy of it are scored like any other program.
+            if (IsInstallerService(p)) return;
             // WMI and the Defender engine read LSASS as part of their work (0x410, GENERIC_READ), and
             // the access mask is the same one a dumper asks for. What tells them apart is whose code
             // asks: a read from the genuine component, at its own location in a folder no standard user
@@ -1722,6 +1781,41 @@ public sealed class DetectionEngine
         return p.PlatformName ?? "";
     }
 
+    /// <summary>
+    /// The Windows Installer's own service instance: msiexec.exe started by the real services.exe under a service account with
+    /// exactly the command line <c>msiexec.exe /V</c> (#96). Two kinds of fact: what the process was started with, which only its
+    /// own start event carries (a process-access signal names neither folder nor command line), and what Windows says about the
+    /// process now (the genuine file at its own place, the account, the parent), read once, while the process exists and holds
+    /// its pid. Anything that cannot be read, a process that has gone and a missing lookup all say no.
+    /// </summary>
+    private bool IsInstallerService(ThreatProfile p)
+    {
+        if (!Security.PlatformImages.IsInstallerServiceCommandLine(p.CommandLine)) return false;
+        if (p.InstallerService is { } known) return known;
+        bool yes;
+        try
+        {
+            yes = _deps.IdentifyInstallerService is { } lookup && !p.Exited && OwnsPid(p) &&
+                  LiveIsThisProcess(p.Pid, p.StartedUtc) && lookup(p.Pid);
+        }
+        catch { yes = false; }
+        p.InstallerService = yes;
+        return yes;
+    }
+
+    /// <summary>
+    /// What a rule's <c>platform</c> field reads: the Windows component the process verifiably is, or, for the Windows
+    /// Installer's service instance only, the name <see cref="Security.PlatformImages.InstallerServiceName"/>. It is not
+    /// <see cref="PlatformOf"/>, which the built-in checks read: a platform name there excuses a process for every kind of
+    /// target, and this instance is let off for LSASS only.
+    /// </summary>
+    private string PlatformTokenOf(ThreatProfile p)
+    {
+        string platform = PlatformOf(p);
+        if (platform.Length > 0) return platform;
+        return IsInstallerService(p) ? Security.PlatformImages.InstallerServiceName : "";
+    }
+
     private void RuleScript(ThreatProfile p, Signal s)
     {
         string script = s.ScriptText ?? "";
@@ -1769,6 +1863,9 @@ public sealed class DetectionEngine
     ///
     /// A rule that may fire more than once per process scores once per target (the file, registry value, name, address,
     /// process or script body it matched) and for a few targets, as the built-ins do.
+    ///
+    /// Only a built-in observation joins rules into a group. Two rules that share a technique with no built-in observation
+    /// between them (a pack rule and a Sigma copy of it, say) are separate groups, and both score.
     /// </summary>
     private void EvaluateDeclarativeRules(ThreatProfile p, Signal s)
     {
@@ -1832,7 +1929,7 @@ public sealed class DetectionEngine
         {
             if (!keep[h + j]) continue;
             var m = matches[j];
-            ScoreNow(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc);
+            ScoreNow(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc, m.Rule.Undiscounted);
         }
     }
 
@@ -1886,11 +1983,14 @@ public sealed class DetectionEngine
             Trusted = p.Trusted,
             OwnStoreExemption = _deps.OwnStoreExemption?.Invoke() == true,
             OwnStoreLookup = path => OwnsStore(p, path),
-            PlatformLookup = () => PlatformOf(p),
+            PlatformLookup = () => PlatformTokenOf(p),
             BrowserLookup = () => IsBrowser(p),
             ImagePathLookup = () => FullImagePathOf(p),
             SignedProgramLookup = () => SignedProgram(p),
-            InstalledProgramLookup = () => InstalledProgram(p)
+            InstalledProgramLookup = () => InstalledProgram(p),
+            ParentPathLookup = () => ParentImageOf(p),
+            ParentSignedLookup = () => ParentProfileOf(p) is { } parent && SignedProgram(parent),
+            ParentInstalledLookup = () => ParentProfileOf(p) is { } parent && InstalledProgram(parent)
         };
 
         try { return engine.Evaluate(s, ctx); }
@@ -2007,8 +2107,9 @@ public sealed class DetectionEngine
     private bool IsOwnFile(string? path)
     {
         if (string.IsNullOrEmpty(path) || _opt.OwnFolders.Count == 0) return false;
-        // "..\" segments must not walk a path into, or out of, one of the folders by its spelling.
-        try { path = Path.GetFullPath(path); } catch { return false; }
+        // "..\" segments must not walk a path into, or out of, one of the folders by its spelling. By its spelling alone: the
+        // usual Path.GetFullPath reads the disk for a name with a tilde in it (SafePaths.SpelledFullPath says how).
+        try { path = Security.SafePaths.SpelledFullPath(path); } catch { return false; }
         foreach (var folder in _opt.OwnFolders)
         {
             string f = folder.EndsWith('\\') ? folder : folder + "\\";
@@ -2259,13 +2360,25 @@ public sealed class DetectionEngine
         // reading this repository. Those alone no longer score: a stealer-specific string or a YARA rule
         // has to be among the hits, or three of the common words at once.
         var distinct = hits.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        int common = distinct.Count(h => IocDatabase.CommonMemoryStrings.Contains(h, StringComparer.OrdinalIgnoreCase));
-        if (common == distinct.Count && common < 3) return results;
+        var specific = distinct.Where(h => !IocDatabase.CommonMemoryStrings.Contains(h, StringComparer.OrdinalIgnoreCase)).ToList();
+        // A shell, script engine or proxy program's memory holds whatever text it handled: its own command line, the script it
+        // runs, a file it read (a flagged PowerShell in the lab held "exfil" and "getasynckeystate" though its scripts did not).
+        // Common words never score for it, however many; it needs a stealer-specific string or a YARA rule, and only those
+        // add to the points (#130). Another program is read as before.
+        bool host = IsHost(p);
+        if (specific.Count == 0 && (host || distinct.Count < 3)) return results;
         // A signed program installed where only administrators write is not scored for what its memory holds; a shell,
         // script engine or proxy program is: its memory holds whatever script it is running.
         if (InstalledProgram(p)) return results;
-        Score(p, 20 + 5 * Math.Min(hits.Count, 6), "Memory IOC(s): " + string.Join(", ", hits.Select(DefangMemoryHit)),
-              "builtin-memory-ioc", Tech("T1055", "T1005"), now);
+        int counted = host ? specific.Count : hits.Count;
+        string line = host
+            ? "Memory IOC(s): " + string.Join(", ", specific.Select(DefangMemoryHit)) +
+              (distinct.Count > specific.Count
+                  ? " (not counted in a script host's memory: " +
+                    string.Join(", ", distinct.Except(specific, StringComparer.OrdinalIgnoreCase).Select(DefangMemoryHit)) + ")"
+                  : "")
+            : "Memory IOC(s): " + string.Join(", ", hits.Select(DefangMemoryHit));
+        Score(p, 20 + 5 * Math.Min(counted, 6), line, "builtin-memory-ioc", Tech("T1055", "T1005"), now);
         var r = Decide(p, "MemoryScan", now);
         if (r is not null) results.Add(r);
         return results;
@@ -2299,7 +2412,7 @@ public sealed class DetectionEngine
     }
 
     private void ScoreNow(ThreatProfile p, int points, string reason, string ruleId,
-                          IReadOnlyList<string> techniques, DateTime nowUtc)
+                          IReadOnlyList<string> techniques, DateTime nowUtc, bool undiscounted = false)
     {
         // Nothing adds up for a program the operator allowed, or for a process Windows runs protected:
         // only Windows and signed security software can be one, and an antivirus writing into other
@@ -2325,13 +2438,16 @@ public sealed class DetectionEngine
         p.Add(points, reason, ruleId, techniques, nowUtc);
         // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check. Its
         // points are not taken away again for a trusted signer: vssadmin, wbadmin and bcdedit are all signed by Microsoft.
-        if (points > 0 && !string.Equals(ruleId, RansomwareChainRuleId, StringComparison.Ordinal) &&
-            techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase))
-        {
-            p.UndiscountedPoints += points;
-            RecoveryInhibited(p, nowUtc);
-        }
+        bool recovery = points > 0 && !string.Equals(ruleId, RansomwareChainRuleId, StringComparison.Ordinal) &&
+                        techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase);
+        // A rule marked undiscounted (#114, #129) is explicit abuse: a valid signature of the tool is no evidence that this use is
+        // innocent, so its points are kept in the same way. Remembered by rule, so an exception that takes them back can say so.
+        if (points > 0 && undiscounted) p.FiredOnce.Add(UndiscountedKey + ruleId);
+        if (recovery || (points > 0 && undiscounted)) p.UndiscountedPoints += points;
+        if (recovery) RecoveryInhibited(p, nowUtc);
     }
+
+    private const string UndiscountedKey = "undiscounted:";
 
     /// <summary>
     /// Adopts the main image's full path from its ImageLoad when the profile only knows a
@@ -2354,6 +2470,8 @@ public sealed class DetectionEngine
         p.HashChecked = false;
         // So may the signature and location, when they were judged with no file to read: look once more.
         if (p.Standing is { ImagePath.Length: 0 }) p.Standing = null;
+        // The same for the platform check: its answer was "no" because there was no path to read. Ask again now there is one.
+        if (p.PlatformChecked && p.PlatformName is null) p.PlatformChecked = false;
     }
 
     /// <summary>
@@ -2864,7 +2982,8 @@ public sealed class DetectionEngine
     /// <summary>
     /// Keeps the profile store bounded. A signal storm against thousands of short-lived
     /// pids would otherwise grow the dictionary without limit between prunes. Contained
-    /// processes are never evicted -- losing one would silently release containment state.
+    /// processes, and processes an analyst froze, are never evicted -- losing one would
+    /// silently release containment state.
     /// </summary>
     private void EnforceProfileCap()
     {
@@ -2926,7 +3045,7 @@ public sealed class DetectionEngine
 
         foreach (var p in _profiles.Values)
         {
-            if (p.Contained || p.Score <= 0) continue;
+            if (p.Contained || HeldByAnalyst(p) || p.Score <= 0) continue;
             var elapsed = now - p.LastDecayUtc;
             if (elapsed < interval) continue;
 

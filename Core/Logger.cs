@@ -193,7 +193,8 @@ public sealed class Logger
             RuleIds = s.ReasonLog.Select(r => r.RuleId).Where(id => !string.IsNullOrEmpty(id))
                                  .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxEventRuleIds).ToArray(),
             Sha256 = s.Sha256,
-            ProcessStartUtc = s.StartSeen ? s.StartedUtc : null
+            ProcessStartUtc = s.StartSeen ? s.StartedUtc : null,
+            TrustDiscount = s.Trusted ? s.TrustDiscount : null,
         };
     }
 

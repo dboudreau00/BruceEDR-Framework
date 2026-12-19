@@ -2,6 +2,63 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.11.1] - 2026-12-18
+
+Every open issue, fixed: eighteen of them, from the installer's dialogs to the registry telemetry the persistence rules read. One of the fixes (live registry writes, #132) switches on detections that could never fire on a running PC before, so the rules around it were reviewed for what Windows writes itself.
+
+### Fixed
+
+**Detection**
+
+- **A valid signature no longer cancels the warning for explicit abuse (#114, #129).** With Microsoft on the trusted list a signed tool lost 30 points whatever it was doing, so a Microsoft program copied to a user folder and renamed `conhost.exe`, or `mshta.exe` fetching a remote payload, stayed under the warn line. Nine rules now keep their points under the discount: the PowerShell download cradle, certutil as a downloader, mshta and regsvr32 fetching remote content, wmic loading a remote style sheet, certutil under another name, a system process name in the wrong folder, an AMSI bypass and the UAC auto-elevation hijack. A rule opts in with `"undiscounted": true`. What management software trips in its ordinary work (an encoded PowerShell command, a scheduled task, a Run value, a build) stays discounted.
+- **The LSASS rules decide who may open LSASS by the verified image, never by a name (#113).** A dumper copied to a user folder under the name `msmpeng.exe` or `werfault.exe` was skipped by both rules. They now ask whether the process verifiably is that Windows component.
+- **An upgrade of BruceEDR with monitoring on no longer warns about LSASS (#96).** The Windows Installer's own service instance (`msiexec.exe /V`, started by the real service control manager under a service account, the genuine file) opens every process to see which files are in use. That one instance is no longer scored for opening LSASS. The msiexec a person starts, msiexec run as SYSTEM any other way and a copy of it are scored as before, and the Windows Installer stays a program that runs whatever it is given for everything else.
+- **`cmd /c vssadmin delete shadows /all /quiet` is one warning, on the program that runs the command (#111).** The recovery rules matched both the launcher and its child. A copy of `cmd.exe` in another folder is still scored, and the ransomware chain still sees the deletion.
+- **A console host (`conhost.exe`) no longer warns at 50 and 75 in console runs (#111, part 2).** The engine kept its first "not a Windows component" answer, made while it knew only the file name. It asks again when the full path arrives. Opens scored before the path arrived stay (25 each, below the warn line); a host whose opens all came before its path can still reach 75.
+- **A script host's memory needs a stealer-specific string to score (#130).** PowerShell and cmd hold ordinary words in memory all the time; only a string specific to a stealer scores for them now, 20 points plus 5 for each such string.
+- **The idle agent could settle at one full core (found in the lab pass).** The engine named the path of every file event of the agent's own with `Path.GetFullPath`. For a name with a tilde in it, and every Windows catalog file has some, that call asks the file system whether it is the short form of a longer name, which opens the file and each folder above it. Those opens are file events of the agent's own, which came back and were named the same way, so one touch of such a file kept the agent reading the disk for ever: about 30,000 signals a second, a full core, and most of the queue dropped. The agent's own file events are now dropped before their path is read, and the own-file check resolves the spelling of a path and nothing else.
+- **A program you froze stays listed until you release it.** An analyst-suspended process was forgotten ten minutes after its last signal while still frozen, so Release disappeared.
+- **A running engine does not load rule packs a standard user can change (#116),** when they are outside the install folder. It logs why, and `--doctor` reports a problem.
+- **Live registry writes reach the rules (#132).** On a running PC Windows reports a value write with the key's handle and the value's name, and no key name: the monitor reduced it to the bare value name and dropped it, so a program that wrote a Run value was never scored live, and neither were the services, Winlogon, Image File Execution Options and Defender keys. The monitor now reads the Windows registry event provider, which names the key object of every open, create and write, and places a write by the open that made its handle. A program that opens a key itself and writes to it, which is every program started after monitoring began, is placed with the whole key. An unsigned program that writes a Run value scores 40 and a signed one 25, with the full key in the reason. `HKU\<account>_Classes` is shown as the key it is, so the COM hijack and `ms-settings` rules match live. (The kernel's own registry session could not do this: it names a key only when Windows announces the key being created, and Windows refuses a live session the list of keys already open. It is kept as the fallback if the provider's session cannot start.)
+- **Windows writing its own settings is not scored by those rules.** A clean PC writes some of the keys the rules read: Group Policy applying Defender and account-control values, Windows servicing registering services, Defender keeping its state. A verified instance of those components (the genuine file at its own place, started the way Windows starts it) is not scored for the keys it writes in that work. Never by name: a copy elsewhere, PowerShell, `reg.exe`, an unsigned program and the Windows Installer are scored as before. The service-ImagePath rule no longer leaves out `msiexec.exe`, `trustedinstaller.exe` and `tiworker.exe` by name.
+
+**Desktop app**
+
+- **A Dashboard row leaves the list when its verdict no longer reaches warn and nothing holds the process (#131).** A signed program counted 50 minus the 30-point discount stayed listed as "Ended, score 20" until pruned, so one false positive could fill the list. A frozen, contained, suspended or terminated process stays. Incident triage makes a case only when the engine raised a verdict.
+- **Every screen shows the score the engine decided on.** The Dashboard row, its arithmetic line, the Incident triage case and its steps, the process map, Live events and the service's rows read the discount the verdict actually took, so a signed `vssadmin` that warns at 50 no longer reads "score 20", and its process-map node is amber, not green.
+- **The set-up replay of a scenario that comes with BruceEDR is judged by the lesson scores, warn 40 and contain 70 (#107),** so scenarios 03, 05, 07 and 08 end at the verdicts their lessons teach, and the banner says which scores are in force. A recording you load uses this PC's settings.
+- **The sentences that say what BruceEDR is doing wrap instead of ending in an ellipsis (#110),** including the replay banner and the sidebar card.
+- **A right-click on a Dashboard row selects that row before its menu opens.** The menu acted on the row selected earlier, and was greyed out right after you allowed a program.
+- Checked and already fixed in 3.9.3, now pinned by tests (#105): the sidebar at 150% scaling, heading levels, Ctrl+K typing, the File map note and the cost of Stop.
+
+**Installer**
+
+- **Removing Scout during a lockdown explains itself at the dialog even from a window that is not elevated (#102).** Scout keeps a small note any account can read, `scout\public\scout-lockdown.flag`, while a lockdown is in force: no secret, only that it is and since when.
+- **A repair you cancel half way no longer leaves 75 `TBD*.tmp` files and a pending restart (#108).** Each service a repair starts again has a rollback step that stops it before the old files come back.
+- **An upgrade, a repair and an uninstall no longer leave an empty `HKLM\SOFTWARE\BruceEDR\Repair` key (#109).** One left by 3.9.3 to 3.11.0 goes with the first record a later upgrade or repair forgets, or with `BruceEDR.exe --purge`.
+- **The Finish page's "Open BruceEDR" tick box no longer sits on a grey band, and the feature list no longer shows a "Companions" group with an installed icon while no companion is chosen (#105).**
+- **#103 stays as 3.9.3 made it:** an upgrade keeps a stopped service stopped. An upgrade from 3.9.2 or earlier still starts it, because those versions keep no record; `docs/COMPANIONS.md` says so.
+
+### Added
+
+- Rule fields `parentPath`, `parentSigned` and `parentInstalled` (#117): where the program that started the matched one runs from and whether it is signed or installed. The rule README shows how to write a narrow exception on the parent.
+- A warning or contain event for a trusted program's verdict carries an optional `TrustDiscount` field, the points the verdict took off `Score`. It is left out of every other event.
+- The registry monitor logs a summary 30 seconds after it starts, then every ten minutes while value writes arrive: values seen and values it could not place.
+- `--stop-for-rollback` on the three companion programs, the installer's own word for stopping a service before a cancelled repair puts the old files back.
+
+### Changed
+
+- **Scout, the Forwarder and the antivirus bridge are listed as features of their own,** without a "Companions" group. Their names, defaults and what an upgrade keeps are unchanged, so `ADDLOCAL=Core,Scout` and `REMOVE=Scout` work as before.
+- `docs/DETECTION_LAB.md` now says what the engine counts once: a built-in check and the pack rule describing the same signal, not a pack rule and its Sigma twin (#115).
+- Three more genuine Windows components are known by their verified file: `trustedinstaller.exe`, `tiworker.exe` and `mpcmdrun.exe`.
+
+### Known limits
+
+- Scoring the parent chain for a rule (the second half of #117) is not done: it would let any child raise the score of an installer, a service host or Explorer, which feeds containment. The new fields cover the narrow exception.
+- Nothing yet shows a Windows Defender signature-update key reaching the rules live; `MpDefenderCoreService.exe` and `MpSigStub.exe` are not on the verified list.
+- A cancelled fresh install or upgrade (not a repair) can still leave temporary files behind.
+- A write through a registry key the program opened before monitoring began is not placed and not scored. The agent counts those writes and says so in its log. A program started after monitoring began is placed, and the lab's own trace of such a program showed the whole chain.
+
 ## [3.11.0] - 2026-12-18
 
 Quiet out of the box. An audit ran 62 everyday activities (browsers, installers, package managers, sync clients, game launchers, backup agents, Windows services) through the real engine and the shipped rules under the neutral profile a new install starts on: 20 of them reached "Would contain" and 8 more warned. Now every ordinary one is quiet except Chocolatey's install line (a warning: it is a download-and-run line) and two kept by decision (see Known limits), while every attack case still warns or contains and every replay, education incident, rule challenge and self-test result is unchanged. A false positive can now be handled in two clicks without opening a hiding place.

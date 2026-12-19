@@ -24,7 +24,7 @@ public sealed class ProcessDetail
     public string Subtitle { get; init; } = "";
     public string Level { get; init; } = "info";
     public string State { get; init; } = "";
-    /// <summary>The score the verdict used: what the engine counted, minus the trusted-signer discount (<see cref="VerdictDisplay.Score(int, bool, int)"/>).</summary>
+    /// <summary>The score the verdict used: what the engine counted, minus what the verdict took off for a trusted publisher's signature (<see cref="VerdictDisplay.Score(ProcessInfo, int)"/>).</summary>
     public int Score { get; init; }
     /// <summary>What the engine counted before any discount.</summary>
     public int RawScore { get; init; }
@@ -435,8 +435,8 @@ public sealed class ProcessMapViewModel : ViewModelBase
             Name = p.Name.Length > 0 ? p.Name : $"pid {p.Pid}",
             Subtitle = $"pid {p.Pid}" + (p.User.Length > 0 ? " · " + p.User : ""),
             Level = p.Level, State = p.State, Image = p.Image, CommandLine = p.CommandLine,
-            Score = VerdictDisplay.Score(p.Score, p.Trusted, _hub.TrustDiscount), RawScore = p.Score,
-            ScoreNote = VerdictDisplay.ScoreNote(p.Score, p.Trusted, _hub.TrustDiscount),
+            Score = VerdictDisplay.Score(p, _hub.TrustDiscount), RawScore = p.Score,
+            ScoreNote = VerdictDisplay.ScoreNote(p, _hub.TrustDiscount),
             Parent = parent is null ? (p.ParentPid > 0 ? $"pid {p.ParentPid} (not seen)" : "") : $"{(parent.Name.Length > 0 ? parent.Name : "process")} (pid {parent.Pid})",
             Timing = timing, Reasons = p.Reasons, ReasonRows = ReasonRowsOf(p), Techniques = p.Techniques, Activity = bars,
             Files = string.Join(" · ", parts), FileCount = fileOps.Count,

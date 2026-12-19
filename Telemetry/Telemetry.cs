@@ -61,6 +61,16 @@ public sealed record BruceEvent
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Source { get; init; }
+
+    /// <summary>
+    /// What the verdict took off <see cref="Score"/> for a signature a trusted publisher made, as the engine took it: the usual discount (the
+    /// "[-30] Signed by a trusted publisher" reason), less when part of the score is one a signature does not excuse, or 0 when none came off.
+    /// Null for every event that is not about a trusted program's verdict, and left out of the JSON then, so the canonical form of every event
+    /// recorded before it existed, which the audit chain verifies, is unchanged. The desktop app's Live events and its rows from the service's
+    /// log read it, so they show the score the Dashboard shows.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? TrustDiscount { get; init; }
 }
 
 public interface IEventSink : IDisposable

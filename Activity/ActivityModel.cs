@@ -54,6 +54,7 @@ public sealed class ActivityModel
         public int Score, PeakScore;
         public string Level = "info", State = "";
         public bool Trusted;
+        public int? TrustDiscount;
         public string Signature = "";
         public IReadOnlyList<string> Reasons = Array.Empty<string>(), Techniques = Array.Empty<string>();
         public IReadOnlyList<ReasonEntry> ReasonLog = Array.Empty<ReasonEntry>();
@@ -700,19 +701,33 @@ public sealed class ActivityModel
                 p.Score = s.Score;
                 p.PeakScore = Math.Max(p.PeakScore, Math.Max(s.PeakScore, s.Score));
                 p.Trusted = s.Trusted;
+                p.TrustDiscount = s.Trusted ? s.TrustDiscount : null;
                 p.Signature = s.Signature;
                 p.Reasons = s.Reasons.TakeLast(8).ToArray();
                 p.ReasonLog = s.ReasonLog.TakeLast(8).ToArray();
                 p.Techniques = s.Techniques;
                 p.State = s.Terminated ? "Terminated" : s.SuspendedByAnalyst ? "Suspended"
                         : s.Contained ? ContainmentWord.Of(s, monitorOnly) : s.Score > 0 ? "Flagged" : "";
-                p.Level = s.Terminated ? "safe" : s.Contained ? "threat" : s.Trusted ? "safe"
-                        : s.Score >= containAt ? "threat" : s.Score > 0 ? "watch" : "info";
+                p.Level = LevelOf(s, containAt);
             }
             _flagged = _nodes.Values.Count(n => n.Score > 0);
             _version++;
         }
     }
+
+    /// <summary>
+    /// The colour of a node, from the engine's verdict about the process. A program a trusted publisher signed is drawn safe only while the
+    /// engine has raised nothing about it (it has no incident id) and its verdict stays under contain: the signature took off what a signature
+    /// takes off, and what is left is not worth a warning. When the verdict still warns, because part of the score is one a signature does not
+    /// excuse (switching off Windows recovery, for one), the node has the colour of that verdict, as any other program's has.
+    /// </summary>
+    private static string LevelOf(ProfileSnapshot s, int containAt)
+        => s.Terminated ? "safe"
+         : s.Contained ? "threat"
+         : s.Trusted && s.IncidentId.Length == 0 && s.VerdictScore < containAt ? "safe"
+         : s.VerdictScore >= containAt ? "threat"
+         : s.VerdictScore > 0 ? "watch"
+         : "info";
 
     /// <summary>The node a verdict is about: the one of its pid that started when it did (or, without a start time, the newest).</summary>
     private Proc? NodeFor(ProfileSnapshot s)
@@ -755,7 +770,7 @@ public sealed class ActivityModel
             {
                 Id = p.Id, Pid = p.Pid, ParentPid = p.ParentPid, ParentId = p.ParentId, Name = p.Name, Image = p.Image,
                 CommandLine = p.CommandLine, User = p.User, StartUtc = p.Start, ExitUtc = p.Exit, PreExisting = p.PreExisting,
-                Score = p.Score, PeakScore = p.PeakScore, Level = p.Level, State = p.State, Trusted = p.Trusted, Signature = p.Signature,
+                Score = p.Score, PeakScore = p.PeakScore, Level = p.Level, State = p.State, Trusted = p.Trusted, TrustDiscount = p.TrustDiscount, Signature = p.Signature,
                 Reasons = p.Reasons, ReasonLog = p.ReasonLog, Techniques = p.Techniques, Counts = (int[])p.Counts.Clone()
             }).ToArray();
 

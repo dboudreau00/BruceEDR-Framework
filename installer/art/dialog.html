@@ -1,12 +1,16 @@
 <!DOCTYPE html>
 <!-- The side panel of the installer's Welcome and Finish dialogs (WixUIDialogBmp), 493 x 312. Windows draws the
      dialog's black text from x = 180 to the right, so everything right of the brand panel stays light.
+     That light area is #F0F0F0 on purpose: the colour Windows paints a dialog's controls with (COLOR_BTNFACE, 240 240 240
+     in the default theme, measured from the Finish dialog in the lab). The tick box on the Finish dialog is a button control
+     and cannot be transparent (the Transparent attribute is for text controls), so on any other colour it sat on a visible
+     grey band (#105). Keep the bitmap's light area and the body background below equal.
      Render with: python installer/art/render.py -->
 <html>
 <head>
 <meta charset="utf-8">
 <style>
-  html, body { margin: 0; width: 493px; height: 312px; overflow: hidden; background: #FBFCFE; }
+  html, body { margin: 0; width: 493px; height: 312px; overflow: hidden; background: #F0F0F0; }
   body { font-family: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif; -webkit-font-smoothing: antialiased; position: relative; }
   .abs { position: absolute; }
   #panel { left: 0; top: 0; bottom: 0; width: 164px; overflow: hidden; background: #0C0E15; }

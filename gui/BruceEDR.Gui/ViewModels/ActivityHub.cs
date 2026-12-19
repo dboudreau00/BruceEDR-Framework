@@ -36,8 +36,9 @@ public sealed class ActivityHub : ViewModelBase
 
     /// <summary>
     /// detection.trustDiscount, which the engine takes off a trusted program's score each time it decides. The process map
-    /// shows the score the verdict used, as the Dashboard does. Set by the window from the config, then from the running engine;
-    /// a saved session is shown with today's value, because a session does not record the one it ran with.
+    /// shows the score the verdict used, as the Dashboard does, from the discount each verdict took (ProcessInfo.TrustDiscount).
+    /// This is only the stand-in for a program whose verdict recorded none: a session saved before 3.11.1 does not, and is shown with
+    /// today's value. Set by the window from the config, then from the running engine.
     /// </summary>
     public int TrustDiscount { get; set; }
 
