@@ -78,12 +78,22 @@
     <!-- Scout's lockdown record, the file the Scout program's own removal check reads (BruceEDR.Scout.exe, ScoutPaths.State). While
          it exists, removing Scout is refused: the code that undoes a lockdown lives in the Scout program. Found here, RefuseScoutRemoval
          below says so at the dialog, names the unlock command and stops before anything is changed. AppSearch looks with the rights of
-         the installer window, and the Scout folder is SYSTEM and Administrators only: a window that is not elevated cannot see the file.
-         Then the deferred CheckScoutRemoval still refuses, later, with the reason in the log only. Secure: found on the client side,
-         used on the server side. -->
+         the installer window, and the Scout folder is SYSTEM and Administrators only: a window that is not elevated cannot see the file
+         (the next property is for that window). The deferred CheckScoutRemoval, as SYSTEM, is the check that never misses. Secure: found
+         on the client side, used on the server side. -->
     <Property Id="BRUCE_SCOUT_LOCKDOWN" Secure="yes">
       <DirectorySearch Id="ScoutStateFolder" Path="[CommonAppDataFolder]BruceEDR\scout" Depth="0">
         <FileSearch Id="ScoutStateFile" Name="state.json" />
+      </DirectorySearch>
+    </Property>
+    <!-- The same fact where a window that is not elevated can look (#102). Such a window cannot list the Scout folder, and FindFirstFile
+         answers access denied even for an exact file name, so the search above finds nothing from it. While a lockdown is in force
+         Scout keeps a note, scout-lockdown.flag, in a folder of its own, scout\public, that every account may list and read and only
+         SYSTEM and Administrators change (ScoutPaths.LockdownMarker). It holds no secret, only that a lockdown is in force and since
+         when; it is written after the record and removed before it. Secure: found on the client side, used on the server side. -->
+    <Property Id="BRUCE_SCOUT_LOCKDOWN_NOTE" Secure="yes">
+      <DirectorySearch Id="ScoutNoteFolder" Path="[CommonAppDataFolder]BruceEDR\scout\public" Depth="0">
+        <FileSearch Id="ScoutNoteFile" Name="scout-lockdown.flag" />
       </DirectorySearch>
     </Property>
 
@@ -397,9 +407,9 @@
 
     <!-- Removing Scout during a lockdown, said where the person can read it (#102). An immediate error action (Windows Installer
          custom action type 19): in the wizard it shows this text in an error box, in a silent run it writes it to the log, and either
-         way the installation ends with 1603 before anything is changed. It runs only when AppSearch found the lockdown record
-         (BRUCE_SCOUT_LOCKDOWN, above); the deferred CheckScoutRemoval stays the check that never misses, as SYSTEM. The text is kept
-         short enough for the wizard's error box. -->
+         way the installation ends with 1603 before anything is changed. It runs only when AppSearch found the lockdown record or the
+         note that says there is one (BRUCE_SCOUT_LOCKDOWN and BRUCE_SCOUT_LOCKDOWN_NOTE, above); the deferred CheckScoutRemoval stays
+         the check that never misses, as SYSTEM. The text is kept short enough for the wizard's error box. -->
     <CustomAction Id="RefuseScoutRemoval"
                   Error="Scout was not removed and nothing was changed: a Scout lockdown is not finished, and only Scout can undo it. As administrator, run &quot;[CompanionDir]BruceEDR.Scout.exe&quot; --scout-unlock, then remove Scout again." />
     <!-- An upgrade keeps a companion service stopped when an administrator had stopped it, as a repair does (#103). The version being
@@ -444,7 +454,7 @@
     <CustomAction Id="InstallAvBridgeService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 
     <InstallExecuteSequence>
-      <Custom Action="RefuseScoutRemoval" After="CostFinalize" Condition="BRUCE_SCOUT_LOCKDOWN AND !Scout=3 AND &amp;Scout=2" />
+      <Custom Action="RefuseScoutRemoval" After="CostFinalize" Condition="(BRUCE_SCOUT_LOCKDOWN OR BRUCE_SCOUT_LOCKDOWN_NOTE) AND !Scout=3 AND &amp;Scout=2" />
       <Custom Action="CheckScoutRemoval" Before="RemoveScoutService" Condition="!Scout=3 AND &amp;Scout=2" />
       <Custom Action="RemoveScoutService" Before="RemoveFiles" Condition="!Scout=3 AND &amp;Scout=2" />
       <Custom Action="RollbackScoutRepair" Before="PauseScoutService" Condition="!Scout=3 AND NOT (&amp;Scout=2) AND (REINSTALL~=&quot;ALL&quot; OR REINSTALL&gt;&lt;&quot;Scout&quot; OR &amp;Scout=3)" />

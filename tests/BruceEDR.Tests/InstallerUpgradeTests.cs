@@ -337,7 +337,8 @@ public class InstallerUpgradeTests
         var step = actions.Single(c => Attr(c, "Action") == "RefuseScoutRemoval");
         Assert.Equal("CostFinalize", Attr(step, "After"));
         var check = actions.Single(c => Attr(c, "Action") == "CheckScoutRemoval");
-        Assert.Equal("BRUCE_SCOUT_LOCKDOWN AND " + Attr(check, "Condition"), Attr(step, "Condition"));
+        // Either the record (an elevated window can see it) or the note any window can see (the next test).
+        Assert.Equal("(BRUCE_SCOUT_LOCKDOWN OR BRUCE_SCOUT_LOCKDOWN_NOTE) AND " + Attr(check, "Condition"), Attr(step, "Condition"));
         Assert.Equal("!Scout=3 AND &Scout=2", Attr(check, "Condition"));
 
         // The check as SYSTEM stays and fails closed: it also sees the file when the wizard could not (a window without elevation).
@@ -348,6 +349,46 @@ public class InstallerUpgradeTests
         Assert.Equal("RemoveScoutService", Attr(check, "Before"));
         Assert.EndsWith("BruceEDR.Scout.exe\" --lockdown-active",
             Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "CheckScoutRemoval"), "Value"));
+    }
+
+    [Fact]
+    public void The_Lockdown_Note_Is_Searched_For_Where_A_Window_That_Is_Not_Elevated_Can_Look()
+    {
+        // #102: the Scout folder is SYSTEM and Administrators only, and a process that is not elevated gets access denied from FindFirstFile
+        // there even for an exact name (proved with a medium-integrity process), so the search for state.json finds nothing from such a
+        // window. The note is in a folder of its own that every account may list; this is the package's half of that, the store's half is in
+        // ScoutLockdownMarkerTests.
+        var doc = Package();
+        var prop = doc.Descendants(Wix + "Property").Single(p => Attr(p, "Id") == "BRUCE_SCOUT_LOCKDOWN_NOTE");
+        Assert.Equal("yes", Attr(prop, "Secure"));          // found by the wizard (client side), used by the server's sequence
+        var folder = Assert.Single(prop.Elements(Wix + "DirectorySearch"));
+        Assert.Equal(@"[CommonAppDataFolder]BruceEDR\scout\public", Attr(folder, "Path"));
+        Assert.Equal("0", Attr(folder, "Depth"));
+        Assert.Equal(BruceEDR.Scout.ScoutPaths.MarkerFileName, Attr(Assert.Single(folder.Elements(Wix + "FileSearch")), "Name"));
+
+        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var machine = BruceEDR.Scout.ScoutPaths.Machine;
+        Assert.Equal(Path.Combine(programData, "BruceEDR", "scout", "public", "scout-lockdown.flag"), machine.LockdownMarker, ignoreCase: true);
+        // A folder of its own, one level below the private one: searching the private folder itself would find nothing from such a window.
+        Assert.Equal(machine.Root, Path.GetDirectoryName(machine.PublicFolder), ignoreCase: true);
+        Assert.NotEqual(Attr(doc.Descendants(Wix + "DirectorySearch").Single(d => Attr(d, "Id") == "ScoutStateFolder"), "Path"), Attr(folder, "Path"));
+
+        // The searches are public, upper case and secure, so the server side sees what the client side found.
+        var secure = doc.Descendants(Wix + "Property").Where(p => Attr(p, "Id").StartsWith("BRUCE_SCOUT_LOCKDOWN", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, secure.Count);
+        Assert.All(secure, p => { Assert.Equal("yes", Attr(p, "Secure")); Assert.Equal(Attr(p, "Id").ToUpperInvariant(), Attr(p, "Id")); });
+    }
+
+    [Fact]
+    public void The_Companions_Page_Says_What_The_Installer_Does_When_A_Lockdown_Is_In_Force()
+    {
+        string page = File.ReadAllText(TeachingFixtures.RepoFile("docs", "COMPANIONS.md"));
+        // The note the installer looks for, under the folder and the name the code and the package use.
+        Assert.Contains(@"scout\public\" + BruceEDR.Scout.ScoutPaths.MarkerFileName, page);
+        Assert.Contains("works from a window that is not elevated too", page);
+        Assert.Contains("holds no secret", page);
+        Assert.Contains("still refuses, a step later and as SYSTEM", page);
+        Assert.DoesNotContain("The installer can only see the lockdown record when it runs with administrator rights", page);   // the limit it had
     }
 
     // ------------------------------------------------------------ #103: an upgrade keeps a stopped companion stopped
