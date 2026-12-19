@@ -22,11 +22,15 @@ namespace BruceEDR.Monitoring;
 ///
 /// Two honest limitations:
 /// <list type="bullet">
-/// <item><description>Names are frequently PARTIAL. The provider reports a Key Control
-/// Block handle plus a KCB-relative name, and the parent path is only recoverable when
-/// the session observed the matching KCB creation. Keys that were already open when we
-/// started resolve to a fragment. That is why the filter matches substrings -- and why
-/// a write whose reported name is only a leaf is missed entirely.</description></item>
+/// <item><description>A value write names its key only by the handle of the key's control
+/// block. TraceEvent resolves that handle for a log file but not for a live session (its
+/// parser switches the table off there), so the monitor keeps the names itself
+/// (<see cref="RegistryKeyNames"/>): the kernel lists the keys already open when the session
+/// begins and announces each key it creates after. A key the system never named is not
+/// placed, and a write into it is not scored, however it was written: the monitor counts
+/// those writes and says so in the log, and never guesses the key. A key operation (create,
+/// delete) carries the name it was given, which can be the tail of a path; that is why the
+/// filter matches substrings.</description></item>
 /// <item><description>Events are reported AFTER the fact. This monitor observes; it
 /// cannot block a write. Blocking needs the kernel minifilter.</description></item>
 /// </list>
@@ -72,6 +76,17 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
     private volatile bool _disposed;
     private readonly EtwPump _pumpState;
 
+    private readonly IClock _clock;
+
+    // What the kernel said about registry keys (handle to name) and what became of it. The pump thread writes; the
+    // summary line and the tests read.
+    private readonly RegistryKeyNames _names = new();
+    private long _namesListed, _namesCreated, _namesTail, _valueWrites, _valueWritesWithoutKey;
+    private DateTime _summaryAt = DateTime.MaxValue;   // a kernel session arms it; the manifest provider has no names to report
+    private RegistryNameStats? _summarised;
+    private static readonly TimeSpan FirstSummaryAfter = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SummaryEvery = TimeSpan.FromMinutes(10);
+
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
     private volatile MonitorHealth? _startup;
@@ -89,7 +104,9 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
     {
         _emit = emit;
         _log = log;
-        _dedupe = new SignalDeduplicator(clock ?? SystemClock.Instance, DedupeWindow);
+        _clock = clock ?? SystemClock.Instance;
+        _summaryAt = _clock.UtcNow + FirstSummaryAfter;
+        _dedupe = new SignalDeduplicator(_clock, DedupeWindow);
         _pumpState = new EtwPump($"Registry event session '{SessionName}'", log);
     }
 
@@ -165,6 +182,7 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
             {
                 // The manifest normally omits KeyName. Track open and close as well as the four
                 // mutations. The cache belongs to this pump only, never to the next session.
+                _summaryAt = DateTime.MaxValue;
                 var keys = new RegistryPaths();
                 session.EnableProvider(RegistryProvider, TraceEventLevel.Verbose, 0x7301);
                 session.Source.Dynamic.All += d => Guard(() => OnManifest(d, keys));
@@ -173,10 +191,19 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
             {
                 session.EnableKernelProvider(KernelTraceEventParser.Keywords.Registry);
                 var k = session.Source.Kernel;
-                k.RegistrySetValue += d => Guard(() => OnRegistry(d, "set-value"));
-                k.RegistryCreate += d => Guard(() => OnRegistry(d, "create-key"));
-                k.RegistryDeleteValue += d => Guard(() => OnRegistry(d, "delete-value"));
-                k.RegistryDelete += d => Guard(() => OnRegistry(d, "delete-key"));
+                // A new session starts from what the kernel tells it now: the old session's handles may name other keys.
+                _names.Clear();
+                _summaryAt = _clock.UtcNow + FirstSummaryAfter;
+                k.RegistrySetValue += d => Guard(() => OnKernelEvent(KernelEvent(RegistryEventKind.SetValue, d)));
+                k.RegistryCreate += d => Guard(() => OnKernelEvent(KernelEvent(RegistryEventKind.CreateKey, d)));
+                k.RegistryDeleteValue += d => Guard(() => OnKernelEvent(KernelEvent(RegistryEventKind.DeleteValue, d)));
+                k.RegistryDelete += d => Guard(() => OnKernelEvent(KernelEvent(RegistryEventKind.DeleteKey, d)));
+                // The names. Microsoft documents the begin and end events as the list of keys open at the beginning and at the
+                // end of a session; a key created after the start is announced as it is created, and again when it goes.
+                k.RegistryKCBRundownBegin += d => Guard(() => OnKernelEvent(KernelKeyName(RegistryEventKind.KeyListed, d)));
+                k.RegistryKCBRundownEnd += d => Guard(() => OnKernelEvent(KernelKeyName(RegistryEventKind.KeyListed, d)));
+                k.RegistryKCBCreate += d => Guard(() => OnKernelEvent(KernelKeyName(RegistryEventKind.KeyCreated, d)));
+                k.RegistryKCBDelete += d => Guard(() => OnKernelEvent(KernelKeyName(RegistryEventKind.KeyGone, d)));
             }
 
             _session = session;
@@ -231,14 +258,100 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
             id switch { 1 => "create-key", 3 => "delete-key", 5 => "set-value", _ => "delete-value" });
     }
 
-    private void OnRegistry(RegistryTraceData d, string action)
-        => Record(d.ProcessID, d.ProcessName, d.TimeStamp, d.KeyName, d.ValueName, action);
+    private static RegistryEvent KernelEvent(RegistryEventKind kind, RegistryTraceData d)
+        => new(kind, d.ProcessID, d.ProcessName, d.TimeStamp, d.KeyHandle, d.KeyName, d.ValueName);
+
+    private static RegistryEvent KernelKeyName(RegistryEventKind kind, RegistryTraceData d)
+        => RegistryEvent.Named(kind, d.KeyHandle, d.KeyName);
+
+    /// <summary>
+    /// One kernel registry event, read from TraceEvent into plain values: this is where the live session and the tests meet.
+    /// A name event teaches the monitor what a key handle means; a key or value event is placed by its own name when it has
+    /// one and by its key's handle when it does not (a value event never has one, in a live session), then filtered and
+    /// emitted as before.
+    /// </summary>
+    internal void OnKernelEvent(in RegistryEvent e)
+    {
+        switch (e.Kind)
+        {
+            case RegistryEventKind.KeyListed: LearnName(e.Handle, e.Key, listed: true); break;
+            case RegistryEventKind.KeyCreated: LearnName(e.Handle, e.Key, listed: false); break;
+            case RegistryEventKind.KeyGone: _names.Forget(e.Handle); break;
+            case RegistryEventKind.CreateKey:
+                Record(e.Pid, e.Process, e.Time, e.Key, e.Value, "create-key");
+                break;
+            case RegistryEventKind.DeleteKey:
+                Record(e.Pid, e.Process, e.Time, KeyOf(e, countMissing: false), e.Value, "delete-key");
+                break;
+            case RegistryEventKind.SetValue:
+                Record(e.Pid, e.Process, e.Time, KeyOf(e, countMissing: true), e.Value, "set-value");
+                break;
+            case RegistryEventKind.DeleteValue:
+                Record(e.Pid, e.Process, e.Time, KeyOf(e, countMissing: true), e.Value, "delete-value");
+                break;
+        }
+        SummariseWhenDue();
+    }
+
+    /// <summary>
+    /// The key an operation on an open key was made on: the name the event carried, else the name the system gave that
+    /// handle, else nothing (and a value write is counted as one with no key). Never a guess from the value's name.
+    /// </summary>
+    private string? KeyOf(in RegistryEvent e, bool countMissing)
+    {
+        if (countMissing) Interlocked.Increment(ref _valueWrites);
+        if (!string.IsNullOrWhiteSpace(e.Key)) return e.Key;
+        if (_names.TryGet(e.Handle, out string name)) return name;
+        if (countMissing) Interlocked.Increment(ref _valueWritesWithoutKey);
+        return null;
+    }
+
+    private void LearnName(ulong handle, string? name, bool listed)
+    {
+        if (handle == 0 || string.IsNullOrWhiteSpace(name)) return;
+        _names.Learn(handle, name);
+        if (listed) Interlocked.Increment(ref _namesListed);
+        else Interlocked.Increment(ref _namesCreated);
+        // A full name begins at the registry root. Anything else is the end of a path, and is counted so the log shows it.
+        if (!name.AsSpan().Trim().TrimStart('\\').StartsWith(@"REGISTRY\", StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref _namesTail);
+    }
+
+    /// <summary>What the monitor has been told about key names and what it did with value writes, for the log and for tests.</summary>
+    internal RegistryNameStats NameStats => new(
+        Interlocked.Read(ref _namesListed), Interlocked.Read(ref _namesCreated), Interlocked.Read(ref _namesTail),
+        Interlocked.Read(ref _valueWrites), Interlocked.Read(ref _valueWritesWithoutKey));
+
+    /// <summary>
+    /// One line in the log 30 seconds after a kernel session starts (the lab reads it to see whether the system listed the
+    /// keys already open), then one every ten minutes while value writes keep arriving. Read on the pump thread, which
+    /// sees events all the time, so it needs no timer of its own.
+    /// </summary>
+    private void SummariseWhenDue()
+    {
+        if (_summaryAt == DateTime.MaxValue) return;
+        DateTime now = _clock.UtcNow;
+        if (now < _summaryAt) return;
+        _summaryAt = now + SummaryEvery;
+        var stats = NameStats;
+        if (_summarised is { } before && before.ValueWrites == stats.ValueWrites) return;
+        bool first = _summarised is null;
+        _summarised = stats;
+        string line = $"Registry: Windows named {stats.Listed + stats.Created} registry keys ({stats.Listed} already open when " +
+                      $"monitoring began, {stats.Created} opened since); {stats.ValueWrites} value writes seen, " +
+                      $"{stats.ValueWritesWithoutKey} with no key name (not scored).";
+        if (first && stats.Listed == 0)
+            line += " Windows did not list the keys already open, so a write into one of them is placed only after that key " +
+                    "has been closed and opened again.";
+        if (stats.Tails > 0) line += $" {stats.Tails} of the names were only the end of a key's path.";
+        _log.Info(line);
+    }
 
     internal void Record(int pid, string? name, DateTime time, string? key, string? value, string action)
     {
         string path = MonitorSupport.NormalizeRegistryKey(key, value);
         if (path.Length == 0) return;
         if (!IsInteresting(path)) return;
+        path = MonitorSupport.AnchorPartialRegistryPath(path);
 
         // Our own writes (config, quarantine bookkeeping) would otherwise feed back
         // into the engine as evidence against the agent itself.
@@ -264,7 +377,7 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
     {
         if (MonitorSupport.IsPersistenceKey(path)) return true;
         foreach (string fragment in DefenceEvasionFragments)
-            if (path.Contains(fragment, StringComparison.OrdinalIgnoreCase)) return true;
+            if (MonitorSupport.HasFragment(path, fragment)) return true;
         return false;
     }
 
@@ -300,3 +413,20 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
         }
     }
 }
+
+/// <summary>What a kernel registry event says. A key or value event is something a process did; a name event is the system
+/// saying what a key handle is (<c>KeyListed</c> at the start, <c>KeyCreated</c> as keys appear) or that it is no more.</summary>
+internal enum RegistryEventKind { CreateKey, DeleteKey, SetValue, DeleteValue, KeyListed, KeyCreated, KeyGone }
+
+/// <summary>A kernel registry event read into plain values, so that the monitor's decisions can be shown without a live session.</summary>
+internal readonly record struct RegistryEvent(
+    RegistryEventKind Kind, int Pid, string? Process, DateTime Time, ulong Handle, string? Key, string? Value)
+{
+    /// <summary>A name event: the handle and the name the system gave it.</summary>
+    public static RegistryEvent Named(RegistryEventKind kind, ulong handle, string? name)
+        => new(kind, 0, null, default, handle, name, null);
+}
+
+/// <summary>Names the monitor was told and value writes it saw: listed at the start, announced since, names that were only the end
+/// of a path, value writes, and value writes whose key it could not place.</summary>
+internal readonly record struct RegistryNameStats(long Listed, long Created, long Tails, long ValueWrites, long ValueWritesWithoutKey);
