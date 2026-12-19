@@ -75,7 +75,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
 
     private static StepKind Classify(IncidentStep step)
     {
-        if (step.Points < 0) return StepKind.TrustDiscount;
+        // A trust line that took nothing off has no negative points, so a step of that line alone is known by its words.
+        if (step.Points < 0 || (step.Points == 0 && step.Title.StartsWith(IncidentCase.TrustLine, StringComparison.Ordinal))) return StepKind.TrustDiscount;
         string joined = (step.Title + " " + string.Join(" ", step.Evidence)).ToLowerInvariant();
         var techs = step.Techniques;
 
@@ -303,6 +304,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 $"The process kept contacting the same address at a steady rhythm ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Malware \"beacons\" like this to ask its operator for orders, and a little random delay (jitter) is meant to hide the rhythm. Update checkers and telemetry agents look the same, so check who owns the destination and whether this program should be talking to it.",
             StepKind.Dns =>
                 $"The process looked up an unusual domain name ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). {DnsLesson(DnsFlavourOf(step))}",
+            StepKind.TrustDiscount when step.Points == 0 =>
+                $"The executable is signed by a publisher on your trusted-publisher list, but a signature does not excuse what the rules found, so nothing came off the score (still {step.ScoreAfter}). A valid signature lowers noise on benign tools without excusing high-scoring attack chains.",
             StepKind.TrustDiscount =>
                 $"BruceEDR applied a trust offset ({delta} points, score now {step.ScoreAfter}) because the executable is signed by a publisher on your trusted-publisher list. A valid signature lowers noise on benign tools without excusing high-scoring attack chains.",
             _ =>
