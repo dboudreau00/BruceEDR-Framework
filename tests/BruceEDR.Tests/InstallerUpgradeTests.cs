@@ -428,6 +428,8 @@ public class InstallerUpgradeTests
         Assert.Contains("an upgrade from 3.9.2 or earlier (those versions keep no record, so their stopped services are started again)", page);
         Assert.Contains("A fresh install, and a feature added later, always start the service", page);
         Assert.Contains("The core service is not a companion and does not follow this rule", page);
+        Assert.Contains("A repair you cancel half way is undone the same way", page);
+        Assert.Contains("no file is left to be deleted at the next restart", page);
         Assert.Contains("whether they were running or not", page);
         Assert.Contains("A new MSI install selects the antivirus bridge and leaves Scout and the Forwarder out", page);
         Assert.DoesNotContain("A new MSI install defaults to core only", page);   // true until 3.11.0 (the bridge is selected now)
@@ -441,6 +443,78 @@ public class InstallerUpgradeTests
         // The core service really is started every time (ServiceControl.Install ends in sc start), which is what the page says.
         string hosting = File.ReadAllText(TeachingFixtures.RepoFile("Hosting", "Hosting.cs"));
         Assert.Contains("int start = Sc(\"start\", svc);", hosting);
+    }
+
+    // ------------------------------------------------------------ #108: a cancelled repair does not leave a service holding files
+
+    [Theory]
+    [InlineData("Scout")]
+    [InlineData("Forwarder")]
+    [InlineData("AvBridge")]
+    public void A_Service_A_Repair_Starts_Again_Is_Stopped_Before_A_Rollback_Puts_The_Old_Files_Back(string name)
+    {
+        var doc = Package();
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
+        XElement Set(string id) => doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id);
+        string undo = "RollbackResume" + name + "Service", resume = "Resume" + name + "Service";
+
+        // A rollback action: runs only when the install is rolled back, as SYSTEM, never fatal. Windows Installer wants it to PRECEDE the
+        // deferred action it undoes, and a rollback runs in the reverse order, so it runs before the files are put back.
+        var action = CustomAction(doc, undo);
+        Assert.Equal("rollback", Attr(action, "Execute"));
+        Assert.Equal("no", Attr(action, "Impersonate"));
+        Assert.Equal("ignore", Attr(action, "Return"));
+        var step = actions.Single(c => Attr(c, "Action") == undo);
+        Assert.Equal(resume, Attr(step, "Before"));
+        var resumeStep = actions.Single(c => Attr(c, "Action") == resume);
+        Assert.Equal("InstallFiles", Attr(resumeStep, "After"));              // it undoes a start that happens once the files are written
+        Assert.Equal(Attr(resumeStep, "Condition"), Attr(step, "Condition"));
+        Assert.Equal(Attr(step, "Condition"), Attr(Set(undo), "Condition"));
+        Assert.Equal("execute", Attr(Set(undo), "Sequence"));
+        string command = Attr(Set(undo), "Value").Replace("&quot;", "\"");
+        Assert.Equal("\"[CompanionDir]BruceEDR." + name + ".exe\" --stop-for-rollback", command);
+
+        // It stops the service and does nothing else: the rollback resume (scheduled before the pause) starts it again from the old files,
+        // so it must not remove the service, and it must not be the pause, which deletes the record that resume needs.
+        Assert.DoesNotContain("--uninstall", command);
+        Assert.DoesNotContain("--pause-for-repair", command);
+        var restart = actions.Single(c => Attr(c, "Action") == "Rollback" + name + "Repair");
+        Assert.Equal("Pause" + name + "Service", Attr(restart, "Before"));
+        Assert.Contains("--resume-after-repair", Attr(Set("Rollback" + name + "Repair"), "Value"));
+    }
+
+    [Fact]
+    public void The_Core_Service_A_Repair_Starts_Again_Is_Removed_Before_A_Rollback_Puts_The_Old_Files_Back()
+    {
+        var doc = Package();
+        var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
+        XElement Set(string id) => doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id);
+
+        var action = CustomAction(doc, "RollbackRestoreBruceService");
+        Assert.Equal("rollback", Attr(action, "Execute"));
+        Assert.Equal("no", Attr(action, "Impersonate"));
+        Assert.Equal("ignore", Attr(action, "Return"));
+        var step = actions.Single(c => Attr(c, "Action") == "RollbackRestoreBruceService");
+        Assert.Equal("RestoreBruceService", Attr(step, "Before"));
+        // Repair only (the condition of StopBruceForRepair): an upgrade is a different rollback and is left as it was.
+        Assert.Equal(Attr(actions.Single(c => Attr(c, "Action") == "StopBruceForRepair"), "Condition"), Attr(step, "Condition"));
+        Assert.Equal(Attr(step, "Condition"), Attr(Set("RollbackRestoreBruceService"), "Condition"));
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause", Attr(Set("RollbackRestoreBruceService"), "Value").Replace("&quot;", "\""));
+        // RollbackBruceRepair (create and start it again) is scheduled before StopBruceForRepair, so a rollback runs it after the files are back.
+        Assert.Equal("StopBruceForRepair", Attr(actions.Single(c => Attr(c, "Action") == "RollbackBruceRepair"), "Before"));
+        Assert.Equal("--install --no-pause", Attr(Set("RollbackBruceRepair"), "Value").Replace("&quot;", "\"").Split("BruceEDR.exe\" ")[1]);
+    }
+
+    [Fact]
+    public void Every_Action_That_Starts_A_Service_After_The_Files_Are_Written_In_A_Repair_Has_A_Rollback_Stop_Scheduled_Before_It()
+    {
+        // The drift guard: a companion added to the package later gets the same pair, or this names it.
+        var doc = Package();
+        var ids = doc.Descendants(Wix + "CustomAction").Select(c => Attr(c, "Id")).ToHashSet();
+        var resumes = ids.Where(i => i.StartsWith("Resume", StringComparison.Ordinal) && i.EndsWith("Service", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, resumes.Count);
+        foreach (string resume in resumes) Assert.Contains("Rollback" + resume, ids);
+        Assert.Contains("RollbackRestoreBruceService", ids);
     }
 
     // ------------------------------------------------------------ things XML itself rejects

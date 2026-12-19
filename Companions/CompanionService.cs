@@ -92,7 +92,8 @@ public sealed class RegistryServiceMemory : ICompanionServiceMemory
 /// A repair and an upgrade take the service away and put it back. Both remember, in <see cref="ICompanionServiceMemory"/>, whether it was
 /// running, so a service an administrator stopped stays stopped: a repair through <c>--pause-for-repair</c> and
 /// <c>--resume-after-repair</c>, an upgrade through <c>--uninstall --remember-for-upgrade</c> in the version being replaced and
-/// <c>--install --after-upgrade</c> in the new one. Anything less certain than "it was stopped" starts it.
+/// <c>--install --after-upgrade</c> in the new one. Anything less certain than "it was stopped" starts it. A repair that is cancelled
+/// after its services were started again is undone with <c>--stop-for-rollback</c> before the old files come back (#108).
 /// </para>
 /// </summary>
 public sealed class CompanionServiceInstaller
@@ -236,6 +237,41 @@ public sealed class CompanionServiceInstaller
         _memory.Write(d.ServiceName, 1);
         _run("sc", new[] { "stop", d.ServiceName });
         return WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20)) ? 0 : 1;
+    }
+
+    /// <summary>
+    /// What a rolled-back repair does to a service the repair had already started again (<c>--stop-for-rollback</c>). The repair resumes a
+    /// service right after its files are written, from the NEW files. When the repair is then cancelled, Windows Installer has to put the
+    /// old files back, and a file the running service holds cannot be replaced: it is moved aside to a TBD*.tmp file that only a reboot
+    /// deletes (75 of them, and a pending restart, in the 3.9.3 lab). The rollback script runs this first, then restores the files, and
+    /// only then the repair's own rollback resume (<c>--resume-after-repair</c>) starts the service again, from the old files.
+    /// <para>
+    /// A running service is recorded as running and stopped, so that resume starts it again: the resume that just ran deleted the record
+    /// when it started the service. A service that is not running is left alone, and so is any record there is: a record without a
+    /// running service means the repair's resume could not start it, and the rollback's resume must still act on that. This never deletes
+    /// a record, which is why it is not <see cref="Repair"/>'s pause. If the record cannot be written the service is NOT stopped:
+    /// a security service that is not started again afterwards is worse than files left for the next restart.
+    /// </para>
+    /// </summary>
+    public int StopForRollback(CompanionDescriptor d)
+    {
+        if (QueryState(d.ServiceName) != StateRunning)
+        {
+            _out.WriteLine($"Service '{d.ServiceName}' is not running; nothing to stop before the files are put back.");
+            return 0;
+        }
+        try { _memory.Write(d.ServiceName, 1); }
+        catch (Exception ex)
+        {
+            _out.WriteLine($"Service '{d.ServiceName}' is left running: that it was running could not be recorded ({ex.Message}), so a stopped service might not be started again.");
+            return 1;
+        }
+        _run("sc", new[] { "stop", d.ServiceName });
+        bool stopped = WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20));
+        _out.WriteLine(stopped
+            ? $"Service '{d.ServiceName}' stopped so the old files can be put back; it is started again after they are."
+            : $"Service '{d.ServiceName}' did not stop in 20 seconds; Windows may keep files it holds until the next restart.");
+        return stopped ? 0 : 1;
     }
 
     /// <summary>

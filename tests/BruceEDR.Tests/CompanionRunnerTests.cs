@@ -484,6 +484,8 @@ public sealed class CompanionRunnerTests : IDisposable
     private sealed class FakeScm
     {
         public int? State;
+        /// <summary>How many of the next <c>sc start</c> calls fail (the service does not respond), leaving the service stopped.</summary>
+        public int StartFails;
         public readonly List<string> Calls = new();
 
         public (int, string) Run(string tool, string[] args)
@@ -495,7 +497,11 @@ public sealed class CompanionRunnerTests : IDisposable
                 case "queryex":
                     return State is null ? (1060, "") : (0, $"SERVICE_NAME: BruceEDRScout\n        TYPE               : 10  WIN32_OWN_PROCESS\n        STATE              : {State}  {(State == 4 ? "RUNNING" : "STOPPED")}\n");
                 case "create": State = 1; return (0, "");
-                case "start": if (State == 4) return (1056, ""); State = 4; return (0, "");
+                case "start":
+                    if (State == 4) return (1056, "");
+                    if (StartFails > 0) { StartFails--; return (1053, "The service did not respond to the start or control request in a timely fashion."); }
+                    State = 4;
+                    return (0, "");
                 case "stop": State = 1; return (0, "");
                 case "delete": State = null; return (0, "");
                 default: return (0, "");
@@ -508,8 +514,10 @@ public sealed class CompanionRunnerTests : IDisposable
     {
         public readonly Dictionary<string, object> Values = new();
         public bool Broken;
+        /// <summary>Makes every write fail, as a key that cannot be written does.</summary>
+        public bool WriteBroken;
         public object? Read(string name) => Broken ? throw new UnauthorizedAccessException("can be changed by a standard user") : Values.GetValueOrDefault(name);
-        public void Write(string name, object value) => Values[name] = value;
+        public void Write(string name, object value) { if (WriteBroken) throw new UnauthorizedAccessException("access to the key is denied"); Values[name] = value; }
         public void Delete(string name) => Values.Remove(name);
     }
 
@@ -635,6 +643,147 @@ public sealed class CompanionRunnerTests : IDisposable
         Assert.Equal(0, Installer(stopped, memory, output).Repair(d, resume: true));
         Assert.Equal(4, stopped.State);
         Assert.Contains("could not be read", output.ToString());
+    }
+
+    // ------------------------------------------------------------------ #108: a cancelled repair does not leave a service holding files
+
+    /// <summary>
+    /// The repair's custom actions in the order Windows Installer runs them (pause, files, resume) and the order a rollback runs them
+    /// (the stop scheduled before the resume, then the files, then the rollback's own resume), with the service as a service manager would
+    /// have it. <see cref="Moments"/> records the state of the service whenever files are written or put back: a service that is running then
+    /// holds them, and Windows Installer moves a held file aside to a TBD*.tmp file that only a reboot deletes.
+    /// </summary>
+    private sealed class RepairRun
+    {
+        private readonly CompanionDescriptor _d = new FakeCompanion().Descriptor;
+        public readonly FakeScm Scm;
+        public readonly FakeMemory Memory = new();
+        public readonly StringWriter Output = new();
+        public readonly List<string> Moments = new();
+
+        public RepairRun(int before) => Scm = new FakeScm { State = before };
+
+        private CompanionServiceInstaller Installer() => new(Output, new StringWriter(), Scm.Run, memory: Memory);
+        private string Now => Scm.State switch { 4 => "running", 1 => "stopped", _ => "absent" };
+
+        public int Pause() => Installer().Repair(_d, resume: false);               // PauseScoutService
+        public int Resume() => Installer().Repair(_d, resume: true);               // ResumeScoutService, and the rollback's RollbackScoutRepair
+        public int StopForRollback() => Installer().StopForRollback(_d);          // RollbackResumeScoutService
+        public void FilesWritten() => Moments.Add("new files written, service " + Now);
+        public void FilesPutBack() => Moments.Add("old files put back, service " + Now);
+    }
+
+    [Fact]
+    public void A_cancelled_repair_stops_the_service_it_had_started_before_the_old_files_come_back_and_starts_it_again_after()
+    {
+        var run = new RepairRun(before: 4);
+        Assert.Equal(0, run.Pause());                       // recorded as running, stopped
+        run.FilesWritten();                                 // nothing holds the files
+        Assert.Equal(0, run.Resume());                      // started from the new files, the record used up
+        Assert.Equal(4, run.Scm.State);
+        Assert.Empty(run.Memory.Values);
+
+        // The cancel. The rollback script runs the stop first (it is scheduled before the resume), then restores the files, then runs the
+        // rollback resume that sits before the pause.
+        Assert.Equal(0, run.StopForRollback());
+        Assert.Equal(1, run.Scm.State);
+        run.FilesPutBack();
+        Assert.Equal(0, run.Resume());
+
+        Assert.Equal(new[] { "new files written, service stopped", "old files put back, service stopped" }, run.Moments);   // never held
+        Assert.Equal(4, run.Scm.State);                     // running again, as before the repair, from the old files
+        Assert.Empty(run.Memory.Values);                    // and nothing left in the registry
+        Assert.Contains("stopped so the old files can be put back", run.Output.ToString());
+    }
+
+    [Fact]
+    public void Without_the_stop_a_cancelled_repair_puts_the_files_back_under_a_running_service_which_is_what_left_the_tmp_files()
+    {
+        // The 3.9.3 lab (#108), as the sequence ran before the fix: no stop between the resume and the files being put back.
+        var run = new RepairRun(before: 4);
+        run.Pause();
+        run.FilesWritten();
+        run.Resume();
+        run.FilesPutBack();                                 // the rollback restores the files while the service holds the new ones
+        Assert.Equal("old files put back, service running", run.Moments.Last());
+    }
+
+    [Fact]
+    public void A_service_that_was_stopped_before_the_repair_stays_stopped_through_a_cancelled_one_and_is_never_touched()
+    {
+        var run = new RepairRun(before: 1);
+        Assert.Equal(0, run.Pause());
+        run.FilesWritten();
+        Assert.Equal(0, run.Resume());                      // no record, so not started
+        Assert.Equal(0, run.StopForRollback());             // not running: nothing to stop
+        run.FilesPutBack();
+        Assert.Equal(0, run.Resume());
+
+        Assert.Equal(1, run.Scm.State);
+        Assert.DoesNotContain("start", run.Scm.Calls);
+        Assert.DoesNotContain("stop", run.Scm.Calls);
+        Assert.Empty(run.Memory.Values);
+        Assert.Contains("not running; nothing to stop", run.Output.ToString());
+    }
+
+    [Fact]
+    public void A_resume_that_could_not_start_the_service_keeps_its_record_through_the_rollback_stop_and_the_rollback_resume_uses_it()
+    {
+        // The reason the stop is not --pause-for-repair: that deletes the record first, and a service that was running before the repair and
+        // could not be started by its resume would then stay down for good after the cancel (a security service, fail open).
+        var run = new RepairRun(before: 4);
+        run.Pause();
+        run.Scm.StartFails = 1;
+        Assert.NotEqual(0, run.Resume());                   // could not start: the record stays, the service is stopped
+        Assert.Equal(1, run.Scm.State);
+        Assert.Equal(1, run.Memory.Values["BruceEDRScout"]);
+
+        Assert.Equal(0, run.StopForRollback());             // not running: nothing to stop, and the record is left alone
+        Assert.Equal(1, run.Memory.Values["BruceEDRScout"]);
+        run.FilesPutBack();
+        Assert.Equal(0, run.Resume());                      // the rollback's resume still has its record
+
+        Assert.Equal(4, run.Scm.State);
+        Assert.Empty(run.Memory.Values);
+    }
+
+    [Fact]
+    public void A_service_that_cannot_be_recorded_as_running_is_left_running_rather_than_stopped_for_good()
+    {
+        var run = new RepairRun(before: 4) { };
+        run.Memory.WriteBroken = true;
+
+        Assert.Equal(1, run.StopForRollback());
+
+        Assert.Equal(4, run.Scm.State);                     // a few files for the next restart, not a security service that stays down
+        Assert.DoesNotContain("stop", run.Scm.Calls);
+        Assert.Contains("left running", run.Output.ToString());
+        Assert.Empty(run.Memory.Values);
+    }
+
+    [Fact]
+    public async Task The_stop_for_rollback_word_reaches_the_service_through_the_runner_and_needs_an_elevated_run()
+    {
+        var scm = new FakeScm { State = 4 };
+        var memory = new FakeMemory();
+        bool elevated = false;
+        CompanionRunnerEnvironment Env2() => new()
+        {
+            Out = new StringWriter(), Error = new StringWriter(), In = new StringReader(""), Paths = _paths, PipeName = RandomPipe(), VerifyServer = _ => null,
+            IsElevated = () => elevated, RunningAsService = () => false, ServiceTool = scm.Run, ServiceMemory = memory, ExePath = InstalledExe,
+            BaseDirectory = _dir, Version = "3.11.1"
+        };
+
+        Assert.Equal(1, await CompanionRunner.Run(new[] { "--stop-for-rollback" }, new FakeCompanion(), Env2()));   // a standard user changes nothing
+        Assert.Empty(scm.Calls);
+        Assert.Empty(memory.Values);
+
+        elevated = true;
+        Assert.Equal(0, await CompanionRunner.Run(new[] { "--stop-for-rollback" }, new FakeCompanion(), Env2()));
+        Assert.Equal(1, scm.State);
+        Assert.Equal(1, memory.Values["BruceEDRScout"]);                                                          // so the rollback's resume starts it
+        Assert.Equal(0, await CompanionRunner.Run(new[] { "--resume-after-repair" }, new FakeCompanion(), Env2()));
+        Assert.Equal(4, scm.State);
     }
 
     [Fact]
