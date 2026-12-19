@@ -1816,6 +1816,9 @@ public sealed class DetectionEngine
     ///
     /// A rule that may fire more than once per process scores once per target (the file, registry value, name, address,
     /// process or script body it matched) and for a few targets, as the built-ins do.
+    ///
+    /// Only a built-in observation joins rules into a group. Two rules that share a technique with no built-in observation
+    /// between them (a pack rule and a Sigma copy of it, say) are separate groups, and both score.
     /// </summary>
     private void EvaluateDeclarativeRules(ThreatProfile p, Signal s)
     {

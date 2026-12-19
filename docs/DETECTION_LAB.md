@@ -243,9 +243,16 @@ no single Sigma rule contains one: that takes a second piece of evidence, as it 
 level, or a level Sigma does not define, is left out.
 
 `tags` of the form `attack.t1059` or `attack.t1059.001` become the rule's ATT&CK techniques (`T1059`, `T1059.001`) and
-count in the coverage matrix. Other tags (`attack.execution`, `cve.*`) are ignored. When a pack rule and a Sigma rule
-read the same event and share a technique, the engine counts that observation once, with the heavier rule: a Sigma copy
-of something a pack already scores replaces it rather than doubling it.
+count in the coverage matrix. Other tags (`attack.execution`, `cve.*`) are ignored.
+
+**What is counted once, and what is not.** BruceEDR's own built-in checks read some of the same signals a rule reads (a Run
+value, a browser store, an archive in Temp, Word starting PowerShell). When a rule, from a JSON pack or from Sigma, shares an
+ATT&CK technique with a built-in check's reading of the same signal, the engine counts that observation once, with the
+heaviest of them (a rule wins a tie, because its reason quotes the evidence). That is the only grouping there is. Two rules
+with no built-in check between them are not grouped with each other, even when they read the same event and share a
+technique: a pack rule at 40 and its Sigma copy at 45 both score, 85 in all, which is past the default contain line of 70.
+So do not keep both a pack rule and its Sigma copy. To see what a copy would add, replay one event with both loaded and
+read the reasons under "why it flagged" (`--selftest --verbose` prints every reason with its points) before you rely on it.
 
 ### What translates
 
