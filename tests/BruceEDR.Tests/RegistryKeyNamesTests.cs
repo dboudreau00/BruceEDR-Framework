@@ -98,6 +98,30 @@ public sealed class RegistryKeyNamesTests
     }
 
     [Fact]
+    public void A_name_too_long_to_be_a_watched_key_is_not_kept_and_the_handle_forgets_its_old_name()
+    {
+        var names = new RegistryKeyNames();
+        names.Learn(7, Run);
+        names.Learn(7, @"\REGISTRY\MACHINE\SOFTWARE\" + new string('x', RegistryKeyNames.MaxNameLength));
+
+        Assert.False(names.TryGet(7, out _));              // not the Run key any more, and not the long one either
+        Assert.Equal(0, names.Count);
+
+        names.Learn(8, @"\REGISTRY\MACHINE\" + new string('y', RegistryKeyNames.MaxNameLength - 18));   // exactly the longest allowed
+        Assert.True(names.TryGet(8, out _));
+    }
+
+    [Fact]
+    public void A_listing_larger_than_a_busy_machine_holds_is_kept_whole()
+    {
+        var names = new RegistryKeyNames();
+        for (ulong h = 1; h <= 100_000; h++) names.Learn(h, Other);
+
+        Assert.True(names.TryGet(1, out _));               // the first name listed is still there
+        Assert.True(names.TryGet(100_000, out _));
+    }
+
+    [Fact]
     public void Clear_forgets_everything()
     {
         var names = new RegistryKeyNames();
