@@ -330,12 +330,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             string source = IsReplay ? "Replay · " + ReplayName : "Live";
             foreach (var s in snaps)
                 if ((s.Contained || s.Score >= WarnAt) && s.ReasonLog.Count > 0)
-                    // The case carries the score the verdict used, as the Dashboard row does: for a trusted program the counted
-                    // score is higher than the number that was compared with the contain score beside it.
+                    // The case carries the score the verdict used, as the Dashboard row does, read from the snapshot: for a trusted
+                    // program the counted score is higher than the number that was compared with the contain score beside it.
                     // A verdict marked reviewed keeps its tag while the engine updates it; one that came back loses it.
                     Triage.Upsert(IncidentCase.From(s, source, IsReplay, _startedUtc, ContainAt, IsMonitorOnly)
                         with { Disposition = DispositionOf(s) }
-                        with { Score = VerdictDisplay.Score(s, _trustDiscount) });
+                        with { Score = VerdictDisplay.Score(s) });
         }
         catch (Exception ex) { AppLog.Error("capture incidents", ex); }
     }
@@ -1843,8 +1843,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 // By generation, not pid: a pid that passed to another process is another row, and a process that
                 // ended keeps its own row (marked Ended) instead of turning into the next one.
                 var row = Threats.FirstOrDefault(r => r.Generation == s.Generation);
-                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount));
-                else row.Update(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount);
+                if (row is null) Threats.Add(new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer));
+                else row.Update(s, ContainAt, IsMonitorOnly, _explainer);
             }
             for (int i = Threats.Count - 1; i >= 0; i--)
                 if (!snaps.Any(s => s.Generation == Threats[i].Generation))

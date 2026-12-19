@@ -80,11 +80,11 @@ public sealed class ThreatRow : ViewModelBase
     /// <summary>The process has exited (or was ended): Suspend and End have nothing left to act on.</summary>
     public bool Ended { get; private set; }
     public string Name { get; private set; } = "";
-    /// <summary>The score the verdict used: the raw score minus the trusted-signer discount (<see cref="VerdictDisplay.Score"/>).</summary>
+    /// <summary>The score the verdict used: what the engine counted minus what the verdict took off for a trusted publisher's signature, read from the snapshot (<see cref="VerdictDisplay.Score(ProfileSnapshot)"/>).</summary>
     public int Score { get; private set; }
-    /// <summary>What the engine counted before any discount. Equal to <see cref="Score"/> unless a trusted publisher signed the program.</summary>
+    /// <summary>What the engine counted before any discount. Equal to <see cref="Score"/> unless a trusted publisher signed the program and the discount applied.</summary>
     public int RawScore { get; private set; }
-    /// <summary>"85 points of activity, minus 30 because a trusted publisher signed it. The verdict uses 55." or "".</summary>
+    /// <summary>"85 points of activity, minus 30 because a trusted publisher signed it. The verdict uses 55." (or how part of it, or none, came off) or "".</summary>
     public string ScoreNote { get; private set; } = "";
     public bool HasScoreNote => ScoreNote.Length > 0;
     public int PeakScore { get; private set; }
@@ -143,11 +143,11 @@ public sealed class ThreatRow : ViewModelBase
     /// <summary>The same reasons as <see cref="Reasons"/>, each openable to show the check's own explanation. Kept between refreshes so an opened one stays open.</summary>
     public ObservableCollection<ReasonRow> ReasonRows { get; } = new();
 
-    public ThreatRow(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null, int trustDiscount = 0)
+    public ThreatRow(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null)
     {
         Pid = s.Pid;
         Generation = s.Generation;
-        Update(s, containAt, monitorOnly, explainer, trustDiscount);
+        Update(s, containAt, monitorOnly, explainer);
     }
 
     /// <summary>
@@ -178,13 +178,12 @@ public sealed class ThreatRow : ViewModelBase
     /// mode it was flagged and NOT contained (the playbook only logged or blocked the network, or
     /// the guard refused), and the row must say so rather than "Would contain".
     /// </param>
-    /// <param name="trustDiscount">detection.trustDiscount, which the engine takes off a trusted program's score when it decides.</param>
-    public void Update(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null, int trustDiscount = 0)
+    public void Update(ProfileSnapshot s, int containAt, bool monitorOnly = true, ReasonExplainer? explainer = null)
     {
         Name = s.ProcessName;
-        Score = VerdictDisplay.Score(s, trustDiscount);
+        Score = VerdictDisplay.Score(s);
         RawScore = s.Score;
-        ScoreNote = VerdictDisplay.ScoreNote(s, trustDiscount);
+        ScoreNote = VerdictDisplay.ScoreNote(s);
         PeakScore = s.PeakScore;
         Trusted = s.Trusted;
         Signature = s.Signature;
@@ -215,7 +214,7 @@ public sealed class ThreatRow : ViewModelBase
         }
         State = VerdictDisplay.State(s, monitorOnly);
         StateNote = VerdictDisplay.StateNote(s, monitorOnly);
-        Severity = VerdictDisplay.Severity(s, containAt, trustDiscount);
+        Severity = VerdictDisplay.Severity(s, containAt);
 
         OnPropertyChanged(string.Empty);
     }

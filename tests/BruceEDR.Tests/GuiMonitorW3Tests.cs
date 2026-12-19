@@ -38,7 +38,7 @@ public class GuiMonitorW3Tests
         // 25 in green with "Flagged" and "Suspended" tags in green: the row of a program a trusted publisher signed was "safe". Green is
         // the colour of what is healthy; a flagged or suspended row is red, amber or grey.
         string rows = Gui("ViewModels", "Status", "VerdictDisplay.cs");
-        Assert.Contains(": s.Trusted ? \"neutral\"", rows);
+        Assert.Contains(": SignatureCalmedIt(s) ? \"neutral\"", rows);          // grey, while a trusted publisher's signature calmed the whole verdict (GuiVerdictScoreTests)
         Assert.DoesNotContain("? \"safe\"", Body(rows, "public static string Severity(", "/// <summary>"));
 
         string xaml = Gui("Views", "DashboardView.xaml");

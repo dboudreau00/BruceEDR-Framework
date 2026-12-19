@@ -11,26 +11,59 @@ namespace BruceEDR.Gui.ViewModels;
 public static class VerdictDisplay
 {
     /// <summary>
-    /// The score the verdict used. The engine keeps the raw score and takes the trusted-signer discount off each time it decides
-    /// (never below zero), so for a trusted program the raw score is higher than the number that was compared with the warn and
-    /// contain scores. The Dashboard showed the raw one: a signed program sat at 85 with a contain score of 80 and no verdict.
+    /// The score the verdict used, as the engine decided it: what it counted minus what it took off for a trusted publisher's signature
+    /// (<see cref="ProfileSnapshot.VerdictScore"/>). The engine takes the discount off each time it decides, and takes less than the usual
+    /// amount, or none, when part of the score is one a signature does not excuse (the rules that switch off Windows recovery, and the
+    /// rules marked undiscounted), so the number is read from the snapshot and never worked out here from the configured discount: that
+    /// showed a warning at 50 as "score 20". The counted score is higher than this for a trusted program, and the Dashboard once showed
+    /// the counted one: a signed program sat at 85 with a contain score of 80 and no verdict.
     /// </summary>
-    public static int Score(ProfileSnapshot s, int trustDiscount) => Score(s.Score, s.Trusted, trustDiscount);
+    public static int Score(ProfileSnapshot s) => s.VerdictScore;
 
-    /// <summary>The same for a screen that holds the counted score and the trust flag without the engine's snapshot (the process map).</summary>
-    public static int Score(int counted, bool trusted, int trustDiscount)
-        => trusted ? Math.Max(0, counted - Math.Max(0, trustDiscount)) : counted;
+    /// <summary>
+    /// The same for a process the process map knows. The map records the discount each verdict took (<see cref="ProcessInfo.TrustDiscount"/>);
+    /// a session saved before it was recorded has none, and then <paramref name="discountIfNotRecorded"/> (the config's) stands in for a
+    /// trusted program, as it did before.
+    /// </summary>
+    public static int Score(ProcessInfo p, int discountIfNotRecorded) => Score(p.Score, TakenOff(p, discountIfNotRecorded));
 
-    /// <summary>The line under the score for a trusted program: the raw score, the discount, and what is left. "" when nothing was taken off.</summary>
-    public static string ScoreNote(ProfileSnapshot s, int trustDiscount) => ScoreNote(s.Score, s.Trusted, trustDiscount);
+    /// <summary>What a counted score comes to once <paramref name="takenOff"/> points are taken off it, never below zero.</summary>
+    public static int Score(int counted, int takenOff) => Math.Max(0, counted - Math.Max(0, takenOff));
 
-    public static string ScoreNote(int counted, bool trusted, int trustDiscount)
+    /// <summary>What the verdict took off for a process on the map: its recorded discount, else the config's for a trusted program, else nothing.</summary>
+    public static int TakenOff(ProcessInfo p, int discountIfNotRecorded)
+        => !p.Trusted ? 0 : Math.Max(0, p.TrustDiscount ?? discountIfNotRecorded);
+
+    /// <summary>
+    /// The line under the score for a trusted program: what was counted, what the signature took off, and what is left. Three shapes
+    /// besides "": the whole usual discount came off, part of it did (a signature does not excuse every rule), or none did.
+    /// </summary>
+    public static string ScoreNote(ProfileSnapshot s) => ScoreNote(s.Score, s.Trusted, s.TrustDiscount, EventDiscount(s.Reasons));
+
+    /// <summary>The same for a process on the map. The usual discount is the one its own reasons list, else the config's.</summary>
+    public static string ScoreNote(ProcessInfo p, int discountIfNotRecorded)
+        => ScoreNote(p.Score, p.Trusted, TakenOff(p, discountIfNotRecorded),
+            EventDiscount(p.Reasons) is var line and > 0 ? line : Math.Max(0, discountIfNotRecorded));
+
+    /// <param name="counted">What the engine counted.</param>
+    /// <param name="trusted">A trusted publisher signed the program.</param>
+    /// <param name="takenOff">What the verdict took off.</param>
+    /// <param name="usual">What a signature usually takes off (the "[-30]" reason it lists); 0 when that is not known.</param>
+    public static string ScoreNote(int counted, bool trusted, int takenOff, int usual)
     {
-        int shown = Score(counted, trusted, trustDiscount);
-        if (shown == counted) return "";
+        if (!trusted || counted <= 0) return "";
+        int taken = Math.Min(Math.Max(0, takenOff), counted);
         string raw = counted.ToString(CultureInfo.InvariantCulture);
-        string off = (counted - shown).ToString(CultureInfo.InvariantCulture);
-        return $"{raw} points of activity, minus {off} because a trusted publisher signed it. The verdict uses {shown.ToString(CultureInfo.InvariantCulture)}.";
+        if (taken == 0)
+            return usual > 0
+                ? $"{raw} points of activity. A trusted publisher signed it, but a signature does not excuse what these rules found, so nothing came off. The verdict uses {raw}."
+                : "";
+        string off = taken.ToString(CultureInfo.InvariantCulture);
+        string shown = Score(counted, taken).ToString(CultureInfo.InvariantCulture);
+        string less = taken < Math.Min(Math.Max(0, usual), counted)
+            ? $" A signature does not excuse every rule, so less than the usual {usual.ToString(CultureInfo.InvariantCulture)} came off."
+            : "";
+        return $"{raw} points of activity, minus {off} because a trusted publisher signed it.{less} The verdict uses {shown}.";
     }
 
     // -------------------------------------------------------------- the process map
@@ -38,7 +71,7 @@ public static class VerdictDisplay
     /// Puts the score the verdict used on every process node of a built map. The map builder writes the counted score as the
     /// node's badge; for a program a trusted publisher signed that is not the number the verdict was decided on.
     /// </summary>
-    public static void DiscountBadges(MapNode? root, int trustDiscount)
+    public static void DiscountBadges(MapNode? root, int discountIfNotRecorded)
     {
         if (root is null) return;
         var open = new Stack<MapNode>();
@@ -48,7 +81,7 @@ public static class VerdictDisplay
             var node = open.Pop();
             // A folded node shows how many it hides in the same place; the canvas picks that over the badge by itself.
             if (node.Tag is ProcessInfo { Trusted: true, Score: > 0 } p)
-                node.Badge = Score(p.Score, true, trustDiscount).ToString(CultureInfo.InvariantCulture);
+                node.Badge = Score(p, discountIfNotRecorded).ToString(CultureInfo.InvariantCulture);
             foreach (var child in node.Children) open.Push(child);
         }
     }
@@ -83,7 +116,7 @@ public static class VerdictDisplay
     public static string EventScoreNote(int counted, IReadOnlyList<string>? reasons)
     {
         int off = EventDiscount(reasons);
-        return off > 0 ? ScoreNote(counted, true, off) : "";
+        return off > 0 ? ScoreNote(counted, true, off, off) : "";
     }
 
     /// <summary>
@@ -131,14 +164,24 @@ public static class VerdictDisplay
 
     /// <summary>
     /// neutral | watch | threat | ended: the colour of the row, from the score the verdict used. A row is on the list because the engine
-    /// flagged it, so none of them is "safe": a program a trusted publisher signed is neutral (grey), and green is left to what is healthy.
+    /// flagged it, so none of them is "safe": a program a trusted publisher signed is neutral (grey) while that signature took off the
+    /// whole of its usual discount, and green is left to what is healthy. When the signature excused none or only part of the score
+    /// (<see cref="SignatureCalmedIt"/>), the row has the colour of its verdict.
     /// </summary>
-    public static string Severity(ProfileSnapshot s, int containAt, int trustDiscount)
+    public static string Severity(ProfileSnapshot s, int containAt)
         => s.Terminated || s.Exited ? "ended"
          : s.Contained ? "threat"
-         : s.Trusted ? "neutral"
-         : Score(s, trustDiscount) >= containAt ? "threat"
+         : SignatureCalmedIt(s) ? "neutral"
+         : Score(s) >= containAt ? "threat"
          : "watch";
+
+    /// <summary>
+    /// True when a trusted publisher's signature took off all that it usually takes (the "[-30]" reason the snapshot lists), or all there
+    /// was to take: a small score counted under the discount comes off whole. False for a program nobody trusts, and when part of the
+    /// score is one a signature does not excuse, which is then the verdict's own colour.
+    /// </summary>
+    public static bool SignatureCalmedIt(ProfileSnapshot s)
+        => s.Trusted && s.TrustDiscount > 0 && s.TrustDiscount >= Math.Min(EventDiscount(s.Reasons), s.Score);
 
     /// <summary>
     /// How many verdicts the "WOULD CONTAIN" tile counts in monitor mode: the skipped ones enforce mode would really contain.

@@ -66,7 +66,7 @@ public class HonestStatusGuiTests
         string rows = Source("ViewModels", "Rows.cs");
         Assert.Contains("State = VerdictDisplay.State(s, monitorOnly);", rows);
         Assert.Contains(": s.Contained ? ContainmentWord.Of(s, monitorOnly)", Source("ViewModels", "Status", "VerdictDisplay.cs"));
-        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer, _trustDiscount)", MainViewModel);
+        Assert.Contains("new ThreatRow(s, ContainAt, IsMonitorOnly, _explainer)", MainViewModel);
     }
 
     [Fact]

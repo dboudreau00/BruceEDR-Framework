@@ -56,20 +56,20 @@ public sealed class GuiDiscountedScoreTests : IDisposable
     [Fact]
     public void The_Map_Detail_Shows_The_Used_Score_And_How_It_Adds_Up()
     {
-        Assert.Equal(55, VerdictDisplay.Score(85, trusted: true, trustDiscount: 30));
-        Assert.Equal(85, VerdictDisplay.Score(85, trusted: false, trustDiscount: 30));
-        Assert.Equal(0, VerdictDisplay.Score(20, trusted: true, trustDiscount: 30));
-        Assert.Equal(85, VerdictDisplay.Score(85, trusted: true, trustDiscount: -5));
+        Assert.Equal(55, VerdictDisplay.Score(85, takenOff: 30));
+        Assert.Equal(85, VerdictDisplay.Score(85, takenOff: 0));
+        Assert.Equal(0, VerdictDisplay.Score(20, takenOff: 30));
+        Assert.Equal(85, VerdictDisplay.Score(85, takenOff: -5));
         Assert.Equal("85 points of activity, minus 30 because a trusted publisher signed it. The verdict uses 55.",
-            VerdictDisplay.ScoreNote(85, trusted: true, trustDiscount: 30));
+            VerdictDisplay.ScoreNote(85, trusted: true, takenOff: 30, usual: 30));
         Assert.Equal("20 points of activity, minus 20 because a trusted publisher signed it. The verdict uses 0.",
-            VerdictDisplay.ScoreNote(20, trusted: true, trustDiscount: 30));
-        Assert.Equal("", VerdictDisplay.ScoreNote(85, trusted: false, trustDiscount: 30));
+            VerdictDisplay.ScoreNote(20, trusted: true, takenOff: 30, usual: 30));
+        Assert.Equal("", VerdictDisplay.ScoreNote(85, trusted: false, takenOff: 30, usual: 30));
 
         string vm = Gui("ViewModels", "ProcessMapViewModel.cs");
         Assert.Contains("VerdictDisplay.DiscountBadges(result.Root, _hub.TrustDiscount);", vm);
-        Assert.Contains("Score = VerdictDisplay.Score(p.Score, p.Trusted, _hub.TrustDiscount), RawScore = p.Score,", vm);
-        Assert.Contains("ScoreNote = VerdictDisplay.ScoreNote(p.Score, p.Trusted, _hub.TrustDiscount),", vm);
+        Assert.Contains("Score = VerdictDisplay.Score(p, _hub.TrustDiscount), RawScore = p.Score,", vm);
+        Assert.Contains("ScoreNote = VerdictDisplay.ScoreNote(p, _hub.TrustDiscount),", vm);
         Assert.Contains("public bool HasScore => RawScore > 0;", vm);   // a program discounted to 0 keeps its state and score on the panel
         Assert.Contains("Text=\"{Binding ScoreNote}\"", Gui("Views", "ProcessMapView.xaml"));
 
@@ -86,18 +86,18 @@ public sealed class GuiDiscountedScoreTests : IDisposable
         var snap = new ProfileSnapshot
         {
             Pid = 100, ProcessName = "signed.exe", ImagePath = @"C:\Program Files\App\signed.exe", Score = 85, PeakScore = 85, Trusted = true,
-            Contained = false, SuspendedByAnalyst = false, Terminated = false,
+            TrustDiscount = 30, Contained = false, SuspendedByAnalyst = false, Terminated = false,
             Reasons = Array.Empty<string>(), StagedArchives = Array.Empty<string>(),
             FirstSeenUtc = T0, LastUpdatedUtc = T0, StartedUtc = T0, StartSeen = true,
         };
         // What the window does with every flagged profile (MainViewModel.CaptureIncidents).
-        var c = IncidentCase.From(snap, "Live", false, T0, 80, monitorOnly: true) with { Score = VerdictDisplay.Score(snap, 30) };
+        var c = IncidentCase.From(snap, "Live", false, T0, 80, monitorOnly: true) with { Score = VerdictDisplay.Score(snap) };
 
         Assert.Equal(55, c.Score);
         Assert.Equal(85, c.PeakScore);                                  // the peak stays what was counted
         Assert.Contains("score 55 (peak 85, contain threshold 80)", IncidentDigest.Render(c, redact: false));   // the assistant reads the same number
 
-        Assert.Contains("with { Score = VerdictDisplay.Score(s, _trustDiscount) });", Gui("ViewModels", "MainViewModel.cs"));
+        Assert.Contains("with { Score = VerdictDisplay.Score(s) });", Gui("ViewModels", "MainViewModel.cs"));
     }
 
     [Fact]

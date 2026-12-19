@@ -723,7 +723,7 @@
                                                     <TextBlock Text="{Binding Score}" Width="32" Style="{StaticResource SeverityFg}"
                                                                FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
                                                                FontWeight="SemiBold" VerticalAlignment="Center"
-                                                               ToolTip="The score the verdict used, after the trusted-signer discount. Select the row to see how it adds up."/>
+                                                               ToolTip="The score the verdict used. A program a trusted publisher signed has its discount taken off, except for what a signature does not excuse. Select the row to see how it adds up."/>
                                                     <ProgressBar Style="{StaticResource ScoreMeter}" Width="40"
                                                                  Value="{Binding Score, Mode=OneWay}"/>
                                                 </StackPanel>
