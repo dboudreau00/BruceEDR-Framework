@@ -161,7 +161,10 @@ public sealed class LsassOpenerIdentityTests
             .SelectMany(c => c.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
         Assert.NotEmpty(listed);
-        Assert.All(listed, n => Assert.True(PlatformImages.Names.Contains(n, StringComparer.OrdinalIgnoreCase),
+        // The one name that is not a table component is the Windows Installer's service instance (InstallerServiceTests).
+        Assert.All(listed, n => Assert.True(
+            PlatformImages.Names.Contains(n, StringComparer.OrdinalIgnoreCase) ||
+            n.Equals(PlatformImages.InstallerServiceName, StringComparison.OrdinalIgnoreCase),
             n + " is excluded by an LSASS rule but the platform table does not know it"));
     }
 }

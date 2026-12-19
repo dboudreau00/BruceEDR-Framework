@@ -329,6 +329,7 @@ public sealed partial class Composition : IDisposable
             AnalyzeImage = cfg.Detection.EnablePeAnalysis ? images.Analyze : null,
             IdentifyPlatform = PlatformImages.Identify,
             IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
+            IdentifyInstallerService = PlatformImages.IsInstallerService,
             Standing = ImageStanding.Of,
             ProcessCreated = ContainmentGuard.CreatedUtc,
             // The verifier's list is the one a config reload replaces, so the engine reads it live.

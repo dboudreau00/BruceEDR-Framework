@@ -67,6 +67,8 @@ public sealed class FirstInstallScoreTests
         public readonly Dictionary<int, string> Names = new();
         public readonly Dictionary<int, string> Images = new();
         public readonly HashSet<int> ServiceAccount = new();
+        /// <summary>The parent each started process names, so the live "started by the real services.exe" check can be answered.</summary>
+        public readonly Dictionary<int, int> Parents = new();
         /// <summary>Processes already gone when the engine asks Windows about them: the live trust check cannot read them.</summary>
         public readonly HashSet<int> Gone = new();
         /// <summary>The operator's exceptions (detection.exceptions), read live like a reloaded config.</summary>
@@ -102,6 +104,7 @@ public sealed class FirstInstallScoreTests
                         : ImageStanding.Unknown,
                     IdentifyPlatform = IdentifyPlatform,
                     IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
+                    IdentifyInstallerService = IdentifyInstallerService,
                     OwnStoreExemption = () => p.OwnStores,
                     TrustedPublisher = pub => TrustedPublishers.Contains(pub),
                     ProcessTrust = pid => Gone.Contains(pid) ? null : Trusted.Contains(pid),
@@ -129,6 +132,21 @@ public sealed class FirstInstallScoreTests
             return PlatformImages.IsWindowsInstance(name, live) ? name : null;
         }
 
+        /// <summary>
+        /// What PlatformImages.IsInstallerService answers live: the genuine msiexec.exe, under a service account, started by the
+        /// real services.exe (here: a parent whose own image is the genuine one in System32).
+        /// </summary>
+        private bool IdentifyInstallerService(int pid)
+        {
+            if (!Images.TryGetValue(pid, out var image)) return false;
+            var roots = new PlatformImages.Roots(@"C:\Windows", @"C:\Program Files", @"C:\Program Files (x86)", @"C:\ProgramData");
+            bool byServices = Parents.TryGetValue(pid, out var parent) && Images.TryGetValue(parent, out var parentImage) &&
+                              string.Equals(parentImage, @"C:\Windows\System32\services.exe", StringComparison.OrdinalIgnoreCase);
+            var live = new LiveProcess(Path.GetFileNameWithoutExtension(image), image, Protected: false,
+                ServiceAccount: ServiceAccount.Contains(pid), StartedByServices: byServices);
+            return PlatformImages.IsInstallerService(live, roots, _ => null);
+        }
+
         public void At(double seconds) => _t = seconds;
         public void Tick(double dt = 0.2) => _t += dt;
 
@@ -144,6 +162,7 @@ public sealed class FirstInstallScoreTests
         {
             Names[pid] = name;
             Images[pid] = image;
+            Parents[pid] = parent;
             Standings[pid] = st;
             if (trusted) Trusted.Add(pid);
             if (serviceAccount) ServiceAccount.Add(pid);

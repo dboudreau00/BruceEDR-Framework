@@ -142,6 +142,14 @@ public sealed class EngineDependencies
     public Func<string, string?>? IdentifyPlatformImage { get; init; }
 
     /// <summary>
+    /// True when the process running as a pid now is the Windows Installer's own service instance: the genuine msiexec.exe at its
+    /// own place, running under a service account and started by the real services.exe (Security/PlatformImages). The engine adds
+    /// the one fact the process-access signal does not carry, the command line, before it lets that instance open LSASS. Null, the
+    /// default, means nothing is ever treated as one, so a test or a replay scores everything.
+    /// </summary>
+    public Func<int, bool>? IdentifyInstallerService { get; init; }
+
+    /// <summary>
     /// The signature, publisher, location and protection of a process's image (pid 0 for one that has
     /// exited: judged by its own path alone). Null, the default, knows nothing, so a test or a replay,
     /// whose pids are not this machine's, scores everything.
@@ -1420,6 +1428,10 @@ public sealed class DetectionEngine
         bool changesTarget = Monitoring.MonitorSupport.IsInjectionCapableAccess(s.DesiredAccess);
         if (target.Contains("lsass"))
         {
+            // The Windows Installer's own service instance opens every process, LSASS included, with full rights to see which files
+            // are in use (#96): any mask, but only that instance and only LSASS. The msiexec a user starts, msiexec run as SYSTEM
+            // by anything but the service control manager and a copy of it are scored like any other program.
+            if (IsInstallerService(p)) return;
             // WMI and the Defender engine read LSASS as part of their work (0x410, GENERIC_READ), and
             // the access mask is the same one a dumper asks for. What tells them apart is whose code
             // asks: a read from the genuine component, at its own location in a folder no standard user
@@ -1722,6 +1734,41 @@ public sealed class DetectionEngine
         return p.PlatformName ?? "";
     }
 
+    /// <summary>
+    /// The Windows Installer's own service instance: msiexec.exe started by the real services.exe under a service account with
+    /// exactly the command line <c>msiexec.exe /V</c> (#96). Two kinds of fact: what the process was started with, which only its
+    /// own start event carries (a process-access signal names neither folder nor command line), and what Windows says about the
+    /// process now (the genuine file at its own place, the account, the parent), read once, while the process exists and holds
+    /// its pid. Anything that cannot be read, a process that has gone and a missing lookup all say no.
+    /// </summary>
+    private bool IsInstallerService(ThreatProfile p)
+    {
+        if (!Security.PlatformImages.IsInstallerServiceCommandLine(p.CommandLine)) return false;
+        if (p.InstallerService is { } known) return known;
+        bool yes;
+        try
+        {
+            yes = _deps.IdentifyInstallerService is { } lookup && !p.Exited && OwnsPid(p) &&
+                  LiveIsThisProcess(p.Pid, p.StartedUtc) && lookup(p.Pid);
+        }
+        catch { yes = false; }
+        p.InstallerService = yes;
+        return yes;
+    }
+
+    /// <summary>
+    /// What a rule's <c>platform</c> field reads: the Windows component the process verifiably is, or, for the Windows
+    /// Installer's service instance only, the name <see cref="Security.PlatformImages.InstallerServiceName"/>. It is not
+    /// <see cref="PlatformOf"/>, which the built-in checks read: a platform name there excuses a process for every kind of
+    /// target, and this instance is let off for LSASS only.
+    /// </summary>
+    private string PlatformTokenOf(ThreatProfile p)
+    {
+        string platform = PlatformOf(p);
+        if (platform.Length > 0) return platform;
+        return IsInstallerService(p) ? Security.PlatformImages.InstallerServiceName : "";
+    }
+
     private void RuleScript(ThreatProfile p, Signal s)
     {
         string script = s.ScriptText ?? "";
@@ -1886,7 +1933,7 @@ public sealed class DetectionEngine
             Trusted = p.Trusted,
             OwnStoreExemption = _deps.OwnStoreExemption?.Invoke() == true,
             OwnStoreLookup = path => OwnsStore(p, path),
-            PlatformLookup = () => PlatformOf(p),
+            PlatformLookup = () => PlatformTokenOf(p),
             BrowserLookup = () => IsBrowser(p),
             ImagePathLookup = () => FullImagePathOf(p),
             SignedProgramLookup = () => SignedProgram(p),

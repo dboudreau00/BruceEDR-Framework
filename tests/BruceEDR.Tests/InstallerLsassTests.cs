@@ -12,8 +12,9 @@ namespace BruceEDR.Tests;
 /// process with full rights for its files-in-use check, LSASS included, and the outgoing agent warned. Its incidents
 /// showed "Score 80" beside a listed "[-30] Signed by a trusted publisher". The verdict did use 50 (that is why it was a
 /// warning and not a contain at 80); the counted score was what the snapshot carried. The snapshot now carries the
-/// discount and the score the verdict used. The warning stays: the handle signal names neither the caller's user nor
-/// its call stack, so no exemption could be exact, and the rule is not weakened for msiexec or any look-alike.
+/// discount and the score the verdict used. 3.9.3 left the warning, because no exemption could then be exact; 3.11.1 lets
+/// the one process that is exactly the installer service off the LSASS checks (InstallerServiceTests holds that). These
+/// tests keep the arithmetic, shown on a process that still scores, and the look-alikes that must keep scoring.
 /// </summary>
 public sealed class InstallerLsassTests
 {
@@ -22,13 +23,14 @@ public sealed class InstallerLsassTests
     private const string Msiexec = @"C:\Windows\System32\msiexec.exe";
     private const string ServicesExe = @"C:\Windows\System32\services.exe";
 
-    private static Sim Upgrade(Prof profile, string image, ImageStanding standing, int parent, bool trusted, bool serviceAccount)
+    private static Sim Upgrade(Prof profile, string image, ImageStanding standing, int parent, bool trusted, bool serviceAccount,
+                               string? commandLine = null)
     {
         var sim = new Sim(profile);
         sim.Names[Lsass] = "lsass.exe";
         sim.Start(Services, 672, "services.exe", ServicesExe, SignedAdmin("Microsoft Windows", ServicesExe), trusted: true, serviceAccount: true);
         sim.Start(4664, 4600, "explorer.exe", @"C:\Windows\explorer.exe", SignedAdmin("Microsoft Windows", @"C:\Windows\explorer.exe"), trusted: true);
-        sim.Start(Installer, parent, "msiexec.exe", image, standing, image + " /V", trusted: trusted, serviceAccount: serviceAccount);
+        sim.Start(Installer, parent, "msiexec.exe", image, standing, commandLine ?? image + " /V", trusted: trusted, serviceAccount: serviceAccount);
         sim.Open(Installer, Lsass, AllAccess);
         return sim;
     }
@@ -39,7 +41,10 @@ public sealed class InstallerLsassTests
     public void The_listed_trusted_signer_reduction_is_in_the_score_the_verdict_and_the_snapshot_give(string name)
     {
         var profile = name == "neutral" ? Neutral : Aggressive;
-        var sim = Upgrade(profile, Msiexec, SignedAdmin("Microsoft Windows", Msiexec), Services, trusted: true, serviceAccount: true);
+        // The genuine file under SYSTEM, started by services.exe, but not with the service switch: not the installer service
+        // (that one scores nothing for LSASS now), so it still carries the 80 the arithmetic is shown on.
+        var sim = Upgrade(profile, Msiexec, SignedAdmin("Microsoft Windows", Msiexec), Services, trusted: true, serviceAccount: true,
+                          commandLine: Msiexec + @" /i C:\Users\lab\Downloads\setup.msi");
 
         var snap = sim.Engine.SnapshotOne(Installer)!;
         Assert.Equal(80, snap.Score);                                           // what was counted: the rule's 80
@@ -101,17 +106,21 @@ public sealed class InstallerLsassTests
     }
 
     [Fact]
-    public void The_handle_signal_carries_no_user_and_no_call_stack_so_no_exemption_can_be_exact()
+    public void The_handle_signal_carries_no_user_and_no_call_stack_so_the_exemption_is_built_from_the_start_and_from_Windows()
     {
-        // The decision rests on this: the live process-access monitor reports the caller's pid, the target and the rights,
-        // and nothing about who the caller runs as or which code asked. Should it ever carry them, revisit the exemption.
+        // Why the exemption is not read off the signal: the live process-access monitor reports the caller's pid, the target and
+        // the rights, and nothing about who the caller runs as, where its file is, what it was started with or which code asked.
+        // The identity is therefore made of what the process's own start carried (its command line) and what Windows says about
+        // the process now (PlatformImages.IsInstallerService), never of a name the engine or a pack compares.
         string monitor = File.ReadAllText(TeachingFixtures.RepoFile("Monitoring", "ProcessAccessMonitor.cs"));
         int emit = monitor.IndexOf("_emit(new Signal", StringComparison.Ordinal);
         string signal = monitor[emit..monitor.IndexOf("});", emit, StringComparison.Ordinal)];
         Assert.DoesNotContain("User", signal);
         Assert.DoesNotContain("CallTrace", monitor);
-        Assert.DoesNotContain("msiexec", File.ReadAllText(TeachingFixtures.RepoFile("Detection", "DetectionEngine.cs")), StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("msiexec", File.ReadAllText(TeachingFixtures.RepoFile("rules", "detection", "10-credential-access.json")), StringComparison.OrdinalIgnoreCase);
+
+        string engine = File.ReadAllText(TeachingFixtures.RepoFile("Detection", "DetectionEngine.cs"));
+        Assert.DoesNotContain("\"msiexec", engine, StringComparison.OrdinalIgnoreCase);      // no name literal in the engine
+        Assert.Contains("IdentifyInstallerService", engine);
     }
 
     [Fact]

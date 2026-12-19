@@ -87,6 +87,80 @@ public static class PlatformImages
     /// <summary>Canonical names (lower case) of every component in the table.</summary>
     public static IReadOnlyList<string> Names { get; } = Table.Select(c => c.Name).Append("system").ToArray();
 
+    // ------------------------------------------------------------------ the Windows Installer's service instance
+
+    /// <summary>
+    /// The one exception to "a program that runs whatever it is given is not in the table": msiexec.exe, the Windows Installer,
+    /// is on the shared host list and stays there (it gets no relief from its path or its signature). Its service instance is
+    /// a different thing from the client a user starts: Windows runs it as SYSTEM, started by services.exe, as
+    /// <c>msiexec.exe /V</c>, and during an install or an upgrade it opens every process, LSASS included, with full rights
+    /// to see which files are in use (#96). That instance, and nothing else called msiexec, is let off the LSASS checks, so
+    /// its file is kept in a table of its own that <see cref="Identify(string, Roots, Func{string, string?})"/> never reads.
+    /// </summary>
+    private static readonly Component[] InstallerTable =
+    {
+        new("msiexec.exe", new[] { @"%win%\System32", @"%win%\SysWOW64" }),
+    };
+
+    /// <summary>The name the Windows Installer's own service instance goes by in the <c>platform</c> rule field.</summary>
+    public const string InstallerServiceName = "msiexec.exe";
+
+    /// <summary>
+    /// True when the process running as <paramref name="pid"/> now is the Windows Installer's service instance
+    /// (<see cref="IsInstallerService(Response.LiveProcess, Roots, Func{string, string?})"/>). The command line is not asked
+    /// here: Windows does not hand it to a process lookup, and the engine has it from the process's own start
+    /// (<see cref="IsInstallerServiceCommandLine"/>).
+    /// </summary>
+    public static bool IsInstallerService(int pid)
+    {
+        if (pid <= 4) return false;
+        try
+        {
+            var live = Response.ContainmentGuard.Describe(pid);
+            return live is not null && IsInstallerService(live, Roots.Current(), KernelPolicy.WriteRisk);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// The genuine msiexec.exe at its own place (System32 or SysWOW64, in a folder only administrators can write), running
+    /// under a service account, with the real, protected services.exe as its parent. A copy in any other folder, the client
+    /// a user starts, and msiexec run as SYSTEM by anything but the service control manager are none of these.
+    /// </summary>
+    internal static bool IsInstallerService(Response.LiveProcess live, Roots roots, Func<string, string?> writeRisk)
+        => live.ServiceAccount == true && live.StartedByServices && !string.IsNullOrEmpty(live.ImagePath) &&
+           IdentifyIn(InstallerTable, live.ImagePath, roots, writeRisk) is not null;
+
+    /// <summary>
+    /// True for exactly <c>msiexec.exe /V</c>: the program (msiexec or msiexec.exe, with or without a folder and quotes), one
+    /// space or more, the switch <c>/V</c> in either case, and nothing after it. Windows stores the service as that command
+    /// line, and nothing but the service control manager starts it so.
+    /// </summary>
+    internal static bool IsInstallerServiceCommandLine(string? commandLine)
+    {
+        if (string.IsNullOrWhiteSpace(commandLine)) return false;
+        string text = commandLine.Trim();
+        string program, rest;
+        if (text[0] == '"')
+        {
+            int close = text.IndexOf('"', 1);
+            if (close < 0) return false;
+            program = text[1..close];
+            rest = text[(close + 1)..];
+        }
+        else
+        {
+            int space = text.IndexOfAny(new[] { ' ', '\t' });
+            if (space < 0) return false;
+            program = text[..space];
+            rest = text[space..];
+        }
+        string leaf = program[(program.LastIndexOfAny(new[] { '\\', '/' }) + 1)..];
+        if (!leaf.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) && !leaf.Equals("msiexec", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return rest.Trim().Equals("/V", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>True for a component that legitimately reads LSASS memory (WMI, the Defender engine).</summary>
     public static bool ReadsLsass(string? name)
         => !string.IsNullOrEmpty(name) && Table.Any(c => c.ReadsLsass && c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -165,13 +239,16 @@ public static class PlatformImages
 
     /// <summary>The canonical name when <paramref name="imagePath"/> is a component's own file in its own folder, or null.</summary>
     internal static string? Identify(string imagePath, Roots roots, Func<string, string?> writeRisk)
+        => IdentifyIn(Table, imagePath, roots, writeRisk);
+
+    private static string? IdentifyIn(Component[] table, string imagePath, Roots roots, Func<string, string?> writeRisk)
     {
         if (string.IsNullOrWhiteSpace(imagePath) || !Path.IsPathFullyQualified(imagePath)) return null;
         if (imagePath.StartsWith(@"\\", StringComparison.Ordinal) || imagePath.Contains(@"\..", StringComparison.Ordinal)) return null;
 
         string file = Path.GetFileName(imagePath);
         string dir = Path.GetDirectoryName(imagePath) ?? "";
-        foreach (var c in Table)
+        foreach (var c in table)
         {
             if (!c.Name.Equals(file, StringComparison.OrdinalIgnoreCase)) continue;
             foreach (var template in c.Dirs)
