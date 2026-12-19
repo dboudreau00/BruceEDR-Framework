@@ -18,9 +18,27 @@ internal interface IRepairKey
     string? Delete();
 }
 
+/// <summary>
+/// The machine's <c>Repair</c> key. <c>--purge</c> uses it, and so does <see cref="RegistryServiceMemory"/>: the key goes with the last
+/// value it holds, so an upgrade, a repair or an uninstall leaves no BruceEDR key behind (#109).
+/// </summary>
 internal sealed class MachineRepairKey : IRepairKey
 {
     private const string Parent = @"SOFTWARE\BruceEDR";
+
+    private readonly RegistryKey _root;
+    private readonly string _keyPath;
+    private readonly string _parentPath;
+
+    public MachineRepairKey() : this(Registry.LocalMachine, RegistryServiceMemory.KeyPath, Parent) { }
+
+    /// <summary>The same logic on another key: a test passes a scratch one under HKCU in place of HKLM.</summary>
+    internal MachineRepairKey(RegistryKey root, string keyPath, string parentPath)
+    {
+        _root = root;
+        _keyPath = keyPath;
+        _parentPath = parentPath;
+    }
 
     public bool ExistsEmpty
     {
@@ -28,7 +46,7 @@ internal sealed class MachineRepairKey : IRepairKey
         {
             try
             {
-                using var key = Registry.LocalMachine.OpenSubKey(RegistryServiceMemory.KeyPath);
+                using var key = _root.OpenSubKey(_keyPath);
                 return key is not null && key.ValueCount == 0 && key.SubKeyCount == 0;
             }
             catch { return false; }
@@ -41,11 +59,12 @@ internal sealed class MachineRepairKey : IRepairKey
         {
             // Checked again just before: a value written meanwhile (a repair) keeps the key.
             if (!ExistsEmpty) return null;
-            Registry.LocalMachine.DeleteSubKey(RegistryServiceMemory.KeyPath, throwOnMissingSubKey: false);
-            // While BruceEDR is installed the parent holds the installer's Version value, so it stays.
-            using (var parent = Registry.LocalMachine.OpenSubKey(Parent))
+            _root.DeleteSubKey(_keyPath, throwOnMissingSubKey: false);
+            // While BruceEDR is installed the parent holds the installer's Version value (and, while a host is isolated, the isolation
+            // marker), so it stays.
+            using (var parent = _root.OpenSubKey(_parentPath))
                 if (parent is null || parent.ValueCount > 0 || parent.SubKeyCount > 0) return null;
-            Registry.LocalMachine.DeleteSubKey(Parent, throwOnMissingSubKey: false);
+            _root.DeleteSubKey(_parentPath, throwOnMissingSubKey: false);
             return null;
         }
         catch (Exception ex) { return ex.Message; }

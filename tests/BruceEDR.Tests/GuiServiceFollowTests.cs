@@ -332,7 +332,7 @@ public class GuiServiceFollowTests
         var row = Assert.Single(book.Snapshots(id => titles.GetValueOrDefault(id)));
         Assert.True(row.Trusted);
         Assert.Equal(30, row.TrustDiscount);
-        Assert.Equal(70, VerdictDisplay.Score(row, 30));
+        Assert.Equal(70, VerdictDisplay.Score(row));
         Assert.Equal(new[] { "cred-browser-store", "office-shell", "builtin-trust-discount" }, row.ReasonLog.Select(r => r.RuleId));
         Assert.Equal(new[] { 60, 40, -30 }, row.ReasonLog.Select(r => r.Points));
         Assert.Equal(new[] { "T1555.003" }, row.ReasonLog[0].Techniques);

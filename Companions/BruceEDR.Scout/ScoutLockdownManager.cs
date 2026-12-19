@@ -22,6 +22,7 @@ public sealed class ScoutLockdownManager
     private readonly HashSet<string> _stopped = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reportedDrift = new(StringComparer.Ordinal);
     private IReadOnlyList<string> _drift = Array.Empty<string>();
+    private bool _markerReported;
 
     public ScoutLockdownManager(ScoutLockdownStore store, IScoutActuators actuators, Action<BruceEvent> emit, Func<DateTime>? now = null)
     {
@@ -48,6 +49,7 @@ public sealed class ScoutLockdownManager
             return ScoutActResult.Failed($"not done: the change could not be recorded in the lockdown state first ({ex.GetType().Name}: {ex.Message}), " +
                                          "and Scout never makes a change it could not undo");
         }
+        ReportMarkerProblem();
         ScoutActResult r;
         try { r = apply(); }
         catch (Exception ex) { r = ScoutActResult.Failed($"{ex.GetType().Name}: {ex.Message}"); }
@@ -59,6 +61,23 @@ public sealed class ScoutLockdownManager
         return _store.MarkApplied(seq)
             ? r
             : ScoutActResult.Done(r.Message + " (warning: the lockdown state still says 'intent' for it; unlock undoes it all the same)");
+    }
+
+    /// <summary>
+    /// The note the installer reads (<see cref="ScoutLockdownStore.MarkerProblem"/>) is a convenience: the record is the truth, so a note
+    /// that cannot be written never stops a change. It is said once, as a warning, because the installer then shows only its
+    /// general "ended prematurely" page when it refuses to remove Scout (the reason is in its log).
+    /// </summary>
+    private void ReportMarkerProblem()
+    {
+        if (_store.MarkerProblem is not { } problem || _markerReported) return;
+        _markerReported = true;
+        _event(new BruceEvent
+        {
+            Level = "WARN", Trigger = "Scout lockdown marker",
+            Message = $"Scout: the lockdown is recorded, but the note the installer reads to say so could not be kept ({problem}). " +
+                      "Removing Scout is still refused while the lockdown lasts; the installer then shows its reason only in its log."
+        });
     }
 
     private static string Join(IEnumerable<ScoutActResult> parts, string none)

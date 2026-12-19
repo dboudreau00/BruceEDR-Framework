@@ -230,9 +230,17 @@ the `description` from your scenario. On the Dashboard, select `vssadmin.exe`, f
 under **WHY IT FLAGGED** and click it. The paragraph that opens is the `description` you wrote, and
 under it the `falsePositives` list. That is the whole point of writing them well.
 
-If the process is not listed, check that the warn score saved in your configuration (Settings, or
-`detection.warnThreshold` in `bruce.config.json`) is not above 50, which is what your rule scores on
-its own.
+The set-up page replays your scenario at a warn score of 40 and a contain score of 70, whatever your
+configuration says: the same scores `--selftest` used in step 6 and the lessons use. Your rule scores
+50 on its own, so `vssadmin.exe` is listed as a warning. **Start monitoring** is different: it uses
+this PC's own scores, the ones in Settings or in `detection.warnThreshold` and
+`detection.quarantineThreshold` in `bruce.config.json` (a new install warns at 50 and contains at 80).
+There, a rule that scores 50 on its own is listed only while the warn score is not above 50. A Windows
+event recording that you copy beside the scenarios (a `.evtx` file, a Sysmon `.xml` export, a `.json`
+or a `.zip`) is replayed at this PC's scores too, as live monitoring is.
+
+If the process is not listed in the replay, check that the scenario is in `Replay\scenarios` beside the
+app and that you closed the app and opened it again after you copied it.
 
 ## 8. Where to go next
 

@@ -246,8 +246,8 @@ public static class BuiltinRuleText
 
         ["builtin-memory-ioc"] = E(
             "Suspicious strings in the process's memory",
-            "A scan of the process's memory found strings that stealers and keyloggers carry (for example \"select * from logins\" or \"encrypted_key\"), or three of the common words at once.",
-            "Any program that handles text can hold these words, for example a tool reading this documentation or a chat client. A stealer-specific string, or three common ones at once, is what scores."),
+            "A scan of the process's memory found strings that stealers and keyloggers carry (for example \"select * from logins\" or \"encrypted_key\"), or three of the common words at once. For a shell or script engine such as PowerShell it has to be a stealer-specific string: its memory holds whatever text it handled, so common words never score for it, and only the specific strings add to the points.",
+            "Any program that handles text can hold these words, for example a tool reading this documentation or a chat client. A stealer-specific string, or three common ones at once, is what scores. A script that reads a browser profile holds the profile's own strings in memory, so a script reading one for a good reason can show the specific ones."),
 
         ["builtin-av-second-opinion"] = E(
             "The installed antivirus detects the program file",

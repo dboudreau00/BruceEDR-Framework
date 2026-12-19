@@ -416,8 +416,10 @@ public sealed class SigmaReplayTests : IDisposable
     public SigmaReplayTests() => Directory.CreateDirectory(_dir);
     public void Dispose() { try { Directory.Delete(_dir, recursive: true); } catch { } }
 
-    // No ATT&CK tag on purpose: the engine counts rules that read the same event with the same technique once (the
-    // heaviest), so a tagged copy of what a pack rule already scores would take that rule's place in the replay.
+    // No ATT&CK tag on purpose: a rule that shares a technique with a built-in check's reading of the same signal is counted
+    // with that check and the other rules that share it, once, by the heaviest (the macro-shell event is read by the built-in
+    // unusual-parent check), so a tagged copy would take the place of a rule the scenario expects. Two rules with no built-in
+    // check between them are not grouped, and both score (RuleTwinTests).
     private const string MacroShell = """
         title: Office document starting an encoded PowerShell
         id: lab-macro-shell

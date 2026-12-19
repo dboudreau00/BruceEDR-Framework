@@ -67,6 +67,8 @@ public sealed class FirstInstallScoreTests
         public readonly Dictionary<int, string> Names = new();
         public readonly Dictionary<int, string> Images = new();
         public readonly HashSet<int> ServiceAccount = new();
+        /// <summary>The parent each started process names, so the live "started by the real services.exe" check can be answered.</summary>
+        public readonly Dictionary<int, int> Parents = new();
         /// <summary>Processes already gone when the engine asks Windows about them: the live trust check cannot read them.</summary>
         public readonly HashSet<int> Gone = new();
         /// <summary>The operator's exceptions (detection.exceptions), read live like a reloaded config.</summary>
@@ -102,6 +104,7 @@ public sealed class FirstInstallScoreTests
                         : ImageStanding.Unknown,
                     IdentifyPlatform = IdentifyPlatform,
                     IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
+                    IdentifyInstallerService = IdentifyInstallerService,
                     OwnStoreExemption = () => p.OwnStores,
                     TrustedPublisher = pub => TrustedPublishers.Contains(pub),
                     ProcessTrust = pid => Gone.Contains(pid) ? null : Trusted.Contains(pid),
@@ -125,8 +128,26 @@ public sealed class FirstInstallScoreTests
             var roots = new PlatformImages.Roots(@"C:\Windows", @"C:\Program Files", @"C:\Program Files (x86)", @"C:\ProgramData");
             string? name = PlatformImages.Identify(image, roots, _ => null);
             if (name is null) return null;
-            var live = new LiveProcess(name, image, Protected: false, ServiceAccount: ServiceAccount.Contains(pid));
+            var live = new LiveProcess(name, image, Protected: false, ServiceAccount: ServiceAccount.Contains(pid), StartedByServices: ParentIsServices(pid));
             return PlatformImages.IsWindowsInstance(name, live) ? name : null;
+        }
+
+        /// <summary>True when the process's parent is the genuine services.exe (its image is the one in System32).</summary>
+        private bool ParentIsServices(int pid)
+            => Parents.TryGetValue(pid, out var parent) && Images.TryGetValue(parent, out var parentImage) &&
+               string.Equals(parentImage, @"C:\Windows\System32\services.exe", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// What PlatformImages.IsInstallerService answers live: the genuine msiexec.exe, under a service account, started by the
+        /// real services.exe (here: a parent whose own image is the genuine one in System32).
+        /// </summary>
+        private bool IdentifyInstallerService(int pid)
+        {
+            if (!Images.TryGetValue(pid, out var image)) return false;
+            var roots = new PlatformImages.Roots(@"C:\Windows", @"C:\Program Files", @"C:\Program Files (x86)", @"C:\ProgramData");
+            var live = new LiveProcess(Path.GetFileNameWithoutExtension(image), image, Protected: false,
+                ServiceAccount: ServiceAccount.Contains(pid), StartedByServices: ParentIsServices(pid));
+            return PlatformImages.IsInstallerService(live, roots, _ => null);
         }
 
         public void At(double seconds) => _t = seconds;
@@ -144,10 +165,38 @@ public sealed class FirstInstallScoreTests
         {
             Names[pid] = name;
             Images[pid] = image;
+            Parents[pid] = parent;
             Standings[pid] = st;
             if (trusted) Trusted.Add(pid);
             if (serviceAccount) ServiceAccount.Add(pid);
             Feed(new Signal { Kind = SignalKind.ProcessStart, Pid = pid, ParentPid = parent, ProcessName = name, ImagePath = image, CommandLine = cmd });
+            Tick();
+        }
+
+        /// <summary>
+        /// A process start as the kernel reports it on a live machine: the file name only. Where the file is, who signed it and whether
+        /// Windows runs it as a component are read from the process when a rule first asks, so the engine promotes the path lazily.
+        /// </summary>
+        public void StartLive(int pid, int parent, string name, string really, ImageStanding st, string cmd = "",
+                              bool trusted = false, bool serviceAccount = false)
+        {
+            Names[pid] = name;
+            Images[pid] = really;
+            Parents[pid] = parent;
+            Standings[pid] = st;
+            if (trusted) Trusted.Add(pid);
+            if (serviceAccount) ServiceAccount.Add(pid);
+            Feed(new Signal { Kind = SignalKind.ProcessStart, Pid = pid, ParentPid = parent, ProcessName = name, ImagePath = name, CommandLine = cmd });
+            Tick();
+        }
+
+        /// <summary>
+        /// A registry value write as the live monitor reports it: the process by its name without the extension, the key as
+        /// <c>HKLM\...</c> or <c>HKU\&lt;sid&gt;\...</c> with the value's own name on the end, and the value's name beside it.
+        /// </summary>
+        public void RegLive(int pid, string process, string key, string value, string detail = "set-value")
+        {
+            Feed(new Signal { Kind = SignalKind.RegistryWrite, Pid = pid, ProcessName = process, RegistryKey = key + "\\" + value, RegistryValue = value, Detail = detail });
             Tick();
         }
 

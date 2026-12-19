@@ -462,7 +462,8 @@ public sealed partial class ActivityModelTests : IDisposable
         var m = Feed(Start(100, 4, "bad.exe", 0), Start(200, 4, "calm.exe", 0), Start(300, 4, "signed.exe", 0));
         ProfileSnapshot Snap(int pid, int score, bool trusted = false, bool contained = false) => new()
         {
-            Pid = pid, ProcessName = "p", ImagePath = "", Score = score, Trusted = trusted, Contained = contained, SuspendedByAnalyst = false,
+            Pid = pid, ProcessName = "p", ImagePath = "", Score = score, Trusted = trusted, TrustDiscount = trusted ? 30 : 0,
+            Contained = contained, SuspendedByAnalyst = false,
             Terminated = false, Reasons = new[] { "reason one" }, StagedArchives = Array.Empty<string>(),
             FirstSeenUtc = T0, LastUpdatedUtc = T0, Techniques = new[] { "T1055" }
         };

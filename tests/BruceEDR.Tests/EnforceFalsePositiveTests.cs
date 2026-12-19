@@ -241,15 +241,20 @@ public sealed class EnforceFalsePositiveTests
     }
 
     [Fact]
-    public void Every_platform_name_the_lsass_rule_excludes_is_one_the_table_lets_read_LSASS()
+    public void Every_component_the_table_lets_read_LSASS_is_excluded_by_the_read_rule_too()
     {
+        // The built-in check and the pack rule have to agree about the readers, or a genuine WMI host would be scored by one of
+        // them. The pack also excludes the Windows startup and error-reporting components, which the built-in check keeps scoring
+        // (LsassOpenerIdentityTests holds that every name it lists is a component the table knows).
         var rule = ShippedRuleSet().Rules.Single(r => r.Id == "lsass-handle-with-vm-read");
         var listed = rule.Detection.SelectMany(c => c.None)
             .Where(c => c.Field.Equals("platform", StringComparison.OrdinalIgnoreCase))
             .SelectMany(c => c.Values).ToArray();
 
         Assert.NotEmpty(listed);
-        Assert.All(listed, n => Assert.True(PlatformImages.ReadsLsass(n), n + " is excluded by the rule but is not a component that reads LSASS"));
+        var readers = PlatformImages.Names.Where(PlatformImages.ReadsLsass).ToArray();
+        Assert.NotEmpty(readers);
+        Assert.All(readers, n => Assert.Contains(n, listed, StringComparer.OrdinalIgnoreCase));
     }
 
     private static RuleSet ShippedRuleSet()
