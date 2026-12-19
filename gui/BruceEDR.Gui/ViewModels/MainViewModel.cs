@@ -357,6 +357,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         if (_composition is not null || _stopping) return;
 
         // Building the engine and starting ETW can take seconds: keep the window responsive.
+        StopFollowingService(clearRows: false);
         ResetFeed();
         var sink = new UiEventSink(OnEvent);
         Composition? built = null;
@@ -575,6 +576,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         Setup.Message = "Starting the replay...";
         CommandManager.InvalidateRequerySuggested();
         // Reset before the session exists: its first events arrive while Start is still returning.
+        StopFollowingService(clearRows: false);
+        IsReplay = true;
         ResetFeed();
         ReplaySession? session = null;
         try
@@ -592,7 +595,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             _starting = false;
             CommandManager.InvalidateRequerySuggested();
         }
-        if (session is null) return;
+        if (session is null) { IsReplay = false; return; }
 
         try
         {
@@ -938,6 +941,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         try { _scoutTimer.Stop(); } catch (Exception ex) { AppLog.Error("scout timer stop", ex); }
+        try { _toastTimer.Stop(); } catch (Exception ex) { AppLog.Error("toast timer stop", ex); }
         try { StopFollowingService(clearRows: false); } catch (Exception ex) { AppLog.Error("service feed stop", ex); }
         try { _timer?.Stop(); } catch (Exception ex) { AppLog.Error("timer stop", ex); }
         // A Stop still in flight must finish, or its ETW sessions could outlive the app.

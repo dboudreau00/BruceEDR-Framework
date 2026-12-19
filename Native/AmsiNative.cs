@@ -26,18 +26,23 @@ internal static class AmsiNative
     public const string ProvidersKey = @"SOFTWARE\Microsoft\AMSI\Providers";
 
     [DllImport("amsi.dll", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static extern int AmsiInitialize(string appName, out IntPtr amsiContext);
 
     [DllImport("amsi.dll", ExactSpelling = true, PreserveSig = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static extern void AmsiUninitialize(IntPtr amsiContext);
 
     [DllImport("amsi.dll", ExactSpelling = true, PreserveSig = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static extern int AmsiOpenSession(IntPtr amsiContext, out IntPtr amsiSession);
 
     [DllImport("amsi.dll", ExactSpelling = true, PreserveSig = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static extern void AmsiCloseSession(IntPtr amsiContext, IntPtr amsiSession);
 
     [DllImport("amsi.dll", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static extern int AmsiScanBuffer(IntPtr amsiContext, byte[] buffer, uint length, string contentName,
         IntPtr amsiSession, out uint result);
 }

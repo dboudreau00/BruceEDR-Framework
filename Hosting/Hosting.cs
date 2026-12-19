@@ -292,7 +292,7 @@ public sealed partial class Composition : IDisposable
         ruleHolder.Set(ruleSet);
 
         var intelHolder = new IocFeedHolder();
-        var feed = LoadIntel(cfg.Intel, log);
+        var feed = LoadIntel(cfg.Intel, log, packWriteRisk);
         intelHolder.Set(feed);
 
         var watchHolder = new WatchlistHolder();
@@ -371,7 +371,7 @@ public sealed partial class Composition : IDisposable
         var isolation = new NetworkIsolation(log, clock);
         var response = new ResponseManager(log, verifier, vault);
         var engine = new DetectionEngine(options, response.IsTrusted, deps);
-        var playbook = LoadPlaybook(cfg.Response, log);
+        var playbook = LoadPlaybook(cfg.Response, log, packWriteRisk);
         var safeProcesses = LoadSafeProcesses(cfg.Response, log);
         var securityVendors = LoadSecurityVendors(cfg.Integrations.SecurityProducts, cfg.Response, log);
 
@@ -740,16 +740,41 @@ public sealed partial class Composition : IDisposable
         return vendors;
     }
 
-    internal static IocFeed LoadIntel(IntelConfig i, Logger log)
+    internal static IocFeed LoadIntel(IntelConfig i, Logger log, Func<string, string?>? writeRisk = null)
     {
         if (!i.Enabled) return new IocFeed();
         var dir = ResolveContentDir(i.FeedPath, "intel", log);
         if (dir is null) return new IocFeed();
+        // The feed is policy, so it is trusted as the rule packs are: the install folder is as trustworthy as the program, and a
+        // folder anywhere else that intel.feedPath names must not be a link nor be changeable by a standard user, nor any file in
+        // it that IocFeed.LoadDirectory will read (#116).
+        Func<string, string?>? askWhoCanChange = null;
+        if (writeRisk is not null && !IsUnder(Path.GetFullPath(AppContext.BaseDirectory), dir))
+        {
+            if (Security.SafePaths.FindLink(dir) is { } link)
+            {
+                log.Warn($"intel: '{dir}' refused because '{link}' is a link");
+                return new IocFeed();
+            }
+            string? dirRisk;
+            try { dirRisk = writeRisk(dir); }
+            catch (Exception ex) { dirRisk = $"its permissions could not be read ({ex.GetType().Name})"; }
+            if (dirRisk is not null)
+            {
+                log.Warn($"intel: '{dir}' refused because a standard user can change it ({dirRisk})");
+                return new IocFeed();
+            }
+            askWhoCanChange = file => Security.SafePaths.FindLink(file) is { } fileLink ? $"{fileLink} is a link" : writeRisk(file);
+        }
         // Each file lists its first few bad lines and counts the rest (IocFeed.WarningsPerFile). Many files each
         // in the wrong format are held to a total as well, since every line reaches every sink.
         const int Shown = 100;
         int problems = 0;
-        var feed = IocFeed.LoadDirectory(dir, m => { if (++problems <= Shown) log.Info("intel: " + m); });
+        var feed = IocFeed.LoadDirectory(dir, m =>
+        {
+            if (m.StartsWith(IocFeed.RefusedPrefix, StringComparison.Ordinal)) { log.Warn($"intel: '{dir}' " + m.Replace("ioc feed ", "")); return; }
+            if (++problems <= Shown) log.Info("intel: " + m);
+        }, askWhoCanChange);
         if (problems > Shown)
             log.Warn($"intel: {problems - Shown} more problem(s) in the indicator feeds were not shown");
         return feed;
@@ -814,7 +839,7 @@ public sealed partial class Composition : IDisposable
         return c.StartsWith(b + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static Playbook LoadPlaybook(ResponseConfig r, Logger log)
+    internal static Playbook LoadPlaybook(ResponseConfig r, Logger log, Func<string, string?>? writeRisk = null)
     {
         if (string.IsNullOrWhiteSpace(r.PlaybookPath)) return Playbook.Default();
         try
@@ -826,6 +851,22 @@ public sealed partial class Composition : IDisposable
             {
                 log.Warn($"playbook '{path}' not found; using the default playbook");
                 return Playbook.Default();
+            }
+            if (writeRisk is not null)
+            {
+                if (Security.SafePaths.FindLink(path) is { } link)
+                {
+                    log.Warn($"playbook '{path}' refused because '{link}' is a link; using the default playbook");
+                    return Playbook.Default();
+                }
+                string? risk;
+                try { risk = writeRisk(path); }
+                catch (Exception ex) { risk = $"its permissions could not be read ({ex.GetType().Name})"; }
+                if (risk is not null)
+                {
+                    log.Warn($"playbook '{path}' refused because a standard user can change it ({risk}); using the default playbook");
+                    return Playbook.Default();
+                }
             }
             var pb = Playbook.FromJson(File.ReadAllText(path), out var errors);
             foreach (var e in errors) log.Warn("playbook: " + e);
@@ -1206,7 +1247,7 @@ public sealed partial class Composition : IDisposable
             _ruleHolder.Set(rules);
             Rules = rules;
 
-            var feed = LoadIntel(next.Intel, reloadLog.Logger);
+            var feed = LoadIntel(next.Intel, reloadLog.Logger, PackWriteRisk);
             _intelHolder.Set(feed);
             Intel = feed;
 
@@ -2045,7 +2086,7 @@ public static class ServiceControl
         // and keeps BruceEDR.exe locked while an uninstaller tries to delete it.
         RunTool("schtasks", "/End", "/TN", WatchdogTask);
         RunTool("schtasks", "/Delete", "/TN", WatchdogTask, "/F");
-        if (IsRunning(svc))
+        if (IsNotStopped(svc))
         {
             Sc("stop", svc);
             if (!WaitForState(svc, StateStopped, TimeSpan.FromSeconds(20)))
@@ -2092,6 +2133,11 @@ public static class ServiceControl
     }
 
     private static bool IsRunning(string serviceName) => QueryState(serviceName) == StateRunning;
+
+    /// <summary>Uninstall only: a service that is starting, stopping or paused still holds its files and has to be stopped first.
+    /// The watchdog's Restart keeps <see cref="IsRunning"/> so a slow START_PENDING service is not killed.</summary>
+    private static bool IsNotStopped(string serviceName)
+        => QueryState(serviceName) is int state && state != StateStopped;
 
     private static bool WaitForState(string serviceName, int target, TimeSpan timeout)
     {
@@ -2203,7 +2249,10 @@ public static class ServiceControl
     {
         try
         {
-            var psi = new ProcessStartInfo(tool)
+            string exe = Path.IsPathRooted(tool)
+                ? tool
+                : Path.Combine(Environment.SystemDirectory, tool.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? tool : tool + ".exe");
+            var psi = new ProcessStartInfo(exe)
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -2214,9 +2263,10 @@ public static class ServiceControl
 
             using var p = Process.Start(psi);
             if (p is null) return (-1, "");
+            var errTask = Task.Run(() => p.StandardError.ReadToEnd());
             string outp = p.StandardOutput.ReadToEnd();
-            _ = p.StandardError.ReadToEnd();
             p.WaitForExit(15000);
+            _ = errTask.Wait(2000);
             return (p.HasExited ? p.ExitCode : -1, outp);
         }
         catch { return (-1, ""); }
@@ -2226,7 +2276,10 @@ public static class ServiceControl
     {
         try
         {
-            var psi = new ProcessStartInfo(tool)
+            string exe = Path.IsPathRooted(tool)
+                ? tool
+                : Path.Combine(Environment.SystemDirectory, tool.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? tool : tool + ".exe");
+            var psi = new ProcessStartInfo(exe)
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -2237,9 +2290,10 @@ public static class ServiceControl
 
             using var p = Process.Start(psi);
             if (p is null) return -1;
+            var errTask = Task.Run(() => p.StandardError.ReadToEnd());
             string outp = p.StandardOutput.ReadToEnd();
-            string errp = p.StandardError.ReadToEnd();
             p.WaitForExit(15000);
+            string errp = errTask.Wait(2000) ? errTask.Result : "";
             if (!string.IsNullOrWhiteSpace(outp)) Console.WriteLine(outp.Trim());
             if (!string.IsNullOrWhiteSpace(errp)) Console.Error.WriteLine(errp.Trim());
             return p.HasExited ? p.ExitCode : -1;

@@ -44,7 +44,15 @@ public static class InsightsData
 
     private static readonly long UnixEpochTicks = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
 
-    private static DateTime FromSecond(long sec) => new(UnixEpochTicks + sec * TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+    private static DateTime FromSecond(long sec)
+    {
+        long minTicks = DateTime.MinValue.Ticks;
+        long maxTicks = DateTime.MaxValue.Ticks;
+        long minSec = (minTicks - UnixEpochTicks) / TimeSpan.TicksPerSecond;
+        long maxSec = (maxTicks - UnixEpochTicks) / TimeSpan.TicksPerSecond;
+        long clamped = Math.Clamp(sec, minSec, maxSec);
+        return new DateTime(UnixEpochTicks + clamped * TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+    }
 
     /// <summary>The per-second counts regrouped into <paramref name="bins"/> equal slices of the session, one count per lane.</summary>
     public static Binned Bin(ActivitySnapshot snap, int bins)
@@ -54,14 +62,14 @@ public static class InsightsData
         if (snap.Series.Count == 0)
             return new Binned(snap.StartedUtc, TimeSpan.FromSeconds(1), Enumerable.Range(0, bins).Select(_ => new int[lanes]).ToList(), 0);
 
-        long first = snap.Series[0].Second, last = snap.Series[^1].Second;
+        long first = snap.Series.Min(p => p.Second), last = snap.Series.Max(p => p.Second);
         long seconds = Math.Max(1, last - first + 1);
         double per = Math.Max(1.0, (double)seconds / bins);
-        int n = (int)Math.Ceiling(seconds / per);
+        int n = Math.Max(1, (int)Math.Ceiling(seconds / per));
         var data = Enumerable.Range(0, n).Select(_ => new int[lanes]).ToList();
         foreach (var point in snap.Series)
         {
-            int bin = Math.Min(n - 1, (int)((point.Second - first) / per));
+            int bin = Math.Clamp((int)((point.Second - first) / per), 0, n - 1);
             for (int k = 0; k < point.Counts.Count && k < ActivityKinds.Count; k++)
                 data[bin][(int)LaneOf((ActivityKind)k)] += point.Counts[k];
         }
@@ -138,13 +146,13 @@ public static class InsightsData
         if (kinds.Count == 0 || snap.Series.Count == 0)
             return new Heat(Array.Empty<string>(), columns, snap.StartedUtc, TimeSpan.FromSeconds(1), Array.Empty<HeatCell>(), 0);
 
-        long first = snap.Series[0].Second, last = snap.Series[^1].Second;
+        long first = snap.Series.Min(p => p.Second), last = snap.Series.Max(p => p.Second);
         double per = Math.Max(1.0, (double)Math.Max(1, last - first + 1) / columns);
-        int n = (int)Math.Ceiling(Math.Max(1, last - first + 1) / per);
+        int n = Math.Max(1, (int)Math.Ceiling(Math.Max(1, last - first + 1) / per));
         var grid = new int[kinds.Count, n];
         foreach (var point in snap.Series)
         {
-            int col = Math.Min(n - 1, (int)((point.Second - first) / per));
+            int col = Math.Clamp((int)((point.Second - first) / per), 0, n - 1);
             for (int r = 0; r < kinds.Count; r++)
                 if ((int)kinds[r] < point.Counts.Count) grid[r, col] += point.Counts[(int)kinds[r]];
         }

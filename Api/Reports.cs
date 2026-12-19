@@ -397,7 +397,7 @@ public static class ApiReports
             executions.Add(new ExecutionReport
             {
                 Index = index,
-                Name = e.Request.DisplayName,
+                Name = mask.Scrub(RedactUrl(e.Request.DisplayName)),
                 Method = string.IsNullOrWhiteSpace(e.Request.Method) ? "GET" : e.Request.Method,
                 Url = mask.Scrub(RedactUrl(string.IsNullOrEmpty(e.ResolvedUrl) ? e.Request.Url : e.ResolvedUrl)),
                 StatusCode = e.Response.StatusCode,

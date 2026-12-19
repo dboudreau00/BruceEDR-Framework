@@ -254,7 +254,8 @@ public sealed class CompanionServiceInstaller
             return result;
         }
         _memory.Delete(d.ServiceName);
-        if (QueryState(d.ServiceName) != StateRunning) return 0;
+        int? state = QueryState(d.ServiceName);
+        if (state is not int s || s == StateStopped) return 0;
         _memory.Write(d.ServiceName, 1);
         _run("sc", new[] { "stop", d.ServiceName });
         return WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20)) ? 0 : 1;
@@ -276,7 +277,8 @@ public sealed class CompanionServiceInstaller
     /// </summary>
     public int StopForRollback(CompanionDescriptor d)
     {
-        if (QueryState(d.ServiceName) != StateRunning)
+        int? state = QueryState(d.ServiceName);
+        if (state is not int s || s == StateStopped)
         {
             _out.WriteLine($"Service '{d.ServiceName}' is not running; nothing to stop before the files are put back.");
             return 0;
@@ -304,7 +306,7 @@ public sealed class CompanionServiceInstaller
         int? before = QueryState(d.ServiceName);
         if (rememberForUpgrade) RememberForUpgrade(d, before);
         else ForgetRecords(d);       // a removal that is not an upgrade leaves nothing recorded for this service, and no key behind (#109)
-        if (before == StateRunning)
+        if (before is int active && active != StateStopped)
         {
             _run("sc", new[] { "stop", d.ServiceName });
             if (!WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20)))
@@ -436,16 +438,20 @@ public sealed class CompanionServiceInstaller
     {
         try
         {
-            var psi = new ProcessStartInfo(tool)
+            string exe = Path.IsPathRooted(tool)
+                ? tool
+                : Path.Combine(Environment.SystemDirectory, tool.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? tool : tool + ".exe");
+            var psi = new ProcessStartInfo(exe)
             {
                 CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
             };
             foreach (var a in args) psi.ArgumentList.Add(a);
             using var p = Process.Start(psi);
             if (p is null) return (-1, "");
+            var errorTask = Task.Run(() => p.StandardError.ReadToEnd());
             string output = p.StandardOutput.ReadToEnd();
-            string error = p.StandardError.ReadToEnd();
             p.WaitForExit(15000);
+            string error = errorTask.Wait(2000) ? errorTask.Result : "";
             return (p.HasExited ? p.ExitCode : -1, output + error);
         }
         catch (Exception ex) { return (-1, $"{tool} failed: {ex.Message}"); }

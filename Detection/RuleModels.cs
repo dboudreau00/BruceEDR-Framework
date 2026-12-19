@@ -711,6 +711,7 @@ internal sealed class CidrRange
     {
         if (string.IsNullOrWhiteSpace(candidate)) return false;
         if (!IPAddress.TryParse(candidate.Trim(), out var addr)) return false;
+        if (addr.IsIPv4MappedToIPv6 && _family == AddressFamily.InterNetwork) addr = addr.MapToIPv4();
         if (addr.AddressFamily != _family) return false;
 
         byte[] bytes = addr.GetAddressBytes();

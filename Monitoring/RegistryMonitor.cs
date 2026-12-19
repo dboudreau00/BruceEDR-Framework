@@ -226,20 +226,60 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
 
     internal sealed class RegistryPaths
     {
-        private readonly Dictionary<ulong, string> _paths = new();
-        public string? Get(ulong handle) => _paths.GetValueOrDefault(handle);
-        public void Close(ulong handle) => _paths.Remove(handle);
+        internal const int DefaultGenerationSize = 65536;
+        private const int MaxPathLength = 4096;
+
+        private readonly int _generation;
+        private Dictionary<ulong, string> _current = new();
+        private Dictionary<ulong, string> _previous = new();
+
+        public RegistryPaths(int generationSize = DefaultGenerationSize)
+        {
+            if (generationSize <= 0) throw new ArgumentOutOfRangeException(nameof(generationSize), generationSize, "must be positive");
+            _generation = generationSize;
+        }
+
+        public string? Get(ulong handle)
+        {
+            if (_current.TryGetValue(handle, out string? found)) return found;
+            if (_previous.Remove(handle, out found))
+            {
+                Store(handle, found);
+                return found;
+            }
+            return null;
+        }
+
+        public void Close(ulong handle)
+        {
+            _current.Remove(handle);
+            _previous.Remove(handle);
+        }
+
         public string Open(ulong handle, ulong parent, string? root, string? part)
         {
             string prefix = string.IsNullOrEmpty(root) ? Get(parent) ?? "" : root;
-            string path = part?.StartsWith('\\') == true ? part : prefix + "\\" + part;
+            string path;
+            if (part?.StartsWith('\\') == true) path = part;
+            else if (prefix.Length == 0 && string.IsNullOrEmpty(part)) path = "";
+            else path = prefix + "\\" + part;
             if (handle != 0)
             {
-                if (_paths.Count >= 16384) _paths.Clear();
-                if (path.Length <= 4096) _paths[handle] = path;
+                if (path.Length > 0 && path.Length <= MaxPathLength) Store(handle, path);
                 else Close(handle);
             }
             return path;
+        }
+
+        private void Store(ulong handle, string path)
+        {
+            _previous.Remove(handle);
+            if (!_current.ContainsKey(handle) && _current.Count >= _generation)
+            {
+                _previous = _current;
+                _current = new Dictionary<ulong, string>();
+            }
+            _current[handle] = path;
         }
     }
 

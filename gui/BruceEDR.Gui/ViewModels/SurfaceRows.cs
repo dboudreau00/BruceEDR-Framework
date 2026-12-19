@@ -114,6 +114,7 @@ public sealed class SurfaceRow : ViewModelBase
         OnPropertyChanged(nameof(Endpoint));
         OnPropertyChanged(nameof(Detail));
         OnPropertyChanged(nameof(Cadence));
+        OnPropertyChanged(nameof(Look));
         OnPropertyChanged(nameof(Severity));
         OnPropertyChanged(nameof(Geo));
         OnPropertyChanged(nameof(IsTls));
