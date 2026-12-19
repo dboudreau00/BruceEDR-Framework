@@ -7,9 +7,10 @@ using BruceEDR.Core;
 namespace BruceEDR.Monitoring;
 
 /// <summary>
-/// Watches registry writes for persistence and defence-evasion changes, using the
-/// kernel Registry keyword in its own real-time session. On system logger exhaustion, a standard
-/// session consumes the manifest provider and reconstructs paths from key opens and closes.
+/// Watches registry writes for persistence and defence-evasion changes, in a real-time session of its own. The source is the
+/// Windows registry event provider (Microsoft-Windows-Kernel-Registry): it names the key object of every open, create, write and
+/// close, so a write is placed by the open that made its handle (<see cref="RegistryPaths"/>). Where that session cannot start, the
+/// kernel Registry keyword in a system logger of its own is the fallback, and names keys as <see cref="RegistryKeyNames"/> says.
 ///
 /// Why a separate session from <c>EtwMonitor</c>: the Registry keyword is one of the
 /// loudest sources on Windows -- tens of thousands of events per second on a busy
@@ -22,15 +23,14 @@ namespace BruceEDR.Monitoring;
 ///
 /// Two honest limitations:
 /// <list type="bullet">
-/// <item><description>A value write names its key only by the handle of the key's control
-/// block. TraceEvent resolves that handle for a log file but not for a live session (its
-/// parser switches the table off there), so the monitor keeps the names itself
-/// (<see cref="RegistryKeyNames"/>): the kernel lists the keys already open when the session
-/// begins and announces each key it creates after. A key the system never named is not
-/// placed, and a write into it is not scored, however it was written: the monitor counts
-/// those writes and says so in the log, and never guesses the key. A key operation (create,
-/// delete) carries the name it was given, which can be the tail of a path; that is why the
-/// filter matches substrings.</description></item>
+/// <item><description>A value write names no key: it carries the object of its key and the name of the value. The key is the
+/// one that object was opened or created as, in an event of the same session, so a program that opens the key itself and writes to
+/// it is placed, and the path is whole when it opened its hive itself after monitoring began (every program started after it). A
+/// key the monitor never saw opened (a program that opened it before monitoring began and writes through that handle) is not
+/// placed, and a write into it is not scored: the monitor counts those writes and says so in the log, and never guesses the key.
+/// Windows has no list of the keys already open to offer a live session (a request for one is refused), and the kernel session's
+/// writes carry only the handle of a key control block, which TraceEvent resolves for a log file and not for a live session.
+/// A name can begin at the first label the monitor saw, which is why the filter matches substrings.</description></item>
 /// <item><description>Events are reported AFTER the fact. This monitor observes; it
 /// cannot block a write. Blocking needs the kernel minifilter.</description></item>
 /// </list>
@@ -82,7 +82,11 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
     // summary line and the tests read.
     private readonly RegistryKeyNames _names = new();
     private long _namesListed, _namesCreated, _namesTail, _valueWrites, _valueWritesWithoutKey;
-    private DateTime _summaryAt = DateTime.MaxValue;   // a kernel session arms it; the manifest provider has no names to report
+    private DateTime _summaryAt = DateTime.MaxValue;   // armed by the session that starts, not before
+    private volatile bool _viaProvider;                // the source is the registry event provider, not the kernel session
+
+    /// <summary>True while the monitor's source is the Windows registry event provider, false for the kernel session's fallback.</summary>
+    internal bool ViaProvider => _viaProvider;
     private RegistryNameStats? _summarised;
     private static readonly TimeSpan FirstSummaryAfter = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SummaryEvery = TimeSpan.FromMinutes(10);
@@ -136,12 +140,15 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
             if (_disposed) return;
             try
             {
-                try { open(false); }
-                catch (Exception ex) when (ResourceLimit(ex))
+                _viaProvider = true;   // before the session starts, so that no event of it is read as the other kind
+                try { open(true); }
+                catch (Exception ex) when (ex is not UnauthorizedAccessException)
                 {
-                    // A normal manifest session does not need another kernel system logger.
-                    open(true);
-                    _log.Info("Registry: Windows could not allocate a system logger. Using the Windows registry event provider instead.");
+                    // The provider's own session did not start: the kernel session names keys another way, and is still better than none.
+                    _viaProvider = false;
+                    open(false);
+                    _log.Info("Registry: the Windows registry event provider could not be used (" + ex.Message +
+                              "). Using the kernel registry events instead: a write is placed only when Windows announced its key since monitoring began.");
                 }
                 _startup = null;
                 if (attempt > 0) _log.Info("Registry monitoring recovered.");
@@ -180,9 +187,9 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
             session = new TraceEventSession(SessionName) { StopOnDispose = true, BufferSizeMB = 64 };
             if (manifest)
             {
-                // The manifest normally omits KeyName. Track open and close as well as the four
-                // mutations. The cache belongs to this pump only, never to the next session.
-                _summaryAt = DateTime.MaxValue;
+                // The events omit the key's name on a write: track opens and closes as well as the mutations, and place
+                // a write by the key object its handle was opened as. The table belongs to this pump only, never to the next session.
+                _summaryAt = _clock.UtcNow + FirstSummaryAfter;
                 var keys = new RegistryPaths();
                 session.EnableProvider(RegistryProvider, TraceEventLevel.Verbose, 0x7301);
                 session.Source.Dynamic.All += d => Guard(() => OnManifest(d, keys));
@@ -241,21 +248,42 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
         if (d.ProviderGuid != RegistryProvider || d.ProcessID == Environment.ProcessId) return;
         int id = (int)d.ID;
         if (id is not (1 or 2 or 3 or 5 or 6 or 13)) return;
-        ulong handle = d.PayloadByName("KeyObject") is ulong h ? h : 0;
-        if (id == 13) { keys.Close(handle); return; }
-        if (EtwSessionSupport.GetUInt32(d, 1, "Status") != 0) return;
+        // An open and a close are by far the most frequent events and only keep the table: the process's name is read for the others.
+        OnProviderEvent(new ProviderRegistryEvent(
+            id, d.ProcessID, id is 2 or 13 ? null : d.ProcessName, d.TimeStamp,
+            d.PayloadByName("KeyObject") is ulong h ? h : 0, d.PayloadByName("BaseObject") is ulong p ? p : 0,
+            d.PayloadByName("BaseName") as string, d.PayloadByName("RelativeName") as string,
+            EtwSessionSupport.GetString(d, "KeyName"), EtwSessionSupport.GetString(d, "ValueName"),
+            EtwSessionSupport.GetUInt32(d, 1, "Status"), EtwSessionSupport.GetUInt32(d, 0, "Disposition")), keys);
+    }
+
+    /// <summary>
+    /// One event of the registry event provider, read into plain values: this is where the live session and the tests meet. An open
+    /// or a create teaches <paramref name="keys"/> what its key object is (under the key it was opened relative to, when that one
+    /// was seen), a close forgets it, and a write is placed by the key object of its handle. A write whose key was never seen
+    /// opened is counted and dropped, never guessed.
+    /// </summary>
+    internal void OnProviderEvent(in ProviderRegistryEvent e, RegistryPaths keys)
+    {
+        SummariseWhenDue();
+        if (e.Id == 13) { keys.Close(e.KeyObject); return; }
+        if (e.Status != 0) return;
+        bool valueOperation = e.Id is 5 or 6;
+        if (valueOperation) Interlocked.Increment(ref _valueWrites);
         string? key;
-        if (id is 1 or 2)
+        if (e.Id is 1 or 2)
         {
-            key = keys.Open(handle, d.PayloadByName("BaseObject") is ulong p ? p : 0,
-                d.PayloadByName("BaseName") as string, d.PayloadByName("RelativeName") as string);
-            if (id == 2 || EtwSessionSupport.GetUInt32(d, 0, "Disposition") != 1) return;
+            key = keys.Open(e.KeyObject, e.BaseObject, e.BaseName, e.RelativeName);
+            if (e.Id == 2 || e.Disposition != 1) return;
         }
-        else key = EtwSessionSupport.GetString(d, "KeyName") ?? keys.Get(handle);
-        if (string.IsNullOrEmpty(key)) return;
-        string? value = id is 5 or 6 ? EtwSessionSupport.GetString(d, "ValueName") : null;
-        Record(d.ProcessID, d.ProcessName, d.TimeStamp, key, value,
-            id switch { 1 => "create-key", 3 => "delete-key", 5 => "set-value", _ => "delete-value" });
+        else key = e.KeyName ?? keys.Get(e.KeyObject);
+        if (string.IsNullOrEmpty(key))
+        {
+            if (valueOperation) Interlocked.Increment(ref _valueWritesWithoutKey);
+            return;
+        }
+        Record(e.Pid, e.Process, e.Time, key, valueOperation ? e.ValueName : null,
+            e.Id switch { 1 => "create-key", 3 => "delete-key", 5 => "set-value", _ => "delete-value" });
     }
 
     private static RegistryEvent KernelEvent(RegistryEventKind kind, RegistryTraceData d)
@@ -336,6 +364,12 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
         if (_summarised is { } before && before.ValueWrites == stats.ValueWrites) return;
         bool first = _summarised is null;
         _summarised = stats;
+        if (_viaProvider)
+        {
+            _log.Info($"Registry: {stats.ValueWrites} value writes seen, {stats.ValueWritesWithoutKey} with no key name (not scored)" +
+                      (stats.ValueWritesWithoutKey > 0 ? ": the program opened that key before monitoring began." : "."));
+            return;
+        }
         string line = $"Registry: Windows named {stats.Listed + stats.Created} registry keys ({stats.Listed} already open when " +
                       $"monitoring began, {stats.Created} opened since); {stats.ValueWrites} value writes seen, " +
                       $"{stats.ValueWritesWithoutKey} with no key name (not scored).";
@@ -426,6 +460,13 @@ internal readonly record struct RegistryEvent(
     public static RegistryEvent Named(RegistryEventKind kind, ulong handle, string? name)
         => new(kind, 0, null, default, handle, name, null);
 }
+
+/// <summary>One event of the Windows registry event provider (1 create, 2 open, 3 delete key, 5 set value, 6 delete value, 13 close) in plain
+/// values. <c>KeyObject</c> is the key the event is about and <c>BaseObject</c> the key a relative open was made under; a write has the
+/// first and its value's name only.</summary>
+internal readonly record struct ProviderRegistryEvent(
+    int Id, int Pid, string? Process, DateTime Time, ulong KeyObject, ulong BaseObject, string? BaseName, string? RelativeName,
+    string? KeyName, string? ValueName, uint Status, uint Disposition);
 
 /// <summary>Names the monitor was told and value writes it saw: listed at the start, announced since, names that were only the end
 /// of a path, value writes, and value writes whose key it could not place.</summary>

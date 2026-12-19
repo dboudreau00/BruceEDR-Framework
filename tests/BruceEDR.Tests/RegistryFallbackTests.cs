@@ -10,17 +10,25 @@ public sealed class RegistryFallbackTests
     private static Exception Exhausted() => new COMException("test", unchecked((int)0x800705AA));
 
     [Fact]
-    public void Only_resource_pressure_switches_the_registry_provider()
+    public void The_registry_event_provider_is_tried_first_and_the_kernel_session_when_it_cannot_start()
     {
         using var monitor = new RegistryMonitor(_ => { }, new Logger());
         var calls = new List<bool>();
-        monitor.StartWithRetry(manifest =>
+        monitor.StartWithRetry(manifest => calls.Add(manifest));
+        Assert.Equal(new[] { true }, calls);
+        Assert.True(monitor.Health.Alive);
+
+        using var fallback = new RegistryMonitor(_ => { }, new Logger());
+        calls.Clear();
+        fallback.StartWithRetry(manifest =>
         {
             calls.Add(manifest);
-            if (!manifest) throw Exhausted();
+            if (manifest) throw Exhausted();
         });
-        Assert.Equal(new[] { false, true }, calls);
-        Assert.True(monitor.Health.Alive);
+        Assert.Equal(new[] { true, false }, calls);
+        Assert.True(fallback.Health.Alive);
+
+        // Not being allowed to trace is not a reason to try another way: it throws as it did.
         Assert.Throws<UnauthorizedAccessException>(() => monitor.StartWithRetry(_ => throw new UnauthorizedAccessException()));
     }
 
