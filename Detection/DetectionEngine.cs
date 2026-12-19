@@ -2428,6 +2428,8 @@ public sealed class DetectionEngine
         p.HashChecked = false;
         // So may the signature and location, when they were judged with no file to read: look once more.
         if (p.Standing is { ImagePath.Length: 0 }) p.Standing = null;
+        // The same for the platform check: its answer was "no" because there was no path to read. Ask again now there is one.
+        if (p.PlatformChecked && p.PlatformName is null) p.PlatformChecked = false;
     }
 
     /// <summary>
