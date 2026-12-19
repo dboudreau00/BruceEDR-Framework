@@ -148,6 +148,7 @@
       ],
       "enabled": true,
       "oncePerProcess": true,
+      "undiscounted": true,
       "kinds": ["ProcessStart", "ScriptContent"],
       "detection": [
         {
@@ -180,6 +181,7 @@
       "references": ["https://attack.mitre.org/techniques/T1105/"],
       "enabled": true,
       "oncePerProcess": true,
+      "undiscounted": true,
       "kinds": ["ProcessStart"],
       "detection": [
         {
@@ -256,6 +258,7 @@
       "references": ["https://attack.mitre.org/techniques/T1218/005/"],
       "enabled": true,
       "oncePerProcess": true,
+      "undiscounted": true,
       "kinds": ["ProcessStart"],
       "detection": [
         {
@@ -281,6 +284,7 @@
       "references": ["https://attack.mitre.org/techniques/T1218/010/"],
       "enabled": true,
       "oncePerProcess": true,
+      "undiscounted": true,
       "kinds": ["ProcessStart"],
       "detection": [
         {
@@ -439,6 +443,7 @@
       "references": ["https://attack.mitre.org/techniques/T1562/001/"],
       "enabled": true,
       "oncePerProcess": false,
+      "undiscounted": true,
       "kinds": ["ScriptContent"],
       "detection": [
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)amsi(?:initfailed|utils|scanbuffer|context|session|opensession)" }] },
@@ -583,6 +588,7 @@
       ],
       "enabled": true,
       "oncePerProcess": true,
+      "undiscounted": true,
       "kinds": ["ProcessStart", "RegistryWrite"],
       "detection": [
         {
@@ -638,6 +644,7 @@
       ],
       "enabled": true,
       "oncePerProcess": true,
+      "undiscounted": true,
       "kinds": ["ProcessStart"],
       "detection": [
         {
@@ -667,6 +674,7 @@
       ],
       "enabled": true,
       "oncePerProcess": true,
+      "undiscounted": true,
       "kinds": ["ProcessStart"],
       "detection": [
         {
@@ -697,6 +705,7 @@
       ],
       "enabled": true,
       "oncePerProcess": true,
+      "undiscounted": true,
       "kinds": ["ProcessStart"],
       "detection": [
         {

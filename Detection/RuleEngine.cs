@@ -364,6 +364,12 @@ public sealed class RuleEngine
         if (rule.Score is < -100 or > 100)
             errors.Add(new RuleValidationError(id, $"score {rule.Score} is outside the supported range -100..100"));
 
+        // The property keeps the points a rule adds from being reduced by a trusted signer; a rule that adds none has none to keep.
+        if (rule.Undiscounted && rule.Score <= 0)
+            errors.Add(new RuleValidationError(id, RuleValidationError.NotePrefix +
+                $"undiscounted keeps the points a rule adds from the trusted-signer discount, and this rule adds no points (score {rule.Score}); " +
+                "the property has no effect here"));
+
         foreach (string kind in rule.Kinds)
         {
             if (!TryParseKind(kind, out _))
@@ -1098,7 +1104,7 @@ public sealed class RuleEngine
     private static readonly string[] RuleFieldNames =
     {
         "id", "title", "description", "author", "severity", "score", "techniques", "references", "enabled",
-        "oncePerProcess", "kinds", "detection", "falsePositives"
+        "oncePerProcess", "undiscounted", "kinds", "detection", "falsePositives"
     };
     private static readonly string[] ClauseFieldNames = { "all", "none" };
     private static readonly string[] ConditionFieldNames = { "field", "op", "value", "values", "caseSensitive" };
@@ -1155,6 +1161,7 @@ public sealed class RuleEngine
         int score = ReadInt(el, "score", 0, label, errors, "a whole number from -100 to 100");
         bool enabled = ReadBool(el, "enabled", true, label, errors);
         bool oncePerProcess = ReadBool(el, "oncePerProcess", false, label, errors);
+        bool undiscounted = ReadBool(el, "undiscounted", false, label, errors);
         // A setting that could not be read is not guessed at: the rule is dropped, with the reason on record.
         if (errors.Skip(before).Any(e => e.IsBlocking)) return null;
 
@@ -1170,6 +1177,7 @@ public sealed class RuleEngine
             References = ReadStringList(el, "references"),
             Enabled = enabled,
             OncePerProcess = oncePerProcess,
+            Undiscounted = undiscounted,
             Kinds = ReadStringList(el, "kinds"),
             Detection = detection,
             FalsePositives = ReadStringList(el, "falsePositives")

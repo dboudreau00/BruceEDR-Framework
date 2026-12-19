@@ -134,6 +134,14 @@ public sealed record DetectionRule
     public bool OncePerProcess { get; init; }
 
     /// <summary>
+    /// When true the points this rule gives are never reduced by the trusted-signer discount. A valid signature of the TOOL is
+    /// no evidence that THIS USE is innocent: mshta fetching a remote payload, regsvr32 loading a remote scriptlet, a Windows
+    /// program renamed to a system process name are signed Microsoft programs doing exactly what the rule describes. Mark only a
+    /// rule whose match is explicit abuse, never one that management software trips in its ordinary work. Default false.
+    /// </summary>
+    public bool Undiscounted { get; init; }
+
+    /// <summary>
     /// <see cref="SignalKind"/> names this rule applies to. Empty means every kind. This is a
     /// pure performance gate -- a rule that names its kinds is skipped before any field is
     /// resolved, which matters when a busy endpoint pushes thousands of signals a second.

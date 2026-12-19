@@ -746,7 +746,7 @@ public sealed class DetectionEngine
             int back = Math.Min(points, p.Score);
             if (back <= 0) continue;
             p.Add(-back, $"Taken back: your exception for {rule} on this program{NoteOf(exception)}", rule, Array.Empty<string>(), now);
-            if (recovery) p.UndiscountedPoints = Math.Max(0, p.UndiscountedPoints - back);
+            if (recovery || p.FiredOnce.Contains(UndiscountedKey + rule)) p.UndiscountedPoints = Math.Max(0, p.UndiscountedPoints - back);
             taken = true;
         }
         if (!taken) return;
@@ -1879,7 +1879,7 @@ public sealed class DetectionEngine
         {
             if (!keep[h + j]) continue;
             var m = matches[j];
-            ScoreNow(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc);
+            ScoreNow(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc, m.Rule.Undiscounted);
         }
     }
 
@@ -2346,7 +2346,7 @@ public sealed class DetectionEngine
     }
 
     private void ScoreNow(ThreatProfile p, int points, string reason, string ruleId,
-                          IReadOnlyList<string> techniques, DateTime nowUtc)
+                          IReadOnlyList<string> techniques, DateTime nowUtc, bool undiscounted = false)
     {
         // Nothing adds up for a program the operator allowed, or for a process Windows runs protected:
         // only Windows and signed security software can be one, and an antivirus writing into other
@@ -2372,13 +2372,16 @@ public sealed class DetectionEngine
         p.Add(points, reason, ruleId, techniques, nowUtc);
         // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check. Its
         // points are not taken away again for a trusted signer: vssadmin, wbadmin and bcdedit are all signed by Microsoft.
-        if (points > 0 && !string.Equals(ruleId, RansomwareChainRuleId, StringComparison.Ordinal) &&
-            techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase))
-        {
-            p.UndiscountedPoints += points;
-            RecoveryInhibited(p, nowUtc);
-        }
+        bool recovery = points > 0 && !string.Equals(ruleId, RansomwareChainRuleId, StringComparison.Ordinal) &&
+                        techniques.Contains(InhibitRecovery, StringComparer.OrdinalIgnoreCase);
+        // A rule marked undiscounted (#114, #129) is explicit abuse: a valid signature of the tool is no evidence that this use is
+        // innocent, so its points are kept in the same way. Remembered by rule, so an exception that takes them back can say so.
+        if (points > 0 && undiscounted) p.FiredOnce.Add(UndiscountedKey + ruleId);
+        if (recovery || (points > 0 && undiscounted)) p.UndiscountedPoints += points;
+        if (recovery) RecoveryInhibited(p, nowUtc);
     }
+
+    private const string UndiscountedKey = "undiscounted:";
 
     /// <summary>
     /// Adopts the main image's full path from its ImageLoad when the profile only knows a

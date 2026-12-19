@@ -85,6 +85,7 @@ a first rule that nothing shipped covers, written and proved step by step, follo
 | `references` | no | URLs. |
 | `enabled` | no | Defaults to `true`. |
 | `oncePerProcess` | no | Defaults to `true`. Keep it true unless you genuinely want repeat scoring. |
+| `undiscounted` | no | Defaults to `false`. When `true`, the points this rule adds are never reduced by the trusted-signer discount (see [Rules the trusted-signer discount does not touch](#rules-the-trusted-signer-discount-does-not-touch)). For a rule whose match is explicit abuse only. |
 | `kinds` | no | Signal kinds this rule applies to. Empty means all. Restricting it is a large performance win. |
 | `detection` | yes | Array of clauses. The rule fires if **any** clause matches (OR of ANDs). |
 | `falsePositives` | yes in review | Be honest and specific. A rule with no known false positives has usually not been tested. |
@@ -197,6 +198,27 @@ is trivially spoofed by dropping a binary with that name.
 
 ---
 
+## Rules the trusted-signer discount does not touch
+
+When the publisher that signed a process is on your trusted list (Microsoft is, on a new install), BruceEDR takes the
+trusted-signer discount (30 points by default) off the verdict for that process. That is right for the many ordinary
+things a signed program does, and wrong for a rule whose match is the abuse itself: a valid signature of the tool is no
+evidence that this use is innocent. `mshta.exe` is signed by Microsoft when it fetches a remote payload, and a Microsoft
+program copied to a user folder and renamed `conhost.exe` is still signed.
+
+Mark such a rule `"undiscounted": true` and the points it adds stay in the verdict score, whoever signed the program.
+Everything else the process did is discounted as before. The shipped rules marked this way are
+`system-process-name-masquerade`, `certutil-arguments-on-a-renamed-program`, `mshta-remote-payload`,
+`regsvr32-remote-scriptlet`, `certutil-remote-download`, `wmic-remote-xsl-script`, `powershell-download-cradle`,
+`amsi-bypass-attempt` and `uac-bypass-auto-elevate-hijack`. The recovery-inhibit rules (technique T1490) get the same
+treatment from the engine itself, by technique.
+
+Do not mark a rule that management software trips in its ordinary work (an encoded PowerShell command, a scheduled task,
+a Run value, a build): an administrator's signed tool would then warn on every run, and the discount exists to stop that.
+A rule whose score is 0 or less adds nothing to keep, and the loader notes it.
+
+---
+
 ## Validation
 
 `--selftest` and startup both validate every rule. These are **blocking** errors — the rule
@@ -210,7 +232,7 @@ is dropped and the rest of the pack still loads:
 - a rule that would fire on every signal: a `regex` that matches any text (`.*`, `|`, `^`,
   `(?:)`), or `equals`/`notEquals` with no `value` (usually a mistyped key)
 - a `score` that is not a whole number from -100 to 100 (`"abc"`, `50.5`, `1e2`, `null`), or an
-  `enabled`/`oncePerProcess`/`caseSensitive` that is not `true` or `false`
+  `enabled`/`oncePerProcess`/`undiscounted`/`caseSensitive` that is not `true` or `false`
 
 A rejected rule is a warning in the event feed that names the file, the rule id and the reason,
 and the dashboard's rule count shows how many were rejected.
