@@ -125,7 +125,7 @@ may be true).
 | `ancestry` | every ancestor process name, nearest first |
 | `score` | the process's current score, for staged rules |
 | `trusted` | `true` when the image is Authenticode-signed by a publisher on your trusted-publisher list |
-| `platform` | The Windows component the process verifiably is (`wmiprvse.exe`, `msmpeng.exe`, `svchost.exe`, `system`, ...), or empty. Set only when the image sits at that component's own location in a folder no standard user can write, so unlike `processName` it cannot be had by renaming a file. Use it in a `none` list instead of a process name. One name is narrower than the others: `msiexec.exe` is set only for the Windows Installer's own service instance, which Windows runs as `msiexec.exe /V`: the genuine file, under a service account, started by the real `services.exe`, with exactly that command line. The `msiexec.exe` a user starts, a copy of it, and msiexec run as SYSTEM any other way leave `platform` empty, and msiexec stays a program that runs whatever it is given (see `signedProgram`). Only the two LSASS rules use that name. |
+| `platform` | The Windows component the process verifiably is (`wmiprvse.exe`, `msmpeng.exe`, `svchost.exe`, `system`, ...), or empty. Set only when the image sits at that component's own location in a folder no standard user can write, so unlike `processName` it cannot be had by renaming a file. Use it in a `none` list instead of a process name. One name is narrower than the others: `msiexec.exe` is set only for the Windows Installer's own service instance, which Windows runs as `msiexec.exe /V`: the genuine file, under a service account, started by the real `services.exe`, with exactly that command line. The `msiexec.exe` a user starts, a copy of it, and msiexec run as SYSTEM any other way leave `platform` empty, and msiexec stays a program that runs whatever it is given (see `signedProgram`). Only the two LSASS rules use that name. The servicing programs (`trustedinstaller.exe`, `tiworker.exe`) and Defender's signature client (`mpcmdrun.exe`) are in the list as well, each only as the genuine file at its own place under a service account (see "Registry rules and what Windows writes itself"). |
 | `ownStore` | `true` when the monitoring profile is **neutral** and the file is under an AppData or ProgramData folder named after the process itself (or after the folder it is installed in), such as `Example Bot.exe` reading `AppData\Roaming\Example Bot\Network\Cookies`; otherwise `false`, and always `false` under the aggressive profile. By name, so it is not proof of identity: use it in a `none` list on rules about browser and chat-app stores, where the owner reading its own data is the false positive. |
 | `browser` | `true` when the process is a web browser at work: a known browser program (Chrome, Edge, Firefox, Brave, Opera, Vivaldi and a few more) that is signed and installed where only administrators write, or whose valid signature names that browser's own vendor (a per-user Chrome signed by Google). A program that only has a browser's name is not one. Use it in a `none` list on rules about domains a person visits on purpose, where a script or a downloader fetching from them is the signal and a browser visiting them is not. |
 | `signedProgram` | `true` when a valid Authenticode signature covers the image, from any publisher, and the program is not a shell, script engine, interpreter or proxy program (PowerShell, cmd, the Windows script hosts, rundll32, msiexec, Python and the rest of the shared host list). Those are signed too, but they run whatever they are given, so this is never `true` for them. |
@@ -223,6 +223,37 @@ treatment from the engine itself, by technique.
 Do not mark a rule that management software trips in its ordinary work (an encoded PowerShell command, a scheduled task,
 a Run value, a build): an administrator's signed tool would then warn on every run, and the discount exists to stop that.
 A rule whose score is 0 or less adds nothing to keep, and the loader notes it.
+
+---
+
+## Registry rules and what Windows writes itself
+
+Registry value writes reach the rules live. A clean PC makes some of them without anyone installing anything: Windows
+servicing (TrustedInstaller and its worker, TiWorker) registers services and autostart entries when it installs an update,
+the services host applies Group Policy and device-management settings, the service control manager writes the keys of a
+service for whoever created it, and Defender keeps its own state and updates its signatures through MpCmdRun.
+
+A verified Windows component, the genuine file at its own place, started the way Windows starts it (the `platform` field),
+is not scored for the part of the registry it writes as part of that work:
+
+| Check | `platform` values it does not score |
+|---|---|
+| `service-imagepath-write`, and the built-in check of a service's ImagePath | `services.exe`, `tiworker.exe`, `trustedinstaller.exe` |
+| `run-key-write`, and the built-in check of a Run value | `tiworker.exe`, `trustedinstaller.exe` |
+| the built-in check of Defender's and the system's policy keys | `svchost.exe`, `msmpeng.exe`, `nissrv.exe`, `mpcmdrun.exe`, `tiworker.exe`, `trustedinstaller.exe` |
+
+A rule names the verified component with the `platform` field in a `none` list, never with a process name: a process name is
+what a copy of a file has too. What stays scored, and why:
+
+- A shell, a script engine, `reg.exe` and the other programs that write whatever they are handed, an unsigned program, and a
+  program in a folder a standard user can write. The Windows Installer is one of them (`msiexec.exe` is not a platform
+  component), so an install that writes a Run value or a service key itself scores, below the warn line on its own.
+- The Image File Execution Options, Winlogon and AppInit_DLLs rules: Windows does not write those in its ordinary work. The
+  per-user COM rule already leaves a signed program alone.
+- A path added to Defender's exclusions, whoever writes it, a verified Defender component included: Defender writes the
+  exclusion for whoever asked it to, so the write is not evidence of who asked.
+- `uac-bypass-auto-elevate-hijack` leaves out the machine-wide Classes key (HKLM). Writing it takes administrator rights, so
+  it is no bypass; the bypass is the copy in a user's own hive.
 
 ---
 

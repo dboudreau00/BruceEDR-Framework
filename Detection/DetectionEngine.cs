@@ -1315,7 +1315,10 @@ public sealed class DetectionEngine
             // Opening or deleting the key is not persistence; a value written into it is. Every per-user app that starts
             // with Windows writes its own Run value, so a signed program that is not a shell, script engine or proxy program
             // scores as the pack rule does (25); a shell or reg.exe doing it is the pack's run-key-write-from-lolbin (50).
-            if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail) && Repeats(p, "builtin-run-key", target))
+            // Windows servicing registers the autostart entries of the components it installs: a verified instance of it is the
+            // system doing that, as the pack rule says (the platform field).
+            if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail) && !WindowsWrites(p, Security.RegistryAreas.Autostart) &&
+                Repeats(p, "builtin-run-key", target))
                 Observe(p, SignedProgram(p) ? 25 : 40, $"Wrote an autostart registry key: {Trim(s.RegistryKey)}",
                         "builtin-run-key", Tech("T1547.001"), s.TimestampUtc);
         }
@@ -1327,18 +1330,33 @@ public sealed class DetectionEngine
         }
         else if (key.Contains(@"\services\") && key.Contains(@"\imagepath"))
         {
-            if (Repeats(p, "builtin-service-persistence", target))
+            // The service control manager writes the key for whoever created the service, and servicing for the services it
+            // installs: verified, they are not the program that asked. Any other program that writes it is, an installer included.
+            if (!WindowsWrites(p, Security.RegistryAreas.Services) && Repeats(p, "builtin-service-persistence", target))
                 Observe(p, 40, $"Created or repointed a service image path: {Trim(s.RegistryKey)}",
                         "builtin-service-persistence", Tech("T1543.003"), s.TimestampUtc);
         }
         else if (key.Contains(@"\windows\currentversion\policies\system") ||
                  key.Contains(@"\windows defender\") || key.Contains(@"\policies\microsoft\windows defender"))
         {
-            if (Repeats(p, "builtin-impair-defenses", target))
+            // Group Policy and device management apply these values, servicing sets Defender's defaults, Defender keeps its own state
+            // (and updates its signatures through MpCmdRun): a verified instance of one of them is the system at work. Never for the
+            // exclusions: a path added there is scored whoever writes it, because Defender writes it for whoever asked it to.
+            bool exclusions = key.Contains(@"\windows defender\exclusions\");
+            if ((exclusions || !WindowsWrites(p, Security.RegistryAreas.Settings)) && Repeats(p, "builtin-impair-defenses", target))
                 Observe(p, 35, $"Modified a security policy key: {Trim(s.RegistryKey)}",
                         "builtin-impair-defenses", Tech("T1562.001"), s.TimestampUtc);
         }
     }
+
+    /// <summary>
+    /// A verified Windows component, writing a part of the registry as part of its ordinary work (<see cref="Security.PlatformImages.Writes"/>):
+    /// the genuine file at its own place, started the way Windows starts it. Never a process name, and never a program that
+    /// runs whatever it is handed (those are not in the table), so a copy of a Windows file and a shell writing the same value
+    /// are scored as before.
+    /// </summary>
+    private bool WindowsWrites(ThreatProfile p, Security.RegistryAreas area)
+        => !IsHost(p) && Security.PlatformImages.Writes(PlatformOf(p), area);
 
     private static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {

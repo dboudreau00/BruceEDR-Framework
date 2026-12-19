@@ -627,7 +627,8 @@
             { "field": "registryKey", "op": "regex", "value": "(?i)\\\\software\\\\classes\\\\(?:ms-settings|mscfile|folder)\\\\shell\\\\open\\\\command" }
           ],
           "none": [
-            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] },
+            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hklm|hkey_local_machine)\\\\" }
           ]
         },
         {
@@ -651,7 +652,8 @@
       ],
       "falsePositives": [
         "An administrator who deliberately points the Settings or Event Viewer handler at their own tool, or a remote-support or accessibility product that starts a helper from one of these Windows programs. Both are rare; check who wrote the key and whether the program it names is signed.",
-        "Event Viewer starts mmc.exe and Settings starts SystemSettings.exe: they are excluded by full path, so a copy of either in a folder a user can write is still reported. A child that had already exited when its path was looked up has no path, and is not judged by this branch."
+        "Event Viewer starts mmc.exe and Settings starts SystemSettings.exe: they are excluded by full path, so a copy of either in a folder a user can write is still reported. A child that had already exited when its path was looked up has no path, and is not judged by this branch.",
+        "The registry branch leaves out the machine-wide Classes key (HKLM): it takes administrator rights to write, so writing it is no bypass, and Windows servicing and installers write it for the handlers they register. The bypass is the copy in a user's own hive, which a standard user's program can write."
       ]
     },
 
