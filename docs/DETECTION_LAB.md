@@ -337,7 +337,7 @@ A rule that translates exactly can still see less on a live machine than Sysmon 
 - The kernel's process-start event names only the program file, not its folder. `Image|endswith: '\x.exe'` works on
   the name; `Image|contains: '\Temp\'` on a process start fires only when the full path is known (the WMI source, a
   replay). For other kinds the image comes from the process's record, which gains the full path at its first image load.
-- The registry monitor reports only autostart and defence-evasion keys, and kernel registry names are sometimes partial.
+- The registry monitor reports only autostart and defence-evasion keys, and a registry name can begin at the first label the monitor saw.
   It does not report renames; replayed Sysmon events 14 do.
 - The process-access monitor reports only sensitive rights (memory read or write, thread creation, terminate).
 - `User` is carried by replayed events, not by the live monitors.
