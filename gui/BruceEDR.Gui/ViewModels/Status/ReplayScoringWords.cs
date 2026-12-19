@@ -28,7 +28,7 @@ public static class ReplayScoringWords
 
     /// <summary>The line under the set-up page's list of recorded scenarios, before any of them is chosen.</summary>
     public static string SetupNote
-        => $"Scenarios that come with BruceEDR are scored as the lessons score them (warn at {ReplayScoring.LessonWarn}, contain at " +
-           $"{ReplayScoring.LessonContain}), so each ends at the verdict its lesson teaches. A Windows event recording you add beside " +
+        => $"Scenario files (.jsonl) are scored as the lessons score them (warn at {ReplayScoring.LessonWarn}, contain at " +
+           $"{ReplayScoring.LessonContain}), so each ends at the verdict it teaches. A Windows event recording you add beside " +
            "them is scored with this PC's settings.";
 }

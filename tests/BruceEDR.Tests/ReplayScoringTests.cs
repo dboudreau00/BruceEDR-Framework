@@ -150,7 +150,7 @@ public sealed class ReplayScoringTests : IDisposable
     }
 
     [Fact]
-    public void Only_A_Scenario_That_Ships_Beside_The_App_Is_A_Lesson_Scenario()
+    public void Only_A_Scenario_File_In_The_Apps_Own_Folder_Is_A_Lesson_Scenario()
     {
         string shipped = Path.Combine(_dir, "app", "Replay", "scenarios");
         Directory.CreateDirectory(Path.Combine(shipped, "education"));
@@ -165,7 +165,8 @@ public sealed class ReplayScoringTests : IDisposable
             return path;
         }
 
-        // The four scenarios and the education incidents the set-up page lists (ReplayLoader.FindShipped).
+        // The four scenarios and the education incidents the set-up page lists (ReplayLoader.FindShipped), and a scenario a learner adds there
+        // (docs/FIRST_RULE.md, step 7): --selftest replays every scenario file at 40 and 70, so the app does too.
         Assert.True(ReplayScoring.IsLessonScenario(Put(@"app\Replay\scenarios\a.jsonl"), shipped));
         Assert.True(ReplayScoring.IsLessonScenario(Put(@"app\Replay\scenarios\education\01-x.jsonl"), shipped));
         // The path is compared as Windows compares it, with its dots resolved and its case ignored.
@@ -230,6 +231,7 @@ public sealed class ReplayScoringTests : IDisposable
             Assert.DoesNotContain("\u2013", text);
             Assert.InRange(text.Length, 40, 260);
         }
+        Assert.StartsWith("Scenario files (.jsonl) are scored as the lessons score them", ReplayScoringWords.SetupNote);
         Assert.Contains("40", ReplayScoringWords.SetupNote);
         Assert.Contains("70", ReplayScoringWords.SetupNote);
         Assert.Contains("this PC's settings", ReplayScoringWords.SetupNote);

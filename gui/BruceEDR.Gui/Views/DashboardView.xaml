@@ -423,7 +423,7 @@
                                    FontSize="{StaticResource Size.Small}" Foreground="{StaticResource Brush.Mist}"
                                    ToolTip="{Binding ReplayDescription, Mode=OneWay}"
                                    Visibility="{Binding HasReplayDescription, Converter={StaticResource BoolToVis}}"/>
-                        <!-- Whose scores judge this replay: the lessons' (a scenario that ships with BruceEDR) or this PC's (a recording the user
+                        <!-- Whose scores judge this replay: the lessons' (a scenario file) or this PC's (a Windows event recording the user
                              brought), in plain words. It wraps whole: the verdicts below only make sense with the scores that decided them. -->
                         <TextBlock Text="{Binding ReplayScoringText, Mode=OneWay}" TextWrapping="Wrap" Margin="0,2,0,0"
                                    FontSize="{StaticResource Size.Small}" Foreground="{StaticResource Brush.Mist}"

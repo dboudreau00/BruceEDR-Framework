@@ -7,8 +7,10 @@ namespace BruceEDR.Hosting;
 /// The scores a replay judges a scenario by, and whose they are (issue 107). The lessons, the Detection lab, the Exercises page and
 /// <c>--selftest</c> judge every scenario at warn 40 and contain 70, and the scenarios that ship with BruceEDR are tuned to those
 /// scores. The desktop app's set-up replay used this PC's own scores, which a new install sets to warn 50 and contain 80, so
-/// scenarios 03, 05 and 08 ended without a warning and 07 without a containment. A shipped scenario is now replayed at the lesson
-/// scores, and a recording the user brings is judged by this PC's, as monitoring is. The replay banner says which.
+/// scenarios 03, 05 and 08 ended without a warning and 07 without a containment. A scenario file in the app's own scenario folder
+/// (the ones it ships, and one a learner adds there, as docs/FIRST_RULE.md says) is now replayed at the lesson scores, as
+/// <c>--selftest</c> replays it; a Windows event recording the user brings is judged by this PC's, as monitoring is. The replay
+/// banner says which.
 /// </summary>
 /// <param name="Lesson">True when the lesson scores judge this replay.</param>
 /// <param name="Warn">The score at which the replay warns.</param>
@@ -45,9 +47,10 @@ public sealed record ReplayScoring(bool Lesson, int Warn, int Contain, int PcWar
     }
 
     /// <summary>
-    /// True for a scenario the app ships: a BruceEDR scenario file among the ones the set-up page lists (the four scenarios and the
-    /// education incidents, <see cref="ReplayLoader.FindShipped"/>). A Windows event recording put beside them, a file in another
-    /// folder, a file that is not there and anything that cannot be read are not: unknown means this PC's own scores.
+    /// True for a BruceEDR scenario file among the ones the set-up page lists (<see cref="ReplayLoader.FindShipped"/>): the four
+    /// scenarios and the education incidents that ship, and any scenario a learner adds beside them, which <c>--selftest</c> replays
+    /// at the lesson scores too. A Windows event recording put beside them, a file in another folder, a file that is not there and
+    /// anything that cannot be read are not: unknown means this PC's own scores.
     /// </summary>
     public static bool IsLessonScenario(string scenarioPath, string? shippedFolder = null)
     {

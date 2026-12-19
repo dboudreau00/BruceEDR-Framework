@@ -71,9 +71,10 @@ public sealed class ReplaySession : IDisposable
 
     /// <summary>
     /// Loads the operator's config and plays <paramref name="scenarioPath"/> through it: a <c>.jsonl</c> scenario or a Windows
-    /// event recording (see <see cref="ReplayLoader"/>). A scenario that ships with the app is judged at the lesson scores (warn 40,
-    /// contain 70), so it ends at the verdict its lesson teaches; any other file is judged by this PC's scores, as monitoring is
-    /// (<see cref="ReplayScoring"/>, issue 107). <see cref="Scoring"/> says which.
+    /// event recording (see <see cref="ReplayLoader"/>). A scenario file in the app's own scenario folder is judged at the lesson
+    /// scores (warn 40, contain 70), as <c>--selftest</c> judges it, so it ends at the verdict it teaches; any other file, and a
+    /// Windows event recording, is judged by this PC's scores, as monitoring is (<see cref="ReplayScoring"/>, issue 107).
+    /// <see cref="Scoring"/> says which.
     /// </summary>
     /// <param name="clock">Engine clock; tests pass a manual one.</param>
     /// <param name="delay">Waits out a compressed gap; tests advance their clock instead of sleeping.</param>
