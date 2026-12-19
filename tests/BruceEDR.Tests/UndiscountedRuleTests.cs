@@ -203,7 +203,7 @@ public sealed class UndiscountedRuleTests
     public void The_property_defaults_to_false_and_reads_true_and_false()
     {
         Assert.False(Parse("", out var none).Undiscounted);
-        Assert.Empty(none.Errors.Where(e => e.IsBlocking));
+        Assert.DoesNotContain(none.Errors, e => e.IsBlocking);
         Assert.True(Parse("\"undiscounted\": true,", out _).Undiscounted);
         Assert.False(Parse("\"undiscounted\": false,", out _).Undiscounted);
         Assert.True(Parse("\"undiscounted\": \"true\",", out _).Undiscounted);
@@ -238,7 +238,7 @@ public sealed class UndiscountedRuleTests
     {
         var rule = Parse("\"undiscounted\": true,", out var set);   // the body's own score is 40: fine
         Assert.NotNull(rule);
-        Assert.Empty(set.Errors.Where(e => e.Message.Contains("adds no points")));
+        Assert.DoesNotContain(set.Errors, e => e.Message.Contains("adds no points"));
 
         var zero = RuleEngine.ParseJson(
             "{ \"id\": \"t2\", \"title\": \"t\", \"score\": -20, \"undiscounted\": true, \"kinds\": [\"ProcessStart\"], " +

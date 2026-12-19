@@ -274,7 +274,7 @@ public sealed class InstallerServiceTests
             Kind = SignalKind.ProcessAccess, Pid = 2000, TargetPid = Lsass, DesiredAccess = AllAccess, TimestampUtc = clock.UtcNow,
             Detail = "open-process:" + MonitorSupport.DescribeAccessMask(AllAccess)
         });
-        Assert.True(engine.SnapshotOne(2000)!.ReasonLog.Any(r => Array.IndexOf(LsassRules, r.RuleId) >= 0 && r.Points > 0));
+        Assert.Contains(engine.SnapshotOne(2000)!.ReasonLog, r => Array.IndexOf(LsassRules, r.RuleId) >= 0 && r.Points > 0);
     }
 
     // ===================================================================== the identity itself
