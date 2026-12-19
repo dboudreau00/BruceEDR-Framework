@@ -29,6 +29,17 @@ public static class DashboardRows
         => s.Contained || s.SuspendedByAnalyst || s.Terminated || s.ContainmentRequired;
 
     /// <summary>
+    /// True when Incident triage makes (and goes on refreshing) a case for the process: the engine has raised a verdict about it, or
+    /// something holds it. The engine gives a process its IncidentId in the very step in which it raises its first warning or contain
+    /// verdict, so the id is its own record that an incident happened, and the case follows it: a warning that reached the log, the
+    /// balloon and Live events always has its case, even when a later discount or decay leaves the score under warn, and a program a
+    /// trusted publisher signed that the engine lists only because its COUNTED score reaches warn (counted 50 to 55, discounted by 30,
+    /// so no verdict) has none. Following the list instead (<see cref="Keeps"/>) would lose a warning whose discount lands before the
+    /// next refresh. A held process has an id in every real run: holding is the guard for a snapshot that lacks one.
+    /// </summary>
+    public static bool IsIncident(ProfileSnapshot s) => s.IncidentId.Length > 0 || Holds(s);
+
+    /// <summary>
     /// A row built from the service's incident log. That log gets a line when the service decides a verdict (at warn or contain) and
     /// none when a score later falls, so such a row holds the number of its verdict and not today's: this list cannot say it fell
     /// under warn. (A line written before 3.11.1 also has only the usual discount its reason lists, not the one the engine took.)

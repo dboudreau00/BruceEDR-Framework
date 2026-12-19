@@ -322,14 +322,17 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>Every flagged profile becomes (or refreshes) a library entry the analyst can replay later.</summary>
+    /// <summary>
+    /// Every profile the engine raised a verdict about becomes (or refreshes) a library entry the analyst can replay later
+    /// (<see cref="DashboardRows.IsIncident"/>): not one the engine lists only because its counted score reaches warn.
+    /// </summary>
     private void CaptureIncidents(IReadOnlyList<ProfileSnapshot> snaps)
     {
         try
         {
             string source = IsReplay ? "Replay · " + ReplayName : "Live";
             foreach (var s in snaps)
-                if ((s.Contained || s.Score >= WarnAt) && s.ReasonLog.Count > 0)
+                if (DashboardRows.IsIncident(s) && s.ReasonLog.Count > 0)
                     // The case carries the score the verdict used, as the Dashboard row does, read from the snapshot: for a trusted
                     // program the counted score is higher than the number that was compared with the contain score beside it.
                     // A verdict marked reviewed keeps its tag while the engine updates it; one that came back loses it.
