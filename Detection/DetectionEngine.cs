@@ -656,7 +656,8 @@ public sealed class DetectionEngine
             if (onlyContained) { if (!p.Contained) continue; }
             // A watchlist conviction is contained at score 0, so "all flagged" must not filter
             // on score alone: it hid those processes from the GUI table and `list all`.
-            else if (p.Score < _warn && !p.Contained) continue;
+            // A program the analyst froze stays listed whatever its score has become: Release is offered on its row.
+            else if (p.Score < _warn && !p.Contained && !HeldByAnalyst(p)) continue;
             list.Add(ToSnapshot(p));
         }
         // A flagged process that exited and whose pid another process then took is a tombstone. It stays listed (as
@@ -944,7 +945,15 @@ public sealed class DetectionEngine
     // has exited after monitor mode merely reported it holds none, and keeping it would grow
     // the store with every short-lived process a monitor-mode workstation flags.
     private static bool HoldsContainment(ThreatProfile p)
-        => p.Contained && !p.Terminated && !(p.Exited && p.ContainmentSkipped);
+        => (p.Contained && !p.Terminated && !(p.Exited && p.ContainmentSkipped)) || HeldByAnalyst(p);
+
+    /// <summary>
+    /// A program an analyst froze from the Dashboard (Suspend) that is still there to be released. It is held like a contained
+    /// one: not pruned, not evicted at the profile cap, not decayed and not dropped from the list, whatever its score, because the
+    /// row is where Release is offered and a process the agent forgot stays frozen. A process that has gone cannot be frozen, and
+    /// one the analyst ended is not suspended any more, so neither is held.
+    /// </summary>
+    private static bool HeldByAnalyst(ThreatProfile p) => p.SuspendedByAnalyst && !p.Terminated && !p.Exited;
 
     public bool SetTerminated(int pid)
     {
@@ -2929,7 +2938,8 @@ public sealed class DetectionEngine
     /// <summary>
     /// Keeps the profile store bounded. A signal storm against thousands of short-lived
     /// pids would otherwise grow the dictionary without limit between prunes. Contained
-    /// processes are never evicted -- losing one would silently release containment state.
+    /// processes, and processes an analyst froze, are never evicted -- losing one would
+    /// silently release containment state.
     /// </summary>
     private void EnforceProfileCap()
     {
@@ -2991,7 +3001,7 @@ public sealed class DetectionEngine
 
         foreach (var p in _profiles.Values)
         {
-            if (p.Contained || p.Score <= 0) continue;
+            if (p.Contained || HeldByAnalyst(p) || p.Score <= 0) continue;
             var elapsed = now - p.LastDecayUtc;
             if (elapsed < interval) continue;
 
