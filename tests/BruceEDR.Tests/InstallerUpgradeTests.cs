@@ -22,7 +22,7 @@ public class InstallerUpgradeTests
     {
         var doc = Package();
         var feature = doc.Descendants(Wix + "Feature").Single(x => Attr(x, "Id") == name);
-        Assert.Equal("Companions", Attr(feature.Parent!, "Id"));
+        Assert.Equal("Package", feature.Parent!.Name.LocalName);     // a feature of its own, not a child of a group (#105, InstallerLookTests)
         if (name == "AvBridge")
         {
             // Selected on every install (decision D6): the shipped config's Defender detections and second opinion need it.
@@ -81,7 +81,6 @@ public class InstallerUpgradeTests
         var shipped = BruceEDR.Configuration.ConfigLoader.Load(TeachingFixtures.RepoFile("bruce.config.json"));
         Assert.NotEmpty(BruceEDR.Security.AvBridgeNotice.Wanted(shipped.Integrations));
         Assert.Equal("1", Attr(Feature("AvBridge"), "Level"));
-        Assert.Equal("1", Attr(Feature("Companions"), "Level"));
         Assert.DoesNotContain(doc.Descendants(Wix + "Property"), p => Attr(p, "Id") == "INSTALLLEVEL");
 
         // Scout and the Forwarder stay out of a fresh install; nothing in the shipped config needs them.

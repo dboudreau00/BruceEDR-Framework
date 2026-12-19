@@ -109,31 +109,34 @@
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
     </Feature>
-    <Feature Id="Companions" Title="Companions" Level="1" Display="expand" Description="Choose optional services. All share one runtime.">
-        <Feature Id="Scout" Title="Scout" Level="2" Description="Watch process starts independently. Required to unlock Scout.">
-          <Level Value="1" Condition="WIX_UPGRADE_DETECTED" />
-          <ComponentGroupRef Id="SharedRuntime" />
-          <ComponentRef Id="Scout_exe" />
-          <ComponentRef Id="Scout_dll" />
-          <ComponentRef Id="Scout_deps_json" />
-          <ComponentRef Id="Scout_runtimeconfig_json" />
-        </Feature>
-        <Feature Id="Forwarder" Title="Forwarder" Level="2" Description="Send events to syslog and webhook destinations.">
-          <Level Value="1" Condition="WIX_UPGRADE_DETECTED" />
-          <ComponentGroupRef Id="SharedRuntime" />
-          <ComponentRef Id="Forwarder_exe" />
-          <ComponentRef Id="Forwarder_dll" />
-          <ComponentRef Id="Forwarder_deps_json" />
-          <ComponentRef Id="Forwarder_runtimeconfig_json" />
-        </Feature>
-        <!-- Level 1: selected on a fresh install too (see the top). An upgrade keeps the state the installed version had. -->
-        <Feature Id="AvBridge" Title="AvBridge" Level="1" Description="Check files with antivirus and receive Defender detections.">
-          <ComponentGroupRef Id="SharedRuntime" />
-          <ComponentRef Id="AvBridge_exe" />
-          <ComponentRef Id="AvBridge_dll" />
-          <ComponentRef Id="AvBridge_deps_json" />
-          <ComponentRef Id="AvBridge_runtimeconfig_json" />
-        </Feature>
+    <!-- The three companions are features of their own, not children of a group. As children of a Companions feature the tree showed the
+         group with the installed icon while none of them was chosen (#105): Windows Installer installs a parent whenever a child is
+         installed, but does not install a child whose parent is not selected, so a parent cannot be made to show "not installed" from what its
+         children are set to, and giving it a higher level would stop the antivirus bridge from being selected by default. Each now shows its
+         own icon, and says in its description that it is a companion service and that they share one runtime. -->
+    <Feature Id="Scout" Title="Scout" Level="2" Description="Companion service. Watch process starts independently. Required to unlock Scout. Shares one runtime with the other companions.">
+      <Level Value="1" Condition="WIX_UPGRADE_DETECTED" />
+      <ComponentGroupRef Id="SharedRuntime" />
+      <ComponentRef Id="Scout_exe" />
+      <ComponentRef Id="Scout_dll" />
+      <ComponentRef Id="Scout_deps_json" />
+      <ComponentRef Id="Scout_runtimeconfig_json" />
+    </Feature>
+    <Feature Id="Forwarder" Title="Forwarder" Level="2" Description="Companion service. Send events to syslog and webhook destinations. Shares one runtime with the other companions.">
+      <Level Value="1" Condition="WIX_UPGRADE_DETECTED" />
+      <ComponentGroupRef Id="SharedRuntime" />
+      <ComponentRef Id="Forwarder_exe" />
+      <ComponentRef Id="Forwarder_dll" />
+      <ComponentRef Id="Forwarder_deps_json" />
+      <ComponentRef Id="Forwarder_runtimeconfig_json" />
+    </Feature>
+    <!-- Level 1: selected on a fresh install too (see the top). An upgrade keeps the state the installed version had. -->
+    <Feature Id="AvBridge" Title="AvBridge" Level="1" Description="Companion service. Check files with antivirus and receive Defender detections. Shares one runtime with the other companions.">
+      <ComponentGroupRef Id="SharedRuntime" />
+      <ComponentRef Id="AvBridge_exe" />
+      <ComponentRef Id="AvBridge_dll" />
+      <ComponentRef Id="AvBridge_deps_json" />
+      <ComponentRef Id="AvBridge_runtimeconfig_json" />
     </Feature>
 
     <DirectoryRef Id="CompanionDir">

@@ -60,4 +60,35 @@ public class InstallerLookTests
         // And the tick box the band belonged to is still offered by the package.
         Assert.Contains(Package().Descendants(Wix + "Property"), p => Attr(p, "Id") == "WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT");
     }
+
+    // ------------------------------------------------------------ the Companions node that said "installed" with nothing chosen
+
+    [Fact]
+    public void The_Three_Companions_Are_Features_Of_Their_Own_So_No_Group_Can_Say_Installed_While_None_Is_Chosen()
+    {
+        var doc = Package();
+        var features = doc.Descendants(Wix + "Feature").ToList();
+        Assert.DoesNotContain(features, f => Attr(f, "Id") == "Companions");
+        Assert.DoesNotContain("\"Companions\"", File.ReadAllText(TeachingFixtures.RepoFile("installer", "Package.wxs")));   // nothing refers to the old group
+
+        // The core stays hidden; the three companions are the tree, each its own node under the package, with the titles the lab uses.
+        Assert.Equal(new[] { "Core", "Scout", "Forwarder", "AvBridge" }, features.Select(f => Attr(f, "Id")));
+        Assert.All(features, f => Assert.Equal("Package", f.Parent!.Name.LocalName));
+        Assert.Equal("hidden", Attr(features[0], "Display"));
+        Assert.Equal(new[] { "Scout", "Forwarder", "AvBridge" }, features.Skip(1).Select(f => Attr(f, "Title")));
+
+        // What a node decides is untouched: the bridge is selected on a fresh install, Scout and the Forwarder are not, and every
+        // upgrade keeps what it had (the next two tests of InstallerUpgradeTests hold the rest).
+        Assert.Equal(new[] { "2", "2", "1" }, features.Skip(1).Select(f => Attr(f, "Level")));
+        Assert.Equal(new[] { 4, 4, 4 }, features.Skip(1).Select(f => f.Elements(Wix + "ComponentRef").Count()));
+        Assert.All(features.Skip(1), f => Assert.Equal("SharedRuntime", Attr(f.Element(Wix + "ComponentGroupRef")!, "Id")));
+
+        // The group's explanation moved into each description, which the tree shows beside the node.
+        Assert.All(features.Skip(1), f =>
+        {
+            Assert.StartsWith("Companion service.", Attr(f, "Description"));
+            Assert.EndsWith("Shares one runtime with the other companions.", Attr(f, "Description"));
+        });
+        Assert.DoesNotContain('\u2014', File.ReadAllText(TeachingFixtures.RepoFile("installer", "Package.wxs")));
+    }
 }
