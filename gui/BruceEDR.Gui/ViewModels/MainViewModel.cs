@@ -603,6 +603,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             _detection = () => session.Config.Detection;
             ReplayName = pick.Title;
             ReplayDescription = pick.Description;
+            // The session judged the scenario by the lesson scores or this PC's; the banner says which, in plain words.
+            ReplayScoringText = ReplayScoringWords.Sentence(session.Scoring);
             IsReplay = true;
             IsLive = true;
             IsMonitorOnly = true;
@@ -2134,6 +2136,15 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         private set { if (Set(ref _replayDescription, value)) OnPropertyChanged(nameof(HasReplayDescription)); }
     }
     public bool HasReplayDescription => _replayDescription.Length > 0;
+
+    private string _replayScoringText = "";
+    /// <summary>Whose scores judge the replay that is playing (the lessons', or this PC's), shown in the replay banner.</summary>
+    public string ReplayScoringText
+    {
+        get => _replayScoringText;
+        private set { if (Set(ref _replayScoringText, value)) OnPropertyChanged(nameof(HasReplayScoring)); }
+    }
+    public bool HasReplayScoring => _replayScoringText.Length > 0;
 
     private string _replayDetail = "";
     public string ReplayDetail { get => _replayDetail; private set { if (Set(ref _replayDetail, value)) RaiseRail(); } }

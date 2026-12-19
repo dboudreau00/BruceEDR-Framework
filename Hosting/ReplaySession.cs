@@ -38,7 +38,10 @@ public sealed class ReplaySession : IDisposable
     public BruceHost Host { get; }
     /// <summary>What the replay did, for the process map, the file map and Insights: they fill in as the trace plays.</summary>
     public ActivityModel Activity { get; }
+    /// <summary>The config the engine runs with: the scores in it are the ones in <see cref="Scoring"/>.</summary>
     public BruceConfig Config { get; }
+    /// <summary>Whose scores judge this replay (the lessons', or this PC's), for the banner.</summary>
+    public ReplayScoring Scoring { get; }
     public TraceScenario Scenario { get; }
     public RuleSet Rules { get; }
     public IocFeed Intel { get; }
@@ -50,12 +53,13 @@ public sealed class ReplaySession : IDisposable
     public static double SpeedFor(TimeSpan duration)
         => Math.Clamp(duration.TotalSeconds / TargetSeconds, 1, MaxSpeed);
 
-    private ReplaySession(BruceHost host, ActivityModel activity, BruceConfig cfg, TraceScenario scenario, RuleSet rules, IocFeed intel,
-        IClock clock, Func<TimeSpan, CancellationToken, Task> delay)
+    private ReplaySession(BruceHost host, ActivityModel activity, BruceConfig cfg, ReplayScoring scoring, TraceScenario scenario, RuleSet rules,
+        IocFeed intel, IClock clock, Func<TimeSpan, CancellationToken, Task> delay)
     {
         Host = host;
         Activity = activity;
         Config = cfg;
+        Scoring = scoring;
         Scenario = scenario;
         Rules = rules;
         Intel = intel;
@@ -67,15 +71,32 @@ public sealed class ReplaySession : IDisposable
 
     /// <summary>
     /// Loads the operator's config and plays <paramref name="scenarioPath"/> through it: a <c>.jsonl</c> scenario or a Windows
-    /// event recording (see <see cref="ReplayLoader"/>).
+    /// event recording (see <see cref="ReplayLoader"/>). A scenario that ships with the app is judged at the lesson scores (warn 40,
+    /// contain 70), so it ends at the verdict its lesson teaches; any other file is judged by this PC's scores, as monitoring is
+    /// (<see cref="ReplayScoring"/>, issue 107). <see cref="Scoring"/> says which.
     /// </summary>
-    public static ReplaySession Start(string configPath, string scenarioPath, IEventSink sink)
-        => Start(ConfigLoader.Load(configPath), ReplayLoader.LoadScenario(scenarioPath), sink);
+    /// <param name="clock">Engine clock; tests pass a manual one.</param>
+    /// <param name="delay">Waits out a compressed gap; tests advance their clock instead of sleeping.</param>
+    public static ReplaySession Start(string configPath, string scenarioPath, IEventSink sink,
+        IClock? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
+    {
+        var cfg = ConfigLoader.Load(configPath);
+        var scoring = ReplayScoring.ForScenario(cfg, scenarioPath);
+        scoring.ApplyTo(cfg);   // this config was loaded for this replay alone: nothing else reads it
+        return StartWith(cfg, ReplayLoader.LoadScenario(scenarioPath), sink, scoring, clock, delay);
+    }
 
     /// <param name="clock">Engine clock; tests pass a manual one.</param>
     /// <param name="delay">Waits out a compressed gap; tests advance their clock instead of sleeping.</param>
     public static ReplaySession Start(BruceConfig cfg, TraceScenario scenario, IEventSink sink,
         IClock? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
+    {
+        ArgumentNullException.ThrowIfNull(cfg);
+        return StartWith(cfg, scenario, sink, ReplayScoring.ThisPc(cfg), clock, delay);
+    }
+
+    private static ReplaySession StartWith(BruceConfig cfg, TraceScenario scenario, IEventSink sink, ReplayScoring scoring,
+        IClock? clock, Func<TimeSpan, CancellationToken, Task>? delay)
     {
         ArgumentNullException.ThrowIfNull(cfg);
         ArgumentNullException.ThrowIfNull(scenario);
@@ -131,7 +152,7 @@ public sealed class ReplaySession : IDisposable
         log.Info($"replay: '{scenario.Name}', {scenario.Events.Count} signals over " +
                  $"{scenario.Duration.TotalSeconds:F0} s at {SpeedFor(scenario.Duration):F1}x. " +
                  "Nothing on this machine is monitored or touched.");
-        return new ReplaySession(host, activity, cfg, scenario, rules, intel, c,
+        return new ReplaySession(host, activity, cfg, scoring, scenario, rules, intel, c,
             delay ?? ((t, ct) => Task.Delay(t, ct)));
     }
 

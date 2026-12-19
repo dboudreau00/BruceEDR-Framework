@@ -626,8 +626,10 @@
                     <StackPanel Grid.Column="2" Style="{StaticResource Setup.Aside}">
                         <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="Replay a recorded attack">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource Text.Caption}" Margin="0,0,0,14"
+                                <TextBlock Style="{StaticResource Text.Caption}" Margin="0,0,0,6"
                                            Text="Real engine, recorded trace. Nothing on this machine is monitored or touched."/>
+                                <TextBlock Style="{StaticResource Text.Caption}" Margin="0,0,0,14"
+                                           Text="{Binding Setup.ReplayScoringNote}"/>
 
                                 <ListBox ItemsSource="{Binding Setup.Scenarios}" SelectedItem="{Binding Setup.SelectedScenario, Mode=TwoWay}"
                                          ItemContainerStyle="{StaticResource ScenarioItem}" Background="Transparent" BorderThickness="0"
