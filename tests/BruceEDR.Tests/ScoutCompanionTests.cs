@@ -258,6 +258,20 @@ public sealed class ScoutCompanionTests : IDisposable
     }
 
     [Fact]
+    public void The_unlock_command_clears_a_marker_left_behind_when_there_is_no_record_at_all()
+    {
+        var (paths, act, factor) = LockedPc();
+        File.Delete(paths.State);                                // the record deleted by hand; the note any account can read stays
+        Assert.True(File.Exists(paths.LockdownMarker));
+        var o = new StringWriter();
+
+        Assert.Equal(0, ScoutUnlockCommand.Run(Path.Combine(_dir, "none.json"), o, TextReader.Null, false, "test", paths, act, factor, elevated: () => true));
+
+        Assert.Contains("not in a Scout lockdown", o.ToString());
+        Assert.False(File.Exists(paths.LockdownMarker));
+    }
+
+    [Fact]
     public void The_installers_last_check_names_the_lockdown_record_and_the_unlock_command_with_its_path_and_fails_closed()
     {
         const string Exe = @"C:\Program Files\BruceEDR\companions\BruceEDR.Scout.exe";

@@ -38,6 +38,11 @@ public static class ScanFiles
         try
         {
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+            if (OperatingSystem.IsWindows() && !SafePaths.TryLocalFinalPath(fs.SafeFileHandle, out _))
+            {
+                problem = "it resolves to a network or non-local path; only local files are scanned";
+                return false;
+            }
             using var ms = new MemoryStream((int)Math.Min(length, int.MaxValue / 2));
             var buffer = new byte[64 * 1024];
             int n;
@@ -78,6 +83,8 @@ public static class ScanFiles
         {
             if (Problem(filePath, maxBytes, out _) is not null) return null;
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+            if (OperatingSystem.IsWindows() && !SafePaths.TryLocalFinalPath(fs.SafeFileHandle, out _))
+                return null;
             return BoundedHash(fs, maxBytes);
         }
         catch { return null; }

@@ -445,16 +445,19 @@ public sealed class MinifilterClient : IKernelPort
     }
 
     [DllImport("fltlib.dll", CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int FilterConnectCommunicationPort(
         string lpPortName, uint dwOptions, IntPtr lpContext, ushort wSizeOfContext,
         IntPtr lpSecurityAttributes, out SafeFileHandle hPort);
 
     [DllImport("fltlib.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern unsafe int FilterSendMessage(
         SafeFileHandle hPort, byte* lpInBuffer, uint dwInBufferSize,
         byte* lpOutBuffer, uint dwOutBufferSize, out uint lpBytesReturned);
 
     [DllImport("fltlib.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern unsafe int FilterGetMessage(
         SafeFileHandle hPort, byte* lpMessageBuffer, uint dwMessageBufferSize, NativeOverlapped* lpOverlapped);
 

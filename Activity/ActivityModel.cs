@@ -675,7 +675,8 @@ public sealed class ActivityModel
                      .ThenBy(t => t.Last).ToList())
         {
             if (_files.Count <= target) return;
-            _files.Remove(t.Path);
+            if (_files.Remove(t.Path) && t.Melt is MeltKind.SelfDelete or MeltKind.ChildDelete && _melted > 0)
+                _melted--;
         }
     }
 

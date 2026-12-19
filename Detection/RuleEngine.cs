@@ -191,7 +191,7 @@ public sealed class RuleEngine
             if (writeRisk is not null)
             {
                 string? risk;
-                try { risk = writeRisk(file); }
+                try { risk = BruceEDR.Security.SafePaths.FindLink(file) is { } link ? $"{link} is a link" : writeRisk(file); }
                 catch (Exception ex) { risk = $"its permissions could not be read ({ex.GetType().Name})"; }
                 if (risk is not null)
                 {

@@ -92,7 +92,7 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)\\s-e[ncodema]*\\s+[A-Za-z0-9+/=]{16,}" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:^|\\s)[-/\\u2013\\u2014]e[ncodema]*(?:\\s+|:)[A-Za-z0-9+/=]{16,}" }
           ]
         }
       ],
@@ -118,13 +118,13 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)-w(?:indowstyle)?\\s+hidden" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)[-/\\u2013\\u2014]w(?:indowstyle)?(?:\\s+|:)(?:hidden|1)\\b" }
           ]
         },
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)-e(?:p|x|xec|xecutionpolicy)?\\s+(?:bypass|unrestricted)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)[-/\\u2013\\u2014]e(?:p|x|xec|xecutionpolicy)?(?:\\s+|:)(?:bypass|unrestricted)" }
           ]
         }
       ],
@@ -187,7 +187,7 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "certutil.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)-(?:urlcache|verifyctl)\\b" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)[-/](?:urlcache|verifyctl)\\b" },
             { "field": "commandLine", "op": "regex", "value": "(?i)(?:https?|ftp)://" }
           ]
         }
@@ -213,7 +213,7 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "certutil.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)-(?:decode|decodehex|encode)\\b" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)[-/](?:decode|decodehex|encode)\\b" }
           ]
         }
       ],
@@ -238,7 +238,7 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "bitsadmin.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)/(?:transfer|addfile|create|setnotifycmdline)\\b" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)[-/](?:transfer|addfile|create|setnotifycmdline)\\b" }
           ]
         }
       ],
@@ -290,7 +290,7 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "regsvr32.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:scrobj\\.dll|/i:\\s*(?:https?|ftp):)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:scrobj\\.dll|[-/]i:\\s*[\"']?(?:https?|ftp):)" }
           ]
         }
       ],
@@ -708,7 +708,7 @@
           "all": [
             { "field": "processName", "op": "exists" },
             { "field": "processName", "op": "notEquals", "value": "certutil.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)\\s-(?:urlcache|verifyctl)\\b" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\s[-/](?:urlcache|verifyctl)\\b" },
             { "field": "commandLine", "op": "regex", "value": "(?i)(?:https?|ftp)://" }
           ]
         }
@@ -738,8 +738,8 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["svchost.exe", "lsass.exe", "services.exe", "csrss.exe", "smss.exe", "wininit.exe", "winlogon.exe", "taskhostw.exe", "spoolsv.exe", "runtimebroker.exe", "dllhost.exe", "conhost.exe", "sihost.exe"] },
-            { "field": "imagePath", "op": "regex", "value": "(?i)^[a-z]:\\\\" },
-            { "field": "imagePath", "op": "regex", "value": "(?i)^(?![a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\)" }
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:[a-z]:\\\\|\\\\\\\\)" },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?![a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\[^\\\\]+$)" }
           ],
           "none": [
             { "field": "imagePath", "op": "regex", "value": "(?i)^[a-z]:\\\\windows\\\\winsxs\\\\" }

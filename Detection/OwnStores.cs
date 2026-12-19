@@ -21,6 +21,8 @@ public static class OwnStores
         "mozilla", "chrome", "chromium", "edge", "brave", "opera", "firefox", "default", "profile", "profiles", "network", "cache",
         "data", "userdata", "cookies", "storage", "program", "programs", "files", "application", "applications", "bin", "app",
         "system32", "syswow64", "public", "packages", "crashpad", "logs", "config", "settings",
+        "discord", "discordptb", "discordcanary", "exodus", "thunderbird",
+        "vivaldi", "yandex", "bravesoftware", "operasoftware",
     };
 
     private static readonly string[] Roots = { "appdata", "programdata" };
@@ -90,6 +92,10 @@ public static class OwnStores
         (@"\discord\", "Discord Inc."),
         (@"\discordptb\", "Discord Inc."),
         (@"\discordcanary\", "Discord Inc."),
+        (@"\bravesoftware\", "Brave Software, Inc."),
+        (@"\opera software\", "Opera Norway AS"),
+        (@"\vivaldi\", "Vivaldi Technologies AS"),
+        (@"\exodus\", "Exodus Movement, Inc."),
     };
 
     /// <summary>
@@ -134,8 +140,9 @@ public static class OwnStores
     {
         if (string.IsNullOrEmpty(imagePath) || string.IsNullOrEmpty(filePath) || !Path.IsPathFullyQualified(imagePath)) return false;
         string file = filePath.ToLowerInvariant();
+        string trimmedPublisher = (publisher ?? "").Trim();
         foreach (var (fragment, pinned) in PinnedStores)
-            if (file.Contains(fragment, StringComparison.Ordinal) && !string.Equals(publisher, pinned, StringComparison.OrdinalIgnoreCase))
+            if (file.Contains(fragment, StringComparison.Ordinal) && !string.Equals(trimmedPublisher, pinned, StringComparison.OrdinalIgnoreCase))
                 return false;
 
         string exe = Path.GetFileName(imagePath);

@@ -134,8 +134,8 @@ public sealed class QuarantineVault : IDisposable
         // The vault folder is created private and must not be a link: the agent writes the
         // key, the manifest and the blobs here as SYSTEM. Refusing (the constructor throws and
         // the host runs without a vault) beats writing malware and its key through a junction.
-        BruceEDR.Security.SafePaths.RequirePrivateDirectory(_vaultDir, requireAdministrativeOwner: false);
-        BruceEDR.Security.SafePaths.RequirePrivateDirectory(_blobDir, requireAdministrativeOwner: false);
+        BruceEDR.Security.SafePaths.RequirePrivateDirectory(_vaultDir, requireAdministrativeOwner: BruceEDR.Security.SafePaths.ProcessIsAdministrative);
+        BruceEDR.Security.SafePaths.RequirePrivateDirectory(_blobDir, requireAdministrativeOwner: BruceEDR.Security.SafePaths.ProcessIsAdministrative);
 
         _key = LoadOrCreateKey(_keyPath);
         LoadManifest();
@@ -374,7 +374,7 @@ public sealed class QuarantineVault : IDisposable
 
         lock (_gate)
         {
-            if (string.IsNullOrEmpty(id) || !_index.TryGetValue(id, out var entry))
+            if (!IsSafeId(id) || !_index.TryGetValue(id, out var entry))
             {
                 error = $"unknown vault id '{id}'";
                 return false;
@@ -414,7 +414,7 @@ public sealed class QuarantineVault : IDisposable
 
         lock (_gate)
         {
-            if (string.IsNullOrEmpty(id) || !_index.TryGetValue(id, out var entry))
+            if (!IsSafeId(id) || !_index.TryGetValue(id, out var entry))
             {
                 error = $"unknown vault id '{id}'";
                 return false;
@@ -697,7 +697,7 @@ public sealed class QuarantineVault : IDisposable
             try { row = JsonSerializer.Deserialize<ManifestRow>(line, JsonOptions); }
             catch { MalformedManifestLines++; continue; }
 
-            if (row?.Entry is null || string.IsNullOrEmpty(row.Entry.Id)) { MalformedManifestLines++; continue; }
+            if (row?.Entry is null || !IsSafeId(row.Entry.Id)) { MalformedManifestLines++; continue; }
 
             if (row.Purged) _index.Remove(row.Entry.Id);
             else _index[row.Entry.Id] = row.Entry;
@@ -777,7 +777,7 @@ public sealed class QuarantineVault : IDisposable
             // window in which the key exists with the directory's inherited (typically
             // Users:RX) permissions. The move preserves the explicit DACL.
             BruceEDR.Security.SecretFiles.CreateProtected(tmpPath,
-                System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(key)));
+                System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(key)), flushToDisk: true);
             File.Move(tmpPath, keyPath, overwrite: false);
             return key;
         }

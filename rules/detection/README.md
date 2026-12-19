@@ -265,7 +265,8 @@ Mark such a rule `"undiscounted": true` and the points it adds stay in the verdi
 Everything else the process did is discounted as before. The shipped rules marked this way are
 `system-process-name-masquerade`, `certutil-arguments-on-a-renamed-program`, `mshta-remote-payload`,
 `regsvr32-remote-scriptlet`, `certutil-remote-download`, `wmic-remote-xsl-script`, `powershell-download-cradle`,
-`amsi-bypass-attempt` and `uac-bypass-auto-elevate-hijack`. The recovery-inhibit rules (technique T1490) get the same
+`amsi-bypass-attempt`, `uac-bypass-auto-elevate-hijack`, `lsass-handle-with-vm-read`, `ntds-database-access`,
+`ifeo-debugger-write` and `winlogon-hook-write`. The recovery-inhibit rules (technique T1490) get the same
 treatment from the engine itself, by technique.
 
 Do not mark a rule that management software trips in its ordinary work (an encoded PowerShell command, a scheduled task,

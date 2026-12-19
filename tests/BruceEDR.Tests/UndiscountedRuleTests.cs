@@ -30,6 +30,7 @@ public sealed class UndiscountedRuleTests
         "system-process-name-masquerade", "certutil-arguments-on-a-renamed-program", "mshta-remote-payload",
         "regsvr32-remote-scriptlet", "certutil-remote-download", "wmic-remote-xsl-script", "powershell-download-cradle",
         "amsi-bypass-attempt", "uac-bypass-auto-elevate-hijack",
+        "lsass-handle-with-vm-read", "ntds-database-access", "ifeo-debugger-write", "winlogon-hook-write",
     };
 
     private static void Tool(Sim sim, string name, string image, string commandLine, bool user = false)
@@ -55,6 +56,24 @@ public sealed class UndiscountedRuleTests
         }),
         ["uac-bypass-auto-elevate-hijack"] = (55, s => Tool(s, "reg.exe", Sys + "reg.exe",
             @"reg.exe add HKCU\Software\Classes\ms-settings\Shell\Open\command /d C:\Users\alex\Downloads\payload.exe /f")),
+        ["lsass-handle-with-vm-read"] = (70, s =>
+        {
+            s.Start(600, 500, "lsass.exe", Sys + "lsass.exe", SignedAdmin(Ms, Sys + "lsass.exe"), trusted: true, serviceAccount: true);
+            Tool(s, "procdump.exe", Sys + "procdump.exe", "procdump.exe -ma lsass.exe");
+            s.Open(Pid, 600, 0x0010);
+        }),
+        ["ntds-database-access"] = (80, s => Tool(s, "ntdsutil.exe", Sys + "ntdsutil.exe",
+            "ntdsutil.exe \"ac i ntds\" \"ifm\" \"create full C:\\Temp\\ifm\" q q")),
+        ["ifeo-debugger-write"] = (65, s =>
+        {
+            Tool(s, "reg.exe", Sys + "reg.exe", "reg.exe");
+            s.Reg(Pid, @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe", "Debugger");
+        }),
+        ["winlogon-hook-write"] = (60, s =>
+        {
+            Tool(s, "reg.exe", Sys + "reg.exe", "reg.exe");
+            s.Reg(Pid, @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon", "Shell");
+        }),
     };
 
     public static IEnumerable<object[]> MarkedRules() => Marked.Select(r => new object[] { r });

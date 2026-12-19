@@ -33,15 +33,15 @@ public sealed class FileActivityMonitor : IDisposable
                 var w = new FileSystemWatcher(dir)
                 {
                     IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size,
-                    InternalBufferSize = 64 * 1024,
-                    EnableRaisingEvents = true
+                    NotifyFilter = NotifyFilters.FileName,
+                    InternalBufferSize = 64 * 1024
                 };
                 w.Created += OnChanged;
                 w.Renamed += OnChanged;
                 w.Deleted += OnDeleted;
                 w.Renamed += OnRenamed;
                 w.Error += OnError;
+                w.EnableRaisingEvents = true;
                 _watchers.Add(w);
             }
             catch (Exception ex)

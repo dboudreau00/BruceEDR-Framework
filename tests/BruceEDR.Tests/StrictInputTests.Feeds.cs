@@ -80,7 +80,89 @@ public sealed partial class StrictInputTests
         Assert.Contains(sink.Snapshot(), e => e.Level == "WARN" && e.Message.Contains("not found") && e.Message.Contains("default playbook"));
     }
 
+    [Fact]
+    public void A_playbook_a_standard_user_can_change_is_refused_with_a_warning_and_the_default_is_used()
+    {
+        string file = Path.Combine(TempDir(), "playbook.json");
+        File.WriteAllText(file, "{\"rules\":[{\"name\":\"mine-only\",\"minScore\":50,\"actions\":[\"Log\"]}]}");
+        var sink = new FeedSink();
+
+        var pb = Composition.LoadPlaybook(new ResponseConfig { PlaybookPath = file }, new Logger(sink), f => f == file ? "Users can write it" : null);
+
+        Assert.DoesNotContain(pb.Rules, r => r.Name == "mine-only");
+        Assert.NotEmpty(pb.Rules);
+        Assert.Contains(sink.Snapshot(), e => e.Level == "WARN" && e.Message.Contains("refused") && e.Message.Contains("Users can write it") && e.Message.Contains("default playbook"));
+    }
+
+    [Fact]
+    public void A_playbook_only_administrators_can_change_is_loaded_and_a_check_that_throws_is_a_refusal()
+    {
+        string file = Path.Combine(TempDir(), "playbook.json");
+        File.WriteAllText(file, "{\"rules\":[{\"name\":\"mine-only\",\"minScore\":50,\"actions\":[\"Log\"]}]}");
+
+        var ok = Composition.LoadPlaybook(new ResponseConfig { PlaybookPath = file }, new Logger(new FeedSink()), _ => null);
+        Assert.Contains(ok.Rules, r => r.Name == "mine-only");
+
+        var sink = new FeedSink();
+        var refused = Composition.LoadPlaybook(new ResponseConfig { PlaybookPath = file }, new Logger(sink), _ => throw new IOException("no"));
+        Assert.DoesNotContain(refused.Rules, r => r.Name == "mine-only");
+        Assert.Contains(sink.Snapshot(), e => e.Level == "WARN" && e.Message.Contains("permissions could not be read"));
+    }
+
     // ================================================================ indicator feeds
+
+    [Fact]
+    public void An_indicator_feed_with_a_file_a_standard_user_can_change_is_refused_whole_including_a_file_in_a_subfolder()
+    {
+        string dir = TempDir();
+        string sub = Path.Combine(dir, "grouped");
+        Directory.CreateDirectory(sub);
+        File.WriteAllText(Path.Combine(dir, "good.txt"), "evil.example\n");
+        string bad = Path.Combine(sub, "bad.ioc");
+        File.WriteAllText(bad, "203.0.113.9\n");
+        File.WriteAllText(Path.Combine(sub, "notes.md"), "not read as a feed, so not asked about");
+        var asked = new List<string>();
+        var sink = new FeedSink();
+
+        var feed = Composition.LoadIntel(new IntelConfig { FeedPath = dir }, new Logger(sink), f => { asked.Add(f); return f == bad ? "Users can write it" : null; });
+
+        Assert.Equal(0, feed.Count);                                                 // the whole feed, not just the one file
+        Assert.Contains(bad, asked);                                                 // the recursive file IocFeed reads is the one asked about
+        Assert.DoesNotContain(asked, f => f.EndsWith("notes.md"));                   // a file IocFeed does not read is not asked about
+        Assert.Contains(sink.Snapshot(), e => e.Level == "WARN" && e.Message.Contains("refused") && e.Message.Contains("Users can write it"));
+    }
+
+    [Fact]
+    public void An_indicator_feed_only_administrators_can_change_is_loaded_and_a_folder_a_standard_user_can_change_is_refused()
+    {
+        string dir = TempDir();
+        File.WriteAllText(Path.Combine(dir, "good.txt"), "evil.example\n203.0.113.9\n");
+
+        Assert.Equal(2, Composition.LoadIntel(new IntelConfig { FeedPath = dir }, new Logger(new FeedSink()), _ => null).Count);
+
+        var sink = new FeedSink();
+        var feed = Composition.LoadIntel(new IntelConfig { FeedPath = dir }, new Logger(sink), p => p == dir ? "Users can write it" : null);
+        Assert.Equal(0, feed.Count);
+        Assert.Contains(sink.Snapshot(), e => e.Level == "WARN" && e.Message.Contains("refused") && e.Message.Contains("Users can write it"));
+    }
+
+    [Fact]
+    public void The_shipped_indicator_folder_under_the_install_directory_is_loaded_without_asking_who_can_write_it()
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "intel-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "shipped.txt"), "evil.example\n");
+            var asked = new List<string>();
+
+            var feed = Composition.LoadIntel(new IntelConfig { FeedPath = dir }, new Logger(new FeedSink()), p => { asked.Add(p); return "Users can write it"; });
+
+            Assert.Equal(1, feed.Count);
+            Assert.Empty(asked);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 
     [Fact]
     public void A_feed_in_the_wrong_format_logs_a_few_lines_and_counts_the_rest()

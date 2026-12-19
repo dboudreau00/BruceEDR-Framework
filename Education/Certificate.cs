@@ -333,14 +333,19 @@ public static class CertificatePdf
             parts.Add(new CertificatePart(shown[i][..colon], shown[i][(colon + 2)..]));
         }
 
+        if (!int.TryParse(set.Groups["i"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int incidents) ||
+            !int.TryParse(grade.Groups["p"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int percent) ||
+            !int.TryParse(grade.Groups["max"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int maxPoints))
+            return (CertificateCheck.Unreadable, "A certificate number could not be read.", null);
+
         var cert = new Certificate
         {
             SetName = set.Groups["n"].Value,
-            Incidents = int.Parse(set.Groups["i"].Value, CultureInfo.InvariantCulture),
+            Incidents = incidents,
             Letter = grade.Groups["l"].Value,
-            Percent = int.Parse(grade.Groups["p"].Value, CultureInfo.InvariantCulture),
+            Percent = percent,
             Points = grade.Groups["pts"].Value,
-            MaxPoints = int.Parse(grade.Groups["max"].Value, CultureInfo.InvariantCulture),
+            MaxPoints = maxPoints,
             Parts = parts,
             Date = day,
             Version = version,

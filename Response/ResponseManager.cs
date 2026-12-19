@@ -28,7 +28,12 @@ public sealed class ResponseManager
         _verifier = verifier;
         _vault = vault;
         _quarantineDir = Path.Combine(AppContext.BaseDirectory, "quarantine");
-        try { Directory.CreateDirectory(_quarantineDir); }
+        try
+        {
+            if (BruceEDR.Security.SafePaths.EnsurePrivateDirectory(_quarantineDir,
+                    requireAdministrativeOwner: BruceEDR.Security.SafePaths.ProcessIsAdministrative) is { } err)
+                _log.Error($"quarantine dir not private: {err}", new UnauthorizedAccessException(err));
+        }
         catch (Exception ex) { _log.Error("create quarantine dir", ex); }
     }
 
@@ -56,10 +61,11 @@ public sealed class ResponseManager
         // been recycled by an unrelated process by the time this runs on the response
         // worker. Never resolve or kill by live PID in that case -- act only on the
         // trusted snapshot image path -- or we could firewall/kill an innocent process.
+        var expected = ProcessIdentity.Of(snap);
         if (firewall)
         {
             string? imagePath = alreadySuspended
-                ? ResolveImagePath(snap.Pid) ?? NullIfMissing(snap.ImagePath)
+                ? ResolveImagePath(snap.Pid, expected) ?? NullIfMissing(snap.ImagePath)
                 : NullIfMissing(snap.ImagePath);
             if (imagePath is null)
             {
@@ -83,7 +89,7 @@ public sealed class ResponseManager
 
         if (autoKill && alreadySuspended)
         {
-            var k = KillProcess(snap.Pid);
+            var k = KillProcess(snap.Pid, expected);
             _log.Action(k.Ok ? $"pid {snap.Pid} terminated (auto-kill)"
                              : $"pid {snap.Pid} auto-kill failed: {k.Message}");
             killed = k.Ok;
@@ -370,7 +376,7 @@ public sealed class ResponseManager
                 // not. Whether the target itself ended is what the analyst asked about.
                 if (p.WaitForExit(3000))
                 {
-                    OurSuspends.TryRemove(pid, out _);
+                    lock (SuspendGate) OurSuspends.TryRemove(pid, out _);
                     SuspendLedger.Forget(pid);
                     return ActionResult.Success($"pid {pid} terminated; {ex.InnerExceptions.Count} child process(es) " +
                                                 "could not be ended and are still running");
@@ -380,7 +386,7 @@ public sealed class ResponseManager
             if (!p.WaitForExit(3000))
                 return ActionResult.Fail($"pid {pid} was told to end but is still running after 3 s (it may be " +
                                          "protected or hung). Refresh in a moment to see whether it ended.");
-            OurSuspends.TryRemove(pid, out _);
+            lock (SuspendGate) OurSuspends.TryRemove(pid, out _);
             SuspendLedger.Forget(pid);
             return ActionResult.Success($"pid {pid} terminated");
         }
@@ -426,6 +432,24 @@ public sealed class ResponseManager
     public static ActionResult RemoveOutboundFirewallBlock(int pid, string imagePath)
     {
         string ruleName = OutboundBlockRuleName(pid, imagePath);
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                var store = new ComFirewallRuleStore();
+                bool existed = store.RuleNames().Any(n => string.Equals(n, ruleName, StringComparison.Ordinal));
+                if (!existed)
+                    return ActionResult.Success($"no firewall block named '{ruleName}' to remove");
+                for (int pass = 0; pass < FirewallCleanup.MaxPasses; pass++)
+                {
+                    if (!store.RuleNames().Any(n => string.Equals(n, ruleName, StringComparison.Ordinal)))
+                        return ActionResult.Success($"firewall block '{ruleName}' removed");
+                    store.Remove(ruleName);
+                }
+                return ActionResult.Fail($"firewall block '{ruleName}' NOT removed, so the program still has no network access");
+            }
+            catch { /* fall back to netsh when firewall COM API is unavailable */ }
+        }
         var args = new[] { "advfirewall", "firewall", "delete", "rule", $"name={ruleName}" };
 
         if (RunNetsh(args, out string detail, out int exitCode, out string output))
@@ -497,7 +521,8 @@ public sealed class ResponseManager
         exitCode = -1;
         try
         {
-            var psi = new ProcessStartInfo("netsh")
+            string netsh = Path.Combine(Environment.SystemDirectory, "netsh.exe");
+            var psi = new ProcessStartInfo(netsh)
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -583,7 +608,7 @@ public sealed class ResponseManager
                     continue;
                 }
                 string dest = Path.Combine(_quarantineDir,
-                    $"{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Path.GetFileName(archive)}.quarantined");
+                    $"{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Guid.NewGuid():n}_{Path.GetFileName(archive)}.quarantined");
                 try { BruceEDR.Security.SecretFiles.CreateProtected(dest, bytes); }
                 finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
                 bool deleted = QuarantineVault.TryDeleteSource(source, archive, out string deleteError);
@@ -597,10 +622,22 @@ public sealed class ResponseManager
         return (moved, total);
     }
 
-    private static string? ResolveImagePath(int pid)
+    private static string? ResolveImagePath(int pid, ProcessIdentity expected)
     {
-        try { using var p = Process.GetProcessById(pid); return p.MainModule?.FileName; }
+        if (pid <= 4) return null;
+        IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            if (!expected.IsEmpty && CheckIdentity(h, pid, expected) is not null) return null;
+            var buffer = new char[32768];
+            uint size = (uint)buffer.Length;
+            return QueryFullProcessImageNameW(h, 0, buffer, ref size) && size > 0
+                ? new string(buffer, 0, (int)size)
+                : null;
+        }
         catch { return null; }
+        finally { CloseHandle(h); }
     }
 
     private static string? NullIfMissing(string path)
