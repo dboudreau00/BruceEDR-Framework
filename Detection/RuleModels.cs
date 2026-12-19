@@ -291,6 +291,26 @@ public sealed record RuleContext
     /// </summary>
     public Func<bool>? InstalledProgramLookup { get; init; }
 
+    /// <summary>
+    /// The engine's answer to "what is the full image path of the program that started this one" (the <c>parentPath</c> field).
+    /// A live process start names only the file, so the path is read from the parent itself the first time a rule asks. Empty when
+    /// it cannot be told: the parent was never seen, it has exited, or its pid now holds another process. Unset, the field is empty.
+    /// </summary>
+    public Func<string>? ParentPathLookup { get; init; }
+
+    /// <summary>
+    /// The engine's answer to "does a valid signature cover the parent's image, and is the parent not a shell, script engine,
+    /// interpreter or proxy program" (the <c>parentSigned</c> field). Unset, or a parent that cannot be told, the field is "false".
+    /// </summary>
+    public Func<bool>? ParentSignedLookup { get; init; }
+
+    /// <summary>
+    /// The engine's answer to "is the parent signed and installed where only administrators write, or run protected, and not a
+    /// shell, script engine, interpreter or proxy program" (the <c>parentInstalled</c> field). Unset, or a parent that cannot be
+    /// told, the field is "false".
+    /// </summary>
+    public Func<bool>? ParentInstalledLookup { get; init; }
+
     /// <summary>Context for a signal with no known process history.</summary>
     public static readonly RuleContext Empty = new();
 }
@@ -301,7 +321,8 @@ internal enum RuleField
     Kind, Pid, ParentPid, TargetPid, ProcessName, ImagePath, CommandLine, FilePath,
     FileName, FileExtension, RemoteAddress, RemotePort, Domain, RegistryKey, RegistryValue,
     PipeName, ScriptText, User, Detail, PrimaryTarget, ParentName, Ancestry, Score,
-    DesiredAccess, Trusted, Platform, OwnStore, Browser, SignedProgram, InstalledProgram
+    DesiredAccess, Trusted, Platform, OwnStore, Browser, SignedProgram, InstalledProgram,
+    ParentPath, ParentSigned, ParentInstalled
 }
 
 /// <summary>
@@ -398,7 +419,10 @@ internal static class RuleFields
         ["ownStore"] = RuleField.OwnStore,
         ["browser"] = RuleField.Browser,
         ["signedProgram"] = RuleField.SignedProgram,
-        ["installedProgram"] = RuleField.InstalledProgram
+        ["installedProgram"] = RuleField.InstalledProgram,
+        ["parentPath"] = RuleField.ParentPath,
+        ["parentSigned"] = RuleField.ParentSigned,
+        ["parentInstalled"] = RuleField.ParentInstalled
     };
 
     private static readonly string[] Canonical = BuildCanonical();
@@ -474,6 +498,9 @@ internal static class RuleFields
             case RuleField.Browser: return FieldValues.One(ctx.BrowserLookup?.Invoke() == true ? "true" : "false");
             case RuleField.SignedProgram: return FieldValues.One(ctx.SignedProgramLookup?.Invoke() == true ? "true" : "false");
             case RuleField.InstalledProgram: return FieldValues.One(ctx.InstalledProgramLookup?.Invoke() == true ? "true" : "false");
+            case RuleField.ParentPath: return FieldValues.One(ctx.ParentPathLookup?.Invoke() ?? "");
+            case RuleField.ParentSigned: return FieldValues.One(ctx.ParentSignedLookup?.Invoke() == true ? "true" : "false");
+            case RuleField.ParentInstalled: return FieldValues.One(ctx.ParentInstalledLookup?.Invoke() == true ? "true" : "false");
             default: return FieldValues.None;
         }
     }

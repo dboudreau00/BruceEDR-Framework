@@ -130,6 +130,9 @@ may be true).
 | `browser` | `true` when the process is a web browser at work: a known browser program (Chrome, Edge, Firefox, Brave, Opera, Vivaldi and a few more) that is signed and installed where only administrators write, or whose valid signature names that browser's own vendor (a per-user Chrome signed by Google). A program that only has a browser's name is not one. Use it in a `none` list on rules about domains a person visits on purpose, where a script or a downloader fetching from them is the signal and a browser visiting them is not. |
 | `signedProgram` | `true` when a valid Authenticode signature covers the image, from any publisher, and the program is not a shell, script engine, interpreter or proxy program (PowerShell, cmd, the Windows script hosts, rundll32, msiexec, Python and the rest of the shared host list). Those are signed too, but they run whatever they are given, so this is never `true` for them. |
 | `installedProgram` | `true` when the program is signed and installed where only administrators can write (Program Files, System32), or Windows runs it protected, and it is not a shell, script engine, interpreter or proxy program. This is what security, backup, monitoring and overlay software is. |
+| `parentPath` | The full image path of the program that started this one, as the process tree knows it, or empty when that cannot be told: no parent was seen, its process id now belongs to another process, or, on a live machine, it has already exited. A live process start names only the file, so the path is read from the running parent itself the first time a rule asks; a replay carries the full path in the start. On `notEquals`, `notIn` and `notExists` an unknown parent matches, so an exception written that way never covers one. `parentName` is the parent's file name as before; this is where it runs from. |
+| `parentSigned` | `true` when a valid Authenticode signature covers the parent's file and the parent is not a shell, script engine, interpreter or proxy program (the same test as `signedProgram`, for the parent). `false` when it is not, when the parent cannot be told, and when it has already exited: a signature is the file's, and a parent that has gone cannot be asked. |
+| `parentInstalled` | `true` when the parent is signed and installed where only administrators can write, or Windows runs it protected, and it is not a shell, script engine, interpreter or proxy program (the same test as `installedProgram`, for the parent). `false` when it is not, when the parent cannot be told, and when it has already exited. |
 
 `primaryTarget` is whichever path-like field the signal actually carries, so one rule can
 cover files, registry keys, pipes and domains at once.
@@ -156,6 +159,45 @@ cover files, registry keys, pipes and domains at once.
 > `open-thread:` / `terminate:`). The target image name is resolved by the engine, so
 > `detail regex (?i)lsass\.exe` works on live telemetry. `desiredAccess` expands
 > `MAXIMUM_ALLOWED` / `GENERIC_*` to the specific rights they imply.
+
+### A narrow exception on the parent
+
+A `none` condition excludes on its own, so an exception that must hold on several facts at once (this parent, in this
+folder, with its signature intact) cannot be one `none` list. Write it the other way round: one clause for each fact that
+must fail. A rule fires when any clause matches, so it is quiet only for a signal that passes all of them. This rule flags
+`systeminfo.exe` unless the approved agent started it, from its installed path, with its signature intact. A signed copy of
+the agent in another folder, an unsigned file at the approved path, any other program, and a parent nobody could name (it
+had exited, or was never seen) are all flagged.
+
+```json
+{
+  "id": "inventory-command-outside-the-approved-agent",
+  "title": "System inventory command not started by the approved agent",
+  "description": "systeminfo.exe lists the machine's details. The approved inventory agent runs it all day; anything else that does is looking around.",
+  "severity": "medium",
+  "score": 30,
+  "techniques": ["T1082"],
+  "kinds": ["ProcessStart"],
+  "detection": [
+    {
+      "all": [
+        { "field": "processName", "op": "equals", "value": "systeminfo.exe" },
+        { "field": "parentPath", "op": "notEquals", "value": "C:\\Program Files\\Contoso\\Agent\\agent.exe" }
+      ]
+    },
+    {
+      "all": [
+        { "field": "processName", "op": "equals", "value": "systeminfo.exe" },
+        { "field": "parentSigned", "op": "notEquals", "value": "true" }
+      ]
+    }
+  ],
+  "falsePositives": ["Administrators running systeminfo by hand, which this rule is meant to show."]
+}
+```
+
+The rule asks the parent, not the program that matched. The points still land on the process that matched (here
+`systeminfo.exe`); the parent chain is not scored for a rule.
 
 ### Operators
 

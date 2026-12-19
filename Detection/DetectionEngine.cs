@@ -857,6 +857,20 @@ public sealed class DetectionEngine
         return parent is null ? "" : FullImageOf(parent);
     }
 
+    /// <summary>
+    /// The program that started <paramref name="p"/> as a live profile: the one the process tree's start- and exit-checked lineage
+    /// names, still running under the pid it had. Null when that cannot honestly be told (no tree, a parent the tree never saw, a
+    /// parent that has exited, whose file can no longer be asked, a pid that now holds another process). The parent fields of a
+    /// rule (<c>parentSigned</c>, <c>parentInstalled</c>) read its signature and place; a fact that cannot be told is false, so an
+    /// exception written on one never covers a parent nobody could name.
+    /// </summary>
+    private ThreatProfile? ParentProfileOf(ThreatProfile p)
+    {
+        if (p.ParentPid <= 0 || _deps.Tree is not { } tree || !OwnsPid(p) || tree.Get(p.Pid) is null) return null;
+        var parent = tree.Ancestors(p.Pid, 1).FirstOrDefault();
+        return parent is null ? null : NodeProfile(parent);
+    }
+
     /// <summary>The image's SHA-256 through the host's cached hasher, or null when it cannot be read.</summary>
     private string? ImageSha256(ThreatProfile p)
     {
@@ -1967,7 +1981,10 @@ public sealed class DetectionEngine
             BrowserLookup = () => IsBrowser(p),
             ImagePathLookup = () => FullImagePathOf(p),
             SignedProgramLookup = () => SignedProgram(p),
-            InstalledProgramLookup = () => InstalledProgram(p)
+            InstalledProgramLookup = () => InstalledProgram(p),
+            ParentPathLookup = () => ParentImageOf(p),
+            ParentSignedLookup = () => ParentProfileOf(p) is { } parent && SignedProgram(parent),
+            ParentInstalledLookup = () => ParentProfileOf(p) is { } parent && InstalledProgram(parent)
         };
 
         try { return engine.Evaluate(s, ctx); }
