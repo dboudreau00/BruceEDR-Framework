@@ -29,6 +29,7 @@ public interface ICompanionServiceMemory
     object? Read(string name);
     /// <summary>An int is written as a DWORD, a string as text.</summary>
     void Write(string name, object value);
+    /// <summary>Deletes the value. The registry's memory also removes its key when that was the last value (#109).</summary>
     void Delete(string name);
 }
 
@@ -45,24 +46,44 @@ public sealed class RegistryServiceMemory : ICompanionServiceMemory
                                            RegistryRights.Delete | RegistryRights.ChangePermissions | RegistryRights.TakeOwnership;
     private static readonly SecurityIdentifier CreatorOwner = new(WellKnownSidType.CreatorOwnerSid, null);
 
+    private readonly RegistryKey _root;
+    private readonly string _keyPath;
+    private readonly Func<RegistrySecurity, string?> _trust;
+    private readonly MachineRepairKey _tidy;
+
+    public RegistryServiceMemory() : this(Registry.LocalMachine, KeyPath, WriteProblem) { }
+
+    /// <summary>The same memory on a scratch key, and what it trusts: a test passes one under HKCU in place of the machine's.</summary>
+    internal RegistryServiceMemory(RegistryKey root, string keyPath, Func<RegistrySecurity, string?> trust)
+    {
+        _root = root;
+        _keyPath = keyPath;
+        _trust = trust;
+        _tidy = new MachineRepairKey(root, keyPath, keyPath[..keyPath.LastIndexOf('\\')]);
+    }
+
     public object? Read(string name)
     {
-        using var key = Registry.LocalMachine.OpenSubKey(KeyPath);
+        using var key = _root.OpenSubKey(_keyPath);
         if (key is null) return null;
-        if (WriteProblem(key.GetAccessControl()) is { } problem) throw new UnauthorizedAccessException($@"HKLM\{KeyPath} {problem}");
+        if (_trust(key.GetAccessControl()) is { } problem) throw new UnauthorizedAccessException($@"HKLM\{_keyPath} {problem}");
         return key.GetValue(name);
     }
 
     public void Write(string name, object value)
     {
-        using var key = Registry.LocalMachine.CreateSubKey(KeyPath);
+        using var key = _root.CreateSubKey(_keyPath);
         key.SetValue(name, value);
     }
 
     public void Delete(string name)
     {
-        using var key = Registry.LocalMachine.OpenSubKey(KeyPath, writable: true);
-        key?.DeleteValue(name, false);
+        using (var key = _root.OpenSubKey(_keyPath, writable: true))
+            key?.DeleteValue(name, false);
+        // The key goes with its last value, and HKLM\SOFTWARE\BruceEDR with it when nothing else is in it, so an upgrade, a repair or an
+        // uninstall leaves no BruceEDR key behind (#109). Best effort and never a failure of the step that forgot the value: an empty key
+        // left behind is harmless, a repair that fails over it is not. Whoever writes next creates the key again.
+        _ = _tidy.Delete();
     }
 
     /// <summary>Null when only SYSTEM, Administrators or TrustedInstaller own the key and can change it; otherwise who else can.</summary>
@@ -282,6 +303,7 @@ public sealed class CompanionServiceInstaller
     {
         int? before = QueryState(d.ServiceName);
         if (rememberForUpgrade) RememberForUpgrade(d, before);
+        else ForgetRecords(d);       // a removal that is not an upgrade leaves nothing recorded for this service, and no key behind (#109)
         if (before == StateRunning)
         {
             _run("sc", new[] { "stop", d.ServiceName });
@@ -297,6 +319,13 @@ public sealed class CompanionServiceInstaller
         }
         _out.WriteLine(rc == 0 ? $"Service '{d.ServiceName}' removed." : $"Service '{d.ServiceName}' could not be removed (sc exit {rc}).");
         return rc;
+    }
+
+    /// <summary>Drops both records of this service: the repair's and the upgrade's. A failure is said, never thrown.</summary>
+    private void ForgetRecords(CompanionDescriptor d)
+    {
+        ForgetQuietly(d.ServiceName);
+        ForgetQuietly(UpgradeRecordName(d));
     }
 
     /// <summary>Records "stopped" only for a service that is stopped; any other state is "running", so a doubt starts it again.</summary>

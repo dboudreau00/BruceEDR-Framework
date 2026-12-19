@@ -429,6 +429,8 @@ public class InstallerUpgradeTests
         Assert.Contains("A fresh install, and a feature added later, always start the service", page);
         Assert.Contains("The core service is not a companion and does not follow this rule", page);
         Assert.Contains("A repair you cancel half way is undone the same way", page);
+        Assert.Contains("leave no BruceEDR key in the registry", page);
+        Assert.Contains("An empty key that 3.9.3 to 3.11.0 left behind", page);
         Assert.Contains("no file is left to be deleted at the next restart", page);
         Assert.Contains("whether they were running or not", page);
         Assert.Contains("A new MSI install selects the antivirus bridge and leaves Scout and the Forwarder out", page);
