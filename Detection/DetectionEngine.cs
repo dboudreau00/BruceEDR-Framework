@@ -375,6 +375,12 @@ public sealed class DetectionEngine
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
             return results;
 
+        // The agent's own file events say nothing about any program, and answering one must cost no disk access: what the agent
+        // reads to answer is a file event of its own, which comes back here, and an answer that reads the disk for every one of
+        // its own events never ends (it ran the idle agent at one full core once a path with a tilde in it, a Windows catalog
+        // file, had been touched). They are dropped before their path is looked at.
+        if (s.Kind is SignalKind.FileCreate && s.Pid > 0 && s.Pid == _deps.SelfPid) return results;
+
         // Only BruceEDR's own writes are excused there: an unattributed watcher event (pid 0, the session save) or a
         // write by this process. Another process writing into BruceEDR's folders is still seen and scored.
         if (s.Kind is SignalKind.FileCreate && (s.Pid == 0 || s.Pid == OwnPid) && IsOwnFile(s.FilePath)) return results;
@@ -2101,8 +2107,9 @@ public sealed class DetectionEngine
     private bool IsOwnFile(string? path)
     {
         if (string.IsNullOrEmpty(path) || _opt.OwnFolders.Count == 0) return false;
-        // "..\" segments must not walk a path into, or out of, one of the folders by its spelling.
-        try { path = Path.GetFullPath(path); } catch { return false; }
+        // "..\" segments must not walk a path into, or out of, one of the folders by its spelling. By its spelling alone: the
+        // usual Path.GetFullPath reads the disk for a name with a tilde in it (SafePaths.SpelledFullPath says how).
+        try { path = Security.SafePaths.SpelledFullPath(path); } catch { return false; }
         foreach (var folder in _opt.OwnFolders)
         {
             string f = folder.EndsWith('\\') ? folder : folder + "\\";

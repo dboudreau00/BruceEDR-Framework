@@ -30,6 +30,21 @@ public static class SafePaths
         new("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
 
     /// <summary>
+    /// <see cref="Path.GetFullPath(string)"/> by the spelling of the path alone: "." and ".." segments and separators are resolved
+    /// and nothing is looked up. The usual call is not that: for a name with a tilde in it, which might be the short form of a
+    /// longer name, it asks the file system, which opens the file and each folder above it. The Windows catalog files have tildes
+    /// in their names, and an agent that read the disk to name the path of every file event it saw, its own reads included, was
+    /// reading the disk to name the path of its own reads. The tilde is hidden from the call and put back.
+    /// </summary>
+    public static string SpelledFullPath(string path)
+    {
+        if (path.IndexOf('~') < 0) return Path.GetFullPath(path);
+        char stand = '\uE000';
+        while (path.IndexOf(stand) >= 0) stand++;
+        return Path.GetFullPath(path.Replace('~', stand)).Replace(stand, '~');
+    }
+
+    /// <summary>
     /// The first component of <paramref name="path"/> (the path itself or any folder above it)
     /// that is a symbolic link or a junction, or null when there is none. Cloud-file and
     /// other non-link reparse points are not links and are not reported.
