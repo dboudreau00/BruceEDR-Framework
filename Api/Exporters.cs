@@ -404,7 +404,7 @@ public static class ApiExporters
     {
         var parts = new List<string>();
 
-        string url = Sub(request.Url, vars);
+        string url = RedactUrlQuery(Sub(request.Url, vars));
         var enabledQuery = request.Query.Where(q => q.Enabled).ToList();
         if (request.Auth.Kind == ApiAuthKind.ApiKeyQuery && request.Auth.KeyName.Length > 0)
             enabledQuery.Add(new ApiKeyValue { Name = request.Auth.KeyName, Value = RedactedPlaceholder });
@@ -419,8 +419,8 @@ public static class ApiExporters
             url += (url.Contains('?') ? "&" : "?") + string.Join("&", encoded);
         }
 
-        parts.Add("-X " + ShQuote(request.Method));
-        parts.Add(ShQuote(url));
+        parts.Add("-X " + ShQuote(SingleLine(request.Method)));
+        parts.Add("--url " + ShQuote(SingleLine(url)));
 
         bool hasContentType = false;
         foreach (var h in request.Headers)
@@ -428,20 +428,20 @@ public static class ApiExporters
             if (!h.Enabled) continue;
             if (string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase)) hasContentType = true;
             string value = RedactByName(h.Name, Sub(h.Value, vars));
-            parts.Add("-H " + ShQuote(h.Name + ": " + value));
+            parts.Add("-H " + ShQuote(SingleLine(h.Name) + ": " + SingleLine(value)));
         }
 
         switch (request.Auth.Kind)
         {
             case ApiAuthKind.Basic:
                 // -u keeps the credential out of a base64 blob that looks opaque but is not.
-                parts.Add("-u " + ShQuote(Sub(request.Auth.Username, vars) + ":" + RedactedPlaceholder));
+                parts.Add("-u " + ShQuote(SingleLine(Sub(request.Auth.Username, vars)) + ":" + RedactedPlaceholder));
                 break;
             case ApiAuthKind.Bearer:
                 parts.Add("-H " + ShQuote("Authorization: Bearer " + RedactedPlaceholder));
                 break;
             case ApiAuthKind.ApiKeyHeader when request.Auth.KeyName.Length > 0:
-                parts.Add("-H " + ShQuote(request.Auth.KeyName + ": " + RedactedPlaceholder));
+                parts.Add("-H " + ShQuote(SingleLine(request.Auth.KeyName) + ": " + RedactedPlaceholder));
                 break;
             case ApiAuthKind.RawHeader when request.Auth.RawValue.Length > 0:
                 parts.Add("-H " + ShQuote("Authorization: " + RedactedPlaceholder));
@@ -454,7 +454,7 @@ public static class ApiExporters
             string ct = body.EffectiveContentType();
             // curl builds the multipart content type itself, boundary included.
             if (ct.Length > 0 && body.Kind != ApiBodyKind.Multipart)
-                parts.Add("-H " + ShQuote("Content-Type: " + ct));
+                parts.Add("-H " + ShQuote("Content-Type: " + SingleLine(ct)));
         }
 
         switch (body.Kind)
@@ -469,10 +469,10 @@ public static class ApiExporters
                 break;
             case ApiBodyKind.Multipart:
                 foreach (var f in body.Form.Where(f => f.Enabled))
-                    parts.Add("-F " + ShQuote(f.Name + "=" + RedactByName(f.Name, Sub(f.Value, vars))));
+                    parts.Add("--form-string " + ShQuote(SingleLine(f.Name) + "=" + RedactByName(f.Name, Sub(f.Value, vars))));
                 break;
             case ApiBodyKind.File:
-                parts.Add("--data-binary " + ShQuote("@" + Sub(body.FilePath, vars)));
+                parts.Add("--data-binary " + ShQuote("@" + body.FilePath));
                 break;
         }
 
@@ -480,7 +480,7 @@ public static class ApiExporters
         if (request.TimeoutSeconds > 0) parts.Add("--max-time " + request.TimeoutSeconds);
 
         var sb = new StringBuilder();
-        sb.Append("# ").Append(string.IsNullOrWhiteSpace(request.Name) ? request.DisplayName : request.Name).Append('\n');
+        sb.Append("# ").Append(SingleLine(string.IsNullOrWhiteSpace(request.Name) ? request.DisplayName : request.Name)).Append('\n');
         sb.Append("# Credentials are replaced with ").Append(RedactedPlaceholder)
           .Append(" -- substitute the real values before running this.\n");
         sb.Append("# The request body is exported verbatim and may still contain sensitive data.\n");
@@ -884,25 +884,25 @@ public static class ApiExporters
         var sb = new StringBuilder();
         void Line(string s = "") => sb.Append(s).Append('\n');
 
-        Line("# " + collection.Name);
+        Line("# " + SingleLine(collection.Name));
         if (collection.Description.Length > 0)
-            foreach (var l in SplitLines(collection.Description)) Line("# " + l);
+            foreach (var l in SplitLines(collection.Description)) Line("# " + SingleLine(l));
         Line("# Exported by BruceEDR API Studio. Credentials are replaced with " + RedactedPlaceholder + ".");
         Line("# Request bodies are exported verbatim and may still contain sensitive data.");
         Line();
 
         foreach (var kv in collection.Variables.OrderBy(k => k.Key, StringComparer.Ordinal))
-            Line("@" + kv.Key + " = " + (IsSecretName(kv.Key) && kv.Value.Length > 0 ? RedactedPlaceholder : kv.Value));
+            Line("@" + SingleLine(kv.Key) + " = " + SingleLine(IsSecretName(kv.Key) && kv.Value.Length > 0 ? RedactedPlaceholder : kv.Value));
         if (collection.Variables.Count > 0) Line();
 
         foreach (var (tag, r) in WalkTagged(collection.Root, ""))
         {
             string prefix = r.Disabled ? "# " : "";
-            Line("### " + (tag.Length > 0 ? tag + " / " : "") + r.DisplayName + (r.Disabled ? "  (disabled)" : ""));
+            Line("### " + SingleLine((tag.Length > 0 ? tag + " / " : "") + r.DisplayName) + (r.Disabled ? "  (disabled)" : ""));
             if (r.Description.Length > 0)
-                foreach (var l in SplitLines(r.Description)) Line("# " + l);
+                foreach (var l in SplitLines(r.Description)) Line("# " + SingleLine(l));
 
-            string url = r.Url;
+            string url = RedactUrlQuery(r.Url);
             var enabled = r.Query.Where(q => q.Enabled).ToList();
             if (r.Auth.Kind == ApiAuthKind.ApiKeyQuery && r.Auth.KeyName.Length > 0)
                 enabled.Add(new ApiKeyValue { Name = r.Auth.KeyName, Value = RedactedPlaceholder });
@@ -910,20 +910,20 @@ public static class ApiExporters
                 url += (url.Contains('?') ? "&" : "?") +
                        string.Join("&", enabled.Select(q => q.Name + "=" + RedactByName(q.Name, q.Value)));
 
-            Line(prefix + r.Method + " " + url);
+            Line(prefix + SingleLine(r.Method) + " " + SingleLine(url));
 
             foreach (var h in r.Headers)
-                Line((h.Enabled ? prefix : "# ") + h.Name + ": " + RedactByName(h.Name, h.Value));
+                Line((h.Enabled ? prefix : "# ") + SingleLine(h.Name) + ": " + SingleLine(RedactByName(h.Name, h.Value)));
 
             string? authHeader = r.Auth.Redacted().AuthorizationHeader();
-            if (authHeader is not null) Line(prefix + "Authorization: " + authHeader);
+            if (authHeader is not null) Line(prefix + "Authorization: " + SingleLine(authHeader));
             else if (r.Auth.Kind == ApiAuthKind.ApiKeyHeader && r.Auth.KeyName.Length > 0)
-                Line(prefix + r.Auth.KeyName + ": " + RedactedPlaceholder);
+                Line(prefix + SingleLine(r.Auth.KeyName) + ": " + RedactedPlaceholder);
 
             string body = HttpBodyText(r.Body, out string? contentType);
             if (contentType is not null &&
                 !r.Headers.Any(h => h.Enabled && string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase)))
-                Line(prefix + "Content-Type: " + contentType);
+                Line(prefix + "Content-Type: " + SingleLine(contentType));
 
             if (body.Length > 0)
             {
@@ -1000,7 +1000,7 @@ public static class ApiExporters
         {
             Line("## " + (tag.Length > 0 ? tag + " / " : "") + r.DisplayName + (r.Disabled ? " (disabled)" : ""));
             Line();
-            Line("`" + r.Method + " " + r.Url + "`");
+            Line("`" + r.Method + " " + RedactUrlQuery(r.Url) + "`");
             Line();
             if (r.Description.Length > 0) { Line(r.Description); Line(); }
 
@@ -1066,6 +1066,37 @@ public static class ApiExporters
             line("| `" + Cell(kv.Name) + "` | " + Cell(RedactByName(kv.Name, kv.Value)) + " | " +
                  (kv.Enabled ? "yes" : "no") + " |");
         line("");
+    }
+
+    private static string SingleLine(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        var sb = new StringBuilder(value.Length);
+        foreach (char c in value)
+            sb.Append(char.IsControl(c) ? ' ' : c);
+        return sb.ToString();
+    }
+
+    private static string RedactUrlQuery(string url)
+    {
+        if (string.IsNullOrEmpty(url)) return "";
+        int qm = url.IndexOf('?');
+        if (qm < 0) return url;
+        int hash = url.IndexOf('#', qm);
+        string head = url[..(qm + 1)];
+        string query = hash >= 0 ? url[(qm + 1)..hash] : url[(qm + 1)..];
+        string tail = hash >= 0 ? url[hash..] : "";
+        var parts = query.Split('&');
+        for (int i = 0; i < parts.Length; i++)
+        {
+            int eq = parts[i].IndexOf('=');
+            if (eq <= 0) continue;
+            string k = parts[i][..eq];
+            string v = parts[i][(eq + 1)..];
+            if (v.Length > 0 && IsSecretName(k))
+                parts[i] = k + "=" + RedactedPlaceholder;
+        }
+        return head + string.Join("&", parts) + tail;
     }
 
     // Pipes and newlines would break out of a Markdown table cell.

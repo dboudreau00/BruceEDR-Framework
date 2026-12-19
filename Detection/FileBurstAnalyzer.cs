@@ -168,8 +168,8 @@ public sealed class FileBurstAnalyzer
     public FileBurstFinding? OnDelete(int pid, long generation, string? path, DateTime at)
     {
         if (!IsUserDocument(path)) return null;
-        var t = TrackFor(pid, generation, at, create: false);
-        if (t is null) return null;   // a process that touched no document yet: deleting one is not a burst
+        var t = TrackFor(pid, generation, at, create: true);
+        if (t is null) return null;
         Purge(t, at);
         if (t.Copies.Remove(path!, out var copy))
         {
@@ -219,7 +219,8 @@ public sealed class FileBurstAnalyzer
         {
             bool recent = now - t.LastSeen <= _window + _window;
             bool marked = t.RecoveryAt is { } r && now - r <= _recoveryWindow;
-            if (!recent && !marked) (stale ??= new List<int>()).Add(pid);
+            bool firedRecent = t.Fired && now - t.LastSeen <= _recoveryWindow;
+            if (!recent && !marked && !firedRecent) (stale ??= new List<int>()).Add(pid);
         }
         if (stale is null) return;
         foreach (var pid in stale) _tracks.Remove(pid);

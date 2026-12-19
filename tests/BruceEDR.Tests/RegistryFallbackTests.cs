@@ -72,6 +72,50 @@ public sealed class RegistryFallbackTests
     }
 
     [Fact]
+    public void A_handle_closed_and_reopened_as_another_key_is_never_placed_on_the_old_key()
+    {
+        var keys = new RegistryMonitor.RegistryPaths();
+        keys.Open(7, 0, null, @"\REGISTRY\MACHINE\Old");
+        keys.Close(7);
+        Assert.Null(keys.Get(7));
+
+        // The same handle value comes back for another key, then for one whose path cannot be resolved.
+        keys.Open(7, 0, null, @"\REGISTRY\MACHINE\New");
+        Assert.Equal(@"\REGISTRY\MACHINE\New", keys.Get(7));
+        keys.Close(7);
+        Assert.Equal("", keys.Open(7, 0, null, null));
+        Assert.Null(keys.Get(7));
+
+        // Across the generation rollover too: closing drops the name from both generations.
+        var small = new RegistryMonitor.RegistryPaths(2);
+        small.Open(1, 0, null, @"\A");
+        small.Open(2, 0, null, @"\B");
+        small.Open(3, 0, null, @"\C");   // rolls the generation, 1 and 2 are now the previous one
+        small.Close(1);
+        small.Open(1, 0, null, @"\D");
+        Assert.Equal(@"\D", small.Get(1));
+        small.Close(2);
+        Assert.Null(small.Get(2));
+    }
+
+    [Fact]
+    public void Key_names_survive_past_sixteen_thousand_open_handles()
+    {
+        var keys = new RegistryMonitor.RegistryPaths();
+        keys.Open(1, 0, null, @"\REGISTRY\MACHINE\Early");
+        for (ulong h = 2; h < 20000; h++) keys.Open(h, 0, null, @"\REGISTRY\MACHINE\K" + h);
+        Assert.Equal(@"\REGISTRY\MACHINE\Early", keys.Get(1));
+        Assert.Equal(@"\REGISTRY\MACHINE\K19999", keys.Get(19999));
+
+        // Beyond two full generations the oldest names are let go, so the table stays bounded.
+        var small = new RegistryMonitor.RegistryPaths(4);
+        for (ulong h = 1; h <= 12; h++) small.Open(h, 0, null, @"\K" + h);
+        Assert.Null(small.Get(1));
+        Assert.Equal(@"\K12", small.Get(12));
+        Assert.Equal(@"\K9", small.Get(9));
+    }
+
+    [Fact]
     public void Both_sources_share_the_filter_timestamp_and_duplicate_suppression()
     {
         var events = new List<Signal>();

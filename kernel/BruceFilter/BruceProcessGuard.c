@@ -79,6 +79,7 @@ static EX_PUSH_LOCK         gLock;
 static LIST_ENTRY           gBuckets[GUARD_BUCKETS];
 static volatile LONG        gProtected;      // tracked processes with a nonzero Trust
 static volatile LONG        gState;
+static EX_RUNDOWN_REF       gRundown;
 static volatile LONG        gInFlight;       // handle callbacks inside their body
 static volatile LONG        gWorkPending;
 static volatile LONG        gWorkItems;      // report work items allocated and not yet freed
@@ -151,6 +152,7 @@ static VOID BruceGuardTrack(_In_ PEPROCESS Process, _In_ BOOLEAN AlreadyReferenc
     PUNICODE_STRING image = NULL;
     GUARD_PROCESS* entry;
     GUARD_PROCESS* existing;
+    BOOLEAN exiting = FALSE;
     USHORT bytes = 0;
 
     if (NT_SUCCESS(SeLocateProcessImageName(Process, &image)) && image != NULL && image->Buffer != NULL)
@@ -175,8 +177,9 @@ static VOID BruceGuardTrack(_In_ PEPROCESS Process, _In_ BOOLEAN AlreadyReferenc
     FltAcquirePushLockShared(gPolicyLock);
     entry->Trust = BrucePolicyTrustMask(gLive, entry->Name, entry->NameBytes / sizeof(WCHAR));
     FltAcquirePushLockExclusive(&gLock);
+    exiting = (PsGetProcessExitStatus(Process) != STATUS_PENDING);
     existing = BruceFindLocked(Process);
-    if (existing == NULL)
+    if (!exiting && existing == NULL)
     {
         InsertTailList(&gBuckets[BruceBucket(Process)], &entry->Link);
         if (entry->Trust != 0) InterlockedIncrement(&gProtected);
@@ -184,7 +187,7 @@ static VOID BruceGuardTrack(_In_ PEPROCESS Process, _In_ BOOLEAN AlreadyReferenc
     FltReleasePushLock(&gLock);
     FltReleasePushLock(gPolicyLock);
 
-    if (existing != NULL) BruceGuardRelease(entry);
+    if (exiting || existing != NULL) BruceGuardRelease(entry);
 }
 
 static VOID BruceGuardUntrack(_In_ PEPROCESS Process)
@@ -424,9 +427,11 @@ _Use_decl_annotations_
 static OB_PREOP_CALLBACK_STATUS BruceHandlePreOperation(PVOID RegistrationContext, POB_PRE_OPERATION_INFORMATION Info)
 {
     UNREFERENCED_PARAMETER(RegistrationContext);
+    if (!ExAcquireRundownProtection(&gRundown)) return OB_PREOP_SUCCESS;
     InterlockedIncrement(&gInFlight);
     BruceHandleDecide(Info);
     InterlockedDecrement(&gInFlight);
+    ExReleaseRundownProtection(&gRundown);
     return OB_PREOP_SUCCESS;
 }
 
@@ -452,6 +457,7 @@ NTSTATUS BruceProcessGuardStart(PFLT_FILTER Filter, PEX_PUSH_LOCK PolicyLock, co
     gPolicyLock = PolicyLock;
     gLive = Live;
     FltInitializePushLock(&gLock);
+    ExInitializeRundownProtection(&gRundown);
     KeInitializeSpinLock(&gReportLock);
     KeInitializeSpinLock(&gAgentLock);
     InitializeListHead(&gReports);
@@ -496,18 +502,20 @@ VOID BruceProcessGuardStop(VOID)
     PEPROCESS agent;
     PAGED_CODE();
 
-    agent = BruceSwapAgent(NULL);
-    if (agent != NULL) ObDereferenceObject(agent);
     if (gState == GUARD_STOPPED) return;
     gState = GUARD_STOPPING;
     gFlags = 0;
-    // Both unregistrations first, so nothing new starts; then the stragglers are waited out.
+    // Both unregistrations first, so nothing new starts; then rundown waits out every
+    // port/policy/agent/handle caller before gAgent, the buckets, or gLock are torn down.
     if (gObHandle != NULL)
     {
         ObUnRegisterCallbacks(gObHandle);
         gObHandle = NULL;
     }
     (VOID)PsSetCreateProcessNotifyRoutineEx(BruceProcessNotify, TRUE);
+    ExWaitForRundownProtectionRelease(&gRundown);
+    agent = BruceSwapAgent(NULL);
+    if (agent != NULL) ObDereferenceObject(agent);
     pause.QuadPart = -100000;   // 10 ms
     // gWorkItems, not gWorkPending: the worker drops the baton before it frees its work item.
     while (gInFlight != 0 || gWorkPending != 0 || gWorkItems != 0) KeDelayExecutionThread(KernelMode, FALSE, &pause);
@@ -531,7 +539,12 @@ VOID BruceProcessGuardPolicyChanged(VOID)
     LONG protectedCount = 0;
     PAGED_CODE();
 
-    if (gState != GUARD_RUNNING) return;
+    if (!ExAcquireRundownProtection(&gRundown)) return;
+    if (gState != GUARD_RUNNING)
+    {
+        ExReleaseRundownProtection(&gRundown);
+        return;
+    }
     FltAcquirePushLockShared(gPolicyLock);
     FltAcquirePushLockExclusive(&gLock);
     for (ULONG i = 0; i < GUARD_BUCKETS; i++)
@@ -547,16 +560,23 @@ VOID BruceProcessGuardPolicyChanged(VOID)
     InterlockedExchange(&gProtected, protectedCount);
     FltReleasePushLock(&gLock);
     FltReleasePushLock(gPolicyLock);
+    ExReleaseRundownProtection(&gRundown);
 }
 
 _Use_decl_annotations_
 VOID BruceProcessGuardSetAgent(PEPROCESS Agent)
 {
     PEPROCESS previous;
-    if (Agent == gAgent || (Agent != NULL && gState != GUARD_RUNNING)) return;
+    if (!ExAcquireRundownProtection(&gRundown)) return;
+    if (Agent == gAgent || (Agent != NULL && gState != GUARD_RUNNING))
+    {
+        ExReleaseRundownProtection(&gRundown);
+        return;
+    }
     if (Agent != NULL) ObReferenceObject(Agent);
     previous = BruceSwapAgent(Agent);
     if (previous != NULL) ObDereferenceObject(previous);
+    ExReleaseRundownProtection(&gRundown);
 }
 
 ULONG BruceProcessGuardFlags(VOID)

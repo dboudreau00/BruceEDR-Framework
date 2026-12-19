@@ -58,21 +58,17 @@ public static class SecretFiles
             sec.AddAccessRule(new FileSystemAccessRule(me, FileSystemRights.FullControl, flags, PropagationFlags.None, AccessControlType.Allow));
     }
 
-    /// <summary>Restricts an existing file to SYSTEM + Administrators. Returns null on success, else the reason.</summary>
+    /// <summary>Restricts an existing file to SYSTEM + Administrators via a handle-verified non-link open. Returns null on success, else the reason.</summary>
     public static string? Protect(string path)
     {
         if (!OperatingSystem.IsWindows()) return "not Windows";
         try
         {
-            var info = new FileInfo(path);
-            if (!info.Exists) return "file does not exist";
-
             var sec = new FileSecurity();
             // Disable inheritance and DROP the inherited rules rather than copying them.
             sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             GrantCore(sec, inherit: false);
-            info.SetAccessControl(sec);
-            return null;
+            return SafePaths.ProtectFile(path, sec);
         }
         catch (Exception ex) { return ex.GetType().Name + ": " + ex.Message; }
     }

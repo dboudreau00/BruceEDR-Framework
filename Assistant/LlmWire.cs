@@ -212,7 +212,8 @@ public static class LlmWire
     {
         string block = Str((o["promptFeedback"] as JsonObject)?["blockReason"]);
         if (block.Length > 0) return new LlmChunk { Refused = true, StopReason = block, Done = true };
-        if (o["error"] is JsonObject err) return new LlmChunk { Error = Str(err["message"]) };
+        if (o["error"] is JsonObject err)
+            return new LlmChunk { Error = Str(err["message"]) is { Length: > 0 } m ? m : "the provider reported an error" };
 
         var candidate = (o["candidates"] as JsonArray)?.FirstOrDefault() as JsonObject;
         if (candidate is null) return LlmChunk.None;
@@ -227,7 +228,8 @@ public static class LlmWire
 
     private static LlmChunk ParseChatCompletions(JsonObject o)
     {
-        if (o["error"] is JsonObject err) return new LlmChunk { Error = Str(err["message"]) };
+        if (o["error"] is JsonObject err)
+            return new LlmChunk { Error = Str(err["message"]) is { Length: > 0 } m ? m : "the provider reported an error" };
         var choice = (o["choices"] as JsonArray)?.FirstOrDefault() as JsonObject;
         if (choice is null) return LlmChunk.None;
         string text = Str((choice["delta"] as JsonObject)?["content"]);

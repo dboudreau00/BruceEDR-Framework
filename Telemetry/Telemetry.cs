@@ -910,9 +910,9 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         string? asideFailure = null;
         long asideBytes = 0;
         int asideLines = 0;
-        if (validEnd < all.Length)
+        if (validEnd < text.Length)
         {
-            long keep = Encoding.UTF8.GetByteCount(text[..validEnd]);
+            long keep = Math.Min(Encoding.UTF8.GetByteCount(text[..validEnd]), all.Length);
             string dropped = text[validEnd..];
 
             // One unterminated line that starts like a record is what a crash mid-write leaves: it is dropped

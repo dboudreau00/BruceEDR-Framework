@@ -41,13 +41,13 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         string id = persona.Id;
         var sb = new StringBuilder(1024);
 
-        sb.Append("HEADLINE: ").AppendLine(BuildHeadline(c, id));
+        sb.Append("HEADLINE: ").AppendLine(BuildHeadline(c, id, redact));
         foreach (var step in c.Steps)
         {
             sb.Append(CultureInfo.InvariantCulture, $"STEP {step.Number}: ")
               .AppendLine(BuildStep(c, step, id, redact));
         }
-        sb.Append("IMPACT: ").AppendLine(BuildImpact(c, id));
+        sb.Append("IMPACT: ").AppendLine(BuildImpact(c, id, redact));
         foreach (string next in BuildNext(c, id, redact))
         {
             sb.Append("NEXT: ").AppendLine(next);
@@ -173,13 +173,23 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         };
     }
 
-    private static string BuildHeadline(IncidentCase c, string personaId)
+    private static string CleanField(string? value, bool redact)
+    {
+        string raw = IncidentDigest.Redact(value ?? "", redact);
+        if (raw.Length == 0) return raw;
+        var buf = new char[raw.Length];
+        for (int i = 0; i < raw.Length; i++)
+            buf[i] = char.IsControl(raw[i]) ? ' ' : raw[i];
+        return new string(buf).Trim();
+    }
+
+    private static string BuildHeadline(IncidentCase c, string personaId, bool redact)
     {
         bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass or StepKind.KernelRefusal);
         bool hasExfil = c.RemoteEndpoints.Count > 0 || c.Steps.Any(s => Classify(s) == StepKind.NetworkExfil);
         bool hasStage = c.StagedArchives.Count > 0 || c.Steps.Any(s => Classify(s) == StepKind.ArchiveStage);
         bool hasPersist = c.Steps.Any(s => Classify(s) == StepKind.Persistence);
-        string proc = string.IsNullOrWhiteSpace(c.ProcessName) ? "Suspicious process" : c.ProcessName;
+        string proc = string.IsNullOrWhiteSpace(c.ProcessName) ? "Suspicious process" : CleanField(c.ProcessName, redact);
 
         return personaId switch
         {
@@ -232,8 +242,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         {
             "mom" => BuildMomStep(c, kind),
             "executive" => BuildExecutiveStep(kind, step),
-            "network" => BuildNetworkStep(c, step, kind, rawSummary),
-            "soc" => BuildSocStep(c, step, techList, rawSummary),
+            "network" => BuildNetworkStep(c, step, kind, rawSummary, redact),
+            "soc" => BuildSocStep(c, step, techList, rawSummary, redact),
             _ => BuildTeacherStep(c, step, kind, firstTechName, rawSummary),
         };
     }
@@ -313,14 +323,15 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         };
     }
 
-    private static string BuildSocStep(IncidentCase c, IncidentStep step, string techList, string rawSummary)
+    private static string BuildSocStep(IncidentCase c, IncidentStep step, string techList, string rawSummary, bool redact)
     {
-        string lineage = c.Lineage.Count > 1 ? string.Join(" > ", c.Lineage) : $"{c.ProcessName} (pid {c.Pid})";
+        string proc = CleanField(c.ProcessName, redact);
+        string lineage = c.Lineage.Count > 1 ? CleanField(string.Join(" > ", c.Lineage), redact) : $"{proc} (pid {c.Pid})";
         string delta = step.Points >= 0 ? $"+{step.Points}" : step.Points.ToString(CultureInfo.InvariantCulture);
-        return $"[{step.Stage} | {techList}] {c.ProcessName} (pid {c.Pid}, chain: {lineage}) scored {delta} -> {step.ScoreAfter}/{c.ContainAt}: {rawSummary}.";
+        return $"[{step.Stage} | {techList}] {proc} (pid {c.Pid}, chain: {lineage}) scored {delta} -> {step.ScoreAfter}/{c.ContainAt}: {rawSummary}.";
     }
 
-    private static string BuildNetworkStep(IncidentCase c, IncidentStep step, StepKind kind, string rawSummary)
+    private static string BuildNetworkStep(IncidentCase c, IncidentStep step, StepKind kind, string rawSummary, bool redact)
     {
         return kind switch
         {
@@ -336,7 +347,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 $"Host-local archive staging ({rawSummary}) raised score to {step.ScoreAfter}; no wire traffic in this step itself, but it typically precedes outbound HTTP POST, TLS, or cloud-storage egress.",
             _ => c.RemoteEndpoints.Count == 0 && c.Domains.Count == 0
                 ? $"Host-local telemetry ({step.Stage}: {rawSummary}) moved score to {step.ScoreAfter}; zero network endpoints or DNS queries were recorded on this incident."
-                : $"Host-side precursor ({step.Stage}: {rawSummary}) moved score to {step.ScoreAfter} alongside recorded endpoint/DNS activity ({ SummarizeNet(c) })."
+                : $"Host-side precursor ({step.Stage}: {rawSummary}) moved score to {step.ScoreAfter} alongside recorded endpoint/DNS activity ({ SummarizeNet(c, redact) })."
         };
     }
 
@@ -365,11 +376,12 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         };
     }
 
-    private static string BuildImpact(IncidentCase c, string personaId)
+    private static string BuildImpact(IncidentCase c, string personaId, bool redact)
     {
         bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass);
         bool kernelBlockedOnly = !hasCreds && c.Steps.Any(s => Classify(s) == StepKind.KernelRefusal);
         bool hasExfil = c.RemoteEndpoints.Count > 0 || c.Steps.Any(s => Classify(s) == StepKind.NetworkExfil);
+        string proc = CleanField(c.ProcessName, redact);
 
         if (c.IsReplay)
         {
@@ -378,8 +390,28 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 "mom" => "Nothing on your real computer was touched. This was a safe practice recording showing how BruceEDR spots password thieves.",
                 "executive" => "No live company assets were exposed because this alert came from a controlled training replay rather than live workstation activity.",
                 "network" => "Training replay only (no live packet egress occurred on this host); in a live incident the simulated chain risks credential and archive exfiltration.",
-                "soc" => $"Replay simulation ({c.Source}): zero live host exposure; simulated chain reached score {c.Score} ({c.State}) demonstrating credential/exfil detection.",
+                "soc" => $"Replay simulation ({CleanField(c.Source, redact)}): zero live host exposure; simulated chain reached score {c.Score} ({c.State}) demonstrating credential/exfil detection.",
                 _ => "Because this is a training replay, no real files or accounts were harmed, though in real life this pattern puts saved sign-ins and staged data at risk."
+            };
+        }
+
+        bool notContained = string.Equals(c.State, "Not contained", StringComparison.OrdinalIgnoreCase);
+        bool wouldNotContain = string.Equals(c.State, "Would not contain", StringComparison.OrdinalIgnoreCase);
+
+        if (notContained || wouldNotContain)
+        {
+            string modeNote = wouldNotContain
+                ? "monitor-only mode did not stop it, and enforce mode would not have suspended it either"
+                : "the verdict was recorded, but automatic containment did not stop the process";
+            return personaId switch
+            {
+                "mom" => "BruceEDR spotted this warning, but it did NOT stop or freeze the program, so it is still running unless you or IT close it.",
+                "executive" => $"The threat was not automatically stopped ({modeNote}), leaving workstation credentials and files potentially exposed until reviewed.",
+                "network" => hasExfil
+                    ? $"Process {proc} was not contained ({modeNote}) while contacting {c.RemoteEndpoints.Count} external endpoint(s); active data-egress risk remains."
+                    : $"Process {proc} was not contained ({modeNote}); no external network egress was recorded yet, but the process remained active.",
+                "soc" => $"'{c.State}' (score {c.Score}/{c.ContainAt}): {modeNote}. {proc} (pid {c.Pid}) kept running; treat touched credentials as exposed.",
+                _ => $"BruceEDR raised this alert, but the process was NOT stopped ({modeNote}), so any credentials or files it touched may be exposed."
             };
         }
 
@@ -390,9 +422,9 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 "mom" => "BruceEDR was in watch-only mode so it did not freeze the program, meaning saved passwords or personal files could be at risk until checked.",
                 "executive" => "Because the sensor is running in monitor-only mode, the activity was logged but not automatically blocked, leaving workstation credentials potentially exposed.",
                 "network" => hasExfil
-                    ? $"Monitor-only mode left {c.ProcessName} unblocked while contacting {c.RemoteEndpoints.Count} external endpoint(s), creating active data-egress risk."
+                    ? $"Monitor-only mode left {proc} unblocked while contacting {c.RemoteEndpoints.Count} external endpoint(s), creating active data-egress risk."
                     : "Monitor-only mode logged host-local threat activity without blocking the process, though no external network egress was recorded.",
-                "soc" => $"Monitor mode ('{c.State}', score {c.Score}/{c.ContainAt}): containment was skipped, so {c.ProcessName} (pid {c.Pid}) ran unrestrained and any touched credentials must be treated as exposed.",
+                "soc" => $"Monitor mode ('{c.State}', score {c.Score}/{c.ContainAt}): containment was skipped, so {proc} (pid {c.Pid}) ran unrestrained and any touched credentials must be treated as exposed.",
                 _ => "Because BruceEDR was in monitor-only mode, it alerted without stopping the process, so any saved credentials or staged files touched in these steps may have been exposed."
             };
         }
@@ -409,15 +441,15 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                     : "BruceEDR froze and cut off the program as soon as the danger score crossed its safety line, limiting what could leave your computer.")
                 : "BruceEDR flagged early warning signs on this program before it crossed the full freeze threshold, so keeping an eye on saved accounts is wise.",
             "executive" => contained
-                ? $"BruceEDR automatically contained {c.ProcessName} at score {c.Score}, halting further workstation activity and limiting potential credential or data exposure."
-                : $"BruceEDR raised an early warning on {c.ProcessName} (score {c.Score}/{c.ContainAt}); no automatic containment has fired yet.",
+                ? $"BruceEDR automatically contained {proc} at score {c.Score}, halting further workstation activity and limiting potential credential or data exposure."
+                : $"BruceEDR raised an early warning on {proc} (score {c.Score}/{c.ContainAt}); no automatic containment has fired yet.",
             "network" => hasExfil
-                ? $"Process reached {c.State} after contacting {SummarizeNet(c)}; outbound firewall block applies upon containment, but prior packets before threshold crossing warrant proxy review."
+                ? $"Process reached {c.State} after contacting {SummarizeNet(c, redact)}; outbound firewall block applies upon containment, but prior packets before threshold crossing warrant proxy review."
                 : $"Process reached {c.State} at score {c.Score} with zero recorded external IP connections or DNS lookups.",
             "soc" => $"Posture '{c.State}' (score {c.Score}, peak {c.PeakScore}, threshold {c.ContainAt}): {(hasCreds ? "credential stores were touched prior to containment" : "suspicious execution/persistence observed")} on pid {c.Pid}.",
             _ => contained
-                ? $"Saved credentials or staged files were targeted, and BruceEDR contained {c.ProcessName} once its cumulative score ({c.Score}) crossed the {c.ContainAt}-point threshold."
-                : $"The activity raised {c.ProcessName} to a warning score of {c.Score}/{c.ContainAt}, signaling suspicious behavior that merits verification before exposure grows."
+                ? $"Saved credentials or staged files were targeted, and BruceEDR contained {proc} once its cumulative score ({c.Score}) crossed the {c.ContainAt}-point threshold."
+                : $"The activity raised {proc} to a warning score of {c.Score}/{c.ContainAt}, signaling suspicious behavior that merits verification before exposure grows."
         };
     }
 
@@ -472,8 +504,12 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
 
         bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass);
         bool hasNet = c.RemoteEndpoints.Count > 0 || c.Domains.Count > 0;
-        string endpoints = c.RemoteEndpoints.Count > 0 ? IncidentDigest.Redact(string.Join(", ", c.RemoteEndpoints.Take(3)), redact) : "";
-        string domains = c.Domains.Count > 0 ? IncidentDigest.Redact(string.Join(", ", c.Domains.Take(3)), redact) : "";
+        bool notStopped = c.MonitorOnly
+            || string.Equals(c.State, "Not contained", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.State, "Would not contain", StringComparison.OrdinalIgnoreCase);
+        string proc = CleanField(c.ProcessName, redact);
+        string endpoints = c.RemoteEndpoints.Count > 0 ? CleanField(string.Join(", ", c.RemoteEndpoints.Take(3)), redact) : "";
+        string domains = c.Domains.Count > 0 ? CleanField(string.Join(", ", c.Domains.Take(3)), redact) : "";
 
         return personaId switch
         {
@@ -482,8 +518,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 hasCreds
                     ? "Change your important browser or account passwords from a clean device and turn on two-step sign-in codes."
                     : "Ask someone you trust in IT or support to look over this program before letting it run again.",
-                c.MonitorOnly
-                    ? "BruceEDR was only watching, so nothing was frozen. Ask someone you trust to check this program now, and close it if you did not start it yourself."
+                notStopped
+                    ? "BruceEDR did not freeze this program, so it may still be running. Ask someone you trust to check it now, and close it if you did not start it yourself."
                     : "Leave the frozen program as it is until support confirms whether it should be removed."
             },
             "executive" => new[]
@@ -491,8 +527,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 hasCreds
                     ? "Direct IT security to rotate affected user sessions and enforce MFA re-authentication for the workstation owner."
                     : "Have IT security validate whether the flagged application belongs to an approved business workflow.",
-                c.MonitorOnly
-                    ? "Decide who may stop a program like this on a workstation, since monitor-only mode reports it but does not act."
+                notStopped
+                    ? "Confirm who is reviewing and stopping this running program, because automatic containment did not freeze it."
                     : "Confirm any staged temporary files or startup entries left before containment have been removed."
             },
             "network" => new[]
@@ -506,7 +542,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             },
             "soc" => new[]
             {
-                $"Verify process tree and binary provenance for {c.ProcessName} (pid {c.Pid}){(c.MonitorOnly ? " and decide whether to suspend it yourself (Dashboard > Suspend), since monitor mode skipped containment" : " before ending it or releasing it")}.",
+                $"Verify process tree and binary provenance for {proc} (pid {c.Pid}){(notStopped ? " and decide whether to suspend or terminate it manually, since automatic containment did not stop it" : " before ending it or releasing it")}.",
                 hasCreds
                     ? "Revoke browser session cookies/OAuth tokens, rotate exposed credentials, and remove any staged archives in Temp."
                     : "Inspect persistence locations (Run keys, Startup folders, Scheduled Tasks, Services) and hunt process/command-line IOCs across the fleet.",
@@ -516,7 +552,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             },
             _ => new[]
             {
-                $"Inspect the parent chain ({(c.Lineage.Count > 1 ? IncidentDigest.Redact(string.Join(" > ", c.Lineage), redact) : c.ProcessName)}) to verify whether you or an approved installer started this program.",
+                $"Inspect the parent chain ({(c.Lineage.Count > 1 ? CleanField(string.Join(" > ", c.Lineage), redact) : proc)}) to verify whether you or an approved installer started this program.",
                 hasCreds
                     ? "Reset passwords and active browser sessions if this activity was unexpected, since credential files were accessed."
                     : "Check any temporary archives or startup entries mentioned in the steps and remove them if unauthorized."
@@ -537,14 +573,14 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         return clean.Length <= 180 ? clean : clean[..177] + "...";
     }
 
-    private static string SummarizeNet(IncidentCase c)
+    private static string SummarizeNet(IncidentCase c, bool redact)
     {
         if (c.RemoteEndpoints.Count > 0 && c.Domains.Count > 0)
-            return $"{c.RemoteEndpoints[0]} / {c.Domains[0]}";
+            return $"{CleanField(c.RemoteEndpoints[0], redact)} / {CleanField(c.Domains[0], redact)}";
         if (c.RemoteEndpoints.Count > 0)
-            return c.RemoteEndpoints[0];
+            return CleanField(c.RemoteEndpoints[0], redact);
         if (c.Domains.Count > 0)
-            return c.Domains[0];
+            return CleanField(c.Domains[0], redact);
         return "none recorded";
     }
 }
