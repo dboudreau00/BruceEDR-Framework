@@ -514,7 +514,8 @@ internal sealed class ConsoleReplayEngine : IReplayEngine
             Clock = clock,
             Tree = new ProcessTree(clock),
             Beacons = new BeaconAnalyzer(clock),
-            Rules = rules is null ? null : new RuleEngine(rules)
+            Rules = rules is null ? null : new RuleEngine(rules),
+            ResolveProcessName = _ => null
         };
         _engine = new DetectionEngine(
             new EngineOptions

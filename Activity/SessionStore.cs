@@ -143,8 +143,10 @@ public static class SessionStore
             processes.Add(p with
             {
                 Name = p.Name ?? "", Image = p.Image ?? "", CommandLine = p.CommandLine ?? "", User = p.User ?? "",
-                Level = p.Level ?? "info", State = p.State ?? "",
-                Reasons = Strings(p.Reasons), Techniques = Strings(p.Techniques), Counts = p.Counts ?? Array.Empty<int>()
+                Level = p.Level ?? "info", State = p.State ?? "", Signature = p.Signature ?? "",
+                Reasons = Strings(p.Reasons),
+                ReasonLog = (p.ReasonLog ?? Array.Empty<BruceEDR.Core.ReasonEntry>()).Where(r => r is not null).ToArray(),
+                Techniques = Strings(p.Techniques), Counts = p.Counts ?? Array.Empty<int>()
             });
         }
 
@@ -161,13 +163,17 @@ public static class SessionStore
             });
         }
 
+        long maxSec = (DateTime.MaxValue.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerSecond;
+        long minSec = (DateTime.MinValue.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerSecond;
+
         return s with
         {
             Name = s.Name ?? "",
             Source = s.Source ?? "session",
             Processes = processes,
             Files = files,
-            Series = (s.Series ?? Array.Empty<SeriesPoint>()).Where(p => p is not null)
+            Series = (s.Series ?? Array.Empty<SeriesPoint>()).Where(p => p is not null && p.Second >= minSec && p.Second <= maxSec)
+                .OrderBy(p => p.Second)
                 .Select(p => p with { Counts = p.Counts ?? Array.Empty<int>() }).ToArray(),
             Destinations = (s.Destinations ?? Array.Empty<Destination>()).Where(d => d is not null)
                 .Select(d => d with { Name = d.Name ?? "" }).ToArray(),

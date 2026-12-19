@@ -2,6 +2,61 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.11.2] - 2026-12-19
+
+Fixes from an outside code review of 3.11.1. Each change was checked against the code before it went in: some proposed changes were left out because they would have undone an earlier fix, raised false positives or could not be tested here (listed at the end).
+
+### Fixed
+
+**Driver**
+
+- **The driver waits for every caller before it unloads.** A handle check, a policy change or an agent switch still running while the driver stopped could touch freed memory. A process that is already exiting is no longer added to the guard's table.
+- **Renaming or hard-linking a guarded file is refused,** as writing it is. A guarded file could be renamed, or linked under another name, and then changed through the unguarded name.
+
+**Detection**
+
+- Rule evasions closed: PowerShell switches written with `/`, a colon or a long dash; `certutil`, `bitsadmin` and `regsvr32` switches written with `-` or `/`; a Windows process name run from a network path or a subfolder of System32; the COM `TreatAs` key in the user hive; Defender exclusions added from a script or with `:` and `1` forms.
+- Four command-and-control and collection rules (paste sites, webhooks, anonymous file drops, screen and clipboard capture) scored the same process again for each script or DNS signal; they now read the command line of the process start only.
+- `curl -f` no longer matches the upload rule, and mail sent to a private or loopback address is not exfiltration.
+- A valid signature no longer takes points off reading LSASS memory, touching the domain controller's `ntds.dit`, setting an Image File Execution Options debugger or hooking Winlogon.
+- The ransomware check counts a program that deletes the user's files before it writes the encrypted copies.
+- Points a signature does not excuse are no longer kept after the score decays below them.
+- Credential stores of Brave, Opera, Vivaldi and Exodus are recognised as their own apps' stores.
+- An IPv6 address that carries an IPv4 one matches the IPv4 range in a rule.
+- The registry monitor keeps the names of up to 131,072 open keys in two generations; at 16,384 it used to forget them all at once and place no write until they were opened again.
+
+**Security**
+
+- The signature check verifies the file through one open handle and reads the signer from the result it verified, and also looks in SHA-256 catalogs. On a sweep of 4,900 Windows and program files no verdict or publisher changed.
+- A folder with no access list at all (a NULL DACL) is treated as writable by anyone. Windows DLLs used for signatures, AMSI and the driver are loaded from System32 only.
+- A process id that was reused by a program of the same name in another folder is no longer judged by the old program's file.
+
+**Response**
+
+- Every action on a process (read its file, end it) is pinned to the process it was decided for, so a reused process id is never acted on. Isolation and release no longer overlap. One firewall rule that cannot be removed no longer stops the others.
+- The quarantine vault refuses a folder a standard user owns and an item id that is not its own; its key is written to disk at once.
+- `netsh`, `sc`, `schtasks` and `taskkill` run from System32 by full path.
+
+**Companions and hosting**
+
+- `--scout-unlock` clears a lockdown note left behind with no lockdown, which made the installer refuse to remove Scout.
+- A rule-pack file reached through a link is refused, and a playbook or intel feed outside the install folder that a standard user can change is not loaded (the log says why).
+- Syslog lines cannot be split by a newline in a field; TCP sends time out.
+
+**App and assistant**
+
+- A secret that appeared twice in an incident was removed from the AI summary only once; every occurrence is removed now.
+- API Studio's curl export no longer turns a field starting with `@` or `<` into a file read, and masks secret query values.
+- Triage wording for a process that was not contained no longer reads as if it had been.
+- A replay no longer looks up real processes on this PC by the replay's process ids.
+
+### Not taken from the review
+
+- Changes to how rules that share a technique are counted, and to which process counts as a program's own helper: both could raise false positives and are filed.
+- A second warning on `cmd.exe` for shadow-copy deletion, which would undo #111.
+- Changes to the installer's upgrade and rollback during a Scout lockdown: they could not be built or tested here and one would have let a public property skip the lockdown check.
+- Rewriting the permissions of the app's own folder under `%LOCALAPPDATA%`, a pipe caller check, and the triage zip and hash-size changes.
+
 ## [3.11.1] - 2026-12-18
 
 Every open issue, fixed: eighteen of them, from the installer's dialogs to the registry telemetry the persistence rules read. One of the fixes (live registry writes, #132) switches on detections that could never fire on a running PC before, so the rules around it were reviewed for what Windows writes itself.

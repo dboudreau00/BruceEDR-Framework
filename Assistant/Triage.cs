@@ -277,13 +277,26 @@ public static class IncidentDigest
         if (!redact) return text;
         string s = text;
 
-        var secrets = SecretScanner.Scan(s).OrderByDescending(m => m.Offset).ToList();
-        foreach (var m in secrets)
+        var rawSpans = SecretScanner.ScanSpans(s);
+        if (rawSpans.Count > 0)
         {
-            if (m.Offset < 0 || m.Offset >= s.Length) continue;
-            int end = m.Offset;
-            while (end < s.Length && !char.IsWhiteSpace(s[end]) && s[end] is not ('"' or '\'' or ',' or ';' or '&')) end++;
-            s = s[..m.Offset] + "[secret removed]" + s[end..];
+            var merged = new List<(int Start, int End)>();
+            foreach (var (offset, length) in rawSpans.OrderBy(sp => sp.Offset).ThenByDescending(sp => sp.Length))
+            {
+                if (offset < 0 || offset >= s.Length) continue;
+                int end = Math.Clamp(offset + Math.Max(length, 1), offset, s.Length);
+                while (end < s.Length && !char.IsWhiteSpace(s[end]) && s[end] is not ('"' or '\'' or ',' or ';' or '&')) end++;
+                if (merged.Count > 0 && offset <= merged[^1].End)
+                {
+                    if (end > merged[^1].End) merged[^1] = (merged[^1].Start, end);
+                }
+                else
+                {
+                    merged.Add((offset, end));
+                }
+            }
+            for (int i = merged.Count - 1; i >= 0; i--)
+                s = s[..merged[i].Start] + "[secret removed]" + s[merged[i].End..];
         }
 
         s = UserProfile.Replace(s, m => m.Groups[1].Value + "<user>");
@@ -307,7 +320,7 @@ public static class IncidentDigest
                       (c.MonitorOnly ? "; monitor mode, so nothing was stopped" : ""));
         if (c.IsReplay) sb.AppendLine("Context: this is a recorded attack trace replayed for training, not live activity on this computer.");
         if (c.Techniques.Count > 0)
-            sb.AppendLine("ATT&CK: " + string.Join("; ", c.Techniques.Take(20).Select(t => $"{t} {AttackCatalog.Lookup(t).Name}")));
+            sb.AppendLine("ATT&CK: " + R(string.Join("; ", c.Techniques.Take(20).Select(t => $"{t} {AttackCatalog.Lookup(t).Name}"))));
         sb.AppendLine("Network endpoints: " + (c.RemoteEndpoints.Count > 0 ? R(string.Join(", ", c.RemoteEndpoints.Take(12))) : "none recorded"));
         sb.AppendLine("Domains looked up: " + (c.Domains.Count > 0 ? R(string.Join(", ", c.Domains.Take(12))) : "none recorded"));
         if (c.StagedArchives.Count > 0) sb.AppendLine("Staged archives: " + R(string.Join(", ", c.StagedArchives.Take(6))));

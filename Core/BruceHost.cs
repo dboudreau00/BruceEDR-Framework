@@ -1824,6 +1824,7 @@ public sealed class BruceHost : IDisposable
                     ? ActionResult.Success($"pid {pid} ({snap!.ProcessName}) had already exited; nothing to resume")
                     : ResponseManager.ResumeProcess(pid, ProcessIdentity.Of(snap));
                 if (r.Ok) _engine.SetSuspendedByAnalyst(pid, false);
+                if (r.Ok && !ended) _engine.MarkReleased(pid);
 
                 if (!string.IsNullOrEmpty(snap?.ImagePath))
                 {
@@ -1836,7 +1837,6 @@ public sealed class BruceHost : IDisposable
                             r.Message + "; WARNING: the outbound firewall block could not be " +
                             "removed, so this binary still has no network access");
                 }
-                if (r.Ok && !ended) _engine.MarkReleased(pid);
                 return r;
             }
             case ActionKind.Suspend:

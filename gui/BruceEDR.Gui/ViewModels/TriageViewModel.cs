@@ -626,6 +626,7 @@ public sealed class TriageViewModel : ViewModelBase
 
         Detach();
         ResetNarration();
+        if (_runs.TryGetValue(runKey, out var prior)) { prior.Cancel.Cancel(); }
         var run = new Run(runKey, item, _persona, Assistant.Provider, Assistant.Model, Assistant.Redact);
         _runs[runKey] = run;
         Attach(run);
@@ -642,6 +643,7 @@ public sealed class TriageViewModel : ViewModelBase
         Detach();
         ResetNarration();
         string runKey = RunKey(item.Key, _persona.Id);
+        if (_runs.TryGetValue(runKey, out var prior)) { prior.Cancel.Cancel(); }
         var run = new Run(runKey, item, _persona, Assistant.Provider, "Pre-trained guide", Assistant.Redact, isBuiltIn: true);
         _runs[runKey] = run;
         Attach(run);
@@ -692,7 +694,9 @@ public sealed class TriageViewModel : ViewModelBase
             }
             catch (Exception ex) { AppLog.Error("triage cache save", ex); }
         }
-        _runs.Remove(run.Key);
+        if (_runs.TryGetValue(run.Key, out var current) && ReferenceEquals(current, run))
+            _runs.Remove(run.Key);
+        run.Cancel.Dispose();
         if (!ReferenceEquals(_attached, run)) return;
         if (_revealed >= text.Length || text.Length == 0) Finish(run);
     }
@@ -815,6 +819,8 @@ public sealed class TriageViewModel : ViewModelBase
     /// <summary>Stops in-flight generations and writes pending library changes; called on shutdown.</summary>
     public void CancelAll()
     {
+        _playTimer.Stop();
+        _revealTimer.Stop();
         foreach (var r in _runs.Values) r.Cancel.Cancel();
         FlushSaves();
     }

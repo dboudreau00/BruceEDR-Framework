@@ -89,6 +89,9 @@ public sealed class IocFeed
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         TimeSpan.FromMilliseconds(250));
 
+    /// <summary>Starts the message <see cref="LoadDirectory"/> sends to <c>warn</c> when it refuses a feed, so a caller can log it louder than a bad line.</summary>
+    public const string RefusedPrefix = "ioc feed refused: ";
+
     private static readonly string[] FeedExtensions = { ".txt", ".ioc", ".csv" };
 
     /// <summary>Creates an empty feed. Useful as the "no intel configured" default.</summary>
@@ -110,7 +113,7 @@ public sealed class IocFeed
     /// Files are processed in sorted path order so that "first definition wins" on
     /// duplicate indicators is reproducible across machines.
     /// </summary>
-    public static IocFeed LoadDirectory(string dir, Action<string>? warn = null)
+    public static IocFeed LoadDirectory(string dir, Action<string>? warn = null, Func<string, string?>? writeRisk = null)
     {
         var feed = new IocFeed();
         try
@@ -129,6 +132,24 @@ public sealed class IocFeed
                 .Where(f => FeedExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
                 .ToList();
             files.Sort(StringComparer.OrdinalIgnoreCase);
+
+            // An indicator feed is policy (a hash or domain listed here raises or blocks), so a live engine asks who else can
+            // change each file it is about to read, exactly the files read below. One file that fails the ask, or an ask that
+            // cannot be answered, refuses the whole feed: a half-trusted feed is not a feed anyone can reason about.
+            if (writeRisk is not null)
+            {
+                foreach (var f in files)
+                {
+                    string? risk;
+                    try { risk = writeRisk(f); }
+                    catch (Exception ex) { risk = $"its permissions could not be read ({ex.GetType().Name})"; }
+                    if (risk is not null)
+                    {
+                        warn?.Invoke($"{RefusedPrefix}'{Path.GetRelativePath(dir, f)}' can be changed by a standard user ({risk}); no indicator feed was loaded");
+                        return new IocFeed();
+                    }
+                }
+            }
 
             foreach (var f in files)
             {

@@ -167,15 +167,10 @@ public sealed class AuthenticodeVerifier
     {
         if (!File.Exists(path)) return (false, null, false);
 
-        int embedded = VerifyEmbedded(path, checkRevocation);
-        if (embedded == 0)
-        {
-            try
-            {
-                return (true, new X509Certificate2(X509Certificate.CreateFromSignedFile(path)), true);
-            }
-            catch { /* embedded blob unreadable; try catalog below */ }
-        }
+        var (embedded, embeddedSigner) = VerifyEmbedded(path, checkRevocation);
+        if (embedded == 0 && embeddedSigner is not null)
+            return (true, embeddedSigner, true);
+        embeddedSigner?.Dispose();
 
         var (valid, signer, catalogFound) = VerifyCatalogSigner(path, checkRevocation);
         if (valid) return (true, signer, true);
@@ -206,20 +201,27 @@ public sealed class AuthenticodeVerifier
 
     // ---- WinVerifyTrust interop ----
 
-    /// <summary>WinVerifyTrust's result for the file's embedded signature: 0 when it verifies.</summary>
-    private static int VerifyEmbedded(string path, bool checkRevocation)
+    /// <summary>
+    /// Verifies the file's embedded signature using an open read handle and extracts the verified
+    /// leaf signer directly from <c>hWVTStateData</c> before closing it, avoiding TOCTOU signer
+    /// swaps and dual-signature mismatches.
+    /// </summary>
+    private static (int Result, X509Certificate2? Signer) VerifyEmbedded(string path, bool checkRevocation)
     {
-        var fileInfo = new WINTRUST_FILE_INFO
-        {
-            cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(),
-            pcwszFilePath = path,
-            hFile = IntPtr.Zero,
-            pgKnownSubject = IntPtr.Zero
-        };
-
-        IntPtr pFile = Marshal.AllocHGlobal((int)fileInfo.cbStruct);
+        FileStream? fs = null;
+        IntPtr pFile = IntPtr.Zero;
         try
         {
+            fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var fileInfo = new WINTRUST_FILE_INFO
+            {
+                cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(),
+                pcwszFilePath = path,
+                hFile = fs.SafeFileHandle.DangerousGetHandle(),
+                pgKnownSubject = IntPtr.Zero
+            };
+
+            pFile = Marshal.AllocHGlobal((int)fileInfo.cbStruct);
             Marshal.StructureToPtr(fileInfo, pFile, false);
 
             var data = new WINTRUST_DATA
@@ -244,23 +246,34 @@ public sealed class AuthenticodeVerifier
             {
                 Marshal.StructureToPtr(data, pData, false);
                 int result = WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, pData);
+                X509Certificate2? signer = null;
+                try
+                {
+                    data = Marshal.PtrToStructure<WINTRUST_DATA>(pData);
+                    if (result == 0 && data.hWVTStateData != IntPtr.Zero)
+                        signer = ExtractSignerFromStateData(data.hWVTStateData);
+                }
+                finally
+                {
+                    data.dwStateAction = WTD_STATEACTION_CLOSE;
+                    Marshal.StructureToPtr(data, pData, false);
+                    WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, pData);
+                }
 
-                // Re-read to obtain hWVTStateData, then close the state.
-                data = Marshal.PtrToStructure<WINTRUST_DATA>(pData);
-                data.dwStateAction = WTD_STATEACTION_CLOSE;
-                Marshal.StructureToPtr(data, pData, false);
-                WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, pData);
-
-                return result;   // 0 == trusted
+                return (result, signer);   // 0 == trusted
             }
             finally { Marshal.FreeHGlobal(pData); }
         }
-        catch { return E_FAIL; }   // could not be checked, which is not the same as not signed
+        catch { return (E_FAIL, null); }   // could not be checked, which is not the same as not signed
         finally
         {
-            // Free the LPWStr that StructureToPtr marshaled inside the struct, then the block.
-            Marshal.DestroyStructure<WINTRUST_FILE_INFO>(pFile);
-            Marshal.FreeHGlobal(pFile);
+            if (pFile != IntPtr.Zero)
+            {
+                // Free the LPWStr that StructureToPtr marshaled inside the struct, then the block.
+                Marshal.DestroyStructure<WINTRUST_FILE_INFO>(pFile);
+                Marshal.FreeHGlobal(pFile);
+            }
+            fs?.Dispose();
         }
     }
 
@@ -280,6 +293,20 @@ public sealed class AuthenticodeVerifier
     /// <summary>The catalog signature, if any: <c>Found</c> when a catalog lists the file (or the file could not be read).</summary>
     private static (bool Valid, X509Certificate2? Signer, bool Found) VerifyCatalogSigner(string path, bool checkRevocation)
     {
+        bool foundAny = false;
+        // Prefer SHA-256 catalogs first, then fall back to legacy SHA-1 catalogs.
+        foreach (string? algorithm in new string?[] { "SHA256", null })
+        {
+            var (valid, signer, found) = VerifyCatalogWithAlgorithm(path, algorithm, checkRevocation);
+            if (valid) return (true, signer, true);
+            signer?.Dispose();
+            foundAny |= found;
+        }
+        return (false, null, foundAny);
+    }
+
+    private static (bool Valid, X509Certificate2? Signer, bool Found) VerifyCatalogWithAlgorithm(string path, string? algorithm, bool checkRevocation)
+    {
         IntPtr hCatAdmin = IntPtr.Zero;
         IntPtr hCatInfo = IntPtr.Zero;
         bool found = false;
@@ -288,14 +315,19 @@ public sealed class AuthenticodeVerifier
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             IntPtr hFile = fs.SafeFileHandle.DangerousGetHandle();
 
-            if (!CryptCATAdminAcquireContext2(out hCatAdmin, IntPtr.Zero, null, IntPtr.Zero, 0) &&
-                !CryptCATAdminAcquireContext(out hCatAdmin, IntPtr.Zero, 0))
-                return (false, null, false);
+            bool acquired = algorithm is not null
+                ? CryptCATAdminAcquireContext2(out hCatAdmin, IntPtr.Zero, algorithm, IntPtr.Zero, 0)
+                : CryptCATAdminAcquireContext2(out hCatAdmin, IntPtr.Zero, null, IntPtr.Zero, 0) ||
+                  CryptCATAdminAcquireContext(out hCatAdmin, IntPtr.Zero, 0);
+            if (!acquired) return (false, null, false);
 
             uint hashLen = 0;
-            bool useV2 = CryptCATAdminCalcHashFromFileHandle2(hCatAdmin, hFile, ref hashLen, null, 0);
-            if (!useV2 && hashLen == 0)
+            // The size query returns FALSE with ERROR_INSUFFICIENT_BUFFER and fills hashLen when V2 succeeds.
+            bool okV2 = CryptCATAdminCalcHashFromFileHandle2(hCatAdmin, hFile, ref hashLen, null, 0);
+            bool useV2 = okV2 || hashLen > 0;
+            if (!useV2)
             {
+                if (algorithm is not null) return (false, null, false);
                 CryptCATAdminCalcHashFromFileHandle(hFile, ref hashLen, null, 0);
             }
             if (hashLen == 0 || hashLen > 512) return (false, null, false);
@@ -322,12 +354,14 @@ public sealed class AuthenticodeVerifier
                     if (!CryptCATCatalogInfoFromContext(hCatInfo, ref info, 0) || string.IsNullOrEmpty(info.wszCatalogFilePath))
                         continue;
 
-                    if (CatalogChainIsValid(info.wszCatalogFilePath, memberTag, path, hFile, pHash, hashLen, hCatAdmin, checkRevocation))
+                    var (catValid, catSigner) = CatalogChainIsValid(info.wszCatalogFilePath, memberTag, path, hFile, pHash, hashLen, hCatAdmin, checkRevocation);
+                    if (catValid && catSigner is not null)
                     {
                         CryptCATAdminReleaseCatalogContext(hCatAdmin, hCatInfo, 0);
                         hCatInfo = IntPtr.Zero;
-                        return (true, new X509Certificate2(X509Certificate.CreateFromSignedFile(info.wszCatalogFilePath)), true);
+                        return (true, catSigner, true);
                     }
+                    catSigner?.Dispose();
                 }
             }
             finally { hHash.Free(); }
@@ -344,7 +378,7 @@ public sealed class AuthenticodeVerifier
         }
     }
 
-    private static bool CatalogChainIsValid(string catalogPath, string memberTag, string memberFilePath,
+    private static (bool Valid, X509Certificate2? Signer) CatalogChainIsValid(string catalogPath, string memberTag, string memberFilePath,
         IntPtr hMemberFile, IntPtr pbHash, uint cbHash, IntPtr hCatAdmin, bool checkRevocation)
     {
         var catInfo = new WINTRUST_CATALOG_INFO
@@ -382,22 +416,49 @@ public sealed class AuthenticodeVerifier
             {
                 Marshal.StructureToPtr(data, pData, false);
                 int result = WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, pData);
+                X509Certificate2? signer = null;
+                try
+                {
+                    data = Marshal.PtrToStructure<WINTRUST_DATA>(pData);
+                    if (result == 0 && data.hWVTStateData != IntPtr.Zero)
+                        signer = ExtractSignerFromStateData(data.hWVTStateData);
+                }
+                finally
+                {
+                    data.dwStateAction = WTD_STATEACTION_CLOSE;
+                    Marshal.StructureToPtr(data, pData, false);
+                    WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, pData);
+                }
 
-                data = Marshal.PtrToStructure<WINTRUST_DATA>(pData);
-                data.dwStateAction = WTD_STATEACTION_CLOSE;
-                Marshal.StructureToPtr(data, pData, false);
-                WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, pData);
-
-                return result == 0;
+                return (result == 0, signer);
             }
             finally { Marshal.FreeHGlobal(pData); }
         }
-        catch { return false; }
+        catch { return (false, null); }
         finally
         {
             Marshal.DestroyStructure<WINTRUST_CATALOG_INFO>(pCat);
             Marshal.FreeHGlobal(pCat);
         }
+    }
+
+    private static X509Certificate2? ExtractSignerFromStateData(IntPtr stateData)
+    {
+        IntPtr pProvData = WTHelperProvDataFromStateData(stateData);
+        if (pProvData == IntPtr.Zero) return null;
+        IntPtr pSigner = WTHelperGetProvSignerFromChain(pProvData, 0, false, 0);
+        if (pSigner == IntPtr.Zero) return null;
+        IntPtr pCert = WTHelperGetProvCertFromChain(pSigner, 0);
+        if (pCert == IntPtr.Zero) return null;
+        var provCert = Marshal.PtrToStructure<CRYPT_PROVIDER_CERT>(pCert);
+        return provCert.pCert == IntPtr.Zero ? null : new X509Certificate2(provCert.pCert);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CRYPT_PROVIDER_CERT
+    {
+        public uint cbStruct;
+        public IntPtr pCert;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -451,34 +512,56 @@ public sealed class AuthenticodeVerifier
     }
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int WinVerifyTrust(IntPtr hwnd,
         [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, IntPtr pWVTData);
 
+    [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern IntPtr WTHelperProvDataFromStateData(IntPtr hStateData);
+
+    [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr pProvData, uint idxSigner,
+        [MarshalAs(UnmanagedType.Bool)] bool fCounterSigner, uint idxCounterSigner);
+
+    [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern IntPtr WTHelperGetProvCertFromChain(IntPtr pSgnr, uint idxCert);
+
     [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern bool CryptCATAdminAcquireContext2(out IntPtr phCatAdmin, IntPtr pgSubsystem,
         string? pwszHashAlgorithm, IntPtr pStrongHashPolicy, uint dwFlags);
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern bool CryptCATAdminAcquireContext(out IntPtr phCatAdmin, IntPtr pgSubsystem, uint dwFlags);
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern bool CryptCATAdminCalcHashFromFileHandle2(IntPtr hCatAdmin, IntPtr hFile,
         ref uint pcbHash, [Out] byte[]? pbHash, uint dwFlags);
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern bool CryptCATAdminCalcHashFromFileHandle(IntPtr hFile,
         ref uint pcbHash, [Out] byte[]? pbHash, uint dwFlags);
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern IntPtr CryptCATAdminEnumCatalogFromHash(IntPtr hCatAdmin, IntPtr pbHash,
         uint cbHash, uint dwFlags, ref IntPtr phPrevCatInfo);
 
     [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern bool CryptCATCatalogInfoFromContext(IntPtr hCatInfo, ref CATALOG_INFO psCatInfo, uint dwFlags);
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern bool CryptCATAdminReleaseCatalogContext(IntPtr hCatAdmin, IntPtr hCatInfo, uint dwFlags);
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern bool CryptCATAdminReleaseContext(IntPtr hCatAdmin, uint dwFlags);
 }

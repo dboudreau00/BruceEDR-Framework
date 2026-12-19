@@ -579,21 +579,27 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreSetInformation(
         }
     }
 
-    // What is moving. Renaming a guarded directory, or a folder above one, carries the files
-    // out from under their fragment, so it is refused like a rename onto a guarded path.
-    if (match == BRUCE_NO_MATCH && operation == BruceOpRename &&
-        (shortName || !NT_SUCCESS(FltIsDirectory(FltObjects->FileObject, FltObjects->Instance, &isDirectory)) || isDirectory))
+    // What is moving or being hard-linked. Renaming or linking a guarded file, or renaming a
+    // guarded directory or a folder above one, carries guarded data out from under its
+    // fragment, so it is refused like an operation onto a guarded path.
+    if (match == BRUCE_NO_MATCH && (operation == BruceOpRename || operation == BruceOpLink))
     {
+        BOOLEAN checkAncestor = operation == BruceOpRename &&
+            (shortName || !NT_SUCCESS(FltIsDirectory(FltObjects->FileObject, FltObjects->Instance, &isDirectory)) || isDirectory);
         if (NT_SUCCESS(FltGetFileNameInformation(Data, FLT_FILE_NAME_OPENED | FLT_FILE_NAME_QUERY_DEFAULT, &source)))
         {
             shown = &source->Name;
-            match = BruceMatchAncestorName(&source->Name);
+            match = BruceMatchName(&source->Name);
+            if (match == BRUCE_NO_MATCH && checkAncestor)
+                match = BruceMatchAncestorName(&source->Name);
             if (match == BRUCE_NO_MATCH && BrucePolicyMayHaveShortName(source->Name.Buffer, source->Name.Length / sizeof(WCHAR)))
             {
                 if (NT_SUCCESS(FltGetFileNameInformation(Data, FLT_FILE_NAME_NORMALIZED | FLT_FILE_NAME_QUERY_DEFAULT, &sourceNormalized)))
                 {
                     shown = &sourceNormalized->Name;
-                    match = BruceMatchAncestorName(&sourceNormalized->Name);
+                    match = BruceMatchName(&sourceNormalized->Name);
+                    if (match == BRUCE_NO_MATCH && checkAncestor)
+                        match = BruceMatchAncestorName(&sourceNormalized->Name);
                 }
                 else
                 {
@@ -603,7 +609,7 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreSetInformation(
         }
         else
         {
-            match = BRUCE_ANY_PREFIX;   // a directory that cannot be named is not moved on trust
+            match = BRUCE_ANY_PREFIX;   // an object that cannot be named is not moved or linked on trust
         }
     }
 

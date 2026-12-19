@@ -156,6 +156,7 @@
       "references": ["https://attack.mitre.org/techniques/T1546/012/"],
       "enabled": true,
       "oncePerProcess": false,
+      "undiscounted": true,
       "kinds": ["RegistryWrite"],
       "detection": [
         {
@@ -249,6 +250,7 @@
       "references": ["https://attack.mitre.org/techniques/T1547/"],
       "enabled": true,
       "oncePerProcess": false,
+      "undiscounted": true,
       "kinds": ["RegistryWrite"],
       "detection": [
         {
@@ -303,7 +305,7 @@
       "detection": [
         {
           "all": [
-            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32)" }
+            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32|treatas)" }
           ],
           "none": [
             { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] },
@@ -312,7 +314,7 @@
         },
         {
           "all": [
-            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32)" },
+            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32|treatas)" },
             { "field": "processName", "op": "in", "values": ["reg.exe", "regedit.exe", "regini.exe"] }
           ],
           "none": [
@@ -409,10 +411,12 @@
       "references": ["https://attack.mitre.org/techniques/T1562/001/"],
       "enabled": true,
       "oncePerProcess": true,
-      "kinds": ["ProcessStart", "RegistryWrite"],
+      "kinds": ["ProcessStart", "RegistryWrite", "ScriptContent"],
       "detection": [
         { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)add-mppreference[^\\r\\n]{0,120}exclusion" }] },
-        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)set-mppreference[^\\r\\n]{0,120}(?:disablerealtimemonitoring|disablescriptscanning|disableioavprotection)\\s+\\$?true" }] },
+        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)set-mppreference[^\\r\\n]{0,120}(?:disablerealtimemonitoring|disablescriptscanning|disableioavprotection)(?:\\s+|:)(?:\\$?true|1)\\b" }] },
+        { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)add-mppreference[^\\r\\n]{0,120}exclusion" }] },
+        { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)set-mppreference[^\\r\\n]{0,120}(?:disablerealtimemonitoring|disablescriptscanning|disableioavprotection)(?:\\s+|:)(?:\\$?true|1)\\b" }] },
         { "all": [{ "field": "registryKey", "op": "regex", "value": "(?i)\\\\microsoft\\\\windows defender\\\\exclusions\\\\" }] }
       ],
       "falsePositives": [

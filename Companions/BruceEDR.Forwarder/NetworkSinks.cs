@@ -84,7 +84,31 @@ public sealed class SyslogSink : AsyncSinkBase
         };
         int pri = (1 * 8) + severity;  // facility 1 (user)
         string ts = e.TimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
-        return $"<{pri}>1 {ts} {host} {appName} {e.Pid} {e.Category} - {render(e)}";
+        return $"<{pri}>1 {ts} {CleanToken(host)} {CleanToken(appName)} {e.Pid} {CleanToken(e.Category)} - {CleanPayload(render(e))}";
+    }
+
+    private static string CleanToken(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return "-";
+        var sb = new StringBuilder(s.Length);
+        foreach (char c in s)
+        {
+            if (c is '\r' or '\n' || char.IsWhiteSpace(c)) sb.Append('_');
+            else if (!char.IsControl(c)) sb.Append(c);
+        }
+        return sb.Length == 0 ? "-" : sb.ToString();
+    }
+
+    private static string CleanPayload(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        var sb = new StringBuilder(s.Length);
+        foreach (char c in s)
+        {
+            if (c is '\r' or '\n') sb.Append(' ');
+            else if (!char.IsControl(c) || c == '\t') sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     /// <summary>RFC 5425 section 4.3: the message length in bytes as decimal digits, one space, then the message.</summary>
@@ -114,16 +138,37 @@ public sealed class SyslogSink : AsyncSinkBase
 
     private void SendTcp(byte[] bytes)
     {
-        if (_tcpClient is null || !_tcpClient.Connected)
+        try
         {
-            _tcpClient?.Dispose();
-            _tcpClient = new TcpClient();
-            Connect(_tcpClient);
+            if (_tcpClient is null || !_tcpClient.Connected)
+            {
+                CloseConnection();
+                var client = new TcpClient
+                {
+                    SendTimeout = (int)ConnectTimeout.TotalMilliseconds,
+                    ReceiveTimeout = (int)ConnectTimeout.TotalMilliseconds
+                };
+                try
+                {
+                    Connect(client);
+                    _tcpClient = client;
+                }
+                catch
+                {
+                    client.Dispose();
+                    throw;
+                }
+            }
+            var stream = _tcpClient.GetStream();
+            stream.Write(bytes, 0, bytes.Length);
+            stream.WriteByte((byte)'\n');
+            stream.Flush();
         }
-        var stream = _tcpClient.GetStream();
-        stream.Write(bytes, 0, bytes.Length);
-        stream.WriteByte((byte)'\n');
-        stream.Flush();
+        catch
+        {
+            CloseConnection();
+            throw;
+        }
     }
 
     private void SendTls(byte[] bytes)

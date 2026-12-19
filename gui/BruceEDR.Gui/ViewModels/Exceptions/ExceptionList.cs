@@ -96,8 +96,8 @@ public sealed class ExceptionList : ScoutObservable
             Message = removed
                 ? $"{row.Rule} counts again for {row.Program}."
                 : $"{row.Rule} for {row.Program} was not in the file any more.";
+            Reload();
         }
         catch (Exception ex) { Message = "Not removed: " + ex.Message; }
-        Reload();
     }
 }

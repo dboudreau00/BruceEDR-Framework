@@ -260,6 +260,8 @@ public static class KernelPolicy
     private static readonly SecurityIdentifier TrustedInstaller =
         new("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
     private static readonly SecurityIdentifier OwnerRights = new("S-1-3-4");
+    // CREATOR OWNER only names the owner of objects created later; it grants nothing on the folder itself.
+    private static readonly SecurityIdentifier CreatorOwner = new("S-1-3-0");
 
     private const FileSystemRights GenericWrite = (FileSystemRights)0x40000000;
     private const FileSystemRights GenericAll = (FileSystemRights)0x10000000;
@@ -268,7 +270,7 @@ public static class KernelPolicy
     // Rewrite the image, or delete it and put another in its place.
     private const FileSystemRights ImageRights = Takeover | FileSystemRights.WriteData | FileSystemRights.AppendData | GenericWrite;
     // Plant a DLL beside the image, or swap the folder's contents.
-    private const FileSystemRights FolderRights = Takeover | FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories |
+    internal const FileSystemRights FolderRights = Takeover | FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories |
                                                   FileSystemRights.DeleteSubdirectoriesAndFiles | GenericWrite;
     // Move a folder above it aside and build a look-alike path in its place.
     private const FileSystemRights AncestorRights = Takeover | FileSystemRights.DeleteSubdirectoriesAndFiles;
@@ -330,12 +332,16 @@ public static class KernelPolicy
             if (Directory.Exists(full)) return $"{full} is a directory";
             var dir = new FileInfo(full).Directory;
             while (dir is not null && !dir.Exists) dir = dir.Parent;
+            if (dir is not null && Security.SafePaths.FindLink(dir.FullName) is { } link)
+                return $"{link} is a link";
             var rights = FolderRights;
+            bool includeInheritOnly = true;
             for (; dir is not null; dir = dir.Parent)
             {
-                var problem = Risk(dir.GetAccessControl(), rights);
+                var problem = Risk(dir.GetAccessControl(), rights, includeInheritOnly);
                 if (problem is not null) return $"{dir.FullName} {problem}";
                 rights = AncestorRights;
+                includeInheritOnly = false;
             }
             return null;
         }
@@ -345,14 +351,19 @@ public static class KernelPolicy
         }
     }
 
-    private static string? Risk(FileSystemSecurity security, FileSystemRights dangerous)
+    internal static string? Risk(FileSystemSecurity security, FileSystemRights dangerous, bool includeInheritOnly = false)
     {
+        var raw = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
+        if (raw.DiscretionaryAcl is null) return "has a NULL DACL (grants full control to everyone)";
         var owner = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
         if (owner is null || !IsAdministrative(owner)) return "is owned by " + Describe(owner);
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
-            if (rule.AccessControlType != AccessControlType.Allow || rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue;
-            if (rule.IdentityReference is not SecurityIdentifier sid || IsAdministrative(sid) || sid.Equals(OwnerRights)) continue;
+            if (rule.AccessControlType != AccessControlType.Allow) continue;
+            if (rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly) &&
+                (!includeInheritOnly || (rule.InheritanceFlags & (InheritanceFlags.ObjectInherit | InheritanceFlags.ContainerInherit)) == 0))
+                continue;
+            if (rule.IdentityReference is not SecurityIdentifier sid || IsAdministrative(sid) || sid.Equals(OwnerRights) || sid.Equals(CreatorOwner)) continue;
             if ((rule.FileSystemRights & dangerous) != 0) return "can be changed by " + Describe(sid);
         }
         return null;
