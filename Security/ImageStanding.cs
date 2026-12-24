@@ -28,12 +28,22 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
     /// </summary>
     public DateTime? ProcessCreatedUtc { get; init; }
 
+    /// <summary>The file has not been read yet (it is locked, or very large): ask again at the next event instead of keeping this answer.</summary>
+    public bool Pending { get; init; }
+
+    /// <summary>Why the file was not read at all, for the analyst; "" when it was, or when it will be.</summary>
+    public string NotChecked { get; init; } = "";
+
+    internal const string OnAShare = "signature not checked, the file is on a network share";
+    internal const string UnderAnotherName = "signature not checked, its path has a name that ends in a dot or a space";
+
     /// <summary>Signed by a publisher and installed where only administrators can write, or run protected.</summary>
     public bool Installed => Protected || (Signed && AdminOnly);
 
     /// <summary>One line for the analyst: who signed the image, that its signature could not be verified, or that nobody signed it.</summary>
     public string Describe() => Protected && !Signed ? "protected process"
         : Signed ? "signed by " + Publisher
+        : NotChecked.Length > 0 ? NotChecked
         : SignatureUnverified ? "signature could not be verified"
         : "unsigned";
 
@@ -65,6 +75,8 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
     /// The standing of the process running as <paramref name="pid"/>. Pass pid 0 for a process that has
     /// exited: its pid may belong to something else by now, so only <paramref name="knownImagePath"/>
     /// (the path its own start and image-load events gave) is judged, and it cannot count as protected.
+    /// Pass "" as the known path to judge the file the kernel says the process runs and nothing else, and compare
+    /// <see cref="ProcessCreatedUtc"/>: the engine does, because a program can rename its running file and put another in its place.
     /// </summary>
     public static ImageStanding Of(int pid, string? knownImagePath)
     {
@@ -91,26 +103,49 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
             }
             if (string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(knownImagePath) && Path.IsPathFullyQualified(knownImagePath))
                 path = knownImagePath;
-            if (string.IsNullOrEmpty(path)) return isProtected ? new ImageStanding(false, "", false, true) { ProcessCreatedUtc = created } : Unknown;
+            if (string.IsNullOrEmpty(path))
+            {
+                // It runs, and Windows cannot say from which file: nothing vouches for it, whatever lies at the path it once had.
+                bool unnamed = Response.ContainmentGuard.RunningImage(pid) is { ImagePath: null };
+                return isProtected || unnamed ? new ImageStanding(false, "", false, isProtected, "", unnamed) { ProcessCreatedUtc = created } : Unknown;
+            }
 
-            var (publisher, adminOnly, unverified) = FileStanding(path);
+            if (!BoundedRead.IsLocal(path))
+                return new ImageStanding(false, "", false, isProtected, path, true) { ProcessCreatedUtc = created, NotChecked = OnAShare };
+            if (SafePaths.OpensAnotherFile(path))
+                return new ImageStanding(false, "", false, isProtected, path, true) { ProcessCreatedUtc = created, NotChecked = UnderAnotherName };
+            if (FileStanding(path) is not var (publisher, adminOnly, unverified))
+                return new ImageStanding(false, "", false, isProtected, path, true) { ProcessCreatedUtc = created, Pending = true };
+            // Renamed while its file was read: what was read may be another file, put in its place.
+            if (created is not null && publisher is not null && Response.ContainmentGuard.RunningImage(pid) is { ImagePath: { } now } &&
+                !string.Equals(now, path, StringComparison.OrdinalIgnoreCase))
+                (publisher, adminOnly, unverified) = (null, false, true);
             return new ImageStanding(publisher is not null, publisher ?? "", adminOnly, isProtected, path, unverified) { ProcessCreatedUtc = created };
         }
         catch { return Unknown; }
     }
 
-    private static (string? Publisher, bool AdminOnly, bool Unverified) FileStanding(string path)
+    /// <summary>Null when the file could not be read in time (<see cref="BoundedRead"/>); the read goes on, and a later ask picks its answer up.</summary>
+    private static (string? Publisher, bool AdminOnly, bool Unverified)? FileStanding(string path)
     {
         long now = Environment.TickCount64;
         // Taken before the file is read, so a file swapped while it is verified does not match the stamp at the next look.
         var stamp = StampOf(path);
         if (Cache.TryGetValue(path, out var hit) && now - hit.Tick < CacheTtlMs && hit.Stamp == stamp)
             return (hit.Publisher, hit.AdminOnly, hit.Unverified);
-        var (state, publisher) = AuthenticodeVerifier.Inspect(path);
-        bool unverified = state == SignatureState.Unverified;
-        bool adminOnly = KernelPolicy.WriteRisk(path) is null;
-        if (Cache.Count >= CacheLimit) Cache.Clear();
-        Cache[path] = (publisher, adminOnly, unverified, now, stamp);
-        return (publisher, adminOnly, unverified);
+        return BoundedRead.Try($"standing|{path}|{stamp}", () =>
+        {
+            var (state, publisher) = AuthenticodeVerifier.Inspect(path);
+            bool unverified = state == SignatureState.Unverified;
+            bool adminOnly = KernelPolicy.WriteRisk(path) is null;
+            return (Publisher: publisher, AdminOnly: adminOnly, Unverified: unverified);
+        }, out var read) ? Keep(read) : null;
+
+        (string? Publisher, bool AdminOnly, bool Unverified) Keep((string? Publisher, bool AdminOnly, bool Unverified) answer)
+        {
+            if (Cache.Count >= CacheLimit) Cache.Clear();
+            Cache[path] = (answer.Publisher, answer.AdminOnly, answer.Unverified, now, stamp);
+            return answer;
+        }
     }
 }

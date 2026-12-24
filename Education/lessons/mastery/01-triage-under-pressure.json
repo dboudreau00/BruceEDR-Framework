@@ -12,7 +12,7 @@
     },
     {
       "heading": "Ask three things about each fire",
-      "text": "What is the next step that cannot be undone? An upload that finishes, an encryption that starts, a credential that is used on another machine. How long until it? Seconds, a minute, hours. And what is the cheapest action that stops it? Usually that is cutting the network or isolating the host, which can be reversed, not a long investigation.\n\nRank the fires by what can still be prevented and how soon, not by which looks scarier. An attack that has already done its harm, a credential dump that finished last hour, cannot be stopped by speed in the next minute, although it still needs containing. An attack that is about to do harm, a ransomware preparation with a minute to go, can."
+      "text": "What is the next step that cannot be undone? An upload that finishes, an encryption that starts, a credential that is used on another machine. How long until it? Seconds, a minute, hours. And what is the cheapest action that stops it? For an upload or a logon to another machine that is usually cutting the network or isolating the host. Encryption on this machine goes on without a network: only ending or freezing the program reaches it. Prefer what can be reversed, and do not start with a long investigation.\n\nRank the fires by what can still be prevented and how soon, not by which looks scarier. An attack that has already done its harm, a credential dump that finished last hour, cannot be stopped by speed in the next minute, although it still needs containing. An attack that is about to do harm, a ransomware preparation with a minute to go, can."
     },
     {
       "heading": "Acknowledge first, then act",
@@ -33,7 +33,7 @@
   ],
   "keyPoints": [
     "With two fires, rank by the next step that cannot be undone and how soon it comes.",
-    "Use the cheapest reversible action that stops it, such as cutting the network, before a long investigation.",
+    "Use the cheapest reversible action that stops it, such as cutting the network for an upload or freezing a program that is about to encrypt, before a long investigation.",
     "Acknowledge both so the team knows they are owned, then act on the nearest irreversible step.",
     "Check the other board every minute or two, and do not spend containment on the likely false positive.",
     "A handover carries facts with times, what was done, what is unchecked and what is next."
@@ -47,7 +47,7 @@
         "Whichever alert you opened first, because an analyst should finish what was started."
       ],
       "answer": 0,
-      "why": "The beacon is worth a response soon, and it has already been running for an hour, so a few minutes more cost little. The preparation has a window of about a minute before data is destroyed, and isolating is quick. Act there first, then come back to the beacon at once. How long something has been running is not the measure. What can still be prevented is."
+      "why": "The beacon is worth a response soon, and it has already been running for an hour, so a few minutes more cost little. The preparation has a window of about a minute before data is destroyed, and freezing or ending the program is quick. Act there first, then come back to the beacon at once. How long something has been running is not the measure. What can still be prevented is."
     },
     {
       "question": "You have two alerts and can act on only one right now. What is the best use of the first seconds?",

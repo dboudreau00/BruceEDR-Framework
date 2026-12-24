@@ -122,6 +122,21 @@ public static class SuspendLedger
     /// <summary>Drops the record of <paramref name="pid"/>: it was resumed or ended.</summary>
     internal static void Forget(int pid) => Change(list => list.RemoveAll(r => r.Pid == pid));
 
+    /// <summary>
+    /// Drops the records of processes that have ended, at the start of an engine: after a restart of the PC, or once a frozen program was
+    /// ended elsewhere, nothing is left to release, and every start still said that programs were suspended. The same pid with another
+    /// creation time is another process. One that cannot be looked at keeps its record.
+    /// </summary>
+    internal static void DropEnded(Func<int, long?> createdOf)
+    {
+        if (_health is not { Records: > 0, Problem: null }) return;
+        Change(list => list.RemoveAll(r =>
+        {
+            try { return createdOf(r.Pid) != r.Created; }
+            catch { return false; }
+        }));
+    }
+
     // Commit the intent before calling Windows. If this process dies before Released, the next
     // cleanup will preserve the uncertain count for manual review instead of repeating the call.
     // Returns false only when this process already has an interrupted release on record. A record that cannot be

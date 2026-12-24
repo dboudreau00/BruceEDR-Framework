@@ -18,6 +18,7 @@ namespace BruceEDR.Tests;
 /// a hub on a pipe with a random name, the companion through its own runner (<c>--console</c>), and loopback listeners for syslog and the
 /// webhook. No exe is started, no service is installed and the product's own pipe is never opened.
 /// </summary>
+[Collection("forwarder notice")]
 public sealed class ForwarderTests : IDisposable
 {
     private const string Secret = "fwd-s3cr3t-T0KEN-never-in-a-log-5531";
@@ -272,7 +273,7 @@ public sealed class ForwarderTests : IDisposable
         Volatile.Write(ref answer, 200);
         rig.Hub.Emit(Event(4));
         Assert.True(await WaitAsync(() => rig.Counter("webhookSent") == 1, 10000));
-        Assert.True(await WaitAsync(() => rig.Status().Status!.State == CompanionStates.Running, 10000));
+        Assert.True(await WaitAsync(() => rig.Status().Status?.State == CompanionStates.Running, 10000));
         // The report is sent from a thread-pool thread and travels over the pipe, so it can land just after the status flips.
         Assert.True(await WaitAsync(() => { lock (backend.Events) return backend.Events.Any(e => e.Event.Level == "INFO" && e.Event.Message.EndsWith("is working again", StringComparison.Ordinal)); }, 10000));
         Assert.Equal(4, rig.Counter("received"));
@@ -500,6 +501,29 @@ public sealed class ForwarderTests : IDisposable
         Assert.True(await WaitAsync(() => rig.Status().Status?.State == CompanionStates.Running, 10000), rig.LogText());
         rig.Hub.Emit(Event(2));
         Assert.True(await WaitAsync(() => syslog.Lines.Length == 1, 10000));
+    }
+
+    [Theory]
+    [InlineData("typo")]
+    [InlineData("missing")]
+    public async Task A_config_with_a_mistake_or_none_for_a_moment_keeps_the_outputs_that_run(string what)
+    {
+        using var syslog = new LineCatcher();
+        string cfg = WriteConfig(Telemetry(syslog: syslog));
+        var rig = NewRig(cfg);
+        rig.Start();
+        Assert.True(await rig.ReadyAsync());
+
+        if (what == "missing") File.Delete(cfg);
+        else
+        {
+            string text = File.ReadAllText(cfg);
+            Assert.Contains("\"tcp\"", text);
+            File.WriteAllText(cfg, text.Replace("\"tcp\"", "\"tpc\""));               // read as at a start, that is plain UDP
+        }
+        Assert.True(await WaitAsync(() => rig.LogText().Contains("keeping the outputs as they are"), 30000), rig.LogText());
+        rig.Hub.Emit(Event(1));
+        Assert.True(await WaitAsync(() => syslog.Lines.Length == 1, 30000), rig.LogText());
     }
 
     [Fact]
@@ -781,7 +805,7 @@ public sealed class ForwarderTests : IDisposable
     public void A_reload_that_switches_an_output_on_says_again_that_the_Forwarder_sends_it()
     {
         string cfg = Path.Combine(_dir, "core3.config.json");
-        void Write(bool syslogOn) => File.WriteAllText(cfg, JsonSerializer.Serialize(new Dictionary<string, object?>
+        void Write(bool syslogOn) => LiveConfig.Save(cfg, JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["detection"] = new { enableRuleEngine = false },
             ["intel"] = new { enabled = false },

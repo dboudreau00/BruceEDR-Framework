@@ -322,7 +322,7 @@
 
             <HeaderedContentControl Style="{StaticResource Page.Header}" Header="Dashboard" Tag="{Binding StatusText}">
                 <StackPanel Orientation="Horizontal">
-                    <Button Content="Set up and start" Style="{StaticResource Btn.Primary}" Margin="0,0,8,0"
+                    <Button Content="{Binding Idle.SetUpLabel}" AutomationProperties.Name="{Binding Idle.SetUpLabel}" Style="{StaticResource Btn.SetUp}" Margin="0,0,8,0"
                             Command="{Binding OpenSetupCommand}"
                             Visibility="{Binding ShowStartPrompt, Converter={StaticResource BoolToVis}}"/>
                     <Button Style="{StaticResource Btn.Secondary}" Command="{Binding RefreshCommand}"
@@ -517,7 +517,7 @@
                         <StackPanel Grid.ColumnSpan="2">
                             <TextBlock Text="Signals / sec" Style="{StaticResource Kpi.Label}" Margin="0,0,26,0"/>
                             <TextBlock Text="{Binding SignalRate}" Style="{StaticResource Kpi.Value}"/>
-                            <TextBlock Text="Current rate" Style="{StaticResource Kpi.Caption}"/>
+                            <TextBlock Text="{Binding Idle.RateCaption}" Style="{StaticResource Kpi.Caption}" TextWrapping="Wrap"/>
                         </StackPanel>
                         <TextBlock Grid.ColumnSpan="2" Text="&#xE81C;" Style="{StaticResource Icon}" FontSize="16" HorizontalAlignment="Right" VerticalAlignment="Top"
                                    Foreground="{StaticResource Brush.Safe}"/>
@@ -641,7 +641,8 @@
                                         <MenuItem Header="Explain in incident triage" Command="{Binding ExplainThreatCommand}">
                                             <MenuItem.Icon><TextBlock Text="&#xE945;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                         </MenuItem>
-                                        <MenuItem Header="Show on process map" Command="{Binding ShowThreatOnMapCommand}">
+                                        <MenuItem Header="Show on process map" Command="{Binding ShowThreatOnMapCommand}"
+                                                  ToolTip="{Binding MapTip}" ToolTipService.ShowOnDisabled="True">
                                             <MenuItem.Icon><TextBlock Text="&#xE8CE;" Style="{StaticResource Icon}" FontSize="12"/></MenuItem.Icon>
                                         </MenuItem>
                                         <Separator/>
@@ -848,8 +849,8 @@
                                 <Button Content="Show the service's events file" Style="{StaticResource Btn.Secondary}" Margin="0,14,0,0"
                                         HorizontalAlignment="Center" Command="{Binding OpenServiceEventsCommand}"
                                         ToolTip="{Binding ServiceWatch.EventsPath}"
-                                        Visibility="{Binding ShowIdleDetail, Converter={StaticResource BoolToVis}}"/>
-                                <Button Content="Set up and start" Style="{StaticResource Btn.Primary}" Margin="0,14,0,0" HorizontalAlignment="Center"
+                                        Visibility="{Binding ShowEventsButton, Converter={StaticResource BoolToVis}}"/>
+                                <Button Content="{Binding Idle.SetUpLabel}" AutomationProperties.Name="{Binding Idle.SetUpLabel}" Style="{StaticResource Btn.SetUp}" Margin="0,14,0,0" HorizontalAlignment="Center"
                                         Command="{Binding OpenSetupCommand}"
                                         Visibility="{Binding ShowStartPrompt, Converter={StaticResource BoolToVis}}"/>
                             </StackPanel>
@@ -964,7 +965,8 @@
                                                     AutomationProperties.Name="Explain in triage"
                                                     Command="{Binding DataContext.ExplainThreatCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
                                             <Button Style="{StaticResource Btn.Icon}" Content="&#xE8CE;" Margin="0,0,4,0"
-                                                    ToolTip="Show on map: jump to this process in the Process map"
+                                                    ToolTip="{Binding DataContext.MapTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    ToolTipService.ShowOnDisabled="True"
                                                     AutomationProperties.Name="Show on process map"
                                                     Command="{Binding DataContext.ShowThreatOnMapCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
                                             <Button x:Name="MoreButton" Style="{StaticResource Btn.Icon}" Content="&#xE712;"

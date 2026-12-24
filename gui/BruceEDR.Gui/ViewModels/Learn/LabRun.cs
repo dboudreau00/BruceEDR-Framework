@@ -5,6 +5,12 @@ using BruceEDR.Replay;
 
 namespace BruceEDR.Gui.ViewModels;
 
+/// <summary>
+/// One process of a recording. A long recording gives one pid to several programs, one after the other, so this is not keyed by pid.
+/// <see cref="Scored"/> says whether a rule gave it points, <see cref="Started"/> whether its start event was seen.
+/// </summary>
+public sealed record LabProcess(int Pid, string Name, int Events, bool Scored, bool Started);
+
 /// <summary>One step of a replay that scored: when, which process, what it did and which rules added points.</summary>
 public sealed record LabScoredStep(TimeSpan At, int Pid, string Process, string Event, IReadOnlyList<RuleHit> Hits, int Delta, int Score, string Verdict);
 
@@ -25,7 +31,7 @@ public sealed record LabResult
     public IReadOnlyDictionary<int, int> Scores { get; init; } = new Dictionary<int, int>();
     public IReadOnlyList<LabScoredStep> ScoredSteps { get; init; } = Array.Empty<LabScoredStep>();
     /// <summary>Per process: its name and how many events it was seen in, to say which ones did something and scored nothing.</summary>
-    public IReadOnlyDictionary<int, (string Name, int Events)> Seen { get; init; } = new Dictionary<int, (string, int)>();
+    public IReadOnlyList<LabProcess> Seen { get; init; } = Array.Empty<LabProcess>();
     /// <summary>The scenario's own expectations, each with null when it held or the reason it did not.</summary>
     public IReadOnlyList<(string Expectation, string? Unmet)> Expectations { get; init; } = Array.Empty<(string, string?)>();
 }
@@ -54,7 +60,8 @@ public static class LabRun
         var findings = new List<ReplayFinding>();
         var verdicts = new List<ReplayVerdict>();
         var scored = new List<LabScoredStep>();
-        var seen = new Dictionary<int, (string Name, int Events)>();
+        var seen = new List<LabProcess>();
+        var holder = new Dictionary<int, int>();   // pid -> its place in "seen" now
         int fed = 0;
         var covered = TimeSpan.Zero;
         bool stopped = false;
@@ -81,12 +88,24 @@ public static class LabRun
                 });
 
             string name = s.ProcessName.Length > 0 ? s.ProcessName : outcome.Hits.FirstOrDefault(h => h.Pid == s.Pid)?.ProcessName ?? "";
-            if (s.Pid > 0)
+            if (s.Pid > 0 && !ProcessRundown.Is(s))   // being named as a parent is not something it did
             {
-                seen[s.Pid] = seen.TryGetValue(s.Pid, out var was)
-                    ? (was.Name.Length > 0 ? was.Name : name, was.Events + 1)
-                    : (name, 1);
+                bool start = s.Kind == SignalKind.ProcessStart;
+                // A second start for a pid, or a start under another name, is the next program that was given the pid.
+                if (holder.TryGetValue(s.Pid, out int at) && !(start && (seen[at].Started
+                        || (name.Length > 0 && seen[at].Name.Length > 0 && !name.Equals(seen[at].Name, StringComparison.OrdinalIgnoreCase)))))
+                {
+                    var was = seen[at];
+                    seen[at] = was with { Name = was.Name.Length > 0 ? was.Name : name, Events = was.Events + 1, Started = was.Started || start };
+                }
+                else
+                {
+                    holder[s.Pid] = seen.Count;
+                    seen.Add(new LabProcess(s.Pid, name, 1, false, start));
+                }
             }
+            foreach (var h in outcome.Hits)
+                if (h.Points > 0 && holder.TryGetValue(h.Pid, out int scorer)) seen[scorer] = seen[scorer] with { Scored = true };
 
             var lines = ExerciseSession.LinesFor(0, step.At, step, outcome).ToList();
             foreach (var line in lines)

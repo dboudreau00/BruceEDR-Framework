@@ -60,15 +60,23 @@ public sealed class ScoutService : IScoutService
         return new ScoutService(configPath, paths, unlocker, unlock, emit ?? file.Append, via, now, installDirectory, companion);
     }
 
-    private BruceConfig LoadConfig()
+    private BruceConfig LoadConfig() => LoadConfig(out _);
+
+    private BruceConfig LoadConfig(out bool unreadable)
     {
-        try { return ConfigLoader.Load(_configPath ?? "", strict: false); }
-        catch { return new BruceConfig(); }
+        unreadable = false;
+        try { return ConfigLoader.Load(_configPath ?? "", strict: true); }
+        catch { unreadable = true; return new BruceConfig(); }
     }
 
+    /// <summary>
+    /// What Scout does now. While the running Scout reports, its mode, switches and counts are the ones it reported: it keeps the settings
+    /// it had when it refuses a changed file, so the file on disk says only what was saved. With none running, the file is all there is.
+    /// </summary>
     public ScoutStatus Status()
     {
-        var cfg = LoadConfig();
+        var cfg = LoadConfig(out bool unreadable);
+        cfg.Scout = ScoutShared.WithStarterRules(cfg.Scout, _installDirectory);
         var statusFile = ReadStatusFile();
         var lockdown = ScoutShared.LockdownOf(new ScoutLockdownStore(_paths), statusFile?.Status?.Lockdown?.Drift ?? Array.Empty<string>());
         var issues = ScoutValidation.Validate(cfg.Scout, new ScoutValidationContext
@@ -89,23 +97,41 @@ public sealed class ScoutService : IScoutService
         if (cfg.Scout.AllowCustomCommands && !ack) problems.Add("custom commands are switched on in the config but not acknowledged, so RunCommand steps are skipped");
         if (_paths.LockProblem() is { } squatted) problems.Add(squatted);
         if (fresh) problems.AddRange(statusFile!.Status!.Problems.Where(p => !problems.Contains(p)));
+        string mode = ScoutValidation.CanonicalMode(cfg.Scout.Mode, ScoutModes.Off);
+        int armed = rules.Count(r => ScoutPlanner.EffectiveMode(cfg.Scout, r) == ScoutModes.Armed);
+        int dryRun = rules.Count(r => ScoutPlanner.EffectiveMode(cfg.Scout, r) == ScoutModes.DryRun);
+        var running = fresh ? statusFile!.Status! : null;
+        if (running is not null && (running.Mode != mode || running.AllowHostActions != cfg.Scout.AllowHostActions || running.ArmedRules != armed || running.DryRunRules != dryRun)
+            && SavedBefore(statusFile!.WrittenUtc - TimeSpan.FromSeconds(10)))
+            problems.Add("the running Scout has not taken over the saved settings: it refuses a config with an error in it and keeps what it had. " +
+                         "What is shown here is what runs; 'BruceEDR.Scout.exe --doctor' says what is wrong with the file");
         return new ScoutStatus
         {
             Watching = fresh && statusFile!.Status!.Watching,
-            NotWatchingReason = fresh ? statusFile!.Status!.NotWatchingReason : NoEngineReason(),
+            // With Scout off there is nothing to watch: that is "off", not an alarm on every page, also on a PC the companion was
+            // never installed on or was removed from (its last status file stays behind). A config that cannot be read is not "off".
+            NotWatchingReason = fresh ? statusFile!.Status!.NotWatchingReason
+                : mode == ScoutModes.Off && !unreadable ? ScoutStatus.OffReason
+                : NoEngineReason(),
             EngineHost = fresh ? statusFile!.Status!.EngineHost : "",
-            Mode = ScoutValidation.CanonicalMode(cfg.Scout.Mode, ScoutModes.Off), AllowHostActions = cfg.Scout.AllowHostActions,
-            ArmedRules = rules.Count(r => ScoutPlanner.EffectiveMode(cfg.Scout, r) == ScoutModes.Armed),
-            DryRunRules = rules.Count(r => ScoutPlanner.EffectiveMode(cfg.Scout, r) == ScoutModes.DryRun),
-            InvalidRules = invalid.Count, Names = rules.SelectMany(r => r.Names).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-            CustomCommandsSwitch = cfg.Scout.AllowCustomCommands, CustomCommandsAcknowledged = ack,
-            CustomCommandsActive = cfg.Scout.AllowCustomCommands && ack && cfg.Scout.AllowHostActions,
+            Mode = running?.Mode ?? mode, AllowHostActions = running?.AllowHostActions ?? cfg.Scout.AllowHostActions,
+            ArmedRules = running?.ArmedRules ?? armed, DryRunRules = running?.DryRunRules ?? dryRun, InvalidRules = running?.InvalidRules ?? invalid.Count,
+            Names = running?.Names ?? rules.SelectMany(r => r.Names).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            CustomCommandsSwitch = running?.CustomCommandsSwitch ?? cfg.Scout.AllowCustomCommands, CustomCommandsAcknowledged = ack,
+            CustomCommandsActive = (running?.CustomCommandsSwitch ?? cfg.Scout.AllowCustomCommands) && ack && (running?.AllowHostActions ?? cfg.Scout.AllowHostActions),
             PowerOffAcknowledged = new ScoutPowerOffAckStore(_paths).IsAcknowledged, PowerOffOverrideRules = ScoutValidation.OverrideRules(cfg.Scout),
             PowerOffHeldBack = new ScoutBootLoop(_paths).Held().Select(ScoutBootLoop.Banner).ToArray(),
             HostActionRunsLastHour = history.Count(r => now - r.TriggeredUtc < TimeSpan.FromHours(1) && ScoutHistoryStore.CountsAgainstCap(r)),
-            MaxHostActionRunsPerHour = cfg.Scout.MaxHostActionRunsPerHour,
+            MaxHostActionRunsPerHour = running?.MaxHostActionRunsPerHour ?? cfg.Scout.MaxHostActionRunsPerHour,
             Lockdown = lockdown, LastRun = history.FirstOrDefault(), UnlockRetryAfterSeconds = _unlock.RetryAfterSeconds(now), Problems = problems
         };
+    }
+
+    /// <summary>True when the config file is older than <paramref name="whenUtc"/>, so a running Scout has had the time to take it over.</summary>
+    private bool SavedBefore(DateTime whenUtc)
+    {
+        try { return File.GetLastWriteTimeUtc(_configPath ?? "") < whenUtc; }
+        catch { return false; }
     }
 
     /// <summary>Why nothing is watching, from what the companion's own status file says (never from asking Windows or the pipe).</summary>

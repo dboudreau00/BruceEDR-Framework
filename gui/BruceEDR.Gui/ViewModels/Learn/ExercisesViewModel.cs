@@ -734,7 +734,7 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         ActionLevel = "plain";
         try
         {
-            var date = DateOnly.FromDateTime(_clock.UtcNow);
+            var date = DateOnly.FromDateTime(_clock.UtcNow.ToLocalTime());   // the learner's own day, not UTC's
             var (report, machine) = await Task.Run(() => (ExerciseReportBuilder.Build(session, date, _source.Version), _source.Machine()));
             _report = report;
             _machine = machine;
@@ -917,6 +917,7 @@ public sealed class ExercisesViewModel : ScoutObservable, IDisposable
         ActionLine = "";
         SaveLine = "";
         ProgressLine = "";
+        ChoiceNote = "";   // "An exercise is running" was about the one that has just been left
         Stage = ExerciseStage.Choosing;
         ApplyPending();
     }

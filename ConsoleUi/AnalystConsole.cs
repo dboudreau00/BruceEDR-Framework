@@ -74,7 +74,7 @@ public sealed class AnalystConsole : IDisposable
         {
             case "help" or "?": PrintHelp(); return false;
             case "list" or "ls": RenderList(arg.Equals("all", StringComparison.OrdinalIgnoreCase)); return false;
-            case "info": _log.Raw(_host.Info(ResolvePid(arg)).Message); return false;
+            case "info": { var (pid, gen) = ResolveTarget(arg); _log.Raw(_host.Info(pid, gen).Message); return false; }
             case "resume": { var (pid, gen) = ResolveTarget(arg); Report(_host.Resume(pid, gen)); return false; }
             case "suspend": { var (pid, gen) = ResolveTarget(arg); Report(_host.Suspend(pid, gen)); return false; }
             case "kill": { var (pid, gen) = ResolveTarget(arg); KillWithConfirm(pid, gen); return false; }
@@ -103,7 +103,7 @@ public sealed class AnalystConsole : IDisposable
                 return false;
 
             // --- v2 -----------------------------------------------------------
-            case "tree" or "lineage": RenderLineage(ResolvePid(arg)); return false;
+            case "tree" or "lineage": { var (pid, gen) = ResolveTarget(arg); RenderLineage(pid, gen); return false; }
             case "attack" or "mitre": RenderAttack(); return false;
             case "rules": RenderRules(arg); return false;
             case "intel": RenderIntel(); return false;
@@ -111,7 +111,7 @@ public sealed class AnalystConsole : IDisposable
             case "metrics": _log.Raw(_host.Metrics.ToPrometheusText()); return false;
             case "vault": Vault(arg); return false;
             case "isolate": Isolate(arg); return false;
-            case "triage": Triage(ResolvePid(arg)); return false;
+            case "triage": { var (pid, gen) = ResolveTarget(arg); Triage(pid, gen); return false; }
             case "replay": Replay(arg); return false;
             case "api":
                 if (_api is null) _log.Raw("  API Studio is not available in this mode.");
@@ -161,8 +161,6 @@ public sealed class AnalystConsole : IDisposable
         Report(_host.Kill(pid, generation));
     }
 
-    private int ResolvePid(string arg) => ResolveTarget(arg).Pid;
-
     /// <summary>
     /// The pid an argument names, and the generation of the listed profile when it names a listing entry. A
     /// bare pid:N has no generation (0): it means whatever BruceEDR follows under that pid now.
@@ -189,8 +187,22 @@ public sealed class AnalystConsole : IDisposable
 
     // ------------------------------------------------------------------ v2 views
 
-    private void RenderLineage(int pid)
+    /// <summary>
+    /// True, having said so, when a listing entry's process has ended. The process tree and the triage collector read whatever
+    /// runs under the pid now, which may be another program.
+    /// </summary>
+    private bool Gone(int pid, long generation)
     {
+        if (generation == 0) return false;   // a bare pid:N means whatever runs under it now
+        if (_host.ListProfiles(onlyContained: false).Any(p => p.Pid == pid && p.Generation == generation && !p.Exited)) return false;
+        _log.Raw($"  that process has ended or is no longer listed, and pid {pid} may belong to another program now, so nothing was read. " +
+                 $"'info' still shows what was recorded; 'pid:{pid}' asks about whatever has the pid now.");
+        return true;
+    }
+
+    private void RenderLineage(int pid, long generation)
+    {
+        if (Gone(pid, generation)) return;
         string lineage = _host.Lineage(pid);
         _log.Raw("  " + (string.IsNullOrEmpty(lineage)
             ? $"no lineage recorded for pid {pid} (the process tree only sees starts observed since the agent began)"
@@ -359,9 +371,14 @@ public sealed class AnalystConsole : IDisposable
         }
 
         var allow = _composition!.Config.Response.IsolationAllowlist ?? Array.Empty<string>();
-        _log.Raw($"  This blocks ALL network traffic except {allow.Length} allowlisted address(es).");
         if (allow.Length == 0)
-            _log.Raw("  The allowlist is EMPTY: you will lose any remote session to this machine.");
+        {
+            _log.Raw("  isolation is refused while response.isolationAllowlist is empty, because it would cut every remote session, yours included.");
+            _log.Raw("  Add at least one management address to it first.");
+            return;
+        }
+        _log.Raw($"  This blocks network traffic that no allow rule covers, except to and from {allow.Length} allowlisted address(es).");
+        _log.Raw("  Programs and services with an allow rule of their own, and connections already open, keep their network.");
         Console.Write("  type 'yes' to isolate this host: ");
         string? confirm;
         try { confirm = Console.ReadLine(); } catch { confirm = null; }
@@ -373,11 +390,14 @@ public sealed class AnalystConsole : IDisposable
         Report(isolation.Isolate(allow));
     }
 
-    private void Triage(int pid)
+    private void Triage(int pid, long generation)
     {
         if (_composition is null) { _log.Raw("  triage collection is not available in this mode."); return; }
         string dir = Composition.ResolvePath(_composition.Config.Response.TriageOutputPath);
-        var snapshot = _host.ListProfiles(onlyContained: false).FirstOrDefault(p => p.Pid == pid);
+        if (Gone(pid, generation)) return;
+        // The running process first: an ended one that held the pid before it may still be listed.
+        var snapshot = _host.ListProfiles(onlyContained: false).Where(p => p.Pid == pid && (generation == 0 || p.Generation == generation))
+            .OrderBy(p => p.Exited).FirstOrDefault();
         var result = new TriageCollector().Collect(pid, dir, snapshot);
         _log.Raw(result.Ok
             ? $"  triage package: {result.ZipPath} ({result.Bytes} bytes, " +
@@ -429,7 +449,7 @@ public sealed class AnalystConsole : IDisposable
                 return;
             case "test" when parts.Length > 1:
             {
-                var cfg = _composition!.Config.Scout;
+                var cfg = BruceEDR.Scout.ScoutShared.WithStarterRules(_composition!.Config.Scout, BruceEDR.Scout.ScoutShared.InstallDirectory());
                 string name = parts[1];
                 var rules = cfg.Rules.Where(r => r.Names.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase))).ToArray();
                 if (rules.Length == 0) { _log.Raw($"  No Scout rule watches '{name}'. Names are exact file names such as mimikatz.exe."); return; }

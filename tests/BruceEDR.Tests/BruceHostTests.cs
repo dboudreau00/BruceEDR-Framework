@@ -70,6 +70,7 @@ public sealed class BruceHostTests : IDisposable
         public void Emit(BruceEvent e) { lock (_events) _events.Add(e); }
         public void Dispose() { }
         public bool Any(Func<BruceEvent, bool> match) { lock (_events) return _events.Any(match); }
+        public int Count(Func<BruceEvent, bool> match) { lock (_events) return _events.Count(match); }
     }
 
     /// <summary>Polls until <paramref name="condition"/> holds or the budget expires.</summary>
@@ -142,6 +143,27 @@ public sealed class BruceHostTests : IDisposable
         Assert.True(WaitFor(() => host.SignalsProcessed >= 1), "signal never processed");
         Assert.True(WaitFor(() => host.TrackedProcesses() == 1), "engine never saw the process");
         Assert.Equal(1, engine.TrackedProcesses);
+    }
+
+    [Fact]
+    public void An_exclusion_added_to_Defender_is_logged_once_and_reading_or_removing_one_is_not()
+    {
+        var sink = new RecordingSink();
+        var host = NewHost(out _, sink: sink);
+        host.Start();
+        Signal Write(string value, string detail) => new()
+        {
+            Kind = SignalKind.RegistryWrite, Pid = 4242, ProcessName = "MsMpEng.exe", Detail = detail, RegistryValue = value,
+            RegistryKey = @"HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\" + value
+        };
+        host.Submit(Write(@"C:\Old", "delete-value"));
+        host.Submit(Write(@"C:\Users\Public", "set-value"));
+        host.Submit(Write(@"C:\Users\Public", "set-value"));
+        host.Submit(Write(@"C:\Last", "set-value"));
+
+        Assert.True(WaitFor(() => sink.Any(e => e.Message.Contains(@"Defender: C:\Last.", StringComparison.Ordinal))), "never logged");
+        Assert.Equal(1, sink.Count(e => e.Message.Contains(@"Defender: C:\Users\Public.", StringComparison.Ordinal)));
+        Assert.False(sink.Any(e => e.Message.Contains(@"C:\Old", StringComparison.Ordinal)));
     }
 
     [Fact]

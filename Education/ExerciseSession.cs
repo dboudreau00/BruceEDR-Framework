@@ -348,6 +348,9 @@ public sealed class ExerciseSession
                 break;
             case LearnerActionKind.Contain:
                 if (action is not { } a) return Refuse("Say how to contain it.");
+                // Before the first step there is nothing to read, so a choice made then would be a guess graded as a zero-second response.
+                // Asked of a harmless incident too, or the refusal would tell the two apart.
+                if (_elapsed < t.AttackStartsAt) return Refuse("Nothing to contain has happened in this incident yet: read the console first.");
                 if (ExerciseCatalog.NeedsPid(a) && pid is null) return Refuse($"{a} needs the pid of the process.");
                 if (t.ContainedAt is not null && !t.Incident.Info.FalsePositive) return Refuse("It is already contained.");
                 if (t.Incident.Info.FalsePositive)

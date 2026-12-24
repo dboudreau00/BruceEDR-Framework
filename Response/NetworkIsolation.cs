@@ -133,6 +133,12 @@ public sealed class NetworkIsolation
                 "refusing to isolate: allowlist contains entries that are not an IP address, CIDR, " +
                 "address range or netsh keyword: " + string.Join(", ", invalid.Select(Quote)));
 
+        // The allow rules below are local rules. Where Group Policy has Windows ignore those, the block would cut the allowlist off as
+        // well, or do nothing at all, and either would be reported as an isolated PC.
+        if ((LocalRulesIgnored ?? ComFirewallRuleStore.LocalRulesIgnored)() is { } ignored)
+            return ActionResult.Fail($"refusing to isolate: {ignored}, so neither the allowlist nor the block could be relied on. Nothing was changed. " +
+                                     "Isolate this PC through that policy, or at the network.");
+
         var commands = BuildIsolateCommands(allowed);
 
         lock (_opGate)
@@ -141,7 +147,15 @@ public sealed class NetworkIsolation
             // here can never leave the host blocked without its allowlist in place.
             for (int i = 0; i < commands.Count; i++)
             {
-                if (RunNetsh(commands[i], out string detail, out _)) continue;
+                string detail;
+                if (ReplacesRule(commands[i]) is { } replace)
+                {
+                    // The PC may be isolated already, with other addresses: a second rule beside the old one would leave those allowed.
+                    // netsh rewrites the rule in place, or says that there is none yet.
+                    if (Netsh(replace, out detail, out int exitCode)) continue;
+                    if (exitCode > 0 && Netsh(commands[i], out detail, out _)) continue;
+                }
+                else if (Netsh(commands[i], out detail, out _)) continue;
 
                 _log.Action($"isolation aborted at step {i + 1}/{commands.Count}: {detail}");
                 return ActionResult.Fail(AbortMessage(commands, i, detail));
@@ -157,7 +171,7 @@ public sealed class NetworkIsolation
                 };
             }
         }
-        WriteAppliedMarker();
+        _marked = (WriteMarker ?? WriteAppliedMarker)();
 
         _log.Action($"host isolated; allowlist: {(allowed.Count == 0 ? "(none)" : string.Join(", ", allowed))}");
         return ActionResult.Success(
@@ -182,14 +196,36 @@ public sealed class NetworkIsolation
         catch { return false; }
     }
 
-    private void WriteAppliedMarker()
+    private bool WriteAppliedMarker()
     {
         try
         {
             using var key = Registry.LocalMachine.CreateSubKey(MarkerKey);
             key.SetValue(MarkerValue, _clock.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            return true;
         }
-        catch (Exception ex) { _log.Error("isolation marker (an uninstall will not lift this isolation by itself)", ex); }
+        catch (Exception ex) { _log.Error("isolation marker (an uninstall will not lift this isolation by itself)", ex); return false; }
+    }
+
+    private volatile bool _marked;
+
+    /// <summary>
+    /// Whether BruceEDR has this PC isolated, whichever of its programs did it and whether or not it has been restarted since. The marker
+    /// says so; what this instance remembers counts only when it could not write the marker.
+    /// </summary>
+    public bool HostIsolated => (ReadMarker ?? WasAppliedByBruceEdr)() || (State.Active && !_marked);
+
+    /// <summary>Test seams: stand-ins for the registry marker, for netsh (true, or its text and exit code) and for the policy check.</summary>
+    internal Func<bool>? WriteMarker { get; init; }
+    internal Func<bool>? ReadMarker { get; init; }
+    internal Func<string[], (bool Ok, string Detail, int ExitCode)>? NetshCommand { get; init; }
+    internal Func<string?>? LocalRulesIgnored { get; init; }
+
+    private bool Netsh(string[] args, out string detail, out int exitCode)
+    {
+        if (NetshCommand is null) return RunNetsh(args, out detail, out exitCode);
+        (bool ok, detail, exitCode) = NetshCommand(args);
+        return ok;
     }
 
     private static void ClearAppliedMarker()
@@ -300,6 +336,11 @@ public sealed class NetworkIsolation
                "and are removed by Release()." +
                (firewallTurnedOn ? " The Windows Firewall was switched on before the failure and was left on." : "");
     }
+
+    /// <summary>The command that rewrites the allow rule <paramref name="add"/> would add, or null when it adds none.</summary>
+    internal static string[]? ReplacesRule(string[] add)
+        => add is ["advfirewall", "firewall", "add", "rule", var name, var dir, _, var remote, ..]
+            ? new[] { "advfirewall", "firewall", "set", "rule", name, dir, "new", remote, "enable=yes" } : null;
 
     internal static IReadOnlyList<string[]> BuildIsolateCommands(IReadOnlyList<string> allowed)
     {

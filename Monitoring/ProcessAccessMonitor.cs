@@ -49,11 +49,9 @@ public sealed class ProcessAccessMonitor : IDisposable, IMonitorHealth
     /// <summary>PROCESS_TERMINATE, synthesised when a terminate event carries no mask.</summary>
     private const uint ProcessTerminateRight = 0x0001;
 
-    /// <summary>
-    /// Sentinel for "the payload had no access mask". Distinguishable from a genuine
-    /// zero mask, which is a valid (if useless) request.
-    /// </summary>
-    private const uint AccessAbsent = 0xFFFF_FFFF;
+    // Whether a field was there is asked of the event, never read off a value: a caller may ask for any mask, 0xFFFFFFFF included.
+    private static readonly string[] MaskFields = { "DesiredAccess", "desiredAccess", "AccessMask", "GrantedAccess", "Access" };
+    private static readonly string[] TargetFields = { "TargetProcessId", "TargetProcessID", "TargetPid", "TargetProcessIdentifier" };
 
     /// <summary>
     /// How many consecutive unparseable events to tolerate before concluding the
@@ -84,6 +82,7 @@ public sealed class ProcessAccessMonitor : IDisposable, IMonitorHealth
     // Touched only from the single pump thread.
     private int _unparseable;
     private bool _degraded;
+    private bool _schemaRead;
 
     /// <param name="emit">Sink for produced signals. Called on the ETW pump thread.</param>
     /// <param name="log">Diagnostics.</param>
@@ -128,7 +127,7 @@ public sealed class ProcessAccessMonitor : IDisposable, IMonitorHealth
         }
     }
 
-    private void OnEvent(TraceEvent data)
+    internal void OnEvent(TraceEvent data)
     {
         if (_degraded) return;
         if (data.ProviderGuid != AuditApiProvider) return;
@@ -137,19 +136,21 @@ public sealed class ProcessAccessMonitor : IDisposable, IMonitorHealth
         if (kind == AccessKind.Other) return;
 
         int targetPid = ReadTargetPid(data, kind);
-        uint access = EtwSessionSupport.GetUInt32(data, AccessAbsent,
-            "DesiredAccess", "desiredAccess", "AccessMask", "GrantedAccess", "Access");
-
-        if (targetPid <= 0 || (access == AccessAbsent && kind != AccessKind.Terminate))
+        bool hasMask = EtwSessionSupport.Payload(data, MaskFields) is not null;
+        bool hasTarget = targetPid > 0 || EtwSessionSupport.Payload(data, TargetFields) is not null;
+        if (!hasTarget || (!hasMask && kind != AccessKind.Terminate))
         {
             NoteUnparseable();
             return;
         }
 
-        _unparseable = 0;
+        // One event that could be read settles that this build's schema is understood, for as long as the session lives.
+        _schemaRead = true;
+        if (targetPid <= 0) return;
 
         // A terminate event without a mask still means exactly one thing.
-        if (access == AccessAbsent) access = ProcessTerminateRight;
+        uint access = hasMask ? EtwSessionSupport.GetUInt32(data, 0, MaskFields) : ProcessTerminateRight;
+        if (kind == AccessKind.OpenThread) access = MonitorSupport.ThreadAccessAsProcessAccess(access);
 
         // Self-access is constant and benign: almost every API that takes a process
         // handle is called on GetCurrentProcess() first.
@@ -219,8 +220,7 @@ public sealed class ProcessAccessMonitor : IDisposable, IMonitorHealth
     /// </summary>
     private static int ReadTargetPid(TraceEvent data, AccessKind kind)
     {
-        int pid = EtwSessionSupport.GetInt32(data, 0,
-            "TargetProcessId", "TargetProcessID", "TargetPid", "TargetProcessIdentifier");
+        int pid = EtwSessionSupport.GetInt32(data, 0, TargetFields);
         if (pid > 0) return pid;
 
         if (kind == AccessKind.Terminate)
@@ -243,7 +243,7 @@ public sealed class ProcessAccessMonitor : IDisposable, IMonitorHealth
     /// </summary>
     private void NoteUnparseable()
     {
-        if (++_unparseable < UnparseableBudget) return;
+        if (_schemaRead || ++_unparseable < UnparseableBudget) return;
         _degraded = true;
         // A coverage gap the operator must be able to see, not an INFO line: the dashboard
         // shows it through the monitor's health.
@@ -263,13 +263,24 @@ public sealed class ProcessAccessMonitor : IDisposable, IMonitorHealth
         var old = _session;
         _session = null;
         try { old?.Dispose(); } catch { }
+
+        // The restart reports the monitor as running, so it has to look at events again. This runs on the pump thread, which is
+        // the only one that touches these.
+        _degraded = _schemaRead = false;
+        _unparseable = 0;
         Start();
         if (_disposed) Dispose();
     }
 
+    private readonly EventClock _eventClock = new();
+
     private void Guard(Action action)
     {
-        try { action(); }
+        try
+        {
+            EtwSessionSupport.KeepInStep(_eventClock, _session);
+            action();
+        }
         catch (Exception ex) { _log.Error("process-access ETW event handler", ex); }
     }
 

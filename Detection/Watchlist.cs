@@ -340,13 +340,22 @@ public sealed class Watchlist
             }
 
             // Safety valve: never hand a containment action for a core OS process to the
-            // response worker. Report it, loudly, as a Warn instead.
-            bool downgrade = e.Action == WatchAction.Quarantine && IsProtected(name);
+            // response worker. Report it, loudly, as a Warn instead. An entry that names one file by path or hash is
+            // carried out when a standard user could have put that file there: that is no Windows process, only its name.
+            bool downgrade = e.Action == WatchAction.Quarantine && IsProtected(name) &&
+                             !(e.Kind is WatchMatchKind.Path or WatchMatchKind.Hash && IsLookAlike(path));
             var action = downgrade ? WatchAction.Warn : e.Action;
             return new WatchHit(e, Describe(e, downgrade), action, downgrade);
         }
         return null;
     }
+
+    /// <summary>
+    /// A file under a protected name that Windows cannot have put there, judged as the containment guard judges it before it acts.
+    /// Without a full path nothing is known, so the name decides. Asked on the detection thread, about a file its program may have locked.
+    /// </summary>
+    public static bool IsLookAlike(string imagePath)
+        => Path.IsPathFullyQualified(imagePath) && Response.ContainmentGuard.RiskInTime(imagePath) is not null;
 
     /// <summary>True when the name is a Windows process that must never be contained.</summary>
     public static bool IsProtected(string processName)

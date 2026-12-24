@@ -265,7 +265,7 @@ public sealed class CompanionRunnerTests : IDisposable
         Assert.Equal(1, c.Stopped);
         Assert.Equal("stopping", CompanionStatusFile.Read(_paths, "scout").Status!.State);
         Assert.True(File.Exists(_paths.LogFile("scout")));
-        Assert.Contains("starting", File.ReadAllText(_paths.LogFile("scout")));
+        Assert.Contains("starting", LiveConfig.ReadLog(_paths.LogFile("scout")));
         Assert.Contains("is running", o.ToString());
     }
 
@@ -325,7 +325,7 @@ public sealed class CompanionRunnerTests : IDisposable
         impostorStop.Cancel();
         try { await impostor.WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
 
-        var lines = File.ReadAllLines(_paths.LogFile("scout")).Where(l => l.Contains("refused the pipe")).ToArray();
+        var lines = LiveConfig.ReadLog(_paths.LogFile("scout")).Split('\n').Where(l => l.Contains("refused the pipe")).ToArray();
         string line = Assert.Single(lines);
         Assert.Contains(" WARN ", line);
         Assert.Contains($"refused the pipe '{pipe}': the pipe's server is 'powershell.exe', not BruceEDR", line);
@@ -372,7 +372,7 @@ public sealed class CompanionRunnerTests : IDisposable
 
         Assert.Equal(2, await CompanionRunner.Run(new[] { "--console" }, c, env));
 
-        Assert.Contains("the config is not trusted", File.ReadAllText(_paths.LogFile("scout")));
+        Assert.Contains("the config is not trusted", LiveConfig.ReadLog(_paths.LogFile("scout")));
         Assert.Equal(1, c.Stopped);
     }
 
@@ -487,10 +487,17 @@ public sealed class CompanionRunnerTests : IDisposable
         /// <summary>How many of the next <c>sc start</c> calls fail (the service does not respond), leaving the service stopped.</summary>
         public int StartFails;
         public readonly List<string> Calls = new();
+        /// <summary>Another program has the deleted service open: this many more calls that change or create it answer 1072, then it is gone.</summary>
+        public int HeldOpenFor;
 
         public (int, string) Run(string tool, string[] args)
         {
             Calls.Add(args[0]);
+            if (HeldOpenFor > 0 && args[0] is "config" or "create")
+            {
+                if (--HeldOpenFor == 0) State = null;
+                return (1072, "The specified service has been marked for deletion.");
+            }
             switch (args[0])
             {
                 case "query":
@@ -559,6 +566,73 @@ public sealed class CompanionRunnerTests : IDisposable
         Assert.Equal(0, Installer(scm, memory, again).Install(d, InstalledExe, InstalledConfig, afterUpgrade: true));
         Assert.Equal(4, scm.State);
         Assert.Contains("No record", again.ToString());
+    }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(int.MaxValue, false)]
+    public void An_install_waits_for_a_service_another_program_holds_open_and_says_what_to_close(int calls, bool installed)
+    {
+        var d = new FakeCompanion().Descriptor;
+        var scm = new FakeScm { State = 1, HeldOpenFor = calls };
+        var error = new StringWriter();
+        int asked = 0;
+        var installer = new CompanionServiceInstaller(new StringWriter(), error, scm.Run, waitCheck: _ => installed || ++asked < 3, memory: new FakeMemory());
+
+        int rc = installer.Install(d, InstalledExe, InstalledConfig);
+
+        if (installed)
+        {
+            Assert.Equal(0, rc);
+            Assert.Equal(4, scm.State);
+            Assert.Contains("create", scm.Calls);
+            return;
+        }
+        Assert.Equal(1072, rc);
+        Assert.Contains("Close the Services window", error.ToString());
+        Assert.Contains("--install", error.ToString());
+    }
+
+    [Fact]
+    public async Task A_line_written_while_a_program_reads_the_log_is_not_lost()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "bruce-companion-log-" + Guid.NewGuid().ToString("N") + ".log");
+        try
+        {
+            using var log = new CompanionLog(path, null);
+            log.Info("before");
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) log.Warn("while it is read");
+            // Nothing else is written: the log tries again by itself.
+            string Text()
+            {
+                using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                return reader.ReadToEnd();
+            }
+            for (int i = 0; i < 600 && !Text().Contains("while it is read"); i++) await Task.Delay(50);
+            Assert.Equal(2, Text().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        }
+        finally { try { File.Delete(path); } catch { } }
+    }
+
+    [Fact]
+    public void A_status_file_this_account_may_not_read_is_not_taken_for_a_companion_that_is_not_installed()
+    {
+        var paths = CompanionTestKit.TempPaths(Path.Combine(Path.GetTempPath(), "bruce-status-" + Guid.NewGuid().ToString("N")));
+        Assert.Equal(CompanionFreshness.Missing, CompanionStatusFile.Read(paths, "forwarder").Freshness);
+        Assert.True(CompanionStatusFile.TryWrite(paths, new CompanionStatus { Name = "forwarder", WrittenUtc = DateTime.UtcNow }, out var problem), problem);
+        string file = paths.StatusFile("forwarder");
+        var nobody = new System.Security.AccessControl.FileSecurity();
+        nobody.SetAccessRuleProtection(true, false);
+        nobody.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier("S-1-5-18"),
+            System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+        var before = new FileInfo(file).GetAccessControl();
+        new FileInfo(file).SetAccessControl(nobody);
+        try { Assert.Equal(CompanionFreshness.Unreadable, CompanionStatusFile.Read(paths, "forwarder").Freshness); }
+        finally
+        {
+            before.SetAccessRuleProtection(false, false);
+            try { new FileInfo(file).SetAccessControl(before); Directory.Delete(Path.GetDirectoryName(file)!, true); } catch { }
+        }
     }
 
     [Fact]
@@ -896,6 +970,43 @@ public sealed class CompanionRunnerTests : IDisposable
 
         Assert.Equal(3, rc);
         Assert.Contains("passed-through", o.ToString());
+    }
+
+    /// <summary>
+    /// A companion works in its own folder. A name typed against the folder the person is in was looked for there instead: a scan of a
+    /// file in Downloads said there is no such file, and a relative --config ran on the built-in defaults and said the outputs are off.
+    /// </summary>
+    [Fact]
+    public void A_file_name_typed_for_a_companions_command_means_the_folder_the_person_is_in()
+    {
+        const string here = @"C:\Users\sam\Downloads";
+        string[] Full(params string[] args) => CompanionPassThrough.WithFullPaths(args, here);
+
+        Assert.Equal(new[] { "--scan", here + @"\setup.exe", "--config", @"C:\Users\sam\my.json" }, Full("--scan", "setup.exe", "--config", @"..\my.json"));
+        Assert.Equal(new[] { "--SUBMIT", here + @"\in\a b.zip", "--service", "virustotal", "--yes" }, Full("--SUBMIT", @"in\a b.zip", "--service", "virustotal", "--yes"));
+        Assert.Equal(new[] { "--lookup", here + @"\setup.exe" }, Full("--lookup", "setup.exe"));
+
+        // Not a file name, or already a full one: passed on as typed.
+        string sha = new('a', 64);
+        Assert.Equal(new[] { "--lookup", sha }, Full("--lookup", sha));
+        Assert.Equal(new[] { "--scan", here + "\\" + sha }, Full("--scan", sha));                 // a sample saved under its hash is a file here
+        Assert.Equal(new[] { "--scan", @"D:\x\y.exe", "--config", @"\\server\share\c.json" }, Full("--scan", @"D:\x\y.exe", "--config", @"\\server\share\c.json"));
+        Assert.Equal(new[] { "--scan", "", "--describe", "--json" }, Full("--scan", "", "--describe", "--json"));
+        Assert.Equal(new[] { "--scan", "--json" }, Full("--scan", "--json"));
+        Assert.Equal(new[] { "--test-outputs", "--config" }, Full("--test-outputs", "--config"));
+        Assert.Equal(new[] { "--scout-unlock", "--password-stdin", "--via", "the desktop app" }, Full("--scout-unlock", "--password-stdin", "--via", "the desktop app"));
+    }
+
+    [Fact]
+    public void The_companion_is_started_with_those_full_paths()
+    {
+        string companions = Path.Combine(_dir, "companions");
+        Directory.CreateDirectory(companions);
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(companions, "BruceEDR.AvBridge.exe"));
+        var o = new StringWriter();
+        CompanionPassThrough.Run("avbridge", new[] { "/c", "echo", "--scan", "setup-of-a-test.exe" }, o, new StringReader(""),
+            new CompanionPassThroughOptions { BaseDirectory = _dir, WriteRisk = _ => null });
+        Assert.Contains("--scan " + Path.GetFullPath("setup-of-a-test.exe"), o.ToString().Replace("\"", ""));
     }
 
     [Fact]

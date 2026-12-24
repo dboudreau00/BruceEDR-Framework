@@ -23,6 +23,7 @@ public sealed class ApiStudioConsole : IDisposable
     private ApiCollection _collection = new();
     private readonly Dictionary<string, string> _variables = new(StringComparer.OrdinalIgnoreCase);
     private ApiRunResult? _lastRun;
+    private ApiEnvironment? _lastEnvironment;
     private ApiResponse? _lastResponse;
     private ApiRequest? _lastRequest;
     private ApiClient? _sharedClient;
@@ -251,7 +252,13 @@ public sealed class ApiStudioConsole : IDisposable
         if (reqs.Count == 0) { Write("no requests loaded"); return; }
 
         bool analyze = !arg.Contains("--no-analyze", StringComparison.OrdinalIgnoreCase);
-        var env = new ApiEnvironment { Name = "console", Variables = new Dictionary<string, string>(_variables) };
+        // Variables named like a credential are declared secret, so their values are masked wherever a report would repeat them.
+        var env = new ApiEnvironment
+        {
+            Name = "console",
+            Variables = new Dictionary<string, string>(_variables),
+            Secrets = _variables.Keys.Where(ApiExporters.IsSecretName).ToArray()
+        };
 
         var runner = new CollectionRunner(SharedClient());
 
@@ -265,7 +272,8 @@ public sealed class ApiStudioConsole : IDisposable
         catch (Exception ex) { Write("run failed: " + ex.Message); return; }
 
         _lastRun = result;
-        foreach (var line in ApiReports.ToConsoleText(result).Split('\n')) Write(line.TrimEnd());
+        _lastEnvironment = env;
+        foreach (var line in ApiReports.ToConsoleText(result, env).Split('\n')) Write(line.TrimEnd());
     }
 
     private void Report(string arg)
@@ -282,10 +290,10 @@ public sealed class ApiStudioConsole : IDisposable
         string path = Path.GetFullPath(parts[1].Trim('"'));
         string content = format switch
         {
-            "json" => ApiReports.ToJson(_lastRun),
-            "junit" or "xml" => ApiReports.ToJUnitXml(_lastRun),
-            "md" or "markdown" => ApiReports.ToMarkdown(_lastRun),
-            "html" => ApiReports.ToHtml(_lastRun),
+            "json" => ApiReports.ToJson(_lastRun, _lastEnvironment),
+            "junit" or "xml" => ApiReports.ToJUnitXml(_lastRun, _lastEnvironment),
+            "md" or "markdown" => ApiReports.ToMarkdown(_lastRun, _lastEnvironment),
+            "html" => ApiReports.ToHtml(_lastRun, _lastEnvironment),
             _ => ""
         };
         if (content.Length == 0) { Write($"unknown report format '{format}'"); return; }

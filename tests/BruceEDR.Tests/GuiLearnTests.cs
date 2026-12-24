@@ -917,6 +917,37 @@ public sealed class GuiLearnTests : IDisposable
     }
 
     [Fact]
+    public async Task A_half_written_rule_is_still_there_after_going_back_to_a_lesson()
+    {
+        var (vm, _) = await Loaded();
+        var challenges = LearnTestKit.Library.Challenges;
+        await vm.OpenChallengeAsync(challenges[0].Id);
+        vm.Challenge!.RuleText = "{ half a rule";
+
+        await vm.OpenChallengeAsync(challenges[0].Id);
+        Assert.Equal("{ half a rule", vm.Challenge!.RuleText);
+        if (challenges.Count > 1)
+        {
+            await vm.OpenChallengeAsync(challenges[1].Id);
+            Assert.Equal("", vm.Challenge!.RuleText);
+        }
+    }
+
+    [Fact]
+    public async Task A_rule_edited_while_it_is_checked_marks_the_result_as_old()
+    {
+        var (vm, source) = await Loaded();
+        await vm.OpenChallengeAsync(LearnTestKit.Library.Challenges[0].Id);
+        var page = vm.Challenge!;
+        source.Grader = (c, _, _) => { page.RuleText = "something else"; return LearnTestKit.Grade(c, 90, true); };
+        page.RuleText = "{ }";
+
+        await page.CheckAsync();
+
+        Assert.True(page.ResultIsStale);
+    }
+
+    [Fact]
     public async Task A_check_that_does_not_pass_names_what_failed_and_a_later_better_attempt_replaces_the_best()
     {
         var (vm, source) = await Loaded();

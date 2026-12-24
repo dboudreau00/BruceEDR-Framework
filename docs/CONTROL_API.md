@@ -24,7 +24,7 @@ Under `api.control` in `bruce.config.json`:
 | Setting | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | listen at all |
-| `address` | `127.0.0.1` | must be this PC (`127.0.0.1`, `::1` or `localhost`); anything else is refused at start and the agent runs without the API |
+| `address` | `127.0.0.1` | must be this PC (`127.0.0.1`, `::1`, or `localhost` for both); anything else is refused at start and the agent runs without the API |
 | `port` | `8787` | 1024 to 65535 |
 | `token` | empty | the bearer token; leave it empty (see below) |
 | `allowActions` | `false` | allow the three state-changing routes; read-only without it |
@@ -63,10 +63,10 @@ trailing slash is ignored. No route reads a request body.
 | Method and path | Token | What it returns |
 |---|---|---|
 | `GET /health` (also `/api/v1/health`) | no | `{"status":"ok","version":"..."}`: the agent is up, and which BruceEDR release it is |
-| `GET /api/v1/status` | yes | what the agent is doing and what it cannot see |
+| `GET /api/v1/status` | yes | what the agent is doing and what it cannot see, and its `mode` (`monitor` or `enforce`) |
 | `GET /api/v1/events?limit=N` | yes | the most recent events, newest first |
 | `GET /api/v1/profiles` | yes | every process the agent is following |
-| `GET /api/v1/profiles?contained=true` | yes | only the processes it has contained |
+| `GET /api/v1/profiles?contained=true` | yes | only the processes with a contain verdict; in monitor mode nothing was done to them |
 | `GET /api/v1/profiles/{pid}` | yes | one process and its lineage |
 | `GET /api/v1/rules` | yes | the loaded detection rules and any rule errors |
 | `GET /api/v1/attack` | yes | ATT&CK techniques: how many rules cover each, how many processes showed each |
@@ -92,17 +92,18 @@ curl -s -H "Authorization: Bearer %TOKEN%" http://127.0.0.1:8787/api/v1/status
 OCSF `metadata.product.version` carry).
 
 The fields: `product`, `version`, `startedUtc`, `uptimeSeconds`, `machine`, `monitors`,
-`engineAlive`, `notMonitoring`, `monitorProblems`, `coverageGaps`, `sinkProblems`,
+`engineAlive`, `engineAnswering` (false when the detection engine did not answer within 10 seconds; `trackedProcesses`
+and `surfaceEndpoints` are then `null`), `notMonitoring`, `monitorProblems`, `coverageGaps`, `sinkProblems`,
 `trackedProcesses`, `detectionRules`, `ruleErrors`, `indicators`, `surfaceEndpoints`, `vaultEnabled`,
-`isolationActive`, `signals`, `dropped`, `warns`, `quarantines`, `scout` (Scout's state, read
+`isolationActive` (BruceEDR has this PC isolated, also after a restart), `signals`, `dropped`, `warns`, `quarantines`, `scout` (Scout's state, read
 only), `securityProducts` (the antivirus products Windows reports and their state, as
 `BruceEDR.exe --security-products` prints them) and `defenderEvents` (`reading`, `off`, or
 `not available: ...` with the reason: whether Microsoft Defender's detections are being read, see
 [AV_COEXISTENCE.md](AV_COEXISTENCE.md)).
 
-A dashboard should not show "healthy" from a 200 alone. Look at `engineAlive`, at `notMonitoring`
+A dashboard should not show "healthy" from a 200 alone. Look at `engineAlive` and `engineAnswering`, at `notMonitoring`
 (empty when all is well), at `monitorProblems` and `coverageGaps` (what the agent is blind to), and
-at `sinkProblems` (an output, such as syslog or the webhook, that is failing: see [SIEM.md](SIEM.md)).
+at `sinkProblems` (an output that is failing: the incident log, the audit log, or syslog or the webhook as the Forwarder reports it: see [SIEM.md](SIEM.md)).
 
 ### Events
 
@@ -120,8 +121,13 @@ this, so it is a live feed, not the history. For history, read the incident file
 
 ```powershell
 $contained = Invoke-RestMethod "$api/api/v1/profiles?contained=true" -Headers $headers
-$contained | Select-Object Pid, Generation, ProcessName, Score, IncidentId
+$contained | Select-Object Pid, Generation, ProcessName, Score, Containment, IncidentId
 ```
+
+`Contained` says that the process reached the contain score, not that anything stopped it. `Containment` says what happened, in
+the word the app shows: `Contained` (frozen or ended), `Would contain` (monitor mode, nothing was done), `Would not contain` (monitor
+mode, and enforce mode would not have frozen it either, for the reason in `WouldNotContain`), `Not contained` (enforce mode, and it
+was not frozen) or empty (no contain verdict). `ContainmentSkipped` true is the same fact as a flag: the process was left running.
 
 Each profile has, among others, `Pid`, `Generation`, `ProcessName`, `ImagePath`, `Score`, `Trusted`
 and `Contained`. `Score` is what was counted; for a program a trusted publisher signed, `TrustDiscount`

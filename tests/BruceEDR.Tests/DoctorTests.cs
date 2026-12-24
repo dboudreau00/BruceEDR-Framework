@@ -61,7 +61,11 @@ public sealed class DoctorTests : IDisposable
         };
 
         public bool FileExists(string path) => File.Exists(path);
-        public bool DirectoryExists(string path) => !MissingFolders.Contains(path);
+        public bool DirectoryExists(string path) => !MissingFolders.Contains(path) && !path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) ||
+            (FoldersNamedLikeFiles && !MissingFolders.Contains(path));
+        public bool FoldersNamedLikeFiles { get; set; }
+        public Dictionary<string, string> LinkedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public string? FindLink(string path) => LinkedPaths.TryGetValue(path, out var l) ? l : null;
         public string? WriteRisk(string path) => Risks.TryGetValue(path, out var r) ? r : null;
         public long? FreeBytes(string path) => Free;
         public DoctorServiceState Service(string name) => Services.TryGetValue(name, out var s) ? s : DoctorServiceState.NotInstalled;
@@ -653,7 +657,14 @@ public sealed class DoctorTests : IDisposable
     {
         var sessions = new List<string> { "EventLog-System", "BruceEDR-Kernel", "BruceEDR-Dns" };
         var running = Findings<EtwCheck>(new FakePc { Sessions = sessions, EngineHolder = EngineHolder.Service });
-        Assert.Contains(running, f => f.Level == DoctorLevel.Ok && f.Text.Contains("monitoring with 2 of its 5", StringComparison.Ordinal));
+        // Changed: this used to pass as [ OK ], with registry changes, DNS and the rest unwatched.
+        var gap = Assert.Single(running, f => f.Level == DoctorLevel.Warning);
+        Assert.Contains("monitoring with 2 of its 5", gap.Text);
+        Assert.Contains("registry changes (BruceEDR-Registry)", gap.Text);
+        Assert.DoesNotContain("BruceEDR-Dns", gap.Text);
+
+        var none = Findings<EtwCheck>(new FakePc { Sessions = new() { "EventLog-System" }, EngineHolder = EngineHolder.Service });
+        Assert.Contains("file, image-load and network activity", Assert.Single(none, f => f.Level == DoctorLevel.Warning).Text);
 
         var leftover = Findings<EtwCheck>(new FakePc { Sessions = sessions });
         Assert.Contains(leftover, f => f.Level == DoctorLevel.Info && f.Text.Contains("left over from an earlier run", StringComparison.Ordinal));
@@ -663,6 +674,79 @@ public sealed class DoctorTests : IDisposable
     public void Sessions_that_cannot_be_listed_are_a_warning_not_a_pass()
     {
         Assert.Equal(DoctorLevel.Warning, Assert.Single(Findings<EtwCheck>(new FakePc { Sessions = null })).Level);
+    }
+
+    // ------------------------------------------------------------------ what the engine would refuse
+
+    [Fact]
+    public void A_watchlist_entry_an_exception_and_a_playbook_the_engine_throws_away_are_not_called_fine()
+    {
+        string config = Config("{ \"response\": { \"mode\": \"enforce\", \"playbookPath\": \"no-such-playbook.json\" }, " +
+                               "\"watchlist\": { \"entries\": [ { \"type\": \"name\", \"value\": \"x.exe\", \"action\": \"quarentine\" } ] }, " +
+                               "\"detection\": { \"exceptions\": [ { \"rule\": \"some-rule\", \"path\": \"tool.exe\" } ] } }");
+        var found = Findings<ConfigCheck>(new FakePc(), config);
+        Assert.DoesNotContain(found, f => f.Text.Contains("loads without a finding", StringComparison.Ordinal));
+        Assert.Contains(found, f => f.Level == DoctorLevel.Warning && f.Text.Contains("watchlist:", StringComparison.Ordinal));
+        Assert.Contains(found, f => f.Level == DoctorLevel.Warning && f.Text.Contains("exceptions:", StringComparison.Ordinal));
+        Assert.Contains(found, f => f.Level == DoctorLevel.Problem && f.Text.Contains("no-such-playbook.json", StringComparison.Ordinal));
+
+        var said = new StringWriter();
+        Assert.True(SelfTest.CheckConfig(config, config, said, allowEmpty: false) >= 3);
+        Assert.Contains("FAIL: watchlist:", said.ToString());
+    }
+
+    [Fact]
+    public void An_error_behind_ten_warnings_is_still_a_problem()
+    {
+        string keys = string.Join(", ", Enumerable.Range(0, 11).Select(i => $"\"nothing{i}\": 1"));
+        var found = Findings<ConfigCheck>(new FakePc(), Config("{ " + keys + ", \"detection\": { \"warnThreshold\": -5 } }"));
+        Assert.Contains(found, f => f.Level == DoctorLevel.Problem && f.Text.Contains("warnThreshold", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void A_folder_or_a_linked_config_that_the_agent_refuses_is_not_called_fine()
+    {
+        string config = Config("{ \"detection\": { \"rulesPath\": \"..\\\\packs\", \"sigmaRulesPath\": \"..\\\\sigma\" }, " +
+                               "\"response\": { \"safeProcessesPath\": \"..\\\\lists\" } }");
+        var folders = Findings<FoldersCheck>(new FakePc(), config);
+        Assert.Contains(folders, f => f.Level == DoctorLevel.Problem && f.Text.Contains("detection.rulesPath", StringComparison.Ordinal));
+        Assert.Contains(folders, f => f.Level == DoctorLevel.Warning && f.Text.Contains("response.safeProcessesPath", StringComparison.Ordinal));
+        Assert.Contains(Findings<SigmaRulesCheck>(new FakePc(), config), f => f.Level == DoctorLevel.Warning && f.Text.Contains("refuses it", StringComparison.Ordinal));
+
+        var pc = new FakePc();
+        string plain = Config();
+        pc.LinkedPaths[Path.GetFullPath(plain)] = @"C:\linked";
+        var found = Findings<ConfigCheck>(pc, plain);
+        Assert.Contains(found, f => f.Level == DoctorLevel.Problem && f.Text.Contains("reached through a link", StringComparison.Ordinal));
+        Assert.DoesNotContain(found, f => f.Text.Contains("Only SYSTEM and administrators can change the config", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("\"\"")]
+    [InlineData("\"logs.jsonl\"")]
+    public void An_incident_log_that_names_no_file_is_a_problem(string path)
+    {
+        var pc = new FakePc();
+        string config = Config("{ \"telemetry\": { \"jsonlPath\": " + path + " } }");
+        // The second is a folder of that name.
+        var found = Findings<OutputsCheck>(path == "\"\"" ? pc : new FakePc { FoldersNamedLikeFiles = true }, config);
+        Assert.Contains(found, f => f.Level == DoctorLevel.Problem && f.Text.Contains("telemetry.jsonlPath names no file", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("second opinion on a verdict, 0 scanner(s) can answer", "VirusTotal off", true)]
+    [InlineData("second opinion on a verdict, 10 scanner(s) can answer", "VirusTotal on, no usable key", true)]
+    [InlineData("second opinion on a verdict, 10 scanner(s) can answer", "VirusTotal on", false)]
+    public void A_bridge_that_runs_without_a_scanner_or_a_key_is_not_an_OK(string scan, string samples, bool warns)
+    {
+        var status = new CompanionStatus
+        {
+            Name = "avbridge", Version = "3.11.0", Hub = "connected", WrittenUtc = DateTime.UtcNow,
+            Detail = AvBridgeNotice.ScanPart + scan + AvBridgeNotice.DetailSeparator + AvBridgeNotice.SamplesPart + samples,
+        };
+        var pc = new FakePc { Bridge = new(CompanionFreshness.Fresh, status, null), EngineHolder = EngineHolder.Service };
+        var finding = Assert.Single(Findings<AvBridgeCheck>(pc, Config("{ \"integrations\": { \"samples\": { \"virusTotal\": { \"enabled\": true } } } }")));
+        Assert.Equal(warns ? DoctorLevel.Warning : DoctorLevel.Ok, finding.Level);
     }
 
     // ------------------------------------------------------------------ driver

@@ -299,7 +299,23 @@ public sealed class ThreatProfile
 {
     public int Pid { get; }
     public string ProcessName { get; set; } = "";
-    public string ImagePath { get; set; } = "";
+    public string ImagePath
+    {
+        get => _imagePath;
+        set
+        {
+            // What was read of the file belongs to its path: another path is another file, looked at anew.
+            if (!string.Equals(_imagePath, value, StringComparison.OrdinalIgnoreCase))
+            {
+                Sha256 = "";
+                HashConfirmed = false;
+                HashAttempts = 0;
+                FreshSignature = null;
+            }
+            _imagePath = value;
+        }
+    }
+    private string _imagePath = "";
     public string CommandLine { get; set; } = "";
     public int ParentPid { get; set; }
     public int Score { get; set; }
@@ -319,8 +335,8 @@ public sealed class ThreatProfile
     public bool MemoryScanned { get; set; }
     /// <summary>Whether the image has been PE-analyzed; the parse is claimed once per process.</summary>
     public bool ImageAnalyzed { get; set; }
-    /// <summary>Whether the image path has been hashed against the threat-intel feed.</summary>
-    public bool HashChecked { get; set; }
+    /// <summary>The indicator feed the image's hash was last compared with; a reload brings another one, which is compared once too.</summary>
+    public object? HashComparedWith { get; set; }
 
     /// <summary>Timestamp of the applied ProcessStop; null while the process is believed alive.</summary>
     public DateTime? ExitUtc { get; set; }
@@ -376,6 +392,8 @@ public sealed class ThreatProfile
     /// would leave every already-running process pinned to the list it first saw.
     /// </summary>
     public int WatchlistVersion { get; set; }
+    /// <summary>Windows has been asked which file this process runs, for the watchlist: once per process.</summary>
+    public bool WatchlistPathAsked { get; set; }
     /// <summary>
     /// How many distinct techniques had been reported the last time a verdict was emitted.
     /// Containment fires once, but evidence keeps arriving afterwards; comparing against
@@ -401,8 +419,13 @@ public sealed class ThreatProfile
     public string MainImageCandidate { get; set; } = "";
     /// <summary>SHA-256 of <see cref="ImagePath"/> once computed; "" until then.</summary>
     public string Sha256 { get; set; } = "";
-    /// <summary>The image was hashed, or could not be, for a verdict: it is not tried again.</summary>
-    public bool Sha256Tried { get; set; }
+    /// <summary>How often the image could not be hashed so far, and when that was last tried: a failed read is not repeated for every signal.</summary>
+    public int HashAttempts { get; set; }
+    public DateTime HashTriedUtc { get; set; }
+    /// <summary><see cref="Sha256"/> was read from the file for this process, not answered from the cache by size and write time.</summary>
+    public bool HashConfirmed { get; set; }
+    /// <summary>Who signed the image, read from the file once for this process, when an operator's entry names a signer.</summary>
+    public (bool Signed, string Publisher)? FreshSignature { get; set; }
     /// <summary>Name, image and trust last given to the network map, so they are sent again only when they change.</summary>
     public string SurfaceIdentity { get; set; } = "";
     /// <summary>Whether <see cref="PlatformName"/> has been looked up; it is resolved once, when a rule first needs it.</summary>
@@ -416,6 +439,8 @@ public sealed class ThreatProfile
     public bool? InstallerService { get; set; }
     /// <summary>The image's signature, location and protection, looked up once, when a rule or a verdict first needs it.</summary>
     public Security.ImageStanding? Standing { get; set; }
+    /// <summary>When <see cref="Standing"/> was looked up (Environment.TickCount64): one whose file could not be read yet is asked for again.</summary>
+    public long StandingTick { get; set; }
     /// <summary>True once this process's own ProcessStart was seen, so <see cref="StartedUtc"/> is its real start.</summary>
     public bool StartSeen { get; set; }
     /// <summary>Distinct processes this one was scored for opening with rights that change them. Capped.</summary>

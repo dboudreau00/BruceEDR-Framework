@@ -142,7 +142,7 @@ public sealed class GuiDiscountedScoreTests : IDisposable
         // And an event carries the profile's reasons and its counted score.
         string logger = Repo("Core", "Logger.cs");
         Assert.Contains("Score = s.Score,", logger);
-        Assert.Contains("Reasons = s.Reasons,", logger);
+        Assert.Contains("Reasons = EventReasons(s),", logger);
 
         string rows = Gui("ViewModels", "Rows.cs");
         Assert.Contains("Score = VerdictDisplay.EventScore(e.Score, e.TrustDiscount, e.Reasons);", rows);   // GuiEventVerdictScoreTests: the event records what came off

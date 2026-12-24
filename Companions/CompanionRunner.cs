@@ -88,14 +88,24 @@ public sealed class CompanionContext
 
     /// <summary>
     /// The config, loaded the way the core loads it, or null with the reason. A companion refuses to run on a config a standard user
-    /// can change: it runs as SYSTEM and the file decides what it does.
+    /// can change: it runs as SYSTEM and the file decides what it does. With <paramref name="reload"/> (settings are in use already) a file
+    /// that is missing or holds a value nobody can use is refused, as the core refuses it, instead of being filled in with the defaults:
+    /// those would switch an output off, or send in the clear what was meant to be encrypted.
     /// </summary>
-    public BruceConfig? LoadConfig(out string? problem)
+    /// <param name="writeRisk">Test seam for the check that only administrators can change the file; null is the real one.</param>
+    public BruceConfig? LoadConfig(out string? problem, bool reload = false, Func<string, string?>? writeRisk = null)
     {
         problem = null;
         try
         {
-            if (ConfigLoader.TrustProblem(ConfigPath) is { } trust) { problem = trust; return null; }
+            if ((writeRisk is null ? ConfigLoader.TrustProblem(ConfigPath) : ConfigLoader.TrustProblem(ConfigPath, writeRisk)) is { } trust) { problem = trust; return null; }
+            if (reload)
+            {
+                var said = new List<string>();
+                if (!ConfigLoader.TryLoad(ConfigPath, out var next, said.Add)) { problem = string.Join("; ", said); return null; }
+                foreach (var m in said) _log("config: " + m);
+                return next;
+            }
             return ConfigLoader.Load(ConfigPath, m => _log("config: " + m));
         }
         catch (Exception ex) { problem = $"{ex.GetType().Name}: {ex.Message}"; return null; }
@@ -161,7 +171,7 @@ public static class CompanionRunner
         // The companion's own commands come before the shared ones, so a command it adds can never be shadowed.
         CompanionContext Context(CancellationToken stop, CompanionClient hub) =>
             new(d, hub, env.Paths, configPath, m => { }, m => { }, stop, version);
-        using (var probeHub = new CompanionClient(new CompanionClientOptions { Name = d.Name, Version = version, Subscribe = false }))
+        using (var probeHub = new CompanionClient(new CompanionClientOptions { Name = d.Name, Version = version, Subscribe = false, Command = true }))
         {
             int? own = await companion.RunCommandAsync(args, env.Out, env.In, Context(CancellationToken.None, probeHub)).ConfigureAwait(false);
             if (own is { } code) return code;
@@ -170,7 +180,7 @@ public static class CompanionRunner
         if (Has("--status")) return Status(d, env);
         if (Has("--doctor"))
         {
-            using var hub = new CompanionClient(new CompanionClientOptions { Name = d.Name, Version = version, Subscribe = false });
+            using var hub = new CompanionClient(new CompanionClientOptions { Name = d.Name, Version = version, Subscribe = false, Command = true });
             return await companion.DoctorAsync(env.Out, Context(CancellationToken.None, hub)).ConfigureAwait(false);
         }
         // The installer's own words: --pause-for-repair and --resume-after-repair around a repair, --stop-for-rollback when a cancelled repair
@@ -459,6 +469,8 @@ internal sealed class CompanionHost : IAsyncDisposable
         try { _statusStop?.Cancel(); } catch { }
         if (_statusLoop is not null) { try { await _statusLoop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { } }
         WriteStatus();
+        // First, so an event that arrives while the companion lets go of its outputs is asked for again after the restart.
+        _client?.StopTaking();
         try { await _companion.StopAsync().ConfigureAwait(false); }
         catch (Exception ex) { _log?.Warn("stopping failed: " + ex.GetType().Name + ": " + ex.Message); }
         if (_client is not null) { try { await _client.DisposeAsync().ConfigureAwait(false); } catch { } }
@@ -534,12 +546,15 @@ internal sealed class CompanionLog : IDisposable
     private readonly string _path;
     private readonly TextWriter? _echo;
     private readonly object _gate = new();
+    private readonly LogBacklog<string> _waiting;
+    private bool _closed;
     private long _size;
 
     public CompanionLog(string path, TextWriter? echo)
     {
         _path = path;
         _echo = echo;
+        _waiting = new LogBacklog<string>(() => { lock (_gate) if (!_closed) WriteWaiting(); });
         try { _size = File.Exists(path) ? new FileInfo(path).Length : 0; } catch { _size = 0; }
     }
 
@@ -553,14 +568,25 @@ internal sealed class CompanionLog : IDisposable
         lock (_gate)
         {
             try { _echo?.WriteLine(line); } catch { }
-            try
+            _waiting.Add(line, line.Length);
+            WriteWaiting();
+        }
+    }
+
+    /// <summary>Writes what waits, oldest first. A program that reads the log at that moment used to cost the line. Caller holds <c>_gate</c>.</summary>
+    private void WriteWaiting()
+    {
+        try
+        {
+            while (_waiting.TryPeek(out string line))
             {
                 if (_size + line.Length + 2 > MaxBytes) Roll();
                 File.AppendAllText(_path, line + Environment.NewLine);
                 _size += line.Length + Environment.NewLine.Length;
+                _waiting.Remove();
             }
-            catch { /* a log that cannot be written must not stop the companion; the status file says so if nothing else works */ }
         }
+        catch { if (!_closed) _waiting.RetryLater(); /* a log that cannot be written must not stop the companion; the status file says so if nothing else works */ }
     }
 
     private void Roll()
@@ -578,5 +604,14 @@ internal sealed class CompanionLog : IDisposable
         catch { _size = 0; }
     }
 
-    public void Dispose() { }
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_closed) return;
+            _closed = true;
+            WriteWaiting();
+            _waiting.Dispose();
+        }
+    }
 }

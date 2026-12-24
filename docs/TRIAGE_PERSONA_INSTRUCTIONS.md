@@ -39,9 +39,12 @@ Both `TriagePrompt.System` and `PretrainedTriageHarness` enforce four mandatory 
    - Digest includes: `; monitor mode, so nothing was stopped`.
    - `IMPACT` warns clearly that BruceEDR logged the chain **without blocking or suspending the process**, so touched credentials/files must be treated as exposed.
    - The two monitor-mode words differ in what enforce mode would do. `Would contain`: enforce mode would have suspended the process. `Would not contain`: enforce mode would not have suspended it either, because the containment guard would refuse (a process Windows needs, or another security product) or the playbook only logs it or blocks its network. For `Would not contain`, and for `Not contained` (the same outcome with enforce mode on), an explanation never says that turning on enforce mode would have stopped the process.
-3. **Active Containment (`State == "Contained"` / `"Terminated"` / `"Suspended"`)**:
+3. **Ended, suspended or released (`State == "Terminated"` / `"Ended"` / `"Suspended"` / `"Released"`)**:
+   - The digest says what happened and by whom: a person ended, suspended or released the program, BruceEDR ended it, or it ended without BruceEDR stopping it. It never adds `nothing was stopped`.
+   - An explanation calls containment automatic only when BruceEDR did it, and never says an ended program is still running.
+4. **Active Containment (`State == "Contained"`)**:
    - `IMPACT` distinguishes between attempts blocked pre-open by the kernel guard (`KernelRefusal`) vs. user-mode containment triggered after the cumulative score crossed `ContainAt`.
-4. **Host-Only Activity (`RemoteEndpoints.Count == 0 && Domains.Count == 0`)**:
+5. **Host-Only Activity (`RemoteEndpoints.Count == 0 && Domains.Count == 0`)**:
    - Digest explicitly emits `Network endpoints: none recorded` and `Domains looked up: none recorded` so models never hallucinate C2 IPs or exfiltration traffic.
 
 ---

@@ -69,13 +69,26 @@ public sealed class PasswordUnlockFactor : IUnlockFactor
         public DateTime LastFailureUtc { get; init; }
     }
 
-    /// <summary>Sets or replaces the password. Replacing needs the current one (checked with the same back-off).</summary>
+    /// <summary>
+    /// Sets or replaces the password. Replacing needs the current one (checked with the same back-off). It holds the state lock from the
+    /// look at the old key to the write of the new one: two programs that set a first password at once would otherwise both say it is
+    /// set, and only the second one would ever unlock.
+    /// </summary>
     public ScoutResult Set(string? current, string next, DateTime nowUtc)
     {
         if (next is null || next.Length < MinimumLength)
             return ScoutResult.Fail($"The unlock password must be at least {MinimumLength} characters long.");
         if (_paths.FolderProblem() is { } problem)
             return ScoutResult.Fail("The password was not set: the Scout folder cannot be trusted (" + problem + ").");
+        try { return new ScoutLockdownStore(_paths).WithLock(() => SetLocked(current, next, nowUtc)); }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            return ScoutResult.Fail("The password was not set: " + ex.Message);
+        }
+    }
+
+    private ScoutResult SetLocked(string? current, string next, DateTime nowUtc)
+    {
         if (IsConfigured)
         {
             if (string.IsNullOrEmpty(current))
@@ -104,9 +117,9 @@ public sealed class PasswordUnlockFactor : IUnlockFactor
 
     public int RetryAfterSeconds(DateTime nowUtc)
     {
-        var a = ReadAttempts();
+        var a = ReadAttempts(nowUtc);
         if (a.Failures <= 0) return 0;
-        double wait = Backoff(a.Failures) - (nowUtc - a.LastFailureUtc).TotalSeconds;
+        double wait = Backoff(a.Failures) - Math.Max(0, (nowUtc - a.LastFailureUtc).TotalSeconds);
         return wait <= 0 ? 0 : (int)Math.Ceiling(wait);
     }
 
@@ -118,7 +131,7 @@ public sealed class PasswordUnlockFactor : IUnlockFactor
     {
         if (!IsConfigured) return new(UnlockVerdict.NotSet, "No unlock password is set.");
         int wait = RetryAfterSeconds(nowUtc);
-        var attempts = ReadAttempts();
+        var attempts = ReadAttempts(nowUtc);
         if (wait > 0)
             return new(UnlockVerdict.TooSoon, $"Too many wrong passwords. Wait {wait} s and try again.", attempts.Failures, wait);
 
@@ -160,18 +173,31 @@ public sealed class PasswordUnlockFactor : IUnlockFactor
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    private AttemptFile ReadAttempts()
+    /// <summary>
+    /// The counter of wrong passwords. A damaged one counts as the worst case, so damaging it does not lift the back-off, and a last
+    /// failure in the future (the PC's clock was ahead then) counts as one now. Both are written back once with the time now: the wait
+    /// then runs down in five minutes at most, instead of locking the right password out until that date, or for good.
+    /// </summary>
+    private AttemptFile ReadAttempts(DateTime nowUtc)
     {
-        try
+        for (int attempt = 1; ; attempt++)
         {
-            return File.Exists(_paths.Attempts)
-                ? ScoutJson.Read<AttemptFile>(File.ReadAllBytes(_paths.Attempts)) ?? new AttemptFile()
-                : new AttemptFile();
+            try
+            {
+                if (!File.Exists(_paths.Attempts)) return new AttemptFile();
+                var a = ScoutJson.Read<AttemptFile>(File.ReadAllBytes(_paths.Attempts)) ?? throw new System.Text.Json.JsonException("empty");
+                return a.Failures > 0 && a.LastFailureUtc > nowUtc ? Restarted(a.Failures) : a;
+            }
+            catch (System.Text.Json.JsonException) { return Restarted(9); }
+            catch (Exception) when (attempt < 5) { Thread.Sleep(20); }   // another BruceEDR program is replacing it
+            catch { return new AttemptFile { Failures = 9, LastFailureUtc = nowUtc }; }
         }
-        catch
+
+        AttemptFile Restarted(int failures)
         {
-            // A counter that cannot be read is treated as the worst case, so deleting or corrupting it does not lift the back-off.
-            return new AttemptFile { Failures = 9, LastFailureUtc = DateTime.UtcNow };
+            var a = new AttemptFile { Failures = failures, LastFailureUtc = nowUtc };
+            WriteAttempts(a);
+            return a;
         }
     }
 

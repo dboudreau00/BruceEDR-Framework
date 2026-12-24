@@ -199,12 +199,10 @@ public class GuiExceptionWorkflowTests
         // A process BruceEDR holds is never set aside: Release must stay in reach.
         Assert.Contains("private static bool CanSetAside(ThreatRow row) => row.State is not (\"Suspended\" or \"Contained\" or \"Not contained\" or \"Terminated\");", vm);
 
-        // Kept in the app's UI state, read back at start.
-        Assert.Contains("_setAside = new ReviewedIncidents(ui?.ReviewedIncidents);", vm);
-        Assert.Contains("_ui.ReviewedIncidents = _setAside.Saved.ToList();", vm);
-        string ui = Gui("Services", "UiState.cs");
-        Assert.Contains("public List<ViewModels.ReviewedIncident> ReviewedIncidents { get; set; } = new();", ui);
-        Assert.Contains("state.ReviewedIncidents ??= new();", ui);
+        // Kept in a file only administrators can write, read back at start (GuiReviewStoreTests). The app's UI state, where it was kept
+        // until 3.11.2, can be written by every program of the user.
+        Assert.Contains("_setAside = new ReviewedIncidents(_review.Reviewed);", vm);
+        Assert.Contains("_review.SaveReviewed(_setAside.Saved)", vm);
 
         // The library keeps the tag while the engine updates the incident, and drops it when the verdict comes back.
         Assert.Contains("with { Disposition = DispositionOf(s) }", vm);

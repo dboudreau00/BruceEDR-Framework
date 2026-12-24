@@ -43,9 +43,10 @@ public class GuiW4DashTests
         string xaml = Gui("Views", "DashboardView.xaml");
         string header = xaml[xaml.IndexOf("Style=\"{StaticResource Page.Header}\" Header=\"Dashboard\"", StringComparison.Ordinal)..];
         header = header[..header.IndexOf("</HeaderedContentControl>", StringComparison.Ordinal)];
-        Assert.Contains("Content=\"Set up and start\"", header);
+        // The words come from the state: "Set up" only while another engine monitors this PC (GuiIdleStateTests).
+        Assert.Contains("Content=\"{Binding Idle.SetUpLabel}\"", header);
         Assert.Contains("AutomationProperties.Name=\"Refresh\"", header);
-        Assert.True(header.IndexOf("Set up and start", StringComparison.Ordinal) < header.IndexOf("Refresh", StringComparison.Ordinal));
+        Assert.True(header.IndexOf("Idle.SetUpLabel", StringComparison.Ordinal) < header.IndexOf("Refresh", StringComparison.Ordinal));
         Assert.DoesNotContain("ComboBox", header);
         Assert.DoesNotContain("Last 30 minutes", xaml);
     }

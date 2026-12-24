@@ -21,6 +21,14 @@ public enum EnforceChoice
     AllowFirst,
 }
 
+/// <summary>Whom switching to enforce mode would act on: the running processes listed as "Would contain", and whether they are the service's.</summary>
+/// <param name="WouldContain">"name (pid N)" for each.</param>
+/// <param name="ByService">The BruceEDR service is the engine that reads the saved config, not one of this window's.</param>
+public sealed record EnforceTargets(IReadOnlyList<string> WouldContain, bool ByService)
+{
+    public static readonly EnforceTargets None = new(Array.Empty<string>(), false);
+}
+
 /// <summary>
 /// The words of the enforce-mode confirmation. Turning enforce on while monitoring used to re-arm every process monitor mode had
 /// marked "Would contain", false positives included, without a word; and the dialog said processes are ended only "if auto-kill is
@@ -43,18 +51,36 @@ public static class EnforcePrompt
 
     /// <summary>The question while processes are listed as "Would contain": what switching does to them, and three answers.</summary>
     public static string WithRunning(IReadOnlyList<string> wouldContain)
-    {
-        int n = wouldContain.Count;
-        string listing = string.Join("\n", wouldContain.Take(Listed).Select(p => "    " + p));
-        if (n > Listed) listing += $"\n    and {n - Listed} more";
-        return WhatItDoes + "\n\n" +
-               (n == 1 ? "1 running process is listed as \"Would contain\" now:" : $"{n} running processes are listed as \"Would contain\" now:") +
-               "\n" + listing + "\n\n" +
+        => WhatItDoes + "\n\n" + ListedNow(wouldContain) + "\n\n" +
                "Turning on enforce mode contains each of them the next time it acts, false positives included.\n\n" +
                "Yes: contain them if they act again.\n" +
                "No: leave them as reported. Enforce mode applies to new detections only.\n" +
                "Cancel: allow them, or stop one rule for them, on the Dashboard first. Nothing is saved.";
+
+    private static string ListedNow(IReadOnlyList<string> wouldContain)
+    {
+        int n = wouldContain.Count;
+        string listing = string.Join("\n", wouldContain.Take(Listed).Select(p => "    " + p));
+        if (n > Listed) listing += $"\n    and {n - Listed} more";
+        return (n == 1 ? "1 running process is listed as \"Would contain\" now:" : $"{n} running processes are listed as \"Would contain\" now:") +
+               "\n" + listing;
     }
+
+    /// <summary>
+    /// The question while the BruceEDR service is the engine. It reads the saved config within seconds and re-arms everything it has
+    /// reported, also what it reported before this window was opened, which this window cannot name. It cannot be told to leave them
+    /// alone either, so there are two answers: turn it on, or save nothing and deal with them first.
+    /// </summary>
+    public static string ByService(IReadOnlyList<string> wouldContain)
+        => WhatItDoes + "\n\n" + (wouldContain.Count == 0 ? "" : ListedNow(wouldContain) + "\n\n") +
+               "The BruceEDR service monitors this PC and uses the new mode within seconds. It then contains every process it has reported as " +
+               "\"Would contain\" the next time that process acts, false positives included, also one it reported before this window was opened.\n\n" +
+               "Yes: turn on enforce mode.\n" +
+               "No: save nothing. Allow those programs, or stop one rule for them, on the Dashboard first.";
+
+    /// <summary>The choice an answer to <see cref="ByService"/> means. Only a yes turns enforce mode on.</summary>
+    public static EnforceChoice MapByService(PromptAnswer answer)
+        => answer == PromptAnswer.Yes ? EnforceChoice.ContainIfTheyAct : EnforceChoice.AllowFirst;
 
     /// <summary>The choice an answer to <see cref="Plain"/> (<paramref name="withRunning"/> false) or <see cref="WithRunning"/> means.</summary>
     public static EnforceChoice Map(bool withRunning, PromptAnswer answer) => withRunning

@@ -68,8 +68,16 @@ internal sealed class IntegrationsSource : IIntegrationsSource
             catch (Exception ex) { vendorProblems.Add($"the list could not be read ({ex.GetType().Name}: {ex.Message})"); }
         }
 
+        ScanConfig? scanInFile = null;
+        if (engine is not null)
+        {
+            try { scanInFile = ConfigLoader.Load(_configPath).Integrations.Scan; }
+            catch (Exception) { /* The engine's own copy is shown until the file can be read. */ }
+        }
+
         return new IntegrationsFacts
         {
+            ScanInFile = scanInFile,
             ConfigProblem = problem,
             EngineRunning = engine is not null,
             Integrations = config.Integrations,

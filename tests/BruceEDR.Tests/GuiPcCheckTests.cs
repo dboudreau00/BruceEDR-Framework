@@ -21,7 +21,8 @@ public class GuiPcCheckTests
         public Version OsVersion => new(10, 0, 26100);
         public bool Is64BitOs => true;
         public bool FileExists(string path) => ConfigThere;
-        public bool DirectoryExists(string path) => true;
+        public bool DirectoryExists(string path) => !path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase);
+        public string? FindLink(string path) => null;
         public string? WriteRisk(string path) => null;
         public long? FreeBytes(string path) => 50L << 30;
         public DoctorServiceState Service(string name) => DoctorServiceState.NotInstalled;

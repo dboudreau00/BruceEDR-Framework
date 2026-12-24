@@ -285,7 +285,7 @@
                                                 <StackPanel Style="{StaticResource PointsCell}" v:FlowPanel.Basis="72" v:FlowPanel.Grow="0">
                                                     <TextBlock Text="POINTS" Style="{StaticResource CellCaption}"/>
                                                     <TextBox Style="{StaticResource CellInput}" FontFamily="{StaticResource Font.Data}"
-                                                             AutomationProperties.Name="Points" Text="{Binding Score, Mode=TwoWay}"/>
+                                                             AutomationProperties.Name="Points" Text="{Binding PointsText, Mode=TwoWay}"/>
                                                 </StackPanel>
                                                 <StackPanel v:FlowPanel.Basis="130" v:FlowPanel.Grow="3">
                                                     <TextBlock Text="NOTE" Style="{StaticResource CellCaption}"/>
@@ -299,20 +299,28 @@
                                                         CommandParameter="{Binding}"/>
                                             </v:FlowPanel>
 
-                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0"
+                                            <Grid Margin="0,10,0,0"
                                                         Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
                                                 <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="12"
                                                            Foreground="{StaticResource Brush.Threat}" Margin="0,2,8,0" VerticalAlignment="Top"/>
-                                                <TextBlock Text="{Binding Problem}" Style="{StaticResource Text.Caption}"
+                                                <TextBlock Grid.Column="1" Text="{Binding Problem}" Style="{StaticResource Text.Caption}"
                                                            Foreground="{StaticResource Brush.Threat}"/>
-                                            </StackPanel>
-                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0"
+                                            </Grid>
+                                            <Grid Margin="0,10,0,0"
                                                         Visibility="{Binding HasWarning, Converter={StaticResource BoolToVis}}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
                                                 <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12"
                                                            Foreground="{StaticResource Brush.Watch}" Margin="0,2,8,0" VerticalAlignment="Top"/>
-                                                <TextBlock Text="{Binding Warning}" Style="{StaticResource Text.Caption}"
+                                                <TextBlock Grid.Column="1" Text="{Binding Warning}" Style="{StaticResource Text.Caption}"
                                                            Foreground="{StaticResource Brush.Watch}"/>
-                                            </StackPanel>
+                                            </Grid>
                                         </StackPanel>
                                     </Grid>
                                 </Border>

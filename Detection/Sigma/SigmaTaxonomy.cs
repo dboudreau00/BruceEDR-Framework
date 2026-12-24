@@ -85,7 +85,7 @@ public static class SigmaTaxonomy
 
     private static CategorySpec RegistryCategory(string name, string note) => new(name, SignalKind.RegistryWrite, new[]
     {
-        new FieldSpec("TargetObject", "registryKey", FieldHandling.Plain, "the full key and value name, HKLM\\... or HKU\\..., as Sysmon writes it"),
+        new FieldSpec("TargetObject", "registryTarget", FieldHandling.Plain, "the full key and value name, HKLM\\... or HKU\\..., as Sysmon writes it: every control set is CurrentControlSet and an unnamed value is (Default)"),
         new FieldSpec("EventType", "detail", FieldHandling.RegistryEventType, "SetValue, CreateKey, DeleteKey, DeleteValue, RenameKey or RenameValue (renames come from replayed Sysmon recordings; the live monitor does not report them)"),
         ImageField, UserField
     }, note);

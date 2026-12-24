@@ -332,6 +332,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
     {
         try
         {
+            _readWriteTime = FileWriteTime();
             var cfg = ConfigLoader.Load(_configPath);
             Apply(cfg.Scout ?? new ScoutConfig(), _selected?.Id);
             _loadedOnce = true;
@@ -343,6 +344,45 @@ public sealed partial class ScoutViewModel : ScoutObservable
             Say("Scout settings could not be read: " + ex.Message, error: true);
             return false;
         }
+    }
+
+    private DateTime? _readWriteTime;
+
+    private DateTime? FileWriteTime()
+    {
+        try { return System.IO.File.GetLastWriteTimeUtc(_configPath); }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// The window can stay open for days while the file is edited by hand. When it changed and nothing here is unsaved, the rules are
+    /// read again, so the screen shows what the engine runs. A file that cannot be read now is tried again at the next look.
+    /// </summary>
+    private void FollowFile()
+    {
+        if (!_loadedOnce || _dirty || IsModalOpen || FileWriteTime() is not { } written || written == _readWriteTime) return;
+        try
+        {
+            var scout = ConfigLoader.Load(_configPath).Scout ?? new ScoutConfig();
+            _readWriteTime = written;
+            if (Json(scout) != Json(_disk)) Apply(scout, _selected?.Id);
+        }
+        catch { /* half written, or damaged: Reload from disk says what is wrong with it */ }
+    }
+
+    private static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(value);
+
+    /// <summary>
+    /// True, with a message, when the rules, the mode or the host-level switch in the file are not the ones this screen read: writing
+    /// the editor's copy would silently undo what was changed there.
+    /// </summary>
+    private bool ChangedUnderneath(ScoutConfig onDisk)
+    {
+        static string Edited(ScoutConfig c) => Json(new { c.Mode, c.AllowHostActions, c.Rules });
+        if (Edited(onDisk) == Edited(_disk)) return false;
+        Say("Not saved. The Scout settings in bruce.config.json were changed outside this page since it read them, and saving would undo that. " +
+            "Press Reload from disk to get them; the unsaved edits on this page are then dropped.", error: true);
+        return true;
     }
 
     private void Apply(ScoutConfig sc, string? keepSelectedId)
@@ -454,11 +494,11 @@ public sealed partial class ScoutViewModel : ScoutObservable
             {
                 if (!BelongsTo(rule, i)) continue;
                 claimed.Add(i);
-                if (i.StepId.Length == 0) ruleLevel.Add(new ScoutIssueLine(i));
+                // The checks name a step without an id by its place ("#1"). A finding that fits no block is shown on the rule, never dropped.
+                if (i.StepId.Length == 0 || !rule.Steps.Any(s => IsAbout(s, i))) ruleLevel.Add(new ScoutIssueLine(i));
             }
             foreach (var step in rule.Steps)
-                step.SetIssues(issues.Where(i => BelongsTo(rule, i) && i.StepId.Length > 0
-                                                  && string.Equals(i.StepId, step.Id, StringComparison.OrdinalIgnoreCase))
+                step.SetIssues(issues.Where(i => BelongsTo(rule, i) && i.StepId.Length > 0 && IsAbout(step, i))
                                      .Select(i => new ScoutIssueLine(i)).ToList());
             rule.SetIssues(ruleLevel);
         }
@@ -471,9 +511,11 @@ public sealed partial class ScoutViewModel : ScoutObservable
         return issues;
     }
 
+    private static bool IsAbout(ScoutStepRow step, ScoutIssue issue) => string.Equals(issue.StepId, step.Id.Trim(), StringComparison.OrdinalIgnoreCase);
+
     private bool BelongsTo(ScoutRuleRow rule, ScoutIssue issue)
         => issue.RuleId.Length > 0
-            ? string.Equals(issue.RuleId, rule.Id, StringComparison.OrdinalIgnoreCase)
+            ? string.Equals(issue.RuleId, rule.Id.Trim(), StringComparison.OrdinalIgnoreCase)
             : issue.Field == "id" && rule.Id.Length == 0;
 
     /// <summary>Errors that keep the file from being written: the engine's own, and typed values that could not be read.</summary>
@@ -928,6 +970,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
             return false;
         }
 
+        if (ChangedUnderneath(onDisk)) return false;
         if (NeedsArmConfirmation(onDisk))
         {
             PendingArm = BuildArmRequest();
@@ -946,7 +989,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
         if (armed.Count == 0) return false;
 
         var before = new HashSet<string>(
-            (onDisk.Rules ?? Array.Empty<ScoutRuleConfig>()).Where(r => r is not null && r.Mode == ScoutModes.Armed)
+            (onDisk.Rules ?? Array.Empty<ScoutRuleConfig>()).Where(r => r is not null && ScoutValidation.CanonicalMode(r.Mode, "") == ScoutModes.Armed)
                 .Select(r => new ScoutRuleRow(r).ArmSignature()),
             StringComparer.Ordinal);
         if (armed.Any(r => !before.Contains(r.ArmSignature()))) return true;
@@ -1024,6 +1067,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
         {
             var onDisk = ConfigLoader.Load(_configPath);
             var keep = onDisk.Scout ?? new ScoutConfig();
+            if (ChangedUnderneath(keep)) return false;   // once more: the arming question may have been open for a while
             var next = BuildConfig();
             next.AllowCustomCommands = keep.AllowCustomCommands;
             next.CooldownSeconds = keep.CooldownSeconds;
@@ -1031,8 +1075,16 @@ public sealed partial class ScoutViewModel : ScoutObservable
             next.LoadStarterRules = keep.LoadStarterRules;
             onDisk.Scout = next;
             ConfigLoader.Save(onDisk, _configPath);
-            Apply(ConfigLoader.Load(_configPath).Scout ?? next, _selected?.Id);
+            _readWriteTime = FileWriteTime();
+            var written = ConfigLoader.Load(_configPath);
+            Apply(written.Scout ?? next, _selected?.Id);
             RefreshStatus();
+            // A running program refuses the whole file for one error anywhere in it, and keeps the settings it had.
+            if (written.Issues.FirstOrDefault(i => i.IsError) is { } refused)
+            {
+                Say("Saved, but the running programs refuse this file until it is corrected, so Scout keeps its old settings: " + refused.Message, error: true);
+                return true;
+            }
             Say("Saved. Scout applies it within a couple of seconds, no restart needed.", good: true);
             return true;
         }

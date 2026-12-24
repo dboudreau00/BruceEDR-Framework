@@ -138,7 +138,7 @@ public static class ApiExporters
 
         WritePostmanUrl(w, r);
         WritePostmanBody(w, r.Body);
-        if (r.Auth.Kind != ApiAuthKind.None) WritePostmanAuth(w, r.Auth);
+        if (r.Auth.Kind != ApiAuthKind.None || r.Auth.NoneOnPurpose) WritePostmanAuth(w, r.Auth);
 
         w.WriteEndObject();   // request
 
@@ -163,14 +163,15 @@ public static class ApiExporters
     /// </summary>
     private static void WritePostmanUrl(Utf8JsonWriter w, ApiRequest r)
     {
-        string basePart = r.Url;
+        string url = ApiReports.MaskUserInfo(r.Url, RedactedPlaceholder);
+        string basePart = url;
         var query = new List<ApiKeyValue>();
 
-        int qm = r.Url.IndexOf('?');
+        int qm = url.IndexOf('?');
         if (qm >= 0)
         {
-            basePart = r.Url[..qm];
-            foreach (var pair in r.Url[(qm + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+            basePart = url[..qm];
+            foreach (var pair in url[(qm + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
             {
                 int eq = pair.IndexOf('=');
                 query.Add(new ApiKeyValue
@@ -404,6 +405,9 @@ public static class ApiExporters
     {
         var parts = new List<string>();
 
+        // Variables named like a credential stay as {{name}}: a token in a path or a password in a body would be printed in clear.
+        vars = vars?.Where(kv => !IsSecretName(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+
         string url = RedactUrlQuery(Sub(request.Url, vars));
         var enabledQuery = request.Query.Where(q => q.Enabled).ToList();
         if (request.Auth.Kind == ApiAuthKind.ApiKeyQuery && request.Auth.KeyName.Length > 0)
@@ -514,15 +518,17 @@ public static class ApiExporters
     /// </summary>
     public static string ToOpenApi(ApiCollection collection, string title, string version)
     {
-        var requests = collection.Requests().ToList();
+        // A login in the address is left out altogether: 'servers' and the paths describe the API, not who calls it.
+        var requests = collection.Requests().Select(r => r with { Url = WithoutLogin(r.Url) }).ToList();
         string server = MostCommonServer(requests);
 
         // path -> method -> (request, tag)
         var paths = new List<(string Path, List<(string Method, ApiRequest Request, string Tag)> Ops)>();
         var operationIds = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var (folder, request) in WalkTagged(collection.Root, ""))
+        foreach (var (folder, original) in WalkTagged(collection.Root, ""))
         {
+            var request = original with { Url = WithoutLogin(original.Url) };
             string path = OpenApiPath(request.Url, server);
             string method = request.Method.ToLowerInvariant();
             int idx = paths.FindIndex(p => string.Equals(p.Path, path, StringComparison.Ordinal));
@@ -1077,9 +1083,20 @@ public static class ApiExporters
         return sb.ToString();
     }
 
+    private static string WithoutLogin(string url)
+    {
+        int start = url.IndexOf("://", StringComparison.Ordinal);
+        if (start < 0) return url;
+        start += 3;
+        int end = url.IndexOfAny(new[] { '/', '?', '#' }, start);
+        int at = url[start..(end < 0 ? url.Length : end)].LastIndexOf('@');
+        return at < 0 ? url : url.Remove(start, at + 1);
+    }
+
     private static string RedactUrlQuery(string url)
     {
         if (string.IsNullOrEmpty(url)) return "";
+        url = ApiReports.MaskUserInfo(url, RedactedPlaceholder);
         int qm = url.IndexOf('?');
         if (qm < 0) return url;
         int hash = url.IndexOf('#', qm);

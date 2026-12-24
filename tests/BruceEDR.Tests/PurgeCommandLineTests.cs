@@ -66,10 +66,12 @@ public sealed class PurgeCommandLineTests : IDisposable
         RunningCompanions = () => Array.Empty<string>(), RepairKey = key ?? new FakeRepairKey()
     };
 
-    private (int Exit, string Output) Run(PurgeMachine pc, string answer = "yes", params string[] extra)
+    private (int Exit, string Output) Run(PurgeMachine pc, string answer = "yes", params string[] extra) => RunWith(Config, pc, answer, extra);
+
+    private static (int Exit, string Output) RunWith(string config, PurgeMachine pc, string answer = "yes", params string[] extra)
     {
         var w = new StringWriter();
-        int exit = PurgeCommandLine.Run(Config, new[] { "--purge" }.Concat(extra).ToArray(), new StringReader(answer + Environment.NewLine), w, pc);
+        int exit = PurgeCommandLine.Run(config, new[] { "--purge" }.Concat(extra).ToArray(), new StringReader(answer + Environment.NewLine), w, pc);
         return (exit, w.ToString());
     }
 
@@ -196,6 +198,168 @@ public sealed class PurgeCommandLineTests : IDisposable
         File.WriteAllText(Config, JsonSerializer.Serialize(new { response = new { mode = "monitor" }, telemetry = new { jsonlPath = "bruce.config.json", auditPath = "BruceEDR.exe" } }));
         Run(Pc());
         Assert.True(Kept());
+    }
+
+    // What the command says it keeps stays wherever it is. The data folders went whole, with a vault or a config an operator keeps in
+    // one of them, after the output had said that both stay.
+
+    private string VaultInTheDataFolder()
+    {
+        string vault = Path.Combine(MachineData, "evidence", "quarantine");
+        Write(Path.Combine(vault, "manifest.jsonl"), "{}\n");
+        Write(Path.Combine(vault, "vault.key"), "k");
+        Write(Path.Combine(MachineData, "sessions", "run.json.gz"), "x");
+        File.WriteAllText(Config, JsonSerializer.Serialize(new { response = new { mode = "monitor", quarantineVaultPath = vault } }));
+        return vault;
+    }
+
+    [Fact]
+    public void A_vault_inside_the_data_folder_stays_and_the_rest_of_that_folder_goes()
+    {
+        string vault = VaultInTheDataFolder();
+        var (exit, output) = Run(Pc());
+
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(Path.Combine(vault, "manifest.jsonl")) && File.Exists(Path.Combine(vault, "vault.key")), output);
+        Assert.False(File.Exists(Path.Combine(MachineData, "heartbeat")));
+        Assert.False(File.Exists(Path.Combine(MachineData, "virustotal.key")));
+        Assert.False(Directory.Exists(Path.Combine(MachineData, "sessions")));
+        Assert.Contains($"everything in {MachineData} except evidence", output);       // the list says what of the folder goes
+        Assert.Contains($"the quarantine vault {vault}", output);
+        Assert.False(Directory.Exists(UserData));                                      // the other data folder holds nothing that stays
+    }
+
+    [Fact]
+    public void A_vault_inside_the_data_folder_goes_with_include_vault()
+    {
+        VaultInTheDataFolder();
+        var (exit, _) = Run(Pc(), "yes", "--include-vault");
+        Assert.Equal(0, exit);
+        Assert.False(Directory.Exists(MachineData));
+        Assert.True(Kept());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_config_it_was_given_stays_when_it_is_inside_a_data_folder(bool includeVault)
+    {
+        string config = Path.Combine(MachineData, "bruce.config.json");
+        Write(config, "{ \"response\": { \"mode\": \"monitor\" } }");
+        var (exit, output) = RunWith(config, Pc(), "yes", includeVault ? new[] { "--include-vault" } : Array.Empty<string>());
+
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(config), output);
+        Assert.Equal(new[] { config }, Directory.GetFileSystemEntries(MachineData));   // and nothing else does
+    }
+
+    [Fact]
+    public void A_program_that_runs_from_a_data_folder_is_not_deleted_with_it()
+    {
+        // A copy unpacked into %LOCALAPPDATA%\BruceEDR: the app's data and the program share one folder.
+        Write(Path.Combine(UserData, "BruceEDR.exe"), "program");
+        Write(Path.Combine(UserData, "rules", "detection", "00-core-lolbin.json"), "{}");
+        Write(Path.Combine(UserData, "triage", "pkg.zip"), "z");
+        string config = Path.Combine(UserData, "bruce.config.json");
+        Write(config, "{ \"response\": { \"mode\": \"monitor\" } }");
+        var (exit, output) = RunWith(config, Pc() with { InstallDirectory = UserData });
+
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(config) && File.Exists(Path.Combine(UserData, "BruceEDR.exe")) &&
+                    File.Exists(Path.Combine(UserData, "rules", "detection", "00-core-lolbin.json")), output);
+        Assert.Contains("Not deleted: " + UserData, output);
+        Assert.False(Directory.Exists(Path.Combine(UserData, "triage")));               // what the config names there still goes
+        Assert.False(Directory.Exists(MachineData));
+    }
+
+    [Fact]
+    public void A_data_folder_that_is_itself_the_vault_is_named_and_left_alone()
+    {
+        Write(Path.Combine(MachineData, "manifest.jsonl"), "{}\n");
+        File.WriteAllText(Config, JsonSerializer.Serialize(new { response = new { mode = "monitor", quarantineVaultPath = MachineData } }));
+        var (exit, output) = Run(Pc());
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(Path.Combine(MachineData, "manifest.jsonl")) && File.Exists(Path.Combine(MachineData, "heartbeat")), output);
+        Assert.Contains("Not deleted: " + MachineData, output);
+    }
+
+    [Theory]
+    [InlineData("triageOutputPath")]
+    [InlineData("sessionsPath")]
+    public void A_folder_the_config_names_is_left_alone_while_it_holds_the_vault(string setting)
+    {
+        string folder = Path.Combine(Install, "evidence"), vault = Path.Combine(folder, "quarantine");
+        Write(Path.Combine(vault, "manifest.jsonl"), "{}\n");
+        object config = setting == "sessionsPath"
+            ? new { response = new { mode = "monitor", quarantineVaultPath = vault }, telemetry = new { sessionsPath = folder } }
+            : new { response = new { mode = "monitor", quarantineVaultPath = vault, triageOutputPath = folder } };
+        File.WriteAllText(Config, JsonSerializer.Serialize(config));
+
+        var (exit, output) = Run(Pc());
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(Path.Combine(vault, "manifest.jsonl")), output);
+        Assert.Contains("Not deleted: " + folder, output);
+
+        Assert.Equal(0, Run(Pc(), "yes", "--include-vault").Exit);
+        Assert.False(Directory.Exists(vault));
+    }
+
+    [Fact]
+    public void Something_kept_in_a_data_folder_that_is_a_link_deletes_nothing_behind_the_link()
+    {
+        // The link itself used to go and its target stay. Listing the folder to leave one entry out would look, and delete, behind it.
+        string elsewhere = Path.Combine(_root, "somebody elses folder");
+        Write(Path.Combine(elsewhere, "keep.txt"), "not BruceEDR's");
+        Directory.Delete(MachineData, recursive: true);
+        if (Links.Junction(MachineData, elsewhere) is null) return;                     // this account cannot make one
+        string config = Path.Combine(MachineData, "bruce.config.json");
+        Write(config, "{ \"response\": { \"mode\": \"monitor\" } }");
+
+        var (_, output) = RunWith(config, Pc());
+        Assert.True(File.Exists(Path.Combine(elsewhere, "keep.txt")), output);
+        Assert.True(File.Exists(config), output);
+        Assert.Contains("is a link", output);
+        Directory.Delete(MachineData);
+    }
+
+    [Fact]
+    public void Files_moved_beside_the_program_while_the_vault_was_off_are_named_and_go_only_with_include_vault()
+    {
+        // The vault is somewhere else, and containment moved files to the plain folder beside the program while it was switched off.
+        string vault = Path.Combine(Install, "vault");
+        Write(Path.Combine(vault, "manifest.jsonl"), "{}\n");
+        File.WriteAllText(Config, JsonSerializer.Serialize(new { response = new { mode = "monitor", quarantineVaultPath = vault } }));
+        string plain = Path.Combine(Install, "quarantine");
+
+        var (_, output) = Run(Pc());
+        Assert.Contains("It keeps", output);
+        Assert.Contains(plain, output);
+        Assert.True(Directory.Exists(plain) && Directory.Exists(vault));
+
+        Run(Pc(), "yes", "--include-vault");
+        Assert.False(Directory.Exists(plain) || Directory.Exists(vault));
+    }
+
+    [Fact]
+    public void Every_rolled_over_log_goes_also_behind_a_number_that_is_missing()
+    {
+        File.Delete(Path.Combine(Install, "incidents.1.jsonl"));                       // the operator moved it away
+        foreach (string log in new[] { "incidents.2.jsonl", "incidents.3.jsonl", "audit.4.log" }) Write(Path.Combine(Install, log), "{}\n");
+        var (exit, output) = Run(Pc());
+        Assert.Equal(0, exit);
+        Assert.Contains("incidents.3.jsonl", output);
+        Assert.Empty(Directory.GetFiles(Install, "incidents*"));
+        Assert.Empty(Directory.GetFiles(Install, "audit*"));
+    }
+
+    [Fact]
+    public void A_path_written_as_null_does_not_end_the_command_with_an_exception()
+    {
+        File.WriteAllText(Config, "{ \"response\": { \"mode\": \"monitor\", \"triageOutputPath\": null }, \"telemetry\": { \"jsonlPath\": null, \"auditPath\": null } }");
+        var (exit, _) = Run(Pc());
+        Assert.Equal(0, exit);
+        Assert.True(Kept());
+        Assert.False(Directory.Exists(MachineData));
     }
 
     [Fact]

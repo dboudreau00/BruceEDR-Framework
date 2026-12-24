@@ -61,10 +61,18 @@ internal static class SysmonFixture
 
     // ---- the event kinds, with the fields the Sysmon schema gives them
 
-    public static string Start(int ms, int pid, int ppid, string image, string cmd, int guid, string user = "LAB\\student")
+    /// <summary>
+    /// A process start. Without <paramref name="parentImage"/> the event names no parent, the way Sysmon writes one it cannot tell
+    /// ("-" and a GUID of zeros): most tests are about the process itself, or give the parent a start of its own.
+    /// </summary>
+    public static string Start(int ms, int pid, int ppid, string image, string cmd, int guid, string user = "LAB\\student",
+        string parentImage = "-", int parentGuid = 0, string parentCmd = "-")
         => Sysmon(1, ms, D("ProcessGuid", Guid(guid)), D("ProcessId", pid.ToString()), D("Image", image), D("CommandLine", cmd),
-                  D("User", user), D("ParentProcessGuid", Guid(guid + 9000)), D("ParentProcessId", ppid.ToString()),
-                  D("ParentImage", @"C:\Windows\explorer.exe"));
+                  D("User", user), D("ParentProcessGuid", parentGuid == 0 ? NoGuid : Guid(parentGuid)), D("ParentProcessId", ppid.ToString()),
+                  D("ParentImage", parentImage), D("ParentCommandLine", parentCmd));
+
+    /// <summary>The ProcessGuid Sysmon writes for a process it cannot tell.</summary>
+    public const string NoGuid = "{00000000-0000-0000-0000-000000000000}";
 
     public static string Stop(int ms, int pid, string image, int guid)
         => Sysmon(5, ms, D("ProcessGuid", Guid(guid)), D("ProcessId", pid.ToString()), D("Image", image), D("User", "LAB\\student"));
@@ -231,7 +239,7 @@ public class WindowsEventReplayMappingTests
     [Fact]
     public void Security_4688_Becomes_A_Process_Start_With_Hex_Pids_And_The_Command_Line()
     {
-        var s = Only(SysmonFixture.Read(new[]
+        var import = SysmonFixture.Read(new[]
         {
             SysmonFixture.Security(4688, 0, SysmonFixture.D("SubjectUserSid", "S-1-5-18"), SysmonFixture.D("SubjectUserName", "LAB-PC$"),
                 SysmonFixture.D("SubjectDomainName", "LAB"), SysmonFixture.D("SubjectLogonId", "0x3e7"),
@@ -241,9 +249,14 @@ public class WindowsEventReplayMappingTests
                 SysmonFixture.D("TargetUserName", "student"), SysmonFixture.D("TargetDomainName", "LAB"),
                 SysmonFixture.D("TargetLogonId", "0x4a5af0"), SysmonFixture.D("ParentProcessName", @"C:\Windows\explorer.exe"),
                 SysmonFixture.D("MandatoryLabel", "S-1-16-8192"))
-        }));
+        });
+        Assert.Empty(import.Warnings);
+        // The parent the event names, which the recording does not show starting, then the process itself.
+        Assert.Equal(new[] { 0xe74, 0x2bc }, import.Scenario.Events.Select(e => e.Signal.Pid));
+        Assert.Equal((@"C:\Windows\explorer.exe", ProcessRundown.Detail), (import.Scenario.Events[0].Signal.ImagePath, import.Scenario.Events[0].Signal.Detail));
+        var s = import.Scenario.Events[1].Signal;
         Assert.Equal(SignalKind.ProcessStart, s.Kind);
-        Assert.Equal(0x2bc, s.Pid);
+        Assert.Null(s.Detail);
         Assert.Equal(0xe74, s.ParentPid);
         Assert.Equal("rundll32.exe", s.ProcessName);
         Assert.Equal("rundll32.exe shell32.dll,Control_RunDLL", s.CommandLine);

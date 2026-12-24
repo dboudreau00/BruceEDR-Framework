@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -224,13 +225,7 @@ public sealed class ControlServer : IDisposable
                     _log.Raw("    control token (console only, not logged): " + _token);
             }
 
-            try
-            {
-                var listener = new HttpListener();
-                listener.Prefixes.Add(_options.Prefix);
-                listener.Start();
-                _listener = listener;
-            }
+            try { _listener = Listen(ListenPrefixes(_options.Prefix)); }
             catch (Exception ex)
             {
                 _log.Error("control server could not bind " + _options.Prefix, ex);
@@ -244,6 +239,53 @@ public sealed class ControlServer : IDisposable
                       (_options.AllowActions ? " (actions ENABLED)" : " (read-only)"));
             return true;
         }
+    }
+
+    /// <summary>
+    /// The addresses to listen on for a prefix <see cref="IsLoopbackPrefix"/> accepted. Windows listens on every network address of the PC
+    /// for a prefix with a name in it, localhost included, and only filters on the Host header, so the name becomes the two loopback
+    /// addresses; an address is written the way Windows reads it (127.1 would be a name).
+    /// </summary>
+    internal static IReadOnlyList<string> ListenPrefixes(string prefix)
+    {
+        var uri = new Uri(prefix);
+        string At(IPAddress ip) => $"http://{(ip.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{ip}]" : ip.ToString())}:{uri.Port}{uri.AbsolutePath}";
+        string host = uri.Host.Trim('[', ']');
+        if (!IPAddress.TryParse(host, out var address)) return new[] { At(IPAddress.Loopback), At(IPAddress.IPv6Loopback) };
+        return new[] { At(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address) };
+    }
+
+    private static HttpListener Listen(IReadOnlyList<string> prefixes)
+    {
+        var listener = new HttpListener();
+        try
+        {
+            foreach (string p in prefixes) listener.Prefixes.Add(p);
+            listener.Start();
+            return listener;
+        }
+        catch (Exception) when (prefixes.Count > 1)
+        {
+            // A PC with IPv6 switched off has no ::1.
+            try { listener.Close(); } catch { }
+            return Listen(prefixes.Take(1).ToArray());
+        }
+    }
+
+    // Requests that failed and were not logged one by one: a request without a token must not be able to fill the logs.
+    private long _failedAt = long.MinValue, _failedUnsaid;
+    internal static readonly TimeSpan FailureLogEvery = TimeSpan.FromMinutes(1);
+
+    private void LogFailedRequest(Exception ex)
+    {
+        long now = Environment.TickCount64, last = Interlocked.Read(ref _failedAt);
+        if ((last != long.MinValue && now - last < FailureLogEvery.TotalMilliseconds) || Interlocked.CompareExchange(ref _failedAt, now, last) != last)
+        {
+            Interlocked.Increment(ref _failedUnsaid);
+            return;
+        }
+        long more = Interlocked.Exchange(ref _failedUnsaid, 0);
+        _log.Error("control server request" + (more > 0 ? $" ({more} more failed since the last line about this)" : ""), ex);
     }
 
     /// <summary>Stop accepting and release the port. Safe to call when never started.</summary>
@@ -571,7 +613,7 @@ public sealed class ControlServer : IDisposable
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try { Serve(ctx); }
-                catch (Exception ex) { _log.Error("control server request", ex); }
+                catch (Exception ex) { LogFailedRequest(ex); }
                 finally { _inflight.Release(); }
             });
         }
@@ -620,6 +662,8 @@ public sealed class ControlServer : IDisposable
 
             byte[] bytes = Encoding.UTF8.GetBytes(body);
             response.ContentLength64 = bytes.Length;
+            // The answer to HEAD has no body, and HttpListener throws when one is written.
+            if (string.Equals(request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase)) return;
             response.OutputStream.Write(bytes, 0, bytes.Length);
             response.OutputStream.Flush();
         }

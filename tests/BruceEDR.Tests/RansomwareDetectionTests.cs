@@ -645,4 +645,147 @@ public sealed class RansomwareDetectionTests
         string firstHour = File.ReadAllText(TeachingFixtures.RepoFile("docs", "FIRST_HOUR.md"));
         Assert.Contains("the built-in mass-rename check starts at ten", firstHour);
     }
+
+    // ------------------------------------------------------------------ names, notes and time
+
+    [Theory]
+    [InlineData(".id[9ECFA84E-2803].[help@mail.example].8base", ".8base")]
+    [InlineData(".id-1E857D00.[help@mail.example].harma", ".harma")]
+    [InlineData(".[1E857D00].[help@mail.example].makop", ".makop")]
+    public void Copies_that_carry_an_id_and_a_mail_address_in_their_name_count(string suffix, string ext)
+    {
+        foreach (bool copies in new[] { true, false })
+        {
+            var rig = Make(rules: false);
+            StartEncryptor(rig);
+            for (int i = 0; i < 10; i++)
+            {
+                rig.Feed(copies ? Create(Encryptor, Doc(i) + suffix, 10 + i) : Rename(Encryptor, Doc(i), null, 10 + i));
+                rig.Feed(copies ? Delete(Encryptor, Doc(i), 10.1 + i) : Create(Encryptor, Doc(i) + suffix, 10.1 + i, detail: "open"));
+            }
+            Assert.Contains(" of them to the new extension " + ext, rig.Of(Encryptor).ReasonLog.Single(r => r.RuleId == MassRename).Text);
+        }
+    }
+
+    [Theory]
+    [InlineData(".xz")]
+    [InlineData(".bz2")]
+    [InlineData(".zst")]
+    public void Compressing_files_one_by_one_is_not_ransomware(string ext)
+    {
+        var rig = Make(rules: false);
+        rig.Feed(Start(8300, 7004, "xz.exe", "xz.exe *.csv", 0, @"C:\Tools\xz.exe"));
+        for (int i = 0; i < 20; i++)
+        {
+            rig.Feed(Create(8300, Doc(i) + ext, 10 + i));
+            rig.Feed(Delete(8300, Doc(i), 10.2 + i));
+        }
+        Assert.Empty(rig.Verdicts);
+    }
+
+    [Theory]
+    [InlineData(false, ".arika")]
+    [InlineData(true, ".tmpenc")]
+    [InlineData(false, ".xmp")]     // the extension of a photo's side file gives a document no way out
+    [InlineData(true, ".tmp")]      // a working name that is no evidence by itself, with the final name known
+    public void Documents_renamed_twice_a_working_extension_first_are_still_counted(bool newNamesKnown, string working)
+    {
+        var a = new FileBurstAnalyzer(20, TimeSpan.FromSeconds(60), 3, TimeSpan.FromHours(1));
+        var at = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        FileBurstFinding? found = null;
+        for (int i = 0; i < 40 && found is null; i++)
+        {
+            string document = $@"C:\Users\alex\Documents\report{i}.docx";
+            at = at.AddMilliseconds(50);
+            found = a.OnRename(9, 1, document, newNamesKnown ? document + working : null, at)
+                    ?? a.OnCreate(9, 1, document + working, created: false, at)
+                    ?? a.OnRename(9, 1, document + working, newNamesKnown ? document + ".locked" : null, at);
+        }
+        Assert.NotNull(found);
+        Assert.InRange(found.Documents, 20, 21);
+        Assert.Contains(found.Extension, new[] { working, ".locked" });
+    }
+
+    [Theory]
+    [InlineData(".xmp")]
+    [InlineData(".aae")]
+    [InlineData(".thm")]
+    [InlineData(".pp3")]
+    [InlineData(".dop")]
+    [InlineData(".json")]
+    public void Photos_moved_with_their_side_files_are_quiet_with_and_without_the_new_names(string side)
+    {
+        foreach (bool named in new[] { false, true })
+        {
+            var a = new FileBurstAnalyzer(20, TimeSpan.FromSeconds(60), 3, TimeSpan.FromHours(1));
+            var at = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            for (int i = 0; i < 100; i++)
+            {
+                string photo = $@"C:\Users\alex\Pictures\IMG_{i:D4}.CR2", moved = $@"C:\Users\alex\Pictures\2026\IMG_{i:D4}.CR2";
+                at = at.AddMilliseconds(50);
+                Assert.Null(a.OnRename(9, 1, photo, named ? moved : null, at));
+                Assert.Null(a.OnCreate(9, 1, photo + side, created: false, at));
+                Assert.Null(a.OnRename(9, 1, photo + side, named ? moved + side : null, at));
+            }
+        }
+    }
+
+    [Fact]
+    public void Moving_photos_together_with_the_side_files_kept_beside_them_is_not_ransomware()
+    {
+        var rig = Make(rules: false);
+        rig.Feed(Start(8300, 7004, "darktable.exe", "darktable.exe", 0, @"C:\Program Files\darktable\bin\darktable.exe"));
+        for (int i = 0; i < 30; i++)
+        {
+            string photo = $@"C:\Users\alex\Pictures\IMG_{i:D4}.CR2";
+            rig.Feed(Create(8300, photo, 10 + i, detail: "open"));
+            rig.Feed(Rename(8300, photo, null, 10.1 + i));
+            rig.Feed(Create(8300, photo + ".xmp", 10.2 + i, detail: "open"));
+            rig.Feed(Rename(8300, photo + ".xmp", null, 10.3 + i));
+        }
+        Assert.Empty(rig.Verdicts);
+    }
+
+    [Theory]
+    [InlineData(true, false)]       // folders without documents come first
+    [InlineData(false, true)]       // every .txt is rewritten before it is renamed
+    public void A_note_in_every_folder_is_counted_however_many_other_folders_and_files_come_first(bool emptyFolders, bool rewritten)
+    {
+        var rig = Make(rules: false);
+        StartEncryptor(rig);
+        double at = 10;
+        if (emptyFolders)
+            foreach (string f in new[] { @"AppData\Local", @"AppData\Roaming", "Contacts", "Downloads", "Favorites", "Links", "Music", "Searches", "Saved Games" })
+                rig.Feed(Create(Encryptor, $@"C:\Users\alex\{f}\READ_ME.txt", at += 0.1));
+        foreach (string f in new[] { "Documents", "Pictures", "Videos" })
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                string doc = rewritten ? $@"C:\Users\alex\{f}\{f}-notes-{i}.txt" : Doc(i, f);
+                if (rewritten) rig.Feed(Create(Encryptor, doc, at += 0.05));
+                rig.Feed(Rename(Encryptor, doc, null, at += 0.05));
+            }
+            rig.Feed(Create(Encryptor, $@"C:\Users\alex\{f}\READ_ME.txt", at += 0.1));
+        }
+        Assert.Contains("READ_ME.txt in 3 folders", rig.Of(Encryptor).ReasonLog.Single(r => r.RuleId == MassRename).Text);
+    }
+
+    [Theory]
+    [InlineData(12, true)]
+    [InlineData(30, true)]
+    [InlineData(59, true)]
+    [InlineData(15, false)]         // it paused in between
+    public void The_warning_stays_while_the_program_goes_on_and_shadow_copies_deleted_later_still_contain_it(int minutes, bool goesOn)
+    {
+        var rig = Make(warn: 50, contain: 80);
+        StartEncryptor(rig);
+        for (int i = 0; i < 10; i++) rig.Feed(Rename(Encryptor, Doc(i), Doc(i) + ".locked", 10 + i));
+        for (int s = 30; s < minutes * 60; s += 10)
+            rig.Feed(goesOn ? Rename(Encryptor, Doc(s), Doc(s) + ".locked", s)
+                            : Create(9000, @"C:\Windows\Temp\x.log", s));
+        Assert.Contains(rig.Engine.Snapshot(onlyContained: false), p => p.Pid == Encryptor && p.Score == 50);
+
+        rig.Feed(Start(7210, Encryptor, "vssadmin.exe", "vssadmin.exe delete shadows /all /quiet", minutes * 60));
+        Assert.Contains(rig.Verdicts, v => v.Snapshot.Pid == Encryptor && v.Verdict == Verdict.Quarantine);
+    }
 }

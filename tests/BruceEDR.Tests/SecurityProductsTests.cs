@@ -214,6 +214,30 @@ public sealed class SecurityProductsTests : IDisposable
         Assert.Empty(broken.Latest.Products);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void At_the_start_nothing_protecting_is_not_said_before_the_antivirus_had_a_minute_to_report(bool reportsIn)
+    {
+        var info = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var warn = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var probe = new ScriptedProbe { Next = Report(Product("Microsoft Defender Antivirus", on: false)) };
+        var now = new DateTime(2026, 12, 24, 8, 0, 0, DateTimeKind.Utc);
+        using var watch = new SecurityProductWatch(probe, info.Enqueue, warn.Enqueue, TimeSpan.FromHours(1), () => now);
+
+        watch.Start();
+        watch.Refresh();
+        Assert.Empty(warn);
+        Assert.Empty(info);
+
+        if (reportsIn) probe.Next = Report(Product("Microsoft Defender Antivirus", on: true));
+        else now += TimeSpan.FromSeconds(61);
+        watch.Refresh();
+
+        if (reportsIn) { Assert.Empty(warn); Assert.Single(info); }
+        else Assert.Contains("none of the products found says it is protecting this PC", Assert.Single(warn));
+    }
+
     private sealed class ThrowingProbe : ISecurityProductProbe
     {
         public SecurityProductReport Detect() => throw new InvalidOperationException("boom");

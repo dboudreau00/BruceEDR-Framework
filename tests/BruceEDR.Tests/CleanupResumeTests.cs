@@ -61,6 +61,27 @@ public sealed class CleanupResumeTests : IDisposable
     // ------------------------------------------------------------------ the record
 
     [Fact]
+    public void Records_of_processes_that_have_ended_are_dropped_at_the_start_and_the_others_kept()
+    {
+        var child = StartChild();
+        long created = ResponseManager.CreatedFileTime(child.Id)!.Value;
+        Write(new SuspendRecord(child.Id, created, "ping.exe", 1, DateTime.UtcNow),
+              new SuspendRecord(3_950_000, 1234, "gone.exe", 1, DateTime.UtcNow),
+              new SuspendRecord(3_950_004, 1234, "unreadable.exe", 1, DateTime.UtcNow));
+        SuspendLedger.Use(File_, Trusted);
+        Assert.Equal(3, SuspendLedger.Health.Records);
+
+        SuspendLedger.DropEnded(pid => pid == 3_950_004 ? throw new IOException("access denied") : ResponseManager.CreatedFileTime(pid));
+
+        Assert.Equal(new[] { child.Id, 3_950_004 }, SuspendLedger.Read(File_)!.Select(r => r.Pid));
+        Assert.Equal(2, SuspendLedger.Health.Records);
+
+        // The same pid with another start time is another process.
+        SuspendLedger.DropEnded(_ => created + 1);
+        Assert.Empty(SuspendLedger.Read(File_)!);
+    }
+
+    [Fact]
     public void Nothing_is_recorded_until_an_engine_turns_the_record_on()
     {
         SuspendLedger.Use(null);

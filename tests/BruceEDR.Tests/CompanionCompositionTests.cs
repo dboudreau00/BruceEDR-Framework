@@ -164,7 +164,7 @@ public sealed class CompanionCompositionTests : IDisposable
         Assert.Equal("ERROR", logged.Level);
         // It went through the sinks the core has, so it is in the incident log and the audit chain too.
         Assert.True(File.Exists(Path.Combine(_dir, "incidents.jsonl")));
-        Assert.True(await WaitAsync(() => File.ReadAllText(Path.Combine(_dir, "incidents.jsonl")).Contains("the SIEM refused the batch")));
+        Assert.True(await WaitAsync(() => LiveConfig.ReadLog(Path.Combine(_dir, "incidents.jsonl")).Contains("the SIEM refused the batch")));
         Assert.True(comp.VerifyAudit().StartsWith("audit chain intact"), comp.VerifyAudit());
     }
 
@@ -192,7 +192,7 @@ public sealed class CompanionCompositionTests : IDisposable
     {
         var sink = new CaptureSink();
         using var comp = Build(sink);
-        File.WriteAllText(ConfigPath, JsonSerializer.Serialize(new Dictionary<string, object?>
+        LiveConfig.Save(ConfigPath, JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["detection"] = new { enableRuleEngine = false }, ["intel"] = new { enabled = false },
             ["response"] = new { mode = "monitor", useEncryptedVault = false },

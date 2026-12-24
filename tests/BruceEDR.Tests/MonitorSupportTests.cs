@@ -8,7 +8,8 @@
 // provide honestly. That is precisely why every decision those monitors make -- name
 // normalisation, noise filtering, access-mask interpretation, script triage,
 // duplicate suppression -- was pushed down into the pure helpers tested below, so the
-// untestable part of each monitor is reduced to session setup and event dispatch.
+// untestable part of each monitor is reduced to session setup and event dispatch. What
+// the AMSI and process-access handlers read from an event is in LiveEventRecordTests.
 //
 // Nothing here touches the network, the registry, the filesystem or another process.
 // The single environment-dependent function (IsIgnorableDomain reading the machine
@@ -209,9 +210,9 @@ public class MonitorSupportDomainTests
     [InlineData("printer.local")]
     [InlineData("local")]
     [InlineData("wpad")]
-    [InlineData("wpad.corp.example.com")]
+    [InlineData("wpad.lan")]
     [InlineData("isatap")]
-    [InlineData("isatap.corp.example.com")]
+    [InlineData("isatap.home.arpa")]
     public void IsIgnorableDomain_Suppresses_Documented_Noise(string domain)
     {
         Assert.True(MonitorSupport.IsIgnorableDomain(domain, "DESKTOP-ABC"), domain);
@@ -223,6 +224,10 @@ public class MonitorSupportDomainTests
     [InlineData("mylocal")]                    // not ".local"
     [InlineData("attacker.local.evil.com")]    // ".local" in the middle, not the suffix
     [InlineData("wpadx.example.com")]          // "wpad" prefix without the label boundary
+    [InlineData("wpad.corp.example.com")]      // anyone can own a name behind "wpad."
+    [InlineData("wpad.mfygc43umvzxi2lf.evil.example")]
+    [InlineData("isatap.evil.example")]
+    [InlineData("wpad.evil.lan")]
     [InlineData("in-addr.arpa.evil.com")]
     public void IsIgnorableDomain_Keeps_Real_Destinations(string domain)
     {
@@ -269,7 +274,7 @@ public class MonitorSupportDomainTests
     {
         // Callers should normalise first, but a raw name must not slip through the
         // filter just because it kept its trailing root dot or its uppercase.
-        Assert.True(MonitorSupport.IsIgnorableDomain("WPAD.Corp.Example.COM.", "DESKTOP-ABC"));
+        Assert.True(MonitorSupport.IsIgnorableDomain("WPAD.Lan.", "DESKTOP-ABC"));
     }
 
     [Fact]

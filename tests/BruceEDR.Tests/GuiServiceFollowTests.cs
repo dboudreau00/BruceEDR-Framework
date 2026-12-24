@@ -57,6 +57,31 @@ public class GuiServiceFollowTests
         Assert.Empty(follower.ReadNew());                                      // never handed over twice
     }
 
+    [Theory]
+    [InlineData("native", "incidents.jsonl")]
+    [InlineData("ecs", "audit.log")]
+    [InlineData("ocsf", "audit.log")]
+    [InlineData("cef", "audit.log")]
+    public void The_window_gets_the_services_events_whatever_format_the_siem_wants(string format, string followed)
+    {
+        using var t = new Temp();
+        var cfg = new BruceEDR.Configuration.BruceConfig();
+        cfg.Telemetry.Format = format;
+        string path = ServiceWatchSettings.From(cfg, t.Dir).EventsPath;
+        Assert.Equal(t.File(followed), path);
+
+        var rotation = new LogRotation(1500, 3);
+        using IEventSink sink = format == "native" ? new JsonlSink(path, rotation) : new AuditLogSink(path, null, rotation);
+        using var follower = new ServiceEventFollower(path);
+        follower.Start();
+        var got = new List<BruceEvent>();
+        for (int i = 0; i < 6; i++) { sink.Emit(Verdict("QUARANTINE", 100 + i, "BR-1", 90, "reason")); got.AddRange(follower.ReadNew()); }
+
+        Assert.Equal(new[] { 100, 101, 102, 103, 104, 105 }, got.Select(e => e.Pid));   // over several roll-overs, and no record about a file
+        Assert.All(got, e => Assert.Equal("QUARANTINE", e.Level));
+        Assert.Equal(0, follower.Skipped);
+    }
+
     [Fact]
     public void A_Line_Still_Being_Written_Waits_Until_It_Is_Whole()
     {

@@ -57,6 +57,27 @@ public sealed class GuiLabTests
         },
     };
 
+    [Fact]
+    public async Task A_pid_given_to_two_programs_keeps_both_apart()
+    {
+        // The quiet first holder of pid 4242, then wevtutil under the same pid an hour later.
+        var two = Clearing() with
+        {
+            Events = new[]
+            {
+                At(0, new Signal { Kind = SignalKind.ProcessStart, Pid = 4242, ParentPid = 600, ProcessName = "quiet-tool.exe", ImagePath = @"C:\Tools\quiet-tool.exe", CommandLine = "quiet-tool.exe" }),
+                At(1, new Signal { Kind = SignalKind.ProcessStop, Pid = 4242, ProcessName = "quiet-tool.exe" }),
+            }.Concat(Clearing().Events.Skip(2).Select(e => At(3600 + e.At.TotalSeconds, e.Signal))).ToArray(),
+        };
+        var rules = SigmaLoader.Merge(RuleSet.Empty, ShippedSigma());
+
+        var view = LabResultView.Build(await LabRun.PlayAsync(two, rules, null, null, null, CancellationToken.None), null);
+
+        Assert.NotEmpty(view.Verdicts);
+        Assert.All(view.Verdicts, v => Assert.Contains("wevtutil.exe", v.Process));
+        Assert.Contains(view.Quiet, line => line.StartsWith("quiet-tool.exe[4242]", StringComparison.Ordinal));
+    }
+
     private sealed class FakeLab : ILabSource
     {
         public ReplayFile File { get; set; } = new(Clearing(), Array.Empty<string>(), new[] { "4 Windows event(s) read, 4 signal(s) to replay, 0 skipped" });

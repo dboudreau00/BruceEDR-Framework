@@ -70,7 +70,7 @@ public sealed class HubScoutCoreActions : IScoutCoreActions
             {
                 Action = action, Pid = m?.Pid ?? 0, ProcessStartUtc = m?.ProcessStartUtc, RunId = m?.RunId ?? "", Args = args
             }, timeout);
-            return r.Ok ? ScoutActResult.Done(r.Message) : ScoutActResult.Failed(r.Message);
+            return r.Ok ? ScoutActResult.Done(r.Message) : ScoutActResult.Failed(r.Message) with { MayStillRun = r.Unanswered };
         }
         catch (Exception ex) { return ScoutActResult.Failed($"needs the core engine: the request failed ({ex.GetType().Name})"); }
     }

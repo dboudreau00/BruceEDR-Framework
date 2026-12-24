@@ -69,7 +69,8 @@ public partial class MainWindow : Window
         {
             try
             {
-                _tray = new TrayIcon(this, () => _vm.IsLive, () => _vm.ServiceWatch);
+                // A replay is live in the window and watches nothing on this PC, so the tray is told about the engine, not the replay.
+                _tray = new TrayIcon(this, () => _vm.EngineLiveHere, () => _vm.ServiceWatch);
                 UpdateTrayStatus();
                 _vm.PropertyChanged += (_, e) =>
                 {
@@ -136,7 +137,7 @@ public partial class MainWindow : Window
     {
         // One sentence from the real state (TrayTooltip): with no engine in this app it says what the service is doing, not "not
         // monitoring" while it monitors the PC, and Scout's own switch follows after a semicolon.
-        _tray?.SetStatus(TrayTooltip.Compose(_vm.IsLive, _vm.IsMonitorOnly, _vm.ServiceWatch.TrayLine, _vm.Scout.TrayLine));
+        _tray?.SetStatus(TrayTooltip.Compose(_vm.EngineLiveHere, _vm.IsMonitorOnly, _vm.ServiceWatch.TrayLine, _vm.Scout.TrayLine));
     }
 
     /// <summary>The unlock box in the lockdown banner: the password goes to the service and is never kept, logged or shown.</summary>

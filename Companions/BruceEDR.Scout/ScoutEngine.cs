@@ -335,6 +335,7 @@ public sealed class ScoutEngine : IDisposable
                 finally
                 {
                     _active.TryRemove(match.RunId, out _);
+                    _lockdown.EndRun(match.RunId);
                     cts.Dispose();
                     _slots.Release();
                 }
@@ -402,6 +403,7 @@ public sealed class ScoutEngine : IDisposable
     {
         var results = run.Steps.ToList();
         var cfgSteps = ScoutValidation.ExecutionOrder(_set.Rule(m.RuleId)?.Steps ?? Array.Empty<ScoutStepConfig>()).ToArray();
+        _lockdown.BeginRun(m.RunId);
         RecordRun(run with { Steps = results.ToArray() });
         DateTime previousEnd = t0;
         bool stop = false;
@@ -436,7 +438,11 @@ public sealed class ScoutEngine : IDisposable
             }
             // The config may have changed while this run waited.
             var set = _set;
-            if (ScoutActions.IsHostLevel(r.Action) && !set.Scout.AllowHostActions)
+            bool changesMachine = ScoutActions.IsHostLevel(r.Action) || ScoutActions.IsNeedsUnlock(r.Action);
+            // The right password ends the lockdown this run made, and with it whatever else the run had planned for the machine.
+            if (changesMachine && _lockdown.UnlockedSince(m.RunId))
+                results[i] = r with { Outcome = ScoutStepOutcome.Cancelled, Message = ScoutLockdownManager.CalledOffMessage };
+            else if (ScoutActions.IsHostLevel(r.Action) && !set.Scout.AllowHostActions)
                 results[i] = r with { Outcome = ScoutStepOutcome.Skipped, Message = "'scout.allowHostActions' was turned off by a config reload" };
             else if (r.Action == ScoutActions.RunCommand && (!set.Scout.AllowCustomCommands || !_ack.IsAcknowledged))
                 results[i] = r with { Outcome = ScoutStepOutcome.Skipped, Message = "custom commands were turned off, or are no longer acknowledged" };
@@ -447,7 +453,8 @@ public sealed class ScoutEngine : IDisposable
                 ScoutStepResult done;
                 try
                 {
-                    done = ScoutActions.IsHostLevel(r.Action) || ScoutActions.IsNeedsUnlock(r.Action)
+                    // A command has a process, a job and a work folder of its own, and may run for ten minutes: it never holds up another rule.
+                    done = changesMachine && r.Action != ScoutActions.RunCommand
                         ? RunLocked(running, step, m, set, active.Cancel.Token, run)
                         : RunStep(running, step, m, set, active.Cancel.Token, run);
                 }
@@ -455,6 +462,7 @@ public sealed class ScoutEngine : IDisposable
                 double late = (started - t0.AddSeconds(r.AfterSeconds)).TotalSeconds;
                 if (late >= 1) done = done with { Message = done.Message + $" (started {late:0} s after its earliest start, behind the step before it)" };
                 results[i] = done;
+                if (ScoutActions.IsNeedsUnlock(r.Action)) _lockdown.NoteLockdown(m.RunId);
                 previousEnd = _o.Now();
                 if (done.Outcome == ScoutStepOutcome.Failed && step.StopOnFailure)
                 {

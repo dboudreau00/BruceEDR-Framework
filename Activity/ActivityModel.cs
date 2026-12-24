@@ -130,16 +130,19 @@ public sealed class ActivityModel
 
     private void ObserveLocked(Signal s)
     {
+        _version++;
+
+        // The list of what already ran when monitoring began. Its stamps are those processes' creation times, hours or days back:
+        // they are not activity of this run, so they do not move its start (the time slider and Duration began at the boot).
+        if (ProcessRundown.Is(s))
+        {
+            if (s.Pid > 0 && !Complete(s) && (_rundown.Count < MaxRundown || _rundown.ContainsKey(s.Pid))) _rundown[s.Pid] = s;
+            return;
+        }
+
         var at = s.TimestampUtc;
         if (at < _first) _first = at;
         if (at > _last) _last = at;
-        _version++;
-
-        if (ProcessRundown.Is(s))
-        {
-            if (s.Pid > 0 && (_rundown.Count < MaxRundown || _rundown.ContainsKey(s.Pid))) _rundown[s.Pid] = s;
-            return;
-        }
 
         switch (s.Kind)
         {
@@ -330,21 +333,47 @@ public sealed class ActivityModel
             return p;
         }
         if (_rundown.Remove(s.Pid, out var listed) && listed.TimestampUtc <= s.TimestampUtc)
-        {
-            // Listed as running when monitoring began: its own name, parent, command line and start.
-            var known = NewProc(s.Pid, listed.ParentPid, listed.ProcessName, Norm(listed.ImagePath) ?? "",
-                listed.ProcessCreatedUtc ?? s.TimestampUtc, preExisting: true);
-            known.CommandLine = listed.CommandLine ?? "";
-            var parent = ParentFor(known);
-            known.ParentId = parent is not null && !WouldCycle(known, parent) ? parent.Id : 0;
-            return known;
-        }
+            return FromListed(s.Pid, listed, s.TimestampUtc);
         string name = !string.IsNullOrEmpty(s.ProcessName) ? s.ProcessName : "";
         if (name.Length == 0) name = NameOfUnseen(s.Pid, s.TimestampUtc);
         var image = Norm(s.ImagePath) ?? "";
         var made = NewProc(s.Pid, s.ParentPid, name, image, s.TimestampUtc, preExisting: true);
         made.Inferred = true;
         return made;
+    }
+
+    /// <summary>A node for a process listed as running when monitoring began: its own name, parent, command line and start.</summary>
+    private Proc FromListed(int pid, Signal listed, DateTime seen)
+    {
+        var known = NewProc(pid, listed.ParentPid, listed.ProcessName, Norm(listed.ImagePath) ?? "",
+            listed.ProcessCreatedUtc ?? seen, preExisting: true);
+        known.CommandLine = listed.CommandLine ?? "";
+        var parent = ParentFor(known);
+        known.ParentId = parent is not null && !WouldCycle(known, parent) ? parent.Id : 0;
+        return known;
+    }
+
+    /// <summary>
+    /// The list entry arrived after the process already had a node (one of its events, or a child of it, came first): the node
+    /// gets the entry's command line, parent and real start. Without the start the engine's verdict, which carries it, matched no
+    /// node and a flagged process stayed unmarked.
+    /// </summary>
+    private bool Complete(Signal listed)
+    {
+        var created = listed.ProcessCreatedUtc ?? listed.TimestampUtc;
+        if (!_live.TryGetValue(listed.Pid, out var p) || !p.PreExisting || p.Exit is not null || created > p.Start.AddSeconds(2))
+            return false;
+        if (created < p.Start) p.Start = created;
+        if (p.Name.Length == 0) p.Name = listed.ProcessName;
+        if (p.Image.Length == 0) p.Image = Norm(listed.ImagePath) ?? "";
+        if (p.CommandLine.Length == 0) p.CommandLine = listed.CommandLine ?? "";
+        if (p.ParentId == 0)
+        {
+            p.ParentPid = listed.ParentPid;
+            var parent = ParentFor(p);
+            p.ParentId = parent is not null && !WouldCycle(p, parent) ? parent.Id : 0;
+        }
+        return true;
     }
 
     /// <summary>How long after a process was first seen its own start event is still taken to be that same process.</summary>
@@ -415,6 +444,11 @@ public sealed class ActivityModel
             parent.Start <= child.Start.AddSeconds(1) && (parent.Exit is null || parent.Exit >= child.Start.AddSeconds(-5)))
             return parent;
         if (_live.ContainsKey(ppid)) return null;   // the pid has since moved on to another process: no honest parent to show
+        if (_rundown.TryGetValue(ppid, out var listed) && listed.TimestampUtc <= child.Start.AddSeconds(1))
+        {
+            _rundown.Remove(ppid);
+            return FromListed(ppid, listed, child.Start);
+        }
         return NewProc(ppid, 0, NameOfUnseen(ppid, child.Start), "", child.Start, preExisting: true);
     }
 
@@ -538,6 +572,8 @@ public sealed class ActivityModel
         var t = Trail(p.Image, p.Start, create: true);
         if (t is null) return;
         t.Executed = true;
+        // A program that ran is never churn, whatever folder a standard user chose to put it in (any folder named Cache).
+        t.Noisy = false;
         if (t.Runners.Count < 8) t.Runners.Add(p.Id);
         AddEvent(t, new FileEvent(p.Start, FileOp.Executed, p.Pid, p.Id));
     }
@@ -607,7 +643,7 @@ public sealed class ActivityModel
             moved.Renamed = true;
             AddEvent(moved, new FileEvent(s.TimestampUtc, FileOp.RenamedFrom, s.Pid, p?.Id ?? 0, t.Path));
             // The program that moves itself is still that program.
-            if (t.Executed && !moved.Executed) { moved.Executed = true; foreach (var r in t.Runners.Take(4)) moved.Runners.Add(r); }
+            if (t.Executed && !moved.Executed) { moved.Executed = true; moved.Noisy = false; foreach (var r in t.Runners.Take(4)) moved.Runners.Add(r); }
         }
     }
 
@@ -711,7 +747,7 @@ public sealed class ActivityModel
                         : s.Contained ? ContainmentWord.Of(s, monitorOnly) : s.Score > 0 ? "Flagged" : "";
                 p.Level = LevelOf(s, containAt);
             }
-            _flagged = _nodes.Values.Count(n => n.Score > 0);
+            _flagged = _nodes.Values.Count(n => ProcessInfo.IsFlagged(n.Score, n.Trusted, n.Level, n.State));
             _version++;
         }
     }

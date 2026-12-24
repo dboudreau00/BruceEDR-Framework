@@ -176,7 +176,8 @@
                 <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
+                            <!-- As tall as with the buttons, which are hidden while the map is empty: the title does not move when data arrives. -->
+                            <RowDefinition Height="Auto" MinHeight="52"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
@@ -218,8 +219,17 @@
                                 <TextBlock Text="&#xE8CE;" Style="{StaticResource Icon}" FontSize="26" Foreground="{StaticResource Brush.AccentHover}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock Text="No processes to draw yet" Style="{StaticResource Text.Title}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,18,0,6"/>
-                            <TextBlock Style="{StaticResource Text.Muted}" TextAlignment="Center" HorizontalAlignment="Center">
-                                Start monitoring, or replay a recorded attack from the set-up screen, and the tree builds here as programs start. You can also open the process tree of an earlier run.
+                            <TextBlock TextAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Muted}">
+                                        <Setter Property="Text" Value="{Binding DataContext.ActivityNote, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DataContext.ActivityNote, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
+                                                <Setter Property="Text" Value="Start monitoring, or replay a recorded attack from the set-up screen, and the tree builds here as programs start. You can also open the process tree of an earlier run."/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
                             </TextBlock>
                             <WrapPanel HorizontalAlignment="Center" Margin="0,18,0,0">
                                 <Button Content="Open an earlier session..." Style="{StaticResource Btn.Primary}" Command="{Binding Hub.OpenFileCommand}" Margin="0,0,8,0"/>

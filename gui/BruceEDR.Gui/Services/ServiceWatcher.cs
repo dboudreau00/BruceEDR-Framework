@@ -1,5 +1,6 @@
 using System.IO;
 using BruceEDR.Configuration;
+using BruceEDR.Core;
 using BruceEDR.Gui.ViewModels;
 
 namespace BruceEDR.Gui.Services;
@@ -34,6 +35,9 @@ internal sealed class ServiceWatcher
 
     public ServiceWatcher(string configPath) => _configPath = configPath;
 
+    /// <summary>True while the window's own engine holds, takes or lets go of the engine lock, so that it is not named as another one.</summary>
+    public Func<bool> RunsEngineHere { get; init; } = () => false;
+
     /// <summary>The state now, with the Dashboard's health row while the service runs. Safe on any thread; never throws.</summary>
     public ServiceWatchState Read()
     {
@@ -42,7 +46,8 @@ internal sealed class ServiceWatcher
             var s = Settings();
             // Read-only file reads: the record of suspended processes, the antivirus bridge's status file, and whether the bridge is installed.
             return ServiceWatch.Read(s, _probe, DateTimeOffset.UtcNow,
-                () => ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict,
+                otherEngine: () => RunsEngineHere() ? null : EngineGuard.CurrentHolder(),
+                health: () => ServiceWatch.ServiceHealth(BruceEDR.Response.SuspendLedger.Peek(), BruceEDR.Security.AvBridgeNotice.Queue(), s.ScansOnVerdict,
                     BridgeCommand.Installed));
         }
         catch (Exception ex)

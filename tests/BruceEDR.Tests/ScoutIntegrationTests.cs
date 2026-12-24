@@ -295,6 +295,187 @@ public class ScoutIntegrationTests
         Assert.True(vm.DriftStopped);
     }
 
+    // -------------------------------------------------------------- what is shown is what runs
+    private static ScoutRuleConfig ArmedRule(string id = "r1", params ScoutStepConfig[] steps)
+        => Rule(id, ScoutModes.Armed, new[] { "a.exe" }, steps.Length > 0 ? steps : new[] { Step("s1", ScoutActions.Kill) });
+
+    /// <summary>Writes the file as if it was saved a while ago, so a running Scout has had its time to take it over.</summary>
+    private static void SaveEarlier(Seam seam, Action<BruceConfig> change)
+    {
+        var cfg = ConfigLoader.Load(seam.ConfigPath);
+        change(cfg);
+        ConfigLoader.Save(cfg, seam.ConfigPath);
+        File.SetLastWriteTimeUtc(seam.ConfigPath, DateTime.UtcNow.AddMinutes(-1));
+    }
+
+    [Fact]
+    public void A_Running_Scout_That_Refused_The_Saved_File_Is_Shown_As_It_Runs_And_The_Difference_Is_Said()
+    {
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.Armed, Rules = new[] { ArmedRule() } });
+        SaveEarlier(seam, c => { c.Scout.Mode = ScoutModes.Off; c.Scout.Rules = Array.Empty<ScoutRuleConfig>(); });   // refused by the engine: it keeps its armed rule
+        seam.ServiceReports();
+
+        var status = seam.Offline.Status();
+        Assert.Equal(ScoutModes.Armed, status.Mode);
+        Assert.Equal(1, status.ArmedRules);
+        Assert.Contains(status.Problems, p => p.Contains("has not taken over the saved settings"));
+        Assert.Contains("ARMED (1 rule)", seam.View(seam.Offline).StatusBarText);
+
+        // With no Scout reporting, the file is all there is, and there is nothing to compare it with.
+        seam.ServiceReports(DateTime.UtcNow.AddMinutes(-10));
+        status = seam.Offline.Status();
+        Assert.Equal(ScoutModes.Off, status.Mode);
+        Assert.DoesNotContain(status.Problems, p => p.Contains("has not taken over"));
+    }
+
+    [Fact]
+    public void A_File_That_Says_Armed_Does_Not_Make_A_Scout_In_Dry_Run_Look_Armed_And_Agreement_Is_Not_A_Problem()
+    {
+        var rule = ArmedRule();
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.DryRun, Rules = new[] { rule } });
+        SaveEarlier(seam, _ => { });
+        seam.ServiceReports();
+        Assert.DoesNotContain(seam.Offline.Status().Problems, p => p.Contains("has not taken over"));
+
+        SaveEarlier(seam, c => c.Scout.Mode = ScoutModes.Armed);
+        var status = seam.Offline.Status();
+        Assert.Equal(0, status.ArmedRules);
+        Assert.Equal(1, status.DryRunRules);
+        Assert.Contains(status.Problems, p => p.Contains("has not taken over"));
+    }
+
+    [Fact]
+    public void The_Starter_Rules_Count_Also_When_No_Scout_Reports()
+    {
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.DryRun, LoadStarterRules = true });
+        Directory.CreateDirectory(Path.Combine(seam.Rig.Dir, "scout"));
+        File.WriteAllText(Path.Combine(seam.Rig.Dir, "scout", "starter-rules.json"),
+            "{\"rules\":[{\"id\":\"starter\",\"mode\":\"dryrun\",\"names\":[\"x.exe\",\"y.exe\"],\"steps\":[{\"id\":\"s1\",\"action\":\"Log\"}]}]}");
+        var status = seam.Offline.Status();
+        Assert.Equal(1, status.DryRunRules);
+        Assert.Equal(2, status.Names);
+    }
+
+    // -------------------------------------------------------------- the tab reads the file as the engine does
+    private sealed class NothingRuns : IScoutRunningProcessSource
+    {
+        public ScoutRunningScan Find(IReadOnlyCollection<string> names) => ScoutRunningScan.Found(Array.Empty<ScoutRunningProcess>());
+    }
+
+    private static ScoutViewModel Quiet(Seam seam)
+    {
+        var vm = seam.View(seam.Offline);
+        vm.ProcessSource = new NothingRuns();
+        return vm;
+    }
+
+    [Fact]
+    public void Capitals_The_Engine_Accepts_Are_Known_To_The_Tab_And_Arming_Asks_And_Names_The_Steps()
+    {
+        var rule = ArmedRule("dumpers", Step("s1", "kill"), Step("s2", "networkcut"), Step("s3", "poweroff"), Step("s4", "Teleport"));
+        rule.Mode = "Armed";
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.DryRun, AllowHostActions = true, Rules = new[] { rule } });
+        var vm = Quiet(seam);
+
+        var row = vm.SelectedRule!;
+        Assert.True(row.IsArmed);
+        Assert.Equal(new[] { ScoutActions.Kill, ScoutActions.NetworkCut, ScoutActions.PowerOff, "Teleport" }, row.Steps.Select(s => s.Action));
+        Assert.True(row.HasHostSteps);
+        Assert.Equal(new[] { true, true }, new[] { vm.BuildArmRequest().Rules[0].HostSteps.Any(h => h.Contains("Step 2")), vm.BuildArmRequest().Rules[0].HostSteps.Any(h => h.Contains("Step 3")) });
+
+        row.RemoveStep(row.Steps[3]);
+        vm.SetGlobalMode(ScoutModes.Armed);
+        Assert.False(vm.Save());
+        Assert.NotNull(vm.PendingArm);
+    }
+
+    [Fact]
+    public void An_Error_On_A_Step_Without_An_Id_Is_Shown_On_The_Rule_And_Stops_The_Save()
+    {
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.DryRun, Rules = new[] { Rule("by-hand", ScoutModes.DryRun, new[] { "a.exe" }, Step("", ScoutActions.Log)) } });
+        var vm = Quiet(seam);
+
+        Assert.Contains(vm.SelectedRule!.Issues, i => i.IsError && i.Message.Contains("no id"));
+        Assert.True(vm.ProblemCount > 0);
+        vm.SelectedRule.Note = "an edit";
+        Assert.False(vm.Save());
+        Assert.True(vm.MessageIsError);
+    }
+
+    [Fact]
+    public void A_Saved_File_That_The_Running_Programs_Refuse_Is_Not_Reported_As_Applied()
+    {
+        // Two ids that are one to the loader, behind a check that lets them pass: the file is judged by the loader, as in every program.
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.DryRun, Rules = new[] { Rule("r1", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.Log), Step("s1 ", ScoutActions.Log)) } });
+        Assert.Contains(ConfigLoader.Load(seam.ConfigPath).Issues, i => i.IsError);
+        var vm = seam.View(new FakeScoutService());
+        vm.SelectedRule!.Note = "an edit";
+
+        Assert.True(vm.Save(), vm.Message);
+        Assert.True(vm.MessageIsError);
+        Assert.Contains("refuse this file", vm.Message);
+    }
+
+    [Fact]
+    public void Rules_Added_To_The_File_By_Hand_Show_Up_And_A_Save_Never_Undoes_Them()
+    {
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.DryRun, Rules = new[] { Rule("one", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.Log)) } });
+        var vm = Quiet(seam);
+        SaveEarlier(seam, c => c.Scout.Rules = c.Scout.Rules.Append(Rule("two", ScoutModes.DryRun, new[] { "b.exe" }, Step("s1", ScoutActions.Log))).ToArray());
+        vm.RefreshStatus();
+        Assert.Equal(new[] { "one", "two" }, vm.Rules.Select(r => r.Id));
+
+        // With an edit that is not saved, the page keeps the edit and refuses to write over the file.
+        vm.Rules[1].Note = "an edit";
+        SaveEarlier(seam, c => { c.Scout.Rules[0].Mode = ScoutModes.Armed; c.Response.Mode = ResponseModes.Monitor; });
+        File.SetLastWriteTimeUtc(seam.ConfigPath, DateTime.UtcNow.AddMinutes(-2));
+        vm.RefreshStatus();
+        Assert.Equal("an edit", vm.Rules[1].Note);
+        Assert.False(vm.Save());
+        Assert.Contains("changed outside this page", vm.Message);
+        Assert.Equal(ScoutModes.Armed, ConfigLoader.Load(seam.ConfigPath).Scout.Rules[0].Mode);
+
+        Assert.True(vm.LoadFromDisk());
+        Assert.True(vm.Rules[0].IsArmed);
+    }
+
+    [Fact]
+    public void Renaming_An_Armed_Rule_Asks_Because_Scout_Treats_It_As_A_New_One()
+    {
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.Armed, Rules = new[] { ArmedRule() } });
+        var vm = Quiet(seam);
+        vm.SelectedRule!.Id = "R1";   // only the capitals: the same rule to the engine
+        Assert.True(vm.Save(), vm.Message);
+        vm.SelectedRule!.Id = "renamed";
+        Assert.False(vm.Save());
+        Assert.NotNull(vm.PendingArm);
+        Assert.True(vm.ConfirmArm(), vm.Message);
+        Assert.Equal("renamed", ConfigLoader.Load(seam.ConfigPath).Scout.Rules.Single().Id);
+    }
+
+    [Fact]
+    public void Recent_Triggers_Follow_A_Run_That_Was_Still_Going_When_It_Was_First_Read()
+    {
+        using var seam = new Seam(new ScoutConfig { Mode = ScoutModes.Armed, AllowHostActions = true, Rules = new[] { ArmedRule("r1", Step("s1", ScoutActions.Log), Step("s2", ScoutActions.Kill)) } });
+        var vm = Quiet(seam);
+        int reads = 0;
+        // The page looks while the second step runs.
+        seam.Rig.Act.OnCall = c => { if (c.StartsWith("Kill")) { vm.RefreshStatus(); reads++; } };
+        seam.Rig.Start(1, "a.exe", DateTime.UtcNow.AddSeconds(-1));
+        seam.Rig.WaitRuns(1);
+        Assert.Equal(1, reads);
+        Assert.NotEqual(ScoutStepOutcome.Done, vm.History.Single().Run.Steps[1].Outcome);
+        vm.History.Single().IsExpanded = true;
+
+        vm.RefreshStatus();
+
+        Assert.Equal(new[] { ScoutStepOutcome.Done, ScoutStepOutcome.Done }, vm.History.Single().Run.Steps.Select(s => s.Outcome));
+        Assert.True(vm.History.Single().IsExpanded);
+        var row = vm.History.Single();
+        vm.RefreshStatus();
+        Assert.Same(row, vm.History.Single());   // nothing changed, so the list is left alone
+    }
+
     // -------------------------------------------------------------- the pickers use the engine's own choices
     [Fact]
     public void The_Adapter_And_Command_Pickers_Ask_The_Engines_Own_Selection_And_Checks()

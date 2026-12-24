@@ -94,7 +94,11 @@ public sealed class ScoutCompanionTests : IDisposable
     [InlineData(CompanionFreshness.Fresh, "has not reported its state yet")]
     public void The_offline_service_says_why_nothing_is_watching_from_the_companions_own_status(CompanionFreshness reading, string words)
     {
-        var svc = ScoutService.Offline(Path.Combine(_dir, "none.json"), NewPaths(), null, null, "test",
+        // Armed: with Scout mode off, a companion that is not installed is "off" and not an alarm (below).
+        var config = Config(ScoutModes.Armed, Rule("r1", ScoutModes.Armed, "tool.exe", Step("s1", ScoutActions.Kill)));
+        string path = Path.Combine(_dir, "armed.json");
+        ConfigLoader.Save(config, path);
+        var svc = ScoutService.Offline(path, NewPaths(), null, null, "test",
             companion: () => new CompanionStatusReading(reading, null, null));
 
         var status = svc.Status();
@@ -102,6 +106,28 @@ public sealed class ScoutCompanionTests : IDisposable
         Assert.False(status.Watching);
         Assert.StartsWith("no engine is running", status.NotWatchingReason);
         Assert.Contains(words, status.NotWatchingReason);
+    }
+
+    [Theory]
+    [InlineData(CompanionFreshness.Missing)]
+    [InlineData(CompanionFreshness.Stale)]      // the companion was removed or stopped, and its last status file is still there
+    public void A_PC_without_a_running_companion_and_with_Scout_off_says_it_is_off(CompanionFreshness reading)
+    {
+        var svc = ScoutService.Offline(Path.Combine(_dir, "none.json"), NewPaths(), null, null, "test",
+            companion: () => new CompanionStatusReading(reading, null, null));
+
+        Assert.Equal(ScoutStatus.OffReason, svc.Status().NotWatchingReason);
+    }
+
+    [Fact]
+    public void A_config_that_cannot_be_read_is_not_called_off()
+    {
+        string path = Path.Combine(_dir, "broken.json");
+        File.WriteAllText(path, "{ \"scout\": { \"mode\": \"armed\", ");
+        var svc = ScoutService.Offline(path, NewPaths(), null, null, "test",
+            companion: () => new CompanionStatusReading(CompanionFreshness.Stale, null, null));
+
+        Assert.Contains("is not running", svc.Status().NotWatchingReason);
     }
 
     [Fact]
@@ -189,6 +215,8 @@ public sealed class ScoutCompanionTests : IDisposable
         Assert.True(taken.RedirectStandardInput && taken.RedirectStandardOutput && taken.RedirectStandardError);
         Assert.False(taken.UseShellExecute);
         Assert.Equal(new[] { "--scout-unlock", "--password-stdin" }, taken.ArgumentList);
+        Assert.Equal(System.Text.Encoding.UTF8.CodePage, taken.StandardInputEncoding!.CodePage);
+        Assert.Empty(taken.StandardInputEncoding.GetPreamble());
     }
 
     [Fact]
@@ -488,7 +516,7 @@ public sealed class ScoutCompanionTests : IDisposable
     }
 
     private async Task<Running> StartCompanion(string pipe, BruceConfig? config, ScoutPaths paths, Func<CompanionContext, (BruceConfig?, string?)>? load = null,
-        string? guard = null, FakeSource? source = null)
+        string? guard = null, FakeSource? source = null, TimeSpan? guardRetry = null)
     {
         source ??= new FakeSource();
         var parts = new ScoutCompanionParts
@@ -496,7 +524,8 @@ public sealed class ScoutCompanionTests : IDisposable
             Paths = paths, ProcessSource = (observe, _) => { source.Observe = observe; return source; },
             Processes = new FakeProcessReader(), CommandFiles = new FakeCommandFiles(),
             LoadConfig = load ?? (_ => (config, null)), ConfigTrust = _ => null, WatchConfig = false, Background = false, InstallDirectory = _dir,
-            GuardName = guard ?? "Local\\BruceEDR-Scout-Guard-" + Guid.NewGuid().ToString("N"), EngineHost = ScoutEngineHosts.Console
+            GuardName = guard ?? "Local\\BruceEDR-Scout-Guard-" + Guid.NewGuid().ToString("N"), EngineHost = ScoutEngineHosts.Console,
+            GuardRetry = guardRetry ?? TimeSpan.FromSeconds(30)
         };
         var companion = new ScoutCompanion(parts);
         var stop = new CancellationTokenSource();
@@ -555,10 +584,10 @@ public sealed class ScoutCompanionTests : IDisposable
         var run = c.Companion.Engine!.History(5).Single();
         Assert.Contains("needs the core engine", run.Steps.Single(s => s.StepId == "s1").Message);
         Assert.Equal(ScoutStepOutcome.Done, run.Steps.Single(s => s.StepId == "s2").Outcome);
-        Assert.True(await WaitAsync(() => CompanionStatusFile.Read(c.CompanionFiles, "scout").Status!.Counters.GetValueOrDefault("needsCore") >= 1, 8000));
+        Assert.True(await WaitAsync(() => CompanionStatusFile.Read(c.CompanionFiles, "scout").Status?.Counters.GetValueOrDefault("needsCore") >= 1, 8000));
         Assert.Equal("retrying", CompanionStatusFile.Read(c.CompanionFiles, "scout").Status!.Hub);
         Assert.True(File.Exists(c.CompanionFiles.LogFile("scout")));
-        Assert.Contains("Scout match", File.ReadAllText(c.CompanionFiles.LogFile("scout")));        // the local record, with no core
+        Assert.Contains("Scout match", LiveConfig.ReadLog(c.CompanionFiles.LogFile("scout")));        // the local record, with no core
     }
 
     [Fact]
@@ -632,6 +661,21 @@ public sealed class ScoutCompanionTests : IDisposable
         Assert.Null(second.Companion.Engine);
         Assert.True(await WaitAsync(() => CompanionStatusFile.Read(second.CompanionFiles, "scout").Status?.State == "degraded", 8000));
         Assert.Contains("already running", CompanionStatusFile.Read(second.CompanionFiles, "scout").Status!.LastProblem);
+    }
+
+    [Fact]
+    public async Task A_Scout_that_found_another_one_running_starts_when_that_one_ends()
+    {
+        string guard = "Local\\BruceEDR-Scout-Guard-" + Guid.NewGuid().ToString("N");
+        var cfg = Config(ScoutModes.DryRun, Rule("r1", ScoutModes.DryRun, "mimikatz.exe", Step("s1", ScoutActions.Log)));
+        var first = await StartCompanion(RandomPipe(), cfg, NewPaths(), guard: guard);
+        await using var second = await StartCompanion(RandomPipe(), cfg, NewPaths(), guard: guard, guardRetry: TimeSpan.FromMilliseconds(100));
+        Assert.Null(second.Companion.Engine);
+
+        await first.DisposeAsync();
+
+        Assert.True(await WaitAsync(() => second.Companion.Engine is not null, 20_000), "the second Scout never started");
+        Assert.True(await WaitAsync(() => CompanionStatusFile.Read(second.CompanionFiles, "scout").Status?.State != "degraded", 20_000), "it still says it is degraded");
     }
 
     [Fact]

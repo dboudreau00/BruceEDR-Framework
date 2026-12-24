@@ -91,7 +91,8 @@ A rule's `steps` are blocks, each `{ "id", "action", "afterSeconds", "stopOnFail
 `afterSeconds` (0 to 3600) is the **earliest** start, counted from the match. Steps run in order of
 `afterSeconds`, ties top first, and **never overlap**: a step starts at its time or when the step
 before it ends, whichever is later, and its result says how late it started. One slow step (a large
-memory dump) delays the rest of its own run, never another rule's first step.
+memory dump, a command) delays the rest of its own run, never another rule's first step. Two steps
+that change the whole machine never run at the same moment; a command is not one of those.
 
 A failed step is logged and the next one runs, unless the step says `"stopOnFailure": true`: then
 the rest are cancelled with "an earlier step failed". At most 20 steps per rule.
@@ -100,6 +101,10 @@ A config reload that turns a rule off, removes it, lowers it to a dry run, or lo
 cancels its waiting steps. A reload that turns off `allowHostActions` or `allowCustomCommands` turns
 waiting steps of that kind into skips. Stopping the Scout service cancels every waiting step. What a
 lockdown already changed stays changed.
+
+Unlocking a lockdown calls off every machine-wide step (`RequireUnlock` too) that the runs which made
+it still have waiting: they are cancelled with "the lockdown was unlocked" when their time comes. The
+other steps (`Log`, `Notify`, `LockSession`, the ones on the matched process) still run.
 
 The validator warns about an order that cannot work: `CollectTriage` or `MemoryDump` after `Kill`
 (nothing left to read), `QuarantineImage` with no `Kill` before it (a running program's file cannot
@@ -121,7 +126,7 @@ counts against the hourly cap. "Unlock" means the change is recorded before it i
 | `FlushDns` | `recordCache` | Empties the Windows DNS cache, optionally writing the cached names into the event first (those names are the machine's recent browsing, so it is off by default). Browsers keep their own caches. | no | nothing to undo |
 | `Suspend` | | Freezes the matched process. | no | no (Release in the dashboard) |
 | `CollectTriage` | | The forensic package of the matched process (the zip holds command lines and paths). | no | nothing to undo |
-| `MemoryDump` | `maxMegabytes` (16 to 512, default 256) | A full memory dump of the matched process into the encrypted vault. Refused above the size limit or when the disk is short. The dump holds every secret the process held: events carry only its vault id, size and SHA-256. The dumps of the last 5 runs are kept. | no | nothing to undo |
+| `MemoryDump` | `maxMegabytes` (16 to 512, default 256) | A full memory dump of the matched process into the encrypted vault. `maxMegabytes` is the most private memory the process may hold. Refused above it, when the whole dump (mapped files and program images included) would be larger than 512 MB, or when the disk is short. The dump holds every secret the process held: events carry only its vault id, size and SHA-256. The dumps of the last 5 runs are kept, in the vault or, with the vault off, as files. | no | nothing to undo |
 | `FirewallBlock` | | Blocks the matched program's outbound traffic (that path only; open connections may persist). | no | no (Release in the dashboard, `--cleanup`) |
 | `Kill` | | Ends the matched process and its children. Destroys in-memory evidence. | no | no |
 | `QuarantineImage` | | Moves the matched program's file into the vault once it has exited (needs a `Kill` before it). Refused for Windows files and files signed by a publisher you trust. | no | no (`vault restore`) |
@@ -169,12 +174,12 @@ BruceEDR itself. A rule that watches a protected Windows name or BruceEDR's own 
 This is the warning the desktop app, the config loader, `--selftest` and the console all show, word
 for word, whenever `scout.allowCustomCommands` is on:
 
-> Custom commands are ON. A RunCommand step runs a program or script you choose with this agent's full rights: as SYSTEM under the BruceEDR service, or as an elevated administrator under the desktop app. That is unrestricted console access to this machine. Anyone who can edit bruce.config.json, the scout\commands folder or a script a rule names can make BruceEDR run anything as SYSTEM, and anyone who can start a program with a name your rules watch can make your command run whenever they choose. BruceEDR checks that only administrators can change those files and records every run in the audit log, but it cannot tell a good script from a bad one. Use it only on a machine you own, keep the scripts short and reviewed, and turn it off when you no longer need it.
+> Custom commands are ON. A RunCommand step runs a program or script you choose with this agent's full rights: as SYSTEM under the Scout service, or as an elevated administrator when Scout runs in a console. That is unrestricted console access to this machine. Anyone who can edit bruce.config.json, the scout\commands folder or a script a rule names can make BruceEDR run anything as SYSTEM, and anyone who can start a program with a name your rules watch can make your command run whenever they choose. BruceEDR checks that only administrators can change those files and records every run in the audit log, but it cannot tell a good script from a bad one. Use it only on a machine you own, keep the scripts short and reviewed, and turn it off when you no longer need it.
 
-**Which account.** Under the service a command runs as `SYSTEM` in session 0, with every privilege
-SYSTEM holds, no desktop, no user profile, and the computer's account on the network. Under the
-desktop app it runs as the signed-in administrator's elevated token, with that person's profile and
-network credentials, in their session.
+**Which account.** Under the Scout service a command runs as `SYSTEM` in session 0, with every privilege
+SYSTEM holds, no desktop, no user profile, and the computer's account on the network. Under
+`BruceEDR.Scout.exe --console` it runs as that administrator's elevated token, with their profile and
+network credentials, in their session. The desktop app never runs a command.
 
 **Three switches, checked again at every run:** `scout.allowCustomCommands`, `scout.allowHostActions`,
 and the typed acknowledgement (the Scout tab's modal, or `BruceEDR.exe --scout-ack-commands`, where
@@ -248,7 +253,8 @@ arguments), then `Scout command finished` (exit code, duration, processes in the
 
 Every reversible change (the "Unlock reverses it" column) is written to
 `%ProgramData%\BruceEDR\scout\state.json` **before** it is made, and marked applied after. If the
-record cannot be written, the change is not made. The machine then shows **LOCKDOWN** on every
+record cannot be written, the change is not made. A step that reports a failure although the change is
+in force, or that got no answer from the core in time, stays recorded, so unlock undoes it. The machine then shows **LOCKDOWN** on every
 screen, with the list of changes, until it is unlocked. The state survives a reboot (the changes
 themselves persist in Windows).
 
@@ -258,8 +264,10 @@ re-applied, as an ACTION event, and the lockdown banner says what was undone and
 it back this hour ("network adapter 'Ethernet0' was re-enabled by hand; Scout re-applied it 2
 times"). At most 5 times per item per hour: after that Scout stops
 re-applying that item, raises an error and a banner ("lockdown keeps being undone: Scout stopped
-re-applying <item>"), and keeps reporting it as drifted. It never re-applies during or after an
-unlock.
+re-applying <item>"), and keeps reporting it as drifted. A new lockdown starts with a clean count. It
+never re-applies during or after an unlock. Host isolation counts as in force only while Windows Firewall
+is on and blocks outbound traffic by default in every profile. A USB device that was in use when
+`UsbLock` disabled it works until the next restart; the banner says so, and that is not counted as undone by hand.
 
 **Unlock is a password.** Set it once with `BruceEDR.exe --scout-set-password` (at a prompt, never
 on the command line) or on the Scout tab; at least 12 characters; replacing it needs the current
@@ -271,7 +279,7 @@ Scout program itself). It does need the program `BruceEDR.Scout.exe` to be insta
 code that puts the PC back lives there; if you removed the Scout feature while a lockdown was in
 force, add it again, or follow the manual recovery below. Wrong attempts wait longer
 each time (1 s, 2 s, 4 s, up to 5 minutes), and the count survives a new console. A right password
-undoes the changes last first, each on its own; any that fail stay listed as "unlock could not undo
+undoes the changes last first, USB devices at the end, each on its own; any that fail stay listed as "unlock could not undo
 it" and the result says "partly unlocked". Unlock never comes through the control API.
 
 > The unlock password stops a person from undoing a lockdown by accident or without being told why. It is not a barrier against an administrator or malware running as one, who can re-enable an adapter or USB storage by hand.
@@ -301,8 +309,10 @@ reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Executi
 reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\mimikatz.exe" /v Debugger /f /reg:32
 ```
 
-Then lift isolation with `BruceEDR.exe --cleanup` (it removes the isolation BruceEDR applied), delete
-`state.json` and `unlock.key` in `%ProgramData%\BruceEDR\scout` as an administrator, and start the
+`--cleanup` refuses while an engine runs, so stop the watchdog and then the core: `schtasks /End /TN BruceEDRWatchdog`, then
+`sc stop BruceEDR`. It also resumes every program BruceEDR suspended and removes its other firewall blocks, so end a dangerous one
+first. Then lift isolation with `BruceEDR.exe --cleanup` (it removes the isolation BruceEDR applied), delete
+`state.json`, `unlock.key` and `unlock.attempts` in `%ProgramData%\BruceEDR\scout` as an administrator, and start the
 Scout service again (`Start-Service BruceEDRScout`). Stopping the service yourself is not a failure, so
 Windows does not restart it behind your back; a crash is, and Windows restarts it after 5 seconds.
 

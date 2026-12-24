@@ -41,6 +41,11 @@ public sealed class ActivityHub : ViewModelBase
     /// today's value. Set by the window from the config, then from the running engine.
     /// </summary>
     public int TrustDiscount { get; set; }
+    /// <summary>How many saved runs are kept (telemetry.sessionsKept): "Save this session" deleted all beyond 30 whatever it said.</summary>
+    public int SessionsKept { get; set; } = 30;
+
+    /// <summary>Counts up each time another run is shown: a new one attached, a saved one opened, or back to this session.</summary>
+    public int SourceId { get; private set; }
 
     public bool IsLive => _viewed is null;
     public bool IsViewing => _viewed is not null;
@@ -95,10 +100,11 @@ public sealed class ActivityHub : ViewModelBase
     /// <summary>Starts following a model (a new run or a replay). The previous run's last picture goes.</summary>
     public void AttachLive(ActivityModel? model)
     {
+        _opening++;   // a file still being read is not shown over the run that starts now
         _live = model;
         _lastVersion = -1;
         _liveLast = ActivitySnapshot.Empty;
-        if (_viewed is null) Raise();
+        if (_viewed is null) { SourceId++; Raise(); }
         OnPropertyChanged(nameof(HasLiveModel));
     }
 
@@ -138,8 +144,10 @@ public sealed class ActivityHub : ViewModelBase
 
     public void UseLive()
     {
+        _opening++;   // going back to the live picture also drops a file still being read
         if (_viewed is null) return;
         _viewed = null;
+        SourceId++;
         Message = "";
         Raise();
     }
@@ -147,17 +155,33 @@ public sealed class ActivityHub : ViewModelBase
     public void View(ActivitySnapshot snapshot)
     {
         _viewed = snapshot;
+        SourceId++;
         Message = "";
         Raise();
     }
 
     public void OpenSession(SessionEntry entry)
+        => _ = ReadAndViewAsync(() => SessionStore.Load(entry.Path), "open session", "Could not open that session: ");
+
+    private int _opening;
+
+    /// <summary>
+    /// Reads off the window's thread: a large recording takes seconds, in which nothing could be pressed, Suspend and Release
+    /// included. Only the file asked for last is shown.
+    /// </summary>
+    private async Task ReadAndViewAsync(Func<ActivitySnapshot> read, string what, string failed)
     {
-        try { View(SessionStore.Load(entry.Path)); }
+        int request = ++_opening;
+        Message = "Opening...";
+        try
+        {
+            var snapshot = await Task.Run(read);
+            if (request == _opening) View(snapshot);
+        }
         catch (Exception ex)
         {
-            AppLog.Error("open session", ex);
-            Message = "Could not open that session: " + ex.Message;
+            AppLog.Error(what, ex);
+            if (request == _opening) Message = failed + ex.Message;
         }
     }
 
@@ -183,19 +207,9 @@ public sealed class ActivityHub : ViewModelBase
     }
 
     public void OpenPath(string path)
-    {
-        try
-        {
-            // A trace or a Windows event recording is replayed into the maps; anything else is a saved session.
-            var snap = BruceEDR.Replay.ReplayLoader.IsReplayFile(path) ? SessionStore.FromTrace(path) : SessionStore.Load(path);
-            View(snap);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("open activity file", ex);
-            Message = "Could not open that file: " + ex.Message;
-        }
-    }
+        // A trace or a Windows event recording is replayed into the maps; anything else is a saved session.
+        => _ = ReadAndViewAsync(() => BruceEDR.Replay.ReplayLoader.IsReplayFile(path) ? SessionStore.FromTrace(path) : SessionStore.Load(path),
+            "open activity file", "Could not open that file: ");
 
     /// <summary>Saves the live picture now, as a session, so it can be looked at after the run. Null when there is nothing to save.</summary>
     public string? SaveNow()
@@ -206,7 +220,7 @@ public sealed class ActivityHub : ViewModelBase
         {
             var path = SessionStore.Save(AppPaths.SessionRoot, snap, label: "Saved " + DateTime.Now.ToString("d MMM HH:mm"),
                                          requireAdministrativeOwner: BruceEDR.Security.SafePaths.ProcessIsAdministrative,
-                                         allowCurrentUserOwner: true);
+                                         allowCurrentUserOwner: true, keep: Math.Max(1, SessionsKept));
             RefreshSessions();
             Message = "";
             return path;

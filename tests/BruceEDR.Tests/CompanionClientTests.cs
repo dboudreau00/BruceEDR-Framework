@@ -1,4 +1,6 @@
 using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using BruceEDR.Companions;
 using BruceEDR.Security;
 using BruceEDR.Telemetry;
@@ -491,6 +493,158 @@ public sealed class CompanionClientTests : IDisposable
     }
 
     // ------------------------------------------------------------------ which program is at the other end of the real pipe
+
+    [Fact]
+    public async Task A_pipe_that_does_not_belong_to_system_or_administrators_is_refused_whatever_program_made_it()
+    {
+        Assert.Null(CompanionServerCheck.OwnerProblem(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null)));
+        Assert.Null(CompanionServerCheck.OwnerProblem(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null)));
+        Assert.Contains("belongs to", CompanionServerCheck.OwnerProblem(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null)));
+        Assert.Contains("unknown account", CompanionServerCheck.OwnerProblem(null));
+        Assert.Contains($"O:BA", CompanionPipe.BuildSecurity(includeCreator: false).GetSecurityDescriptorSddlForm(AccessControlSections.Owner));
+
+        // A real pipe made by this process, with the check of its program forced to pass: only an elevated run may get through.
+        using var hub = NewHub();
+        using var client = new NamedPipeClientStream(".", hub.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        await client.ConnectAsync(30000);
+        string? refusal = CompanionServerCheck.Verify(client, _ => null);
+        if (SafePaths.ProcessIsAdministrative) Assert.Null(refusal);
+        else Assert.Contains("not to SYSTEM or Administrators", refusal);
+    }
+
+    [Fact]
+    public async Task The_hub_finds_out_which_account_a_companion_runs_as_and_closes_a_refused_one()
+    {
+        var user = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        Assert.Contains("neither SYSTEM nor an elevated administrator", CompanionPipe.AccountProblem(user, administrative: false, alsoAllowed: null));
+        Assert.Contains("neither SYSTEM", CompanionPipe.AccountProblem(null, administrative: false, alsoAllowed: null));
+        Assert.Null(CompanionPipe.AccountProblem(user, administrative: true, alsoAllowed: null));
+
+        string pipe = RandomPipe();
+        string? real = "not asked";
+        using var hub = new CompanionHub(new CompanionHubOptions
+        {
+            PipeName = pipe, VerifyClient = s => { real = CompanionPipe.ClientProblem(s); return "a standard user (test)"; }
+        });
+        Assert.True(hub.Start());
+        using var c = await RawClient.HelloAsync(pipe, "scout");
+        Assert.Null(await c.ReadAsync());
+        Assert.Null(real);                                       // this very process is found out and allowed
+        Assert.Equal(1, hub.Status().ClientsRefused);
+        Assert.Empty(hub.Status().Clients);
+    }
+
+    [Fact]
+    public async Task A_hub_whose_name_was_taken_opens_when_it_is_free_again()
+    {
+        string pipe = RandomPipe();
+        using var hub = new CompanionHub(new CompanionHubOptions { PipeName = pipe, NameTakenRetry = TimeSpan.FromMilliseconds(50) });
+        using (new NamedPipeServerStream(pipe, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+        {
+            Assert.False(hub.Start());
+            Assert.Contains("already in use", hub.Problem);
+        }
+        Assert.True(await WaitAsync(() => hub.Listening, 30000));
+        Assert.Null(hub.Problem);
+    }
+
+    // ------------------------------------------------------------------ a restart of the core, and a stop of the companion
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]      // the companion was restarted as well, as at a boot: the cursor file remembers
+    public async Task A_core_that_was_restarted_after_handing_over_everything_is_no_gap(bool companionToo)
+    {
+        string pipe = RandomPipe();
+        var cursor = Cursor();
+        var gaps = new List<(long, long)>();
+        var restarts = new List<(long, long)>();
+        var seen = new List<string>();
+        CompanionClient Watched()
+        {
+            var made = NewClient(pipe, cursor: cursor);
+            made.OnGap = (f, t) => { lock (gaps) gaps.Add((f, t)); };
+            made.OnCoreRestarted = (f, t) => { lock (gaps) restarts.Add((f, t)); };
+            made.OnEvent = (_, e) => { lock (seen) seen.Add(e.Message); };
+            return made;
+        }
+        var client = Watched();
+        client.Start();
+        using (var hub = NewHub(pipe: pipe))
+        {
+            Assert.True(await WaitAsync(() => hub.Status().Clients.Any(c => c.Subscribed), 30000));
+            for (int i = 0; i < 3; i++) hub.Emit(Event("first run " + i));            // 1001 to 1003
+            Assert.True(await WaitAsync(() => client.LastSeq == 1003, 30000));
+        }
+        Assert.True(await WaitAsync(() => !client.Connected && cursor.Read() == 1003, 30000));
+        if (companionToo) { await client.StopAsync(); client = Watched(); client.Start(); }
+
+        using var next = NewHub(pipe: pipe, tune: b => b.FirstSeq = 500_000);
+        next.Emit(Event("second run"));
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Contains("second run"); }, 30000));
+        Assert.Empty(gaps);
+        Assert.Equal(new[] { (1004L, 500_000L) }, restarts);
+        Assert.Equal(0, client.GapsReceived);
+        await client.StopAsync();
+    }
+
+    [Fact]
+    public async Task A_core_that_went_away_without_a_word_is_a_gap()
+    {
+        string pipe = RandomPipe();
+        var cursor = Cursor();
+        Assert.True(cursor.TryWrite(1003, out _));               // no "the run ended" with it
+        var gaps = new List<(long, long)>();
+        var client = NewClient(pipe, cursor: cursor);
+        client.OnGap = (f, t) => { lock (gaps) gaps.Add((f, t)); };
+        using var next = NewHub(pipe: pipe, tune: b => b.FirstSeq = 500_000);
+        client.Start();
+        Assert.True(await WaitAsync(() => { lock (gaps) return gaps.Count == 1; }, 30000));
+        Assert.Equal((1004L, 500_000L), gaps[0]);
+    }
+
+    [Fact]
+    public async Task Events_that_arrive_while_a_companion_stops_are_asked_for_again()
+    {
+        using var hub = NewHub();
+        var cursor = Cursor();
+        var seen = new List<string>();
+        var first = NewClient(hub.PipeName, cursor: cursor);
+        first.OnEvent = (_, e) => { lock (seen) seen.Add(e.Message); };
+        first.Start();
+        Assert.True(await WaitAsync(() => hub.Status().Clients.Any(c => c.Subscribed), 30000));
+        hub.Emit(Event("before"));
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Count == 1; }, 30000));
+
+        first.StopTaking();
+        hub.Emit(Event("while it stops"));
+        Assert.True(await WaitAsync(() => hub.Status().Clients.All(c => c.LastSentSeq == 1002), 30000));
+        await first.StopAsync();
+        Assert.Equal(new[] { "before" }, seen);
+        Assert.Equal(1001, cursor.Read());
+
+        var second = NewClient(hub.PipeName, cursor: cursor);
+        second.OnEvent = (_, e) => { lock (seen) seen.Add(e.Message); };
+        second.Start();
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Count == 2; }, 30000));
+        Assert.Equal("while it stops", seen[1]);
+    }
+
+    [Fact]
+    public async Task What_was_logged_before_the_pipe_opened_is_handed_to_a_companion_that_was_away()
+    {
+        string pipe = RandomPipe();
+        using var hub = new CompanionHub(new CompanionHubOptions { PipeName = pipe, FirstSeq = 1000 }) { Earlier = () => new[] { Event("found at the start") } };
+        Assert.True(hub.Start());
+        var cursor = Cursor();
+        Assert.True(cursor.TryWrite(900, out _));
+        var seen = new List<string>();
+        var client = NewClient(pipe, cursor: cursor);
+        client.OnEvent = (_, e) => { lock (seen) seen.Add(e.Message); };
+        client.Start();
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Count == 1; }, 30000));
+        Assert.Equal("found at the start", seen[0]);
+    }
 
     [Fact]
     public void A_server_that_is_not_an_installed_bruceedr_is_refused()

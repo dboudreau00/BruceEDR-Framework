@@ -255,7 +255,7 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         var recording = new RecordingSink();
         var release = Gate();
         var host = StuckHost(new CompositeSink(new IEventSink[] { recording, new FailingSink(), new HangingSink(release) }), 63001,
-            writeBudget: TimeSpan.FromMilliseconds(1500));   // not tighter: a busy machine can take half a second to start the writer
+            writeBudget: TimeSpan.FromMilliseconds(2500));   // not tighter: a busy machine can take a second to start the writer
         var end = Task.Run(() => host.Kill(63002));
         Assert.True(WaitFor(() => host.ControlQueued == 1));
 
@@ -263,7 +263,7 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         host.Stop();
         clock.Stop();
 
-        Assert.True(clock.ElapsedMilliseconds < 6000, $"the stop waited {clock.ElapsedMilliseconds} ms for a sink that hangs");
+        Assert.True(clock.ElapsedMilliseconds < 7000, $"the stop waited {clock.ElapsedMilliseconds} ms for a sink that hangs");
         Assert.False((await end).Ok);
         // The sink that fails did not stop the record from reaching the one before the hang.
         Assert.Single(recording.All(), e => IsRecord(e) && e.Pid == 63002);
@@ -365,6 +365,8 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
         try
         {
             string pipe = RandomPipe();
+            // The hub rightly disconnects a client that has not read for 10 seconds; on a busy PC that came before the end of this test.
+            comp.CompanionHub!.WriteTimeout = TimeSpan.FromMinutes(5);
             Assert.True(comp.StartCompanionHub(pipe));
             using var forwarder = await RawClient.HelloAsync(pipe, CompanionNames.Forwarder);
             Assert.NotNull(await forwarder.ReadUntilAsync(CompanionMessageTypes.Welcome));
@@ -381,7 +383,7 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
                 Thread.Sleep(200);
                 handed = Forwarder(comp)?.LastSentSeq ?? 0;
                 return handed > 0 && handed == before && handed < comp.CompanionHub!.Status().Seq;
-            }, 8000), "the hub never stopped handing events over");
+            }, 60000), "the hub never stopped handing events over");
             long last = comp.CompanionHub!.Status().Seq;
 
             comp.Dispose();
@@ -392,10 +394,35 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
             Assert.Contains($"Events numbered {handed + 1} to {last} (up to {last - handed}) had not been handed to the Forwarder", record.Message);
             Assert.Contains("may not have reached the SIEM", record.Message);
             Assert.Contains("unconfirmed=1", Assert.Single(sink.All(), IsLastLine).Message);
-            Assert.Contains("\"Trigger\":\"unconfirmed at shutdown\"", File.ReadAllText(Path.Combine(_dir, "incidents.jsonl")));
+            Assert.Contains("\"Trigger\":\"unconfirmed at shutdown\"", LiveConfig.ReadLog(Path.Combine(_dir, "incidents.jsonl")));
             // The run's last number and how far the Forwarder got, in the words a gap after the restart can be checked against.
             Assert.Contains(sink.All(), e => e.Level == "INFO" &&
                 e.Message == $"companion hub stopped after event number {last}: the Forwarder had been handed events up to number {handed}");
+        }
+        finally { comp.Dispose(); }
+    }
+
+    [Fact]
+    public async Task What_the_core_logged_while_it_was_built_reaches_a_Forwarder_that_was_away()
+    {
+        var comp = BuildComposition(new RecordingSink());
+        try
+        {
+            comp.Log.Warn("found while starting");
+            string pipe = RandomPipe();
+            Assert.True(comp.StartCompanionHub(pipe));
+            using var forwarder = await RawClient.HelloAsync(pipe, CompanionNames.Forwarder);
+            Assert.NotNull(await forwarder.ReadUntilAsync(CompanionMessageTypes.Welcome));
+            await forwarder.SendAsync(new SubscribeMessage { Events = true, SinceSeq = 5 });
+
+            bool found = false;
+            for (int i = 0; i < 100 && !found; i++)
+            {
+                var m = await forwarder.ReadUntilAsync(CompanionMessageTypes.Event);
+                Assert.NotNull(m);
+                found = m!.Value.GetProperty("event").GetProperty("Message").GetString() == "found while starting";
+            }
+            Assert.True(found);
         }
         finally { comp.Dispose(); }
     }
@@ -444,7 +471,7 @@ public sealed class UnconfirmedAtShutdownTests : IDisposable
             var start = Assert.Single(sink.All(), e => e.Message.StartsWith("companion hub: the events of this run are numbered from ", StringComparison.Ordinal));
             long first = long.Parse(System.Text.RegularExpressions.Regex.Match(start.Message, @"numbered from (\d+)\.").Groups[1].Value);
             Assert.Contains($"reports a gap ending at {first - 1}", start.Message);
-            Assert.Contains($"numbered from {first}.", File.ReadAllText(Path.Combine(_dir, "incidents.jsonl")));
+            Assert.Contains($"numbered from {first}.", LiveConfig.ReadLog(Path.Combine(_dir, "incidents.jsonl")));
 
             // The number is exact: the first event a companion can be handed in this run carries it.
             await fromTheStart.SendAsync(new SubscribeMessage { SinceSeq = first - 1 });

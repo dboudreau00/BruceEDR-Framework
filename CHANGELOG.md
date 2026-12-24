@@ -2,6 +2,69 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.11.3] - 2026-12-24
+
+A full audit of 3.11.2 with about 270 fixes. The ones to know about: ways in which a program could keep itself from being contained or reported, ways in which a standard user could silence or stop BruceEDR, ordinary software that enforce mode could have contained, and an app that looked dead while the service did the monitoring. **Update if you run 3.11.2 or older.**
+
+### Security
+
+- **A program could decide whether it is reported.** A crafted text on its own command line made the verdict fail before it was written or acted on. Every verdict is now written and answered, whatever the text.
+- **A program could pass as somebody else's.** By overwriting its own name in memory, by swapping files under its path, by renaming its running file, or by running from a folder whose name ends in a dot or a space (`C:\Program Files.`), it was taken for a trusted program, or could no longer be suspended or ended ("pid reused"). BruceEDR now judges the file Windows itself says the process runs.
+- **A standard user could silence BruceEDR.** By holding the log files open, by holding a rule pack or safe list open during a reload, by taking the name of the one-engine lock or of Scout's lock first, by posing as the core to the companions, or, with the control API on, by flooding it. The locks moved to a place only administrators can enter, the files that cannot be read are read again until it works, and both ends of the companion pipe check who is at the other end.
+- **The incident log and the audit log are readable for SYSTEM and administrators only.** Every account on the PC could read them, command lines of other users included. A SIEM agent that reads the file has to run as SYSTEM or an administrator.
+- **A locked file cannot stall the engine.** One program holding its own file could stop detection, containment or the antivirus second opinion for every other program. Files are read with a time limit now, and one that cannot be read counts as not verified. Programs on network shares are no longer opened by the service.
+- Any user could get an installed program such as a browser cut off the network for everyone. Only the one process is frozen now; a block by path is for programs a user can write, watchlist convictions and your own actions.
+- What hides a row in the app (Mark reviewed) is kept where only administrators can write. .NET startup hooks from a user's environment are ignored by every BruceEDR program.
+- With `api.control.address` set to `localhost` the control API listened on every network address. It listens on this PC only.
+- YamlDotNet 18.1.2: a tiny Sigma file could end the agent at every start (GHSA-r5w3-c3gf-w53h). Deeply nested Sigma conditions, recordings and API descriptions are refused too.
+- Passwords and tokens quoted in a detection's reasons, and passwords on ordinary commands (`net use`, `cmdkey`, `psexec`, `curl -u`), are removed before an event is written or sent.
+
+### Detection
+
+- **Script text is really read.** On a live PC the AMSI monitor took a script's file name for its text. Script rules now see what runs, typed and encoded commands included, up to 16,384 characters.
+- **Fewer false alerts.** The Epic Games Launcher, Outlook, the AWS CLI, `kubectl`, a mail program opening attachments, `curl` from your own network, `ssh` to a home server, Windows exploit protection, WinSCP, `-ea SilentlyContinue`, photo `.xmp` files, xz and zstd archives, Chrome's own wallet extension, crash handlers of Discord and other Chromium apps, and a portable TightVNC viewer are no longer reported, or no longer enough to contain a program. A second name or address of the same weak kind no longer adds up to a containment.
+- **Programs that were frozen for somebody else's work.** Archives another program unpacked were charged to a bystander, and moved to the vault; an archive whose author is unknown adds to a warning at most now and stays where it is. A file server or archive program that opened two or three files an antivirus detected counts once, not once a file. A script handed to `--scan` is not charged to BruceEDR's own bridge.
+- **Watchlist entries by path** hold from a program's first event, also for one that was running before BruceEDR started. An entry with points counted twice at every start; it counts once.
+- **Fewer misses.** `irm ... | iex`, the second well-known AMSI bypass, quoted and shortened PowerShell switches, Defender exclusions set with `Set-MpPreference` or WMI, services and tasks pointed at another program, `rundll32` with a quoted path, `curl -sSLo` and its kin, AppCertDlls, `Policies\Explorer\Run`, master keys of Entra ID accounts, Phobos, Dharma and Makop file names, a hijacked thread, and a false `chrome.exe` that writes into the real one.
+- After Windows corrected the clock by more than two seconds, or after days of drift, BruceEDR took every new program for a reused process id and refused to suspend it. Event times are kept in step with the clock.
+- One program can no longer switch process-access monitoring off, a file hash added to a feed applies to programs already running, `url:` and MD5 indicators are used, and a program on a USB stick or disc image connected later is hashed and scanned.
+- A contain-on-sight entry holds for malware that calls itself `svchost.exe`. An exception cannot be used by a file planted at the path of its parent program. An Allow by SHA-256 reads the file itself.
+- The signal queue is four times as long, and the log says when events were lost.
+
+### Response
+
+- **Release releases.** Steps still waiting in the queue are called off, old blocks on the program are removed, and when another contained process still keeps it offline, the answer says which.
+- Switching to monitor mode calls off what was still queued. Enforce mode starts only when the lists of the same save are in force.
+- A frozen program that something else resumed is frozen again. Ending a program leaves the protected programs it had started running, and names them.
+- A firewall block that was reported as missing on a busy PC is checked, and added another way when it really is.
+- Isolation is refused where Group Policy ignores local firewall rules, a new allowlist replaces the old one, and the state survives a restart.
+- A playbook limit in another spelling no longer makes its rule match every program.
+- A read-only archive is really moved to the vault; it was called quarantined and stayed. After a power cut in the middle of a vault record, the next file taken can still be restored.
+
+### Service and companions
+
+- **The watchdog could restart a healthy service**, once after a wake from sleep, or over and over on a slow PC or after its settings changed. Windows also ended it after 72 hours and never ran it on battery. All of that is fixed, and a stuck engine is now noticed.
+- A second save within half a second of the first was ignored, and a power cut during a save could leave the config empty.
+- **Forwarder:** events wait while the SIEM is down and are sent when it is back (up to 4,096); connections the server closed are noticed; a typing mistake in the config no longer switches encryption off; and what the core finds at its start is sent too.
+- **Scout:** an unlock always goes through, also with accented letters in the password, with a full disk, with a step still running or after a wrong clock; steps still due are called off by it; and the record of a lockdown says what was really done.
+- `--purge` keeps the vault and the config it says it keeps. `--doctor` and `--selftest` report what the agent would refuse. An MSI upgrade keeps the config the service was installed with (from this version on), and waits when another program, such as the Services window, still has a BruceEDR service open.
+- A VirusTotal lookup or submission from the command line no longer disconnects the running antivirus bridge, and its record arrives.
+- The control API and the status say when detection does not answer, when a log or an output fails, and what monitor mode did not do. Events name the addresses and domains of a process.
+
+### App
+
+- **With the service monitoring, the app opens on the Dashboard** and no longer shows zeros and "not started". Its notifications, Explain, replays and the enforce question work with the service's detections.
+- Marking one program on the set-up page no longer rewrites your own watchlist rules for others. A refused Start saves nothing.
+- Allow, Stop one rule and Mark reviewed do what they say, or say why they cannot.
+- Long drop-down lists scroll, a number box refuses what is not a number, and the maps, Insights and saved runs count correctly.
+- Replays judge by the recording's own times, keep the parent a recorded event names and take one computer at a time. Exercises accept freezing the right process, and an edited certificate no longer passes the check.
+- API Studio refuses requests hidden in imported files, drops keys on a redirect to another site, works behind a company proxy and keeps secrets out of its reports and exports.
+
+### Known limits
+
+- Upgrading from 3.11.2 or older puts a service installed with `--install --config <path>` back on the shipped config once more, because the old version does that part. Run the command again after the upgrade.
+- A cancelled or failed upgrade can leave the PC without the service. Run the installer again.
+
 ## [3.11.2] - 2026-12-19
 
 Fixes from an outside code review of 3.11.1. Each change was checked against the code before it went in: some proposed changes were left out because they would have undone an earlier fix, raised false positives or could not be tested here (listed at the end).

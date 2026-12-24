@@ -1,4 +1,4 @@
-using BruceEDR.Analysis;
+﻿using BruceEDR.Analysis;
 using BruceEDR.Api;
 using BruceEDR.Core;
 using BruceEDR.Intel;
@@ -150,11 +150,24 @@ public sealed class EngineDependencies
     public Func<int, bool>? IdentifyInstallerService { get; init; }
 
     /// <summary>
+    /// True when a full path is BruceEDR's own antivirus bridge where the installer put it and only administrators can write. It hands
+    /// the files it is asked to check to AMSI, and that text is not what the bridge does. Null, the default, knows no such program.
+    /// </summary>
+    public Func<string, bool>? IsInstalledScanner { get; init; }
+
+    /// <summary>
     /// The signature, publisher, location and protection of a process's image (pid 0 for one that has
     /// exited: judged by its own path alone). Null, the default, knows nothing, so a test or a replay,
     /// whose pids are not this machine's, scores everything.
     /// </summary>
     public Func<int, string, Security.ImageStanding>? Standing { get; init; }
+
+    /// <summary>
+    /// The file the process running as a pid runs, as the kernel names it now, and when that process was created; null when it has
+    /// ended or cannot be opened. A program can rename its own running file and put a vendor's in its place, so the file is read
+    /// (signature, hash) where this says it is. Null, the default, reads it where the process's own events said it was.
+    /// </summary>
+    public Func<int, (string? ImagePath, DateTime CreatedUtc)?>? RunningImage { get; init; }
 
     /// <summary>
     /// True when a publisher name is on the operator's trusted-publisher list (the set-up screen's box). Read when needed, so
@@ -229,6 +242,15 @@ public sealed class EngineDependencies
     public Func<string, string?>? ImageHash { get; init; }
 
     /// <summary>
+    /// The same, always read from the file. The cached answer goes by path, size and write time, all three of which a standard
+    /// user can give another file, so it is not enough to let a program off. Null: the cached one is all there is.
+    /// </summary>
+    public Func<string, string?>? FreshImageHash { get; init; }
+
+    /// <summary>The file's MD5, asked only when the indicator feed holds one; many feeds still give nothing else.</summary>
+    public Func<string, string?>? ImageMd5 { get; init; }
+
+    /// <summary>
     /// Parses a process image (PE sections, entropy, imphash, packer indicators, suspicious
     /// imports). Reads up to tens of megabytes, so BruceHost runs it on the response worker
     /// and folds the result back in -- never on the detection thread.
@@ -263,6 +285,8 @@ public sealed record ExternalDetection
     public IReadOnlyList<string> Files { get; init; } = Array.Empty<string>();
     /// <summary>Processes the product named by pid, each with its start time when the product gave one.</summary>
     public IReadOnlyList<(int Pid, DateTime? StartedUtc)> Processes { get; init; } = Array.Empty<(int, DateTime?)>();
+    /// <summary>The pids among <see cref="Processes"/> that the product names only for having fetched the file, not for what they are.</summary>
+    public IReadOnlyCollection<int> Openers { get; init; } = Array.Empty<int>();
     /// <summary>Full path of the program that was handling the file, when the product says.</summary>
     public string ActingImage { get; init; } = "";
     public DateTime TimeUtc { get; init; } = DateTime.UtcNow;
@@ -535,6 +559,8 @@ public sealed class DetectionEngine
         if (s.Kind == SignalKind.ProcessAccess && s.TargetPid > 0)
             s = EnrichTargetName(s, out targetName);
 
+        if (s.Kind == SignalKind.ScriptContent && IsOwnScan(p, s)) return results;
+
         // Identity first: an operator's allow entry has to be in force before this signal's rules score it.
         EvaluateWatchlist(p, s.TimestampUtc);
         // An allowed program is not evaluated at all, so nothing it does while allowed counts against it
@@ -706,7 +732,13 @@ public sealed class DetectionEngine
         if (list is null || list.Version == _listedWatchlistVersion) return;
         _listedWatchlistVersion = list.Version;
         var now = _clock.UtcNow;
-        foreach (var p in _profiles.Values) EvaluateWatchlist(p, now);
+        foreach (var p in _profiles.Values)
+        {
+            // A list with hashes would otherwise read every running program's file here, on the detection thread, before the
+            // caller gets its list. A process that is not on it is checked at its next signal.
+            if (list.NeedsHash && p.Sha256.Length == 0 && p.Score < _warn && !p.Contained && p.ForcedVerdict is null && !p.Allowed) continue;
+            EvaluateWatchlist(p, now);
+        }
     }
 
     private long _appliedExceptions;
@@ -846,12 +878,9 @@ public sealed class DetectionEngine
             ImagePath = Path.IsPathFullyQualified(p.ImagePath) ? p.ImagePath : "",
             ParentImagePath = ParentImageOf(p),
             CommandLine = p.CommandLine,
-            Sha256 = () => ImageSha256(p),
-            Signature = () =>
-            {
-                var standing = StandingOf(p);
-                return (standing.Signed, standing.Publisher);
-            },
+            Sha256 = () => ConfirmedSha256(p),
+            Signature = () => FreshSignatureOf(p),
+            ParentSignature = () => ParentProfileOf(p) is { } parent ? FreshSignatureOf(parent) : (false, ""),
         };
     }
 
@@ -877,24 +906,60 @@ public sealed class DetectionEngine
         return parent is null ? null : NodeProfile(parent);
     }
 
-    /// <summary>The image's SHA-256 through the host's cached hasher, or null when it cannot be read.</summary>
+    /// <summary>
+    /// The image's SHA-256 through the host's cached hasher, or null when it cannot be read. Asked once per process and path, and
+    /// after a failed read twice more and then every 30 seconds: this runs for every signal while the watchlist holds a hash.
+    /// Only for a full path. A bare name would be looked up in the service's own folder, System32, which gave a false svchost.exe
+    /// the hash of the genuine one.
+    /// </summary>
     private string? ImageSha256(ThreatProfile p)
     {
         if (p.Sha256.Length > 0) return p.Sha256;
-        if (_deps.ImageHash is not { } hasher || !Path.IsPathFullyQualified(p.ImagePath)) return null;
-        try
-        {
-            string? sha = hasher(p.ImagePath);
-            if (!string.IsNullOrEmpty(sha)) p.Sha256 = sha;
-            return sha;
-        }
-        catch { return null; }
+        return ReadHash(p, _deps.ImageHash);
     }
 
-    // Keep the verdict latch so the next signal does not immediately contain the process again.
-    internal void MarkReleased(int pid)
+    /// <summary>
+    /// The same for deciding that a program is let off: read from the file once for this process, never answered from the cache.
+    /// Null when that read fails, so an entry that names a hash does not match.
+    /// </summary>
+    private string? ConfirmedSha256(ThreatProfile p)
     {
-        if (_profiles.TryGetValue(pid, out var p) && !p.ContainmentSkipped)
+        if (_deps.FreshImageHash is not { } fresh) return ImageSha256(p);
+        if (p.HashConfirmed) return p.Sha256;
+        if (ReadHash(p, fresh) is not { } sha) return null;
+        p.HashConfirmed = true;
+        return sha;
+    }
+
+    private string? ReadHash(ThreatProfile p, Func<string, string?>? hasher)
+    {
+        if (hasher is null) return null;
+        var now = _clock.UtcNow;
+        if (p.HashAttempts >= 3 && (now - p.HashTriedUtc).Duration() < HashRetryAfter) return null;
+        string? sha;
+        try { sha = FromItsFile(p, file => Path.IsPathFullyQualified(file) ? hasher(file) : null); } catch { sha = null; }
+        if (string.IsNullOrEmpty(sha))
+        {
+            p.HashAttempts++;
+            p.HashTriedUtc = now;
+            return null;
+        }
+        p.HashAttempts = 0;
+        p.Sha256 = sha;
+        return sha;
+    }
+
+    private static readonly TimeSpan HashRetryAfter = TimeSpan.FromSeconds(30);
+
+    // Keep the verdict latch so the next signal does not immediately contain the process again.
+    /// <remarks>
+    /// A skipped containment froze nothing, so in monitor mode there is nothing to record. In enforce mode its playbook may have
+    /// blocked the program's network: once a release has removed that block it is recorded, or the row counted as held for good.
+    /// A <paramref name="generation"/> other than 0 keeps the release off a later process that took over the pid.
+    /// </remarks>
+    internal void MarkReleased(int pid, bool enforcing = false, long generation = 0)
+    {
+        if (_profiles.TryGetValue(pid, out var p) && (generation == 0 || p.Generation == generation) && (!p.ContainmentSkipped || enforcing))
             p.ReleasedByAnalyst = true;
     }
 
@@ -1042,8 +1107,9 @@ public sealed class DetectionEngine
     private void RuleImageLoad(ThreatProfile p, Signal s)
     {
         string file = (s.FilePath ?? "").ToLowerInvariant();
-        // Once per fragment: a program loading its own vnc*.dll five times is one remote-control module, not five.
-        foreach (var frag in IocDatabase.SuspiciousModuleFragments)
+        // Once per fragment: a program loading its own vnc*.dll five times is one remote-control module, not five. And once per
+        // file, for the first name that fits, families first: "tightvnc" and "hvnc" both contain "vnc".
+        foreach (var frag in IocDatabase.MalwareModuleFragments.Concat(IocDatabase.RemoteControlProductFragments))
         {
             if (!file.Contains(frag)) continue;
             // A VNC server or viewer IT installed loads modules named after itself. A product name does not score in a
@@ -1052,6 +1118,7 @@ public sealed class DetectionEngine
             if (Repeats(p, "builtin-rat-module", frag))
                 Observe(p, 50, $"Loaded remote-control/injection module '{frag}'", "builtin-rat-module",
                         Tech("T1219", "T1055"), s.TimestampUtc);
+            break;
         }
     }
 
@@ -1065,7 +1132,7 @@ public sealed class DetectionEngine
         // process. Without all three of these, a browser starting up on a clean machine
         // scored 35 per file under its own User Data folder and crossed the quarantine
         // threshold in milliseconds -- suspending and firewall-blocking the user's browser.
-        string? artifact = FirstMatch(IocDatabase.CredentialArtifacts, file);
+        string? artifact = CredentialArtifactIn(file);
         if (artifact is not null && !OwnsStore(p, s.FilePath) && p.FiredOnce.Add("credstore:" + artifact))
         {
             p.CredentialAccessUtc = s.TimestampUtc;
@@ -1344,7 +1411,11 @@ public sealed class DetectionEngine
         }
         else if (key.Contains(@"\image file execution options\"))
         {
-            if (Repeats(p, "builtin-ifeo", target))
+            // The values that make Windows start or load something else, as the pack rule names them. Exploit protection settings
+            // (MitigationOptions) and the key itself are stored in the same place. A write whose value is not known is scored.
+            string value = (s.RegistryValue ?? "").Trim();
+            if (!Monitoring.MonitorSupport.IsKeyLevelRegistryAction(s.Detail) &&
+                (value.Length == 0 || IfeoHookValues.Contains(value)) && Repeats(p, "builtin-ifeo", target))
                 Observe(p, 45, $"Wrote an IFEO debugger hook: {Trim(s.RegistryKey)}",
                         "builtin-ifeo", Tech("T1546.012"), s.TimestampUtc);
         }
@@ -1378,6 +1449,11 @@ public sealed class DetectionEngine
     private bool WindowsWrites(ThreatProfile p, Security.RegistryAreas area)
         => !IsHost(p) && Security.PlatformImages.Writes(PlatformOf(p), area);
 
+    private static readonly HashSet<string> IfeoHookValues = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Debugger", "GlobalFlag", "MonitorProcess", "ReportingMode", "VerifierDlls"
+    };
+
     private static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "firefox.exe", "chrome.exe", "msedge.exe", "brave.exe", "opera.exe",
@@ -1407,18 +1483,32 @@ public sealed class DetectionEngine
     /// <summary>
     /// Who signed the file at the profile's path, read now. The cached standing answers by path for ten minutes, and the
     /// folder of a per-user program is one a standard user can write: an allow entry that names a signer would match whatever
-    /// file had been put there since. A signature that cannot be read is no signature (fail closed).
+    /// file had been put there since. Read once per process. A signature that cannot be read is no signature (fail closed).
     /// </summary>
     private (bool Signed, string Publisher) FreshSignatureOf(ThreatProfile p)
     {
         if (_deps.FileSignature is { } read && Path.IsPathFullyQualified(p.ImagePath))
         {
-            try { return read(p.ImagePath); }
-            catch { return (false, ""); }
+            // Read once for this process (the file a process runs does not change while it runs), and from that file. An answer that did
+            // not come in time is not kept.
+            if (p.FreshSignature is { } known) return known;
+            (bool, string) answer;
+            try
+            {
+                var (signed, publisher) = FromItsFile(p, read);
+                answer = (signed, publisher ?? "");
+            }
+            catch (TimeoutException) { _signatureLate = true; return (false, ""); }
+            catch { answer = (false, ""); }
+            p.FreshSignature = answer;
+            return answer;
         }
         var standing = StandingOf(p);
         return (standing.Signed, standing.Publisher);
     }
+
+    // Set when a signature an entry of the watchlist names could not be read in time, so the process is matched again.
+    private bool _signatureLate;
 
     private bool IsBrowser(ThreatProfile p)
     {
@@ -1455,7 +1545,10 @@ public sealed class DetectionEngine
                     $"Resolved a likely algorithmically generated domain '{domain}' (score {verdict.DgaScore:F2})",
                     "builtin-dga", Tech("T1568.002"), s.TimestampUtc);
 
-        if (verdict.LooksLikeDnsTunnel && Repeats(p, "builtin-dns-tunnel", domain))
+        // A tunnel carries new data in every query. One fixed id in front of several names of the same service is one id.
+        int dot = domain.IndexOf('.');
+        string payload = dot >= 20 ? domain[..dot] : domain;
+        if (verdict.LooksLikeDnsTunnel && Repeats(p, "builtin-dns-tunnel", payload))
             Observe(p, 40, $"DNS name '{Trim(domain)}' has the shape of DNS tunnelling",
                     "builtin-dns-tunnel", Tech("T1071.004", "T1572"), s.TimestampUtc);
     }
@@ -1646,15 +1739,19 @@ public sealed class DetectionEngine
     /// write a dump if one crashes: Discord's scored 25 three times per launch on the first-install VM. The opener, the
     /// target and their common parent must all run the very same file, by full path, the parent must have started before
     /// both (so the link is not a recycled pid), and that file must carry a valid signature: an unsigned program cannot
-    /// excuse itself by starting copies of itself. Opening anything else, including the parent, is still scored.
+    /// excuse itself by starting copies of itself. The crash handler, and no other helper, also opens the parent itself, which is
+    /// the process it is there to watch: allowed on the same facts when its command line says that it is one. Opening anything
+    /// else is still scored.
     /// </summary>
     private bool IsSiblingHelper(ThreatProfile p, ProcessNode target)
     {
         var tree = _deps.Tree;
         var me = tree?.Get(p.Pid);
-        if (me is null || me.ParentPid <= 0 || me.ParentPid != target.ParentPid || me.ParentPid == target.Pid) return false;
+        if (me is null || me.ParentPid <= 0) return false;
+        bool watchesParent = me.ParentPid == target.Pid && CommandLineContains(p.CommandLine, "--type=crashpad-handler");
+        if (!watchesParent && (me.ParentPid != target.ParentPid || me.ParentPid == target.Pid)) return false;
         var parent = tree!.Get(me.ParentPid);
-        if (parent is null || parent.StartUtc > me.StartUtc || parent.StartUtc > target.StartUtc) return false;
+        if (parent is null || parent.Exited || parent.StartUtc > me.StartUtc || parent.StartUtc > target.StartUtc) return false;
         if (!Path.IsPathFullyQualified(p.ImagePath)) StandingOf(p);   // the opener's own full path, as for the others
         if (!SameFile(p.ImagePath, FullImageOf(target)) || !SameFile(p.ImagePath, FullImageOf(parent))) return false;
         return StandingOf(p).Signed;
@@ -1684,24 +1781,34 @@ public sealed class DetectionEngine
     private static bool SameFile(string a, string b)
         => Path.IsPathFullyQualified(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    private static bool SameImage(ThreatProfile p, ProcessNode target)
+    /// <summary>
+    /// Whether both run the same file. The kernel's process start names only the file, so for two processes of one name the full
+    /// paths are asked of their profiles: a chrome.exe in Temp that starts the real one is another program. When a path cannot be
+    /// learned, the name decides.
+    /// </summary>
+    private bool SameImage(ThreatProfile p, ProcessNode target)
     {
-        bool bothPaths = Path.IsPathFullyQualified(p.ImagePath) && Path.IsPathFullyQualified(target.ImagePath);
-        if (!bothPaths)
-            return p.ProcessName.Length > 0 && string.Equals(p.ProcessName, target.Name, StringComparison.OrdinalIgnoreCase);
+        string its = target.ImagePath;
+        if (!Path.IsPathFullyQualified(p.ImagePath) || !Path.IsPathFullyQualified(its))
+        {
+            if (p.ProcessName.Length == 0 || !string.Equals(p.ProcessName, target.Name, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!Path.IsPathFullyQualified(p.ImagePath)) StandingOf(p);
+            its = FullImageOf(target);
+            if (!Path.IsPathFullyQualified(p.ImagePath) || its.Length == 0) return true;
+        }
 
-        if (string.Equals(p.ImagePath, target.ImagePath, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(p.ImagePath, its, StringComparison.OrdinalIgnoreCase))
             return true;
 
         // Windows 11 inbox MSIX apps (Notepad, Terminal, Paint, SnippingTool) launch through a stub or
         // AppExecutionAlias in System32 or %LOCALAPPDATA%\Microsoft\WindowsApps that hands off to the
         // packaged binary under C:\Program Files\WindowsApps\Microsoft.* with the same executable name.
         string leafA = Path.GetFileName(p.ImagePath);
-        string leafB = Path.GetFileName(target.ImagePath);
+        string leafB = Path.GetFileName(its);
         if (leafA.Length > 0 && string.Equals(leafA, leafB, StringComparison.OrdinalIgnoreCase))
         {
-            return (IsInboxAliasPath(p.ImagePath) && IsPackagedMicrosoftPath(target.ImagePath))
-                || (IsPackagedMicrosoftPath(p.ImagePath) && IsInboxAliasPath(target.ImagePath));
+            return (IsInboxAliasPath(p.ImagePath) && IsPackagedMicrosoftPath(its))
+                || (IsPackagedMicrosoftPath(p.ImagePath) && IsInboxAliasPath(its));
         }
         return false;
     }
@@ -1720,23 +1827,60 @@ public sealed class DetectionEngine
     /// </summary>
     private Security.ImageStanding StandingOf(ThreatProfile p)
     {
-        if (p.Standing is { } known) return known;
+        // One that is pending is asked for again after a second, not by every rule of every event the program cares to make.
+        if (p.Standing is { } known && (!known.Pending || Environment.TickCount64 - p.StandingTick < 1000)) return known;
+        // A running process is judged by the file the kernel says it runs, not by whatever lies at the path its events named.
+        string named = _deps.RunningImage is null ? p.ImagePath : "";
         Security.ImageStanding standing;
+        bool byPath = false;
         try
         {
             bool live = !p.Exited && OwnsPid(p) && LiveIsThisProcess(p.Pid, p.StartedUtc);
+            byPath = !live;
             standing = _deps.Standing is null ? Security.ImageStanding.Unknown
-                : _deps.Standing(live ? p.Pid : 0, p.ImagePath);
-            // Read on the handle the answer came from: a process created after this one started is another process.
-            if (live && _deps.Standing is not null && standing.ProcessCreatedUtc is { } created && created > p.StartedUtc + CreationSlack)
+                : _deps.Standing(live ? p.Pid : 0, live ? named : p.ImagePath);
+            // Read on the handle the answer came from: a process created after this one started is another process. Without a
+            // creation time and a file there was no process to ask any more: the file its own events named is what is left.
+            if (live && _deps.Standing is not null &&
+                (standing.ProcessCreatedUtc is { } created ? created > p.StartedUtc + CreationSlack
+                                                           : named.Length == 0 && standing.ImagePath.Length == 0))
+            {
+                byPath = true;
                 standing = _deps.Standing(0, p.ImagePath);
+            }
         }
         catch { standing = Security.ImageStanding.Unknown; }
+        // The process has gone, and what lies at its path now need not be what ran: a stealer called chrome.exe left the genuine file
+        // behind, and its alert with it. Only where nobody but an administrator can put a file does the signature still speak for it.
+        if (byPath && standing.Signed && !standing.AdminOnly) standing = standing with { Signed = false, SignatureUnverified = true };
         p.Standing = standing;
+        p.StandingTick = Environment.TickCount64;
         // A process that started before the agent never sent the image load that names its file; the
         // lookup just did. Without it, a path entry in the watchlist could never match the process.
         if (standing.ImagePath.Length > 0) PromoteImagePath(p, standing.ImagePath);
         return standing;
+    }
+
+    /// <summary>
+    /// The file to read when <paramref name="p"/> is judged by its contents: the one the kernel says it runs, while it runs. The path its
+    /// own events gave is all there is for one that has ended. "" when it runs and Windows cannot name its file: then nothing is read.
+    /// </summary>
+    private string FileOf(ThreatProfile p)
+    {
+        if (_deps.RunningImage is not { } running || p.Exited || !OwnsPid(p)) return p.ImagePath;
+        return running(p.Pid) is { } live && live.CreatedUtc <= p.StartedUtc + CreationSlack ? live.ImagePath ?? "" : p.ImagePath;
+    }
+
+    /// <summary>
+    /// What <paramref name="read"/> says of the file <paramref name="p"/> runs, or the default when it has none, or when the file was
+    /// renamed meanwhile and another may have been read in its place.
+    /// </summary>
+    private T? FromItsFile<T>(ThreatProfile p, Func<string, T?> read)
+    {
+        string file = FileOf(p);
+        if (file.Length == 0) return default;
+        var answer = Security.BoundedRead.For(p.Pid, p.StartedUtc, () => read(file));
+        return string.Equals(FileOf(p), file, StringComparison.OrdinalIgnoreCase) ? answer : default;
     }
 
     /// <summary>
@@ -1776,6 +1920,7 @@ public sealed class DetectionEngine
                 if (p.PlatformName is null && Path.IsPathFullyQualified(p.ImagePath))
                     p.PlatformName = _deps.IdentifyPlatformImage?.Invoke(p.ImagePath);
             }
+            catch (TimeoutException) { p.PlatformName = null; p.PlatformChecked = false; }   // its file is locked: ask again
             catch { p.PlatformName = null; }
         }
         return p.PlatformName ?? "";
@@ -1816,21 +1961,73 @@ public sealed class DetectionEngine
         return IsInstallerService(p) ? Security.PlatformImages.InstallerServiceName : "";
     }
 
+    /// <summary>
+    /// The text of a file BruceEDR's own antivirus bridge was asked to scan, coming back through AMSI: <c>--scan suspicious.ps1</c>
+    /// used to charge the bridge with everything in that script, up to contain. The program decides, by the file the kernel says it runs,
+    /// or, for a scan that has ended, by the file its own events named when they were seen from its start. The name the scan was
+    /// made under only narrows it further: script run inside that process under another AMSI name is still scored.
+    /// </summary>
+    private bool IsOwnScan(ThreatProfile p, Signal s)
+    {
+        if (_deps.IsInstalledScanner is not { } installed) return false;
+        string detail = s.Detail ?? "";
+        const string own = "amsi;app=BruceEDR";
+        if (!detail.StartsWith(own, StringComparison.Ordinal) || (detail.Length > own.Length && detail[own.Length] != ';')) return false;
+        try
+        {
+            string path = p.ImagePath;
+            if (!p.Exited && OwnsPid(p) && _deps.RunningImage?.Invoke(p.Pid) is { } live && live.CreatedUtc <= p.StartedUtc + CreationSlack)
+                path = live.ImagePath ?? "";
+            else if (!p.StartSeen) return false;
+            return Path.IsPathFullyQualified(path) && installed(path);
+        }
+        catch { return false; }
+    }
+
+    private const string ScriptDownloadRuleId = "builtin-script-download";
+
+    /// <summary>
+    /// What an administrator's or developer's own PowerShell window holds on an ordinary day: a download, an archive, the
+    /// clipboard, Base64, a service or a scheduled task being set up. Attack scripts do these things too, so each is noted, but
+    /// each says little and none says more because another one came before it.
+    /// </summary>
+    private static readonly HashSet<string> EverydayScriptRules = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ScriptDownloadRuleId, "amsi-obfuscation-markers", "powershell-compress-collected-data", "screen-and-clipboard-capture",
+        "service-create-from-command-line", "scheduled-task-create-from-lolbin",
+    };
+
+    /// <summary>
+    /// The most <see cref="EverydayScriptRules"/> add to one process when they were read in script text: about what one of them
+    /// is worth. A window with a relaxed execution policy (15) in which a tool was installed with "irm ... | iex" (55, never
+    /// discounted) then stays below the contain line whatever else of this kind is typed into it. Rules for explicit abuse, and
+    /// everything seen outside the script text, are not on the list and add up in full.
+    /// </summary>
+    private const int EverydayScriptPoints = 35;
+
+    /// <summary>
+    /// The points left for one of <see cref="EverydayScriptRules"/> read in script text. What they already gave this process is
+    /// read from its reasons, so points an exception took back are free again, and a rule that already counted on the command
+    /// line is not counted a second time when the same line arrives as script text.
+    /// </summary>
+    private static int LeftForEverydayScript(ThreatProfile p, int points)
+        => Math.Clamp(EverydayScriptPoints - p.ReasonLog.Where(r => EverydayScriptRules.Contains(r.RuleId)).Sum(r => r.Points), 0, points);
+
     private void RuleScript(ThreatProfile p, Signal s)
     {
         string script = s.ScriptText ?? "";
         if (script.Length == 0) return;
 
         string body = TargetOf(s);
-        if (Monitoring.MonitorSupport.LooksObfuscatedScript(script) && Repeats(p, "builtin-obfuscated-script", body))
+        if (Monitoring.MonitorSupport.LooksObfuscatedOpening(script) && Repeats(p, "builtin-obfuscated-script", body))
             Observe(p, 35, "AMSI surfaced obfuscated script content", "builtin-obfuscated-script",
                     Tech("T1027.010", "T1059.001"), s.TimestampUtc);
 
         string lower = script.ToLowerInvariant();
         if ((lower.Contains("downloadstring") || lower.Contains("invoke-webrequest") ||
              lower.Contains("net.webclient") || lower.Contains("start-bitstransfer"))
-            && Repeats(p, "builtin-script-download", body))
-            Observe(p, 30, "Script content downloads and runs remote code", "builtin-script-download",
+            && p.FiredOnce.Add(ScriptDownloadRuleId))   // the second file fetched in the same window says nothing the first did not
+            Observe(p, 30, "Script content downloads from the network", ScriptDownloadRuleId,
                     Tech("T1105", "T1059.001"), s.TimestampUtc);
     }
 
@@ -1886,7 +2083,8 @@ public sealed class DetectionEngine
         {
             if (!_held[i].Observation) continue;
             for (int j = 0; j < matches.Count; j++)
-                if (SharesTechnique(matches[j].Rule.Techniques, _held[i].Techniques)) root[Find(i)] = Find(h + j);
+                // A rule that takes points away describes no observation: it stands alone, or it would lose to every rule that adds.
+                if (matches[j].Rule.Score > 0 && SharesTechnique(matches[j].Rule.Techniques, _held[i].Techniques)) root[Find(i)] = Find(h + j);
         }
 
         // Per group: nothing if a rule in it already counted the behaviour, else its heaviest member.
@@ -1921,7 +2119,7 @@ public sealed class DetectionEngine
         {
             if (!keep[i]) continue;
             var held = _held[i];
-            ScoreNow(p, held.Points, held.Reason, held.RuleId, held.Techniques, held.TimeUtc);
+            ScoreNow(p, held.Points, held.Reason, held.RuleId, held.Techniques, held.TimeUtc, scriptText: s.Kind == SignalKind.ScriptContent);
         }
         _held.Clear();
 
@@ -1929,7 +2127,8 @@ public sealed class DetectionEngine
         {
             if (!keep[h + j]) continue;
             var m = matches[j];
-            ScoreNow(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc, m.Rule.Undiscounted);
+            ScoreNow(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc, m.Rule.Undiscounted,
+                     scriptText: s.Kind == SignalKind.ScriptContent);
         }
     }
 
@@ -2049,25 +2248,28 @@ public sealed class DetectionEngine
                       "intel-ip", Tech("T1071"), s.TimestampUtc);
         }
 
-        if (!p.HashChecked && s.Kind is SignalKind.ProcessStart or SignalKind.ImageLoad &&
-            _deps.ImageHash is { } hasher && !string.IsNullOrEmpty(p.ImagePath))
+        // No monitor sees a URL on the wire, so a url: line is looked for where one is written down: the command line and the script.
+        string? text = s.Kind switch { SignalKind.ProcessStart => s.CommandLine, SignalKind.ScriptContent => s.ScriptText, _ => null };
+        if (feed.MatchUrl(text) is { } url && p.FiredOnce.Add("intel-url:" + url.Indicator))
+            Score(p, _opt.IntelHitScore, $"Indicator feed match on '{url.Indicator}' in the {(s.Kind == SignalKind.ProcessStart ? "command line" : "script")} ({url.Label})",
+                  "intel-url", Tech("T1071.001"), s.TimestampUtc);
+
+        // Once per process and feed: a hash added while the program runs is compared at its next signal of any kind. The file is
+        // read only when the process starts or loads something, which is when its path becomes known.
+        if (!ReferenceEquals(p.HashComparedWith, feed) &&
+            (p.Sha256.Length > 0 || s.Kind is SignalKind.ProcessStart or SignalKind.ImageLoad) && ImageSha256(p) is { } sha)
         {
-            string? sha;
-            try { sha = hasher(p.ImagePath); } catch { sha = null; }
-            if (sha is not null)
-            {
-                p.HashChecked = true;
-                p.Sha256 = sha;
-                if (feed.MatchHash(sha) is { } hit && p.FiredOnce.Add("intel-hash"))
-                    Score(p, _opt.IntelHitScore, $"Indicator feed match on image hash ({hit.Label})",
-                          "intel-hash", Tech("T1204.002"), s.TimestampUtc);
-            }
-            else if (p.ImagePath.IndexOfAny(new[] { '\\', '/' }) >= 0)
-            {
-                // Full path already known and unreadable; avoid re-hashing on every DLL ImageLoad.
-                p.HashChecked = true;
-            }
+            p.HashComparedWith = feed;
+            if ((feed.MatchHash(sha) ?? (feed.HasMd5 ? feed.MatchHash(Md5Of(p)) : null)) is { } hit && p.FiredOnce.Add("intel-hash"))
+                Score(p, _opt.IntelHitScore, $"Indicator feed match on image hash ({hit.Label})",
+                      "intel-hash", Tech("T1204.002"), s.TimestampUtc);
         }
+    }
+
+    private string? Md5Of(ThreatProfile p)
+    {
+        try { return _deps.ImageMd5 is { } md5 ? FromItsFile(p, md5) : null; }
+        catch { return null; }
     }
 
     private void AnalyzeBeacon(ThreatProfile p, string endpoint, DateTime whenUtc)
@@ -2106,7 +2308,7 @@ public sealed class DetectionEngine
 
     private bool IsOwnFile(string? path)
     {
-        if (string.IsNullOrEmpty(path) || _opt.OwnFolders.Count == 0) return false;
+        if (string.IsNullOrEmpty(path) || _opt.OwnFolders.Count == 0 || Security.SafePaths.OpensAnotherFile(path)) return false;
         // "..\" segments must not walk a path into, or out of, one of the folders by its spelling. By its spelling alone: the
         // usual Path.GetFullPath reads the disk for a name with a tilde in it (SafePaths.SpelledFullPath says how).
         try { path = Security.SafePaths.SpelledFullPath(path); } catch { return false; }
@@ -2118,10 +2320,26 @@ public sealed class DetectionEngine
         return false;
     }
 
+    private const string GuessedArchiveRuleId = "builtin-archive-correlation";
+
+    /// <summary>
+    /// The points for an archive nobody was seen making may add to a warning. As soon as they would be what takes the process to contain,
+    /// as many of them as that needs are taken off again: contain is reached by what the process itself was seen doing.
+    /// </summary>
+    private void WithdrawGuess(ThreatProfile p, DateTime now)
+    {
+        if (p.Score < _quarantine || !p.FiredOnce.Contains(GuessedArchiveRuleId)) return;
+        int guessed = 0;
+        foreach (var r in p.ReasonLog)
+            if (string.Equals(r.RuleId, GuessedArchiveRuleId, StringComparison.OrdinalIgnoreCase)) guessed += r.Points;
+        int back = Math.Min(guessed, p.Score - _quarantine + 1);
+        if (back > 0)
+            p.Add(-back, "Taken back: nobody saw which program made the archive, so it does not count towards contain", GuessedArchiveRuleId, Array.Empty<string>(), now);
+    }
+
     private void CorrelateUnattributedArchive(Signal s, List<DetectionResult> results)
     {
         var now = s.TimestampUtc;
-        string file = (s.FilePath ?? "").ToLowerInvariant();
 
         // One archive has one author. Charging every in-window flagged process for it
         // turned a single zip in Temp into +25 across the board, which is how unrelated
@@ -2137,13 +2355,12 @@ public sealed class DetectionEngine
             if (now - p.LastUpdatedUtc > _window) continue;
             if (best is null || p.LastUpdatedUtc > best.LastUpdatedUtc) best = p;
         }
-        if (best is null) return;
-
-        if (!best.StagedArchives.Add(file)) return;   // score each distinct archive once
-        best.ArchiveStagedUtc = now;
-        if (!Repeats(best, "builtin-archive-correlation", file)) return;   // and a few of them at most
-        Score(best, 25, $"Archive '{Path.GetFileName(s.FilePath)}' staged near flagged activity",
-              "builtin-archive-correlation", Tech("T1074.001"), now);
+        // Who made the archive is a guess: an installer's cabinets were charged to the chat program beside it, which was frozen for them,
+        // and the vault took the installer's files. So it counts once per process, never up to contain (see WithdrawGuess), and the
+        // archive is not recorded as this process's: it is not moved to the vault and is no step of a collect, stage and send chain.
+        if (best is null || best.Score >= _quarantine || !best.FiredOnce.Add(GuessedArchiveRuleId)) return;
+        Score(best, Math.Min(25, _quarantine - 1 - best.Score), $"Archive '{Path.GetFileName(s.FilePath)}' staged near flagged activity",
+              GuessedArchiveRuleId, Tech("T1074.001"), now);
 
         var r = Decide(best, "ArchiveCorrelation", now);
         if (r is not null) results.Add(r);
@@ -2156,6 +2373,8 @@ public sealed class DetectionEngine
     /// every running process whose program is a file it detected;
     /// and the program it says was handling the file, but only when exactly one running process runs that program.
     /// Twenty browser processes share one program, and the report does not say which of them it was, so none is charged.
+    /// A program that only opened or fetched detected files is charged once, however many detections there are: a file server or an
+    /// archive program would otherwise reach contain for the files it was handed.
     /// A detection that matches no process scores nothing here; the host has already sent it to every sink.
     /// </summary>
     public IReadOnlyList<DetectionResult> ApplyExternalDetection(ExternalDetection d)
@@ -2163,25 +2382,26 @@ public sealed class DetectionEngine
         var results = new List<DetectionResult>();
         if (d.Points <= 0) return results;
 
-        var hits = new List<(ThreatProfile Profile, string Why)>();
+        var hits = new List<(ThreatProfile Profile, string Why, bool Opened)>();
         var acting = new List<ThreatProfile>();
         bool actingKnown = IsFullPath(d.ActingImage);
         foreach (var p in _profiles.Values)
         {
             if (p.Exited || p.Terminated || p.Allowed || p.Pid == _deps.SelfPid) continue;
+            bool itself = IsFullPath(p.ImagePath) && d.Files.Any(f => string.Equals(f, p.ImagePath, StringComparison.OrdinalIgnoreCase));
             if (d.Processes.Any(x => x.Pid == p.Pid && IsThatProcess(p, x.StartedUtc, d.TimeUtc)))
-                hits.Add((p, "names this process"));
-            else if (IsFullPath(p.ImagePath) && d.Files.Any(f => string.Equals(f, p.ImagePath, StringComparison.OrdinalIgnoreCase)))
-                hits.Add((p, "is about the program this process runs"));
+                hits.Add((p, "names this process", d.Openers.Contains(p.Pid) && !itself));
+            else if (itself)
+                hits.Add((p, "is about the program this process runs", false));
             else if (actingKnown && string.Equals(d.ActingImage, p.ImagePath, StringComparison.OrdinalIgnoreCase))
                 acting.Add(p);
         }
-        if (acting.Count == 1) hits.Add((acting[0], "was raised while this process handled the file"));
+        if (acting.Count == 1) hits.Add((acting[0], "was raised while this process handled the file", true));
 
         string once = "external:" + d.Source + ":" + (d.Id.Length > 0 ? d.Id : d.Threat + "|" + string.Join("|", d.Files));
-        foreach (var (p, why) in hits)
+        foreach (var (p, why, opened) in hits)
         {
-            if (!p.FiredOnce.Add(once)) continue;
+            if (!p.FiredOnce.Add(opened ? "external:" + d.Source + ":opened" : once)) continue;
             Score(p, d.Points, $"{d.Source} detected {Trim(d.Threat.Length > 0 ? d.Threat : "a threat", 120)}: the detection {why}",
                   d.RuleId, Tech(), d.TimeUtc);
             var r = Decide(p, "SecurityProductDetection", d.TimeUtc);
@@ -2227,6 +2447,12 @@ public sealed class DetectionEngine
         return true;
     }
 
+    /// <summary>Gives a claim back when the scan could not be queued: a process is scanned once, and this one was not.</summary>
+    public void ReturnMemoryScan(int pid, long generation)
+    {
+        if (_profiles.TryGetValue(pid, out var p) && p.Generation == generation) p.MemoryScanned = false;
+    }
+
     /// <summary>
     /// Owner-thread only. Returns true at most once per process, when its image is first
     /// known. The caller runs the (disk-bound) PE parse off the detection thread and folds
@@ -2246,9 +2472,9 @@ public sealed class DetectionEngine
         // wait for the ImageLoad promotion to supply the real one.
         if (p.ImagePath.IndexOfAny(new[] { '\\', '/' }) < 0) return false;
         p.ImageAnalyzed = true;
-        imagePath = p.ImagePath;
+        imagePath = FileOf(p);
         generation = p.Generation;
-        return true;
+        return imagePath.Length > 0;
     }
 
     /// <summary>
@@ -2412,7 +2638,7 @@ public sealed class DetectionEngine
     }
 
     private void ScoreNow(ThreatProfile p, int points, string reason, string ruleId,
-                          IReadOnlyList<string> techniques, DateTime nowUtc, bool undiscounted = false)
+                          IReadOnlyList<string> techniques, DateTime nowUtc, bool undiscounted = false, bool scriptText = false)
     {
         // Nothing adds up for a program the operator allowed, or for a process Windows runs protected:
         // only Windows and signed security software can be one, and an antivirus writing into other
@@ -2434,6 +2660,15 @@ public sealed class DetectionEngine
             p.Add(0, "Counted once for a signed program installed where only administrators write, not again: " + reason,
                   ruleId, Array.Empty<string>(), nowUtc);
             return;
+        }
+        if (points > 0 && scriptText && EverydayScriptRules.Contains(ruleId))
+        {
+            points = LeftForEverydayScript(p, points);
+            if (points == 0)
+            {
+                p.Add(0, "Noted, not added: ordinary script work in one process counts about once. " + reason, ruleId, Array.Empty<string>(), nowUtc);
+                return;
+            }
         }
         int before = p.Score;
         p.Add(points, reason, ruleId, techniques, nowUtc);
@@ -2469,7 +2704,7 @@ public sealed class DetectionEngine
         // The PE analysis and image-hash check may have been skipped (or attempted against
         // the bare name and failed) before the real path was known; let them run once on the real path.
         p.ImageAnalyzed = false;
-        p.HashChecked = false;
+        p.HashComparedWith = null;
         // So may the signature and location, when they were judged with no file to read: look once more.
         if (p.Standing is { ImagePath.Length: 0 }) p.Standing = null;
         // The same for the platform check: its answer was "no" because there was no path to read. Ask again now there is one.
@@ -2541,6 +2776,7 @@ public sealed class DetectionEngine
         {
             p.WatchlistVersion = list.Version;
             p.WatchlistFingerprint = "";        // force a re-match against the new list
+            p.HashAttempts = 0;                 // and a file that could not be read is worth another look
             // Disarm first. If the operator DELETED or disabled the entry that convicted this
             // process, the conviction must not survive the reload. Contained stays set (it is
             // a record of an action already taken); only the forward-looking floor is cleared.
@@ -2551,26 +2787,42 @@ public sealed class DetectionEngine
 
         if (list.Count == 0) return;
 
-        // Hashing touches disk, so only resolve it when an entry actually matches on hash.
-        string? hash = null;
-        if (list.NeedsHash && p.ImagePath.Length > 0 && _deps.ImageHash is { } hasher)
+        // A live start names the file without its folder, and a program that was running before says nothing of its folder at all. An
+        // entry by path would match too late, or never: a program the operator allowed was scored for its own start, and frozen.
+        if (!p.WatchlistPathAsked && _deps.RunningImage is not null && p.ProcessName.Length > 0 && !Path.IsPathFullyQualified(p.ImagePath))
         {
-            try { hash = hasher(p.ImagePath); } catch { hash = null; }
-            if (hash is not null) p.Sha256 = hash;
+            p.WatchlistPathAsked = true;
+            PromoteImagePath(p, FileOf(p));
         }
+
+        // Hashing touches disk, so only resolve it when an entry actually matches on hash.
+        string? hash = list.NeedsHash ? ImageSha256(p) : null;
 
         string fingerprint = p.ProcessName + "|" + p.ImagePath + "|" + (hash ?? "") + "|" + p.CommandLine;
         if (string.Equals(fingerprint, p.WatchlistFingerprint, StringComparison.Ordinal)) return;
         p.WatchlistFingerprint = fingerprint;
 
         // Who signed the image is read only for an entry that names a signer (a per-user program allowed by path).
+        _signatureLate = false;
         var hit = list.Match(p.ProcessName, p.ImagePath, p.CommandLine, hash, () => FreshSignatureOf(p));
+        if (_signatureLate) p.WatchlistFingerprint = "";
+        if (hit is { Action: WatchAction.Allow, Entry.Kind: WatchMatchKind.Hash })
+        {
+            // Letting a program off takes the file itself, not what the cache remembers of a file like it.
+            hash = ConfirmedSha256(p);
+            hit = list.Match(p.ProcessName, p.ImagePath, p.CommandLine, hash, () => FreshSignatureOf(p));
+            // It could not be read now: ask again, unless another entry has already answered.
+            if (hash is null && hit is null) p.WatchlistFingerprint = "";
+        }
         if (hit is null) return;
 
         // Quarantine is terminal; nothing weaker may overwrite it.
         if (p.ForcedVerdict == Verdict.Quarantine) return;
 
         p.WatchlistRuleId = hit.Entry.RuleId;
+        // The process is matched again whenever more is known of it (its full path, its hash, a signature that came late). The entry
+        // counts, and is listed, once: a score entry used to count twice at every live start, and at every event while a file was locked.
+        bool first = p.FiredOnce.Add($"watch-entry:{list.Version}:{hit.Entry.RuleId}");
 
         // Score means "weight of observed BEHAVIOUR". A watchlist hit is operator POLICY, so
         // only the explicit `score` action contributes points. warn/quarantine record their
@@ -2581,23 +2833,23 @@ public sealed class DetectionEngine
         {
             case WatchAction.Allow:
                 // Recorded at zero for the audit trail; from here on nothing is scored and no verdict is raised.
-                p.Add(0, hit.Reason, hit.Entry.RuleId, Array.Empty<string>(), nowUtc);
+                if (first) p.Add(0, hit.Reason, hit.Entry.RuleId, Array.Empty<string>(), nowUtc);
                 p.Allowed = true;
                 p.ForcedVerdict = null;
                 break;
 
             case WatchAction.Quarantine:
-                Score(p, 0, hit.Reason, hit.Entry.RuleId, hit.Entry.Techniques, nowUtc);
+                if (first) Score(p, 0, hit.Reason, hit.Entry.RuleId, hit.Entry.Techniques, nowUtc);
                 p.ForcedVerdict = Verdict.Quarantine;
                 break;
 
             case WatchAction.Warn:
-                Score(p, 0, hit.Reason, hit.Entry.RuleId, hit.Entry.Techniques, nowUtc);
+                if (first) Score(p, 0, hit.Reason, hit.Entry.RuleId, hit.Entry.Techniques, nowUtc);
                 p.ForcedVerdict = Verdict.Warn;
                 break;
 
             default:
-                Score(p, hit.Entry.Score, hit.Reason, hit.Entry.RuleId, hit.Entry.Techniques, nowUtc);
+                if (first) Score(p, hit.Entry.Score, hit.Reason, hit.Entry.RuleId, hit.Entry.Techniques, nowUtc);
                 // A Score entry deliberately does NOT force a verdict: it feeds the normal
                 // thresholds, unless the operator asked to hear about every hit. The policy is
                 // read off the CURRENT list so that changing it reloads like everything else.
@@ -2610,6 +2862,7 @@ public sealed class DetectionEngine
     {
         // The operator allowed this program: no verdict, whatever was scored before the entry existed.
         if (p.Allowed) return null;
+        WithdrawGuess(p, nowUtc);
         // Who signed it, for the analyst, once it is worth a look. Cached, so this costs one lookup.
         if (p.Score >= _warn) StandingOf(p);
 
@@ -2720,6 +2973,7 @@ public sealed class DetectionEngine
             // untrusted" forever, so a signed process never got its discount. Leave it unchecked and try again on a
             // later signal, a few times.
             try { trusted = _deps.ProcessTrust is { } live ? live(p.Pid) : _isTrusted(p.Pid); }
+            catch (TimeoutException) { return; }   // the file is locked or very large: not trusted for now, and asked again
             catch
             {
                 if (++p.SignatureAttempts >= 3) p.SignatureChecked = true;
@@ -2761,9 +3015,7 @@ public sealed class DetectionEngine
     /// </summary>
     private void HashForVerdict(ThreatProfile p)
     {
-        if (p.Sha256.Length > 0 || p.Sha256Tried || _deps.ImageHash is not { } hasher || !Path.IsPathFullyQualified(p.ImagePath)) return;
-        p.Sha256Tried = true;
-        try { p.Sha256 = hasher(p.ImagePath) ?? ""; } catch { p.Sha256 = ""; }
+        ImageSha256(p);
     }
 
     /// <summary>
@@ -3003,6 +3255,12 @@ public sealed class DetectionEngine
         if (victim != 0) _profiles.Remove(victim);
     }
 
+    /// <summary>
+    /// A running program that was scored for renaming the user's documents and renamed the last one no longer than the recovery window
+    /// ago. Each further document adds no points, so its record would look idle, and be dropped with its warning while it goes on.
+    /// </summary>
+    private bool StillEncrypting(ThreatProfile p) => !p.Exited && _bursts.Fired(p.Pid, BurstKey(p));
+
     private void MaybePrune()
     {
         var now = _clock.UtcNow;
@@ -3025,7 +3283,7 @@ public sealed class DetectionEngine
         List<int>? dead = null;
         foreach (var kv in _profiles)
         {
-            if (HoldsContainment(kv.Value)) continue;
+            if (HoldsContainment(kv.Value) || StillEncrypting(kv.Value)) continue;
             if (kv.Value.LastUpdatedUtc >= cutoff) continue;
             (dead ??= new List<int>()).Add(kv.Key);
         }
@@ -3047,7 +3305,7 @@ public sealed class DetectionEngine
 
         foreach (var p in _profiles.Values)
         {
-            if (p.Contained || HeldByAnalyst(p) || p.Score <= 0) continue;
+            if (p.Contained || HeldByAnalyst(p) || StillEncrypting(p) || p.Score <= 0) continue;
             var elapsed = now - p.LastDecayUtc;
             if (elapsed < interval) continue;
 
@@ -3105,12 +3363,27 @@ public sealed class DetectionEngine
 
     private static string[] Tech(params string[] ids) => ids;
 
-    /// <summary>First fragment of <paramref name="set"/> contained in the already-lowercased
-    /// <paramref name="haystack"/>, or null. Returned so the alert can name what matched.</summary>
-    private static string? FirstMatch(string[] set, string haystack)
+    /// <summary>
+    /// The credential artifact an already-lowercased path names, or null. Returned so the alert can name what matched. An entry with
+    /// a folder is looked for in the whole path; a file name only at the start of the last part and as a whole word, with the
+    /// copies and side files browsers keep beside it ("login data-journal", "login data for account"), so that a folder called
+    /// "Local Statements" is not Chrome's "Local State".
+    /// </summary>
+    internal static string? CredentialArtifactIn(string lowerPath)
     {
-        foreach (var f in set)
-            if (haystack.Contains(f, StringComparison.Ordinal)) return f;
+        string leaf = Path.GetFileName(lowerPath);
+        foreach (var f in IocDatabase.CredentialArtifacts)
+        {
+            if (f.Contains('\\'))
+            {
+                if (lowerPath.Contains(f, StringComparison.Ordinal)) return f;
+                continue;
+            }
+            if (!leaf.StartsWith(f, StringComparison.Ordinal)) continue;
+            string rest = leaf[f.Length..];
+            // ':' names a stream of the file, "::$DATA" being the file itself.
+            if (rest.Length == 0 || rest[0] is '-' or '.' or ':' || rest.StartsWith(" for account", StringComparison.Ordinal)) return f;
+        }
         return null;
     }
 

@@ -90,7 +90,24 @@ public sealed class OutputsEditor : ScoutObservable
     public string SyslogHost { get => _syslogHost; set { if (Set(ref _syslogHost, value ?? "")) Changed(); } }
 
     private int _syslogPort = 514;
-    public int SyslogPort { get => _syslogPort; set { if (Set(ref _syslogPort, value)) Changed(); } }
+    private readonly TypedNumber _portTyped = new();
+    public int SyslogPort
+    {
+        get => _syslogPort;
+        set
+        {
+            _portTyped.Forget();
+            if (Set(ref _syslogPort, value)) Changed();
+            OnPropertyChanged(nameof(SyslogPortText));
+        }
+    }
+
+    /// <summary>The port box.</summary>
+    public string SyslogPortText
+    {
+        get => _portTyped.Text(_syslogPort);
+        set { if (_portTyped.Take(value, out int port)) SyslogPort = port; else Changed(); }
+    }
 
     private string _syslogProtocol = Udp;
     /// <summary>udp, tcp or tls. A word that is none of the three is not taken, so the picker can never save one.</summary>
@@ -270,7 +287,7 @@ public sealed class OutputsEditor : ScoutObservable
         OnPropertyChanged(nameof(SecretSourceNote));   // the path may be the same as before, and the file is there now
         SecretMessageIsError = false;
         SecretMessage = $"Saved to {WebhookSecret.DefaultFile}, which only SYSTEM and Administrators can read. " +
-                        "Now press Save changes so the config names the file; forwarding uses it after monitoring restarts.";
+                        "Now press Save changes so the config names the file; the Forwarder uses it a few seconds later.";
         return true;
     }
 
@@ -402,6 +419,7 @@ public sealed class OutputsEditor : ScoutObservable
     /// </summary>
     public string? Problem()
     {
+        if (_portTyped.Problem("Syslog port") is { } typed) return typed;
         if (SyslogPort < 1 || SyslogPort > 65535) return "Syslog port must be between 1 and 65535.";
         if (WebhookEnabled && (!Uri.TryCreate(WebhookUrl.Trim(), UriKind.Absolute, out var u) ||
             (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)))

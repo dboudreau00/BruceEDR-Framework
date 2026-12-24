@@ -61,7 +61,7 @@ public sealed class StartupHonestyTests : IDisposable
     public void Kernel_Blocking_Turned_On_Without_A_Driver_Is_A_Warning_Not_A_Silent_Info()
     {
         string config = Path.Combine(_dir, "bruce.config.json");
-        void Write(string mode, bool kernelBlocking) => File.WriteAllText(config, JsonSerializer.Serialize(new
+        void Write(string mode, bool kernelBlocking) => LiveConfig.Save(config, JsonSerializer.Serialize(new
         {
             detection = new { enableRuleEngine = false, kernelBlocking },
             intel = new { enabled = false },

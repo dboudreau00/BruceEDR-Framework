@@ -31,6 +31,11 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
     private readonly EtwPump _pumpState;
     private readonly FileNameCache _fileNames = new();
 
+    // The event library reads the drive letters once per session, so a drive that came later keeps its device path in the events.
+    // No file can be opened by such a path here: the program would never be hashed, analysed or matched by the watchlist.
+    private readonly Hosting.DevicePaths _devices = new();
+    private string DosPath(string? path) => string.IsNullOrEmpty(path) ? "" : _devices.ToDos(path);
+
     public EtwMonitor(Action<Signal> emit, Logger log) : this(emit, log, DefaultSessionName, processOnly: false) { }
 
     /// <summary>
@@ -110,24 +115,29 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
                 TimestampUtc = d.TimeStamp.ToUniversalTime()
             }));
 
-            k.ImageLoad += d => Guard(() => _emit(new Signal
+            k.ImageLoad += d => Guard(() =>
             {
-                Kind = SignalKind.ImageLoad,
-                Pid = d.ProcessID,
-                FilePath = d.FileName,
-                Detail = d.FileName,
-                TimestampUtc = d.TimeStamp.ToUniversalTime()
-            }));
+                string file = DosPath(d.FileName);
+                _emit(new Signal
+                {
+                    Kind = SignalKind.ImageLoad,
+                    Pid = d.ProcessID,
+                    FilePath = file,
+                    Detail = file,
+                    TimestampUtc = d.TimeStamp.ToUniversalTime()
+                });
+            });
 
             k.FileIOCreate += d => Guard(() =>
             {
                 var at = d.TimeStamp.ToUniversalTime();
-                _fileNames.Put(d.FileObject, d.FileName);
+                string file = DosPath(d.FileName);
+                _fileNames.Put(d.FileObject, file);
                 _emit(new Signal
                 {
                     Kind = SignalKind.FileCreate,
                     Pid = d.ProcessID,
-                    FilePath = d.FileName,
+                    FilePath = file,
                     Detail = FileEvents.CreateDetail((int)d.CreateDisposition, (uint)d.CreateOptions),
                     TimestampUtc = at
                 });
@@ -138,7 +148,7 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
                     {
                         Kind = SignalKind.FileDelete,
                         Pid = d.ProcessID,
-                        FilePath = d.FileName,
+                        FilePath = file,
                         Detail = "on-close",
                         TimestampUtc = at
                     });
@@ -147,11 +157,11 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
             // The delete and rename events name the file object; the name is what the open said, and
             // TraceEvent's own lookup is empty for a file it never saw opened.
             k.FileIODelete += d => Guard(() => EmitFileChange(SignalKind.FileDelete, d.ProcessID,
-                string.IsNullOrEmpty(d.FileName) ? _fileNames.Get(d.FileObject) : d.FileName, "delete", d.TimeStamp));
+                string.IsNullOrEmpty(d.FileName) ? _fileNames.Get(d.FileObject) : DosPath(d.FileName), "delete", d.TimeStamp));
 
             // The kernel's rename event carries no new name, so only the old one is known here.
             k.FileIORename += d => Guard(() => EmitFileChange(SignalKind.FileRename, d.ProcessID,
-                string.IsNullOrEmpty(d.FileName) ? _fileNames.Get(d.FileObject) : d.FileName, null, d.TimeStamp));
+                string.IsNullOrEmpty(d.FileName) ? _fileNames.Get(d.FileObject) : DosPath(d.FileName), null, d.TimeStamp));
 
             k.TcpIpConnect += d => Guard(() => _emit(new Signal
             {
@@ -211,9 +221,15 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
         if (_disposed) Dispose();   // stopped while restarting: do not leave the new session behind
     }
 
+    private readonly EventClock _eventClock = new();
+
     private void Guard(Action action)
     {
-        try { action(); }
+        try
+        {
+            EtwSessionSupport.KeepInStep(_eventClock, _session);
+            action();
+        }
         catch (Exception ex) { _log.Error("ETW event handler", ex); }
     }
 
