@@ -163,9 +163,22 @@ public static class ProcessMapBuilder
         };
     }
 
+    /// <summary>
+    /// Cuts the tree to the budget. The flagged processes and the way up to them are kept first, for up to half of it: filling
+    /// level by level alone dropped the deepest nodes, which is where an attack chain sits. The rest is then filled level by level.
+    /// </summary>
     private static void Trim(MapNode root, int budget)
     {
-        int seen = 0;
+        var first = new HashSet<MapNode>();
+        foreach (var flagged in root.Walk(includeHidden: true).Where(n => n.Level is "threat" or "watch")
+                     .OrderBy(n => n.Level == "threat" ? 0 : 1).ToList())
+        {
+            var way = new List<MapNode>();
+            for (var n = flagged; n != root && n is not null && !first.Contains(n); n = n.Parent) way.Add(n);
+            if (first.Count + way.Count <= budget / 2) first.UnionWith(way);
+        }
+
+        int seen = first.Count;
         var queue = new Queue<MapNode>();
         queue.Enqueue(root);
         while (queue.Count > 0)
@@ -174,7 +187,13 @@ public static class ProcessMapBuilder
             var keep = new List<MapNode>();
             foreach (var c in n.Children.ToList())
             {
-                if (seen < budget) { seen++; keep.Add(c); queue.Enqueue(c); }
+                if (!first.Contains(c))
+                {
+                    if (seen >= budget) continue;
+                    seen++;
+                }
+                keep.Add(c);
+                queue.Enqueue(c);
             }
             foreach (var c in n.Children.Except(keep).ToList()) n.Children.Remove(c);
         }

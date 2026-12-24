@@ -80,6 +80,7 @@ if (mode == LaunchMode.Install && OptionValue(args, "--config") is null && IsEle
 if (mode is LaunchMode.Console or LaunchMode.Install && ConfigPreflight.Problem(configPath) is { } unusableConfig)
 {
     Console.Error.WriteLine(unusableConfig);
+    if (mode == LaunchMode.Install && IsElevated()) ServiceControl.ReportInstall(2, unusableConfig);
     WaitForKeyIfOwnConsole();
     return 2;
 }
@@ -94,7 +95,8 @@ if (mode == LaunchMode.Install)
         WaitForKeyIfOwnConsole();
         return 1;
     }
-    int rc = ServiceControl.Install(ConfigLoader.Load(configPath, m => Console.Error.WriteLine("config: " + m)), configPath);
+    int rc = ServiceControl.ReportInstall(
+        ServiceControl.Install(ConfigLoader.Load(configPath, m => Console.Error.WriteLine("config: " + m)), configPath, out bool serviceRuns), serviceRuns: serviceRuns);
     WaitForKeyIfOwnConsole();
     return rc;
 }
@@ -142,6 +144,15 @@ if (mode == LaunchMode.Vault)
 {
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
     int rc = VaultCommandLine.Run(configPath, args, Console.Out);
+    WaitForKeyIfOwnConsole();
+    return rc;
+}
+// Accept a lost or damaged head anchor of the audit log. Shows what the check found and asks (--yes skips the question).
+// 0 the log checks out, 1 nothing done or the log is still not intact.
+if (mode == LaunchMode.AuditAck)
+{
+    if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
+    int rc = AuditAckCommandLine.Run(configPath, args, Console.In, Console.Out);
     WaitForKeyIfOwnConsole();
     return rc;
 }
@@ -514,6 +525,8 @@ static void PrintUsage()
         "                                  list            the files containment moved into it, with their ids\n" +
         "                                  restore <id>    put one back where it was; never over a file that is there now\n" +
         "      --force                          with restore: move a file that is there now aside first (its name gets .before-restore- and the time)\n" +
+        "  BruceEDR.exe --audit-ack        accept a lost or damaged head anchor of the audit log: shows what the check found, asks (--yes skips the\n" +
+        "                                  question), and anchors the log again; works beside the running service (admin)\n" +
         "  BruceEDR.exe --purge            delete BruceEDR's data from this PC: the app's data for this account, %ProgramData%\\BruceEDR,\n" +
         "                                  the incident and audit logs, triage packages; lists them and asks first; keeps the config and\n" +
         "                                  the program files (admin, with nothing of BruceEDR's running)\n" +

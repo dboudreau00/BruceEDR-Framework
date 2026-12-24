@@ -42,6 +42,23 @@ public static class InsightsData
         _ => "Registry and system"
     };
 
+    /// <summary>The number of different destinations or names, as the Insights cards write it.</summary>
+    public static string DistinctText(int count, int listed)
+    {
+        int n = count > 0 ? count : listed;
+        return n > ActivityModel.MaxDestinations ? $"more than {ActivityModel.MaxDestinations:N0}" : n.ToString("N0");
+    }
+
+    /// <summary>The processes that ran: the run's own total, since the list drops old ones when it is full.</summary>
+    public static long ProcessCount(ActivitySnapshot snap) => Math.Max(snap.Processes.Count, snap.Total(ActivityKind.ProcessStart));
+
+    /// <summary>What the lifetime chart left out, in one sentence; empty when it drew every process.</summary>
+    public static string LifetimeNote(int shown, int total) => total <= shown ? ""
+        : $"{shown:N0} of {total:N0} processes: flagged first, then those that started during the run, longest running first.";
+
+    /// <summary>The tallest a bar or a heatmap cell is allowed to be, so adding up a crafted file's counts cannot overflow.</summary>
+    private const int MaxBar = 1_000_000_000;
+
     private static readonly long UnixEpochTicks = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
 
     private static DateTime FromSecond(long sec)
@@ -71,7 +88,10 @@ public static class InsightsData
         {
             int bin = Math.Clamp((int)((point.Second - first) / per), 0, n - 1);
             for (int k = 0; k < point.Counts.Count && k < ActivityKinds.Count; k++)
-                data[bin][(int)LaneOf((ActivityKind)k)] += point.Counts[k];
+            {
+                int lane = (int)LaneOf((ActivityKind)k);
+                data[bin][lane] = (int)Math.Min(MaxBar / lanes, (long)data[bin][lane] + point.Counts[k]);
+            }
         }
         int peak = data.Count == 0 ? 0 : data.Max(b => b.Sum());
         return new Binned(FromSecond(first), TimeSpan.FromSeconds(per), data, peak);
@@ -155,7 +175,7 @@ public static class InsightsData
         {
             int col = Math.Clamp((int)((point.Second - first) / per), 0, n - 1);
             for (int r = 0; r < kinds.Count; r++)
-                if ((int)kinds[r] < point.Counts.Count) grid[r, col] += point.Counts[(int)kinds[r]];
+                if ((int)kinds[r] < point.Counts.Count) grid[r, col] = (int)Math.Min(MaxBar, (long)grid[r, col] + point.Counts[(int)kinds[r]]);
         }
         var cells = new List<HeatCell>();
         int max = 0;

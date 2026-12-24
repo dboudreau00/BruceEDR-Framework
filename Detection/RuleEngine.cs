@@ -43,12 +43,36 @@ public sealed class RuleEngine
     public long BudgetExhaustedCount => System.Threading.Interlocked.Read(ref _budgetExhausted);
 
     /// <summary>
-    /// Invoked (at most once a minute) when a signal's evaluation ran out of budget. A
+    /// Invoked (at most once a minute) when a signal's evaluation ran out of budget, and (at most once a minute, once for each
+    /// rule and episode) when one rule's pattern did. A
     /// counter nobody reads is not an alert: one pathological regex can starve every pack
     /// behind it -- C2, exfil -- on every signal, and that needs to be visible.
     /// </summary>
     public Action<string>? BudgetExhaustedAlert { get; set; }
     private long _lastBudgetAlertTicks;
+
+    /// <summary>
+    /// How many times a rule was skipped for a signal because one of its patterns did not finish in <see cref="RegexBudget"/>.
+    /// Each one is a signal the rule did not judge.
+    /// </summary>
+    public long PatternTimeoutCount => System.Threading.Interlocked.Read(ref _patternTimeouts);
+    private long _patternTimeouts;
+
+    /// <summary>The rules a pattern of which ran out of time, with how often, the worst first. For the console's rule list.</summary>
+    public IReadOnlyList<(string RuleId, long Times)> SlowRules()
+        => _compiled.Select(cr => (cr.Rule.Id, Times: System.Threading.Interlocked.Read(ref cr.Timeouts)))
+                    .Where(r => r.Times > 0).OrderByDescending(r => r.Times).ToArray();
+
+    /// <summary>
+    /// A rule is named when its pattern first runs out of time, and again only after it has kept its time for this long. A pattern
+    /// can time out on every signal, and one warning says it.
+    /// </summary>
+    private static readonly long TimeoutEpisodeTicks = TimeSpan.FromMinutes(10).Ticks;
+    private long _lastTimeoutAlertTicks;
+    private readonly object _timeoutLock = new();
+
+    /// <summary>The time the time-out warnings go by. Replaced by the tests.</summary>
+    internal Func<DateTime> UtcNow { get; init; } = static () => DateTime.UtcNow;
 
     /// <summary>
     /// Wall-clock ceiling for evaluating ALL rules against ONE signal. Distinct from the
@@ -289,6 +313,11 @@ public sealed class RuleEngine
                      TryGetProp(root, "rules", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
                 entries.AddRange(arr.EnumerateArray());
+                if (root.EnumerateObject().Count(p => string.Equals(p.Name, "rules", StringComparison.OrdinalIgnoreCase)) > 1)
+                {
+                    errors.Add(new RuleValidationError("", $"{source}: has 'rules' twice, and only one of the lists is loaded; put all its rules in one list"));
+                    rejected++;
+                }
             }
             else if (root.ValueKind == JsonValueKind.Object && TryGetProp(root, "id", out _))
             {
@@ -617,7 +646,8 @@ public sealed class RuleEngine
 
             try
             {
-                string? explanation = MatchRule(cr, signal, ctx);
+                string? explanation = MatchRule(cr, signal, ctx, out var slow);
+                if (slow is not null) NoteTimeout(cr, slow, kind);
                 if (explanation is null) continue;
                 (hits ??= new List<RuleMatch>(2)).Add(new RuleMatch(cr.Rule, explanation));
             }
@@ -653,6 +683,33 @@ public sealed class RuleEngine
         return hits ?? (IReadOnlyList<RuleMatch>)Array.Empty<RuleMatch>();
     }
 
+    /// <summary>
+    /// Counts a rule that was skipped because its pattern ran out of time, and names it once per episode. At most one warning a
+    /// minute leaves here whatever the packs hold; a rule that was not named for that reason is named at its next time-out.
+    /// </summary>
+    private void NoteTimeout(CompiledRule cr, CompiledCondition slow, SignalKind kind)
+    {
+        System.Threading.Interlocked.Increment(ref _patternTimeouts);
+        long times = System.Threading.Interlocked.Increment(ref cr.Timeouts);
+        long now = UtcNow().Ticks;
+        lock (_timeoutLock)
+        {
+            if (now - cr.LastTimeoutTicks > TimeoutEpisodeTicks) cr.TimeoutTold = false;
+            cr.LastTimeoutTicks = now;
+            if (cr.TimeoutTold || BudgetExhaustedAlert is null || now - _lastTimeoutAlertTicks < TimeSpan.TicksPerMinute) return;
+            cr.TimeoutTold = true;
+            _lastTimeoutAlertTicks = now;
+        }
+        string pattern = new(slow.Value.Take(120).Select(static c => char.IsControl(c) ? ' ' : c).ToArray());
+        try
+        {
+            BudgetExhaustedAlert($"rule '{cr.Rule.Id}' was skipped for a {kind} signal: its pattern on {slow.FieldName} did not finish in " +
+                                 $"{RegexBudget.TotalMilliseconds:F0} ms ({times} time(s) so far). The rule finds nothing in such signals. " +
+                                 $"Make the pattern simpler, unless this PC was only very busy: {pattern}");
+        }
+        catch { /* a logging sink must not stop the evaluation */ }
+    }
+
     private static bool ContainsKind(SignalKind[] kinds, SignalKind kind)
     {
         for (int i = 0; i < kinds.Length; i++)
@@ -660,8 +717,10 @@ public sealed class RuleEngine
         return false;
     }
 
-    private static string? MatchRule(CompiledRule cr, Signal s, RuleContext ctx)
+    /// <param name="slow">The condition whose pattern ran out of time, which skips the whole rule; otherwise null.</param>
+    private static string? MatchRule(CompiledRule cr, Signal s, RuleContext ctx, out CompiledCondition? slow)
     {
+        slow = null;
         foreach (var clause in cr.Clauses)
         {
             string? firstField = null, firstValue = null, lastField = null, lastValue = null;
@@ -670,7 +729,7 @@ public sealed class RuleEngine
             foreach (var c in clause.All)
             {
                 var r = Test(c, s, ctx, out string? evidence);
-                if (r == Tri.Error) return null;          // regex timeout: skip the whole rule
+                if (r == Tri.Error) { slow = c; return null; }          // regex timeout: skip the whole rule
                 if (r == Tri.No) { matched = false; break; }
 
                 if (firstField is null) { firstField = c.FieldName; firstValue = evidence; }
@@ -681,7 +740,7 @@ public sealed class RuleEngine
             foreach (var c in clause.None)
             {
                 var r = Test(c, s, ctx, out _);
-                if (r == Tri.Error) return null;
+                if (r == Tri.Error) { slow = c; return null; }
                 if (r == Tri.Yes) { matched = false; break; }
             }
             if (!matched) continue;
@@ -862,6 +921,11 @@ public sealed class RuleEngine
         /// <summary>Null means "any signal kind".</summary>
         public required SignalKind[]? Kinds { get; init; }
         public required CompiledClause[] Clauses { get; init; }
+        /// <summary>How often a pattern of this rule ran out of time.</summary>
+        public long Timeouts;
+        /// <summary>When it last did, and whether that episode was reported. Guarded by the engine's time-out lock.</summary>
+        public long LastTimeoutTicks;
+        public bool TimeoutTold;
     }
 
     private sealed class CompiledClause
@@ -1007,7 +1071,23 @@ public sealed class RuleEngine
         var options = RegexOptions.CultureInvariant;
         if (compiled) options |= RegexOptions.Compiled;
         if (!c.CaseSensitive) options |= RegexOptions.IgnoreCase;
-        return new Regex(c.Value, options, RegexBudget);
+        return new Regex(ExpandWindowsFolder(c.Value, WindowsFolder), options, RegexBudget);
+    }
+
+    private static readonly string WindowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+    /// <summary>
+    /// <c>%win%</c> in a pattern stands for the folder Windows is installed in on this PC. A rule that leaves out Windows' own programs
+    /// named "any drive:\Windows", and a standard user can usually create that folder on a data drive: a copy put there was let off.
+    /// C:\Windows always counts, because a recording made on another PC names it.
+    /// </summary>
+    internal static string ExpandWindowsFolder(string? pattern, string windowsFolder)
+    {
+        const string token = "%win%", usual = @"C:\Windows";
+        if (pattern is null || !pattern.Contains(token, StringComparison.OrdinalIgnoreCase)) return pattern ?? "";
+        string real = windowsFolder.TrimEnd('\\'), folders = Regex.Escape(usual);
+        if (real.Length > 0 && !real.Equals(usual, StringComparison.OrdinalIgnoreCase)) folders += "|" + Regex.Escape(real);
+        return pattern.Replace(token, "(?i:" + folders + ")", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -1142,12 +1222,24 @@ public sealed class RuleEngine
     /// Notes a field the reader does not use. A mistyped one ("scoree", "caseSensitve", "vlaue") is otherwise dropped
     /// without a word, and the rule loads as if it had not been written. A note, not a rejection: a pack may carry
     /// fields of its own for its own tooling.
+    ///
+    /// A name written twice in one object is noted as well, because only one of the two is read. For a list of conditions
+    /// that is a refusal: with the first <c>none</c> list gone, the rule fires on what that list left out.
     /// </summary>
     private static void NoteUnknownFields(JsonElement obj, string label, string where, string[] known, List<RuleValidationError> errors)
     {
         if (obj.ValueKind != JsonValueKind.Object) return;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in obj.EnumerateObject())
         {
+            if (!seen.Add(p.Name))
+            {
+                bool conditions = p.Name.ToLowerInvariant() is "all" or "none" or "detection";
+                errors.Add(new RuleValidationError(label, conditions
+                    ? $"{where}has '{p.Name}' twice, and only one of them would be used; put all its conditions in one list"
+                    : RuleValidationError.NotePrefix + $"{where}has '{p.Name}' twice, and only one of them is used"));
+                continue;
+            }
             if (Array.Exists(known, k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
             string? near = BruceEDR.Configuration.ConfigKeyCheck.Nearest(p.Name, known);
             errors.Add(new RuleValidationError(label, RuleValidationError.NotePrefix +
@@ -1187,6 +1279,9 @@ public sealed class RuleEngine
                                               // rule is the only safe answer, because dropping a
                                               // single condition would silently WIDEN the match.
 
+        if (!TryGetProp(el, "score", out _))
+            errors.Add(new RuleValidationError(label, RuleValidationError.NotePrefix +
+                "the rule has no 'score', so it counts 0 points when it matches; write the points it should add"));
         int score = ReadInt(el, "score", 0, label, errors, "a whole number from -100 to 100");
         bool enabled = ReadBool(el, "enabled", true, label, errors);
         bool oncePerProcess = ReadBool(el, "oncePerProcess", false, label, errors);

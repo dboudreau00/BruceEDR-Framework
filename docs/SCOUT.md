@@ -58,7 +58,11 @@ Each rule has a mode, and `scout.mode` caps every rule. A rule runs at the lower
 - **armed**: the steps run for real.
 
 The shipped config has `"scout": { "mode": "off" }`. A word that is not a mode is an error that
-falls back to the safe word (`off` for `scout.mode`, `dryrun` for a rule) and says so.
+falls back to the safe word (`off` for `scout.mode`, `dryrun` for a rule) and says so. A number out of
+range or an unknown word in any other field of a rule keeps that rule from loading, so it does not fire
+at all, not even as a dry run; the log, the status and the Scout tab name the rule and the field. All
+this is for the moment Scout starts: while it runs, a changed file with such an error in it is refused
+as a whole, and Scout keeps the settings it has.
 
 **Monitor mode does not switch Scout off.** `response.mode: "monitor"` stops the detection engine
 from acting; it says nothing about Scout. Both are shown on the status bar, and the app says
@@ -78,9 +82,12 @@ An armed rule still runs as a dry run, with an error event and a line in the Sco
 | `scout.mode` | `off` | Caps every rule (table above). |
 | `scout.allowHostActions` | `false` | Steps that act on the whole machine or on people (the "host" column below) also need this. Without it they are skipped, the skip is logged, and the rest of the schedule runs. |
 | `scout.allowCustomCommands` | `false` | `RunCommand` also needs this, and a typed acknowledgement (below). |
-| `scout.cooldownSeconds` | `60` | After a rule fires, a new match of the same rule within this many seconds runs **only** the steps that act on the matched process (a second copy of the tool is still frozen and ended); its machine-wide, `Log`, `Notify`, `MessageUser` and `FlushDns` steps are skipped with "cooldown". One storm is one machine-wide sequence. 0 to 86400. |
-| `scout.maxHostActionRunsPerHour` | `3` | At most this many runs with a machine-wide step in any 60 minutes. Beyond it a run's machine-wide steps only show what they would do, its process steps still run, the run says "downgraded", and an error event is raised. The count is rebuilt from the run history at start, so a restart does not reset it. 1 to 20. |
+| `scout.cooldownSeconds` | `60` | After a rule fires, a new match of the same rule within this many seconds runs **only** the steps that act on the matched process (a second copy of the tool is still frozen and ended); its machine-wide, `Log`, `Notify`, `MessageUser` and `FlushDns` steps are skipped with "cooldown". One storm is one machine-wide sequence. A dry run starts no cooldown for a real run, so a rule you arm right after trying it acts in full. 0 to 86400. |
+| `scout.maxHostActionRunsPerHour` | `3` | At most this many runs with a machine-wide step in any 60 minutes. Beyond it a run's machine-wide steps only show what they would do, its process steps still run, the run says "downgraded", and an error event is raised. The count is rebuilt from the run history at start, so a restart does not reset it; a run dated in the future (the clock was wrong) counts as just now. 1 to 20. |
 | `scout.loadStarterRules` | `false` | Also load `scout\starter-rules.json` beside `BruceEDR.exe`: example rules for tools whose only use is attack, every one a dry run. A starter rule whose id clashes with one of yours is skipped (yours wins). |
+
+The cooldown, the 60 minutes and the waits of a schedule are measured with a counter that is not the PC's
+clock: setting the clock, either way, neither ends them early nor makes them longer.
 
 Matches wait in a queue of 16; at most 4 runs execute at once. A match that finds the queue full is
 dropped, and one error event a minute says how many were.
@@ -98,7 +105,8 @@ A failed step is logged and the next one runs, unless the step says `"stopOnFail
 the rest are cancelled with "an earlier step failed". At most 20 steps per rule.
 
 A config reload that turns a rule off, removes it, lowers it to a dry run, or lowers `scout.mode`
-cancels its waiting steps. A reload that turns off `allowHostActions` or `allowCustomCommands` turns
+cancels every step of it that has not begun, also of a match that still waits for one of the 4 places.
+Raising it again does not bring them back. A reload that turns off `allowHostActions` or `allowCustomCommands` turns
 waiting steps of that kind into skips. Stopping the Scout service cancels every waiting step. What a
 lockdown already changed stays changed.
 
@@ -168,6 +176,9 @@ BruceEDR itself. A rule that watches a protected Windows name or BruceEDR's own 
   still act), raises an error event and a red banner ("Scout held back power-off for <rule>"), and
   keeps holding it back until you re-arm it on the Scout tab or with
   `BruceEDR.exe --scout-rearm <rule>`. A boot on which the rule did not power off resets the count.
+  Boots are told apart by what Windows says about the boot itself and not by the time of day, so a clock
+  that is wrong at every start does not switch the breaker off. It decides before Scout looks at the
+  first program.
 
 ## RunCommand: your own program, with the agent's rights
 

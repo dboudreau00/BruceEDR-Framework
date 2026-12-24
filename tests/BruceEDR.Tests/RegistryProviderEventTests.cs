@@ -166,7 +166,8 @@ public sealed class RegistryProviderEventTests
         rig.Clock.Advance(TimeSpan.FromSeconds(31));
         rig.CloseKey(1, 0x31);   // any event after the first half minute brings the line
         var line = Assert.Single(rig.Log.Messages, m => m.StartsWith("Registry:", StringComparison.Ordinal));
-        Assert.Equal("Registry: 2 value writes seen, 1 with no key name (not scored): the program opened that key before monitoring began.", line);
+        Assert.Equal("Registry: 2 value writes seen, 1 with no key name (not scored): the key is not known. " +
+            "It was opened before monitoring began, or forgotten because very many keys were open.", line);
 
         // Nothing is said again while no write has come in, and ten minutes on it is said again once there is one.
         rig.Clock.Advance(TimeSpan.FromMinutes(11));

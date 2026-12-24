@@ -225,6 +225,8 @@ public sealed class AmsiMonitor : IDisposable, IMonitorHealth
     private void PumpEvents()
         => _pumpState.Run(() => _session?.Source.Process(), () => _disposed, Restart);
 
+    public void CheckLostEvents() => _pumpState.CheckLost(() => _session?.EventsLost);
+
     private void Restart()
     {
         var old = _session;

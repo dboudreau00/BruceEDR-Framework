@@ -196,12 +196,25 @@ public sealed class Logger
     }
 
     /// <summary>The reasons as they leave this PC: with the secrets a reason quotes removed, and file paths whole (the app reads them back).</summary>
-    private static string[] EventReasons(ProfileSnapshot s) => s.Reasons.Select(r =>
+    private static string[] EventReasons(ProfileSnapshot s) => s.Reasons.Select(r => EventReason(r, s.CommandLine)).ToArray();
+
+    private static string EventReason(string reason, string commandLine)
     {
-        try { return IncidentDigest.Reason(r, s.CommandLine); }
+        try { return IncidentDigest.Reason(reason, commandLine); }
         // Never in clear when it could not be checked: the points and the rule's title stay, what it quoted does not.
-        catch (Exception) { return r.IndexOf(" [", StringComparison.Ordinal) is var at and >= 0 ? r[..at] : r; }
-    }).ToArray();
+        catch (Exception) { return reason.IndexOf(" [", StringComparison.Ordinal) is var at and >= 0 ? reason[..at] : reason; }
+    }
+
+    /// <summary>
+    /// The profile as it may leave this process: its command line and its reasons as an event carries them, everything else as it is. A
+    /// reader that needs the process itself has its pid and generation.
+    /// </summary>
+    internal static ProfileSnapshot WithoutSecrets(ProfileSnapshot s) => s with
+    {
+        CommandLine = EventCommandLine(s.CommandLine),
+        Reasons = EventReasons(s),
+        ReasonLog = s.ReasonLog.Select(r => r with { Text = EventReason(r.Text, s.CommandLine) }).ToArray()
+    };
 
     internal static BruceEvent ToEvent(string level, DetectionResult d)
     {

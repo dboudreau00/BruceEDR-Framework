@@ -29,6 +29,8 @@ The companions share one runtime in the companions directory. Removing the last 
 
 **A companion service you stopped stays stopped through a repair or an upgrade.** Both take the services away and put them back, and both remember first whether each one was running: a service that was stopped is set up again and left stopped, and the installer's log says so (`installed and left stopped, as it was before the upgrade`). A fresh install, and a feature added later, always start the service. So does any doubt: an upgrade from 3.9.2 or earlier (those versions keep no record, so their stopped services are started again), or a record that cannot be read, is not from this upgrade, or is not understood. A security service comes back unless it is known that you stopped it. The record is a value under `HKLM\SOFTWARE\BruceEDR\Repair`, which only SYSTEM and Administrators can change; it is read once and believed for one hour. A record is deleted as soon as it has been used, and the key goes with the last one (and `HKLM\SOFTWARE\BruceEDR` with it when nothing else is in it), so a finished upgrade or repair, and an uninstall after one, leave no BruceEDR key in the registry; removing a companion also forgets what was recorded for it. An empty key that 3.9.3 to 3.11.0 left behind goes with the first record a later upgrade or repair forgets, or with `BruceEDR.exe --purge`. A stopped service still starts again at the next boot, because it is set to start automatically. To keep a companion off for good, remove its feature. A repair you cancel half way is undone the same way: a service the repair had already started again is stopped before its old files are put back, so no file is left to be deleted at the next restart, and then started again if it was running before. A service you had stopped stays stopped.
 
+**An upgrade that fails or is cancelled puts the old version back**, with its companion services. One you had stopped stays stopped; only after an upgrade from 3.11.3 or earlier that ended before the old version had noted it, or from 3.9.2 or earlier, it is started. A cancelled first install removes the services it had created, and a cancelled uninstall creates and starts them again. If a companion's program is missing or damaged, a repair or an uninstall goes on without it; a repair puts the program back. Only a Scout lockdown that is not finished still stops the removal of Scout.
+
 The core service is not a companion and does not follow this rule. An upgrade or a repair of an install that had the BruceEDR service puts the service and its watchdog task back and starts them, whether they were running or not: the watchdog restarts a stopped service anyway. To stop the core for good, remove it with `BruceEDR.exe --uninstall` (administrator).
 
 ## The door: a local pipe
@@ -96,7 +98,7 @@ Companion to core:
 
 | `t` | Members | Meaning |
 | --- | --- | --- |
-| `hello` | `proto` (1), `name` (`scout`, `forwarder` or `avbridge`), `version`, `pid`, `command` (optional) | The first message. A newer connection from the same name replaces the older one. `command` is true for a command such as `--submit` that runs beside the service: the two stay connected together, and requests go to the service only. |
+| `hello` | `proto` (1), `name` (`scout`, `forwarder` or `avbridge`), `version`, `pid`, `command` (optional) | The first message. While the program that holds a name still runs, a second copy of it is answered with `bye` and `taken`, and the first stays connected; a new connection from the same program, or after that program ended, replaces the older one. `command` is true for a command such as `--submit` that runs beside the service: the two stay connected together, and requests go to the service only. |
 | `subscribe` | `events` (true), `sinceSeq` (optional) | Follow the event stream. With `sinceSeq` the stream resumes after that number; without it, from now. |
 | `ingest-event` | `event` (a BruceEvent as in `incidents.jsonl`, in its native form) | The core logs it through every sink. At most 64 KiB. |
 | `ingest-detection` | `pid`, `processStartUtc`, `points` (1 to 100), `source` (`antivirus`, `virustotal`, `defender`), `reasonId`, `summary` | Points for one process. Antivirus bridge only. |
@@ -107,27 +109,38 @@ Core to companion:
 
 | `t` | Members | Meaning |
 | --- | --- | --- |
-| `welcome` | `proto`, `serverVersion`, `seq`, `ring`, `first` | The answer to `hello`: the number of the last event so far, the size of the replay ring, and the oldest number still in it. |
+| `welcome` | `proto`, `serverVersion`, `seq`, `ring`, `first`, `run`, `runStart`, `previousRun` | The answer to `hello`: the number of the last event so far, the size of the replay ring, and the oldest number still in it. `run` names this run of the core and `runStart` is the number before its first event; `previousRun` is the run before it on this PC, left out when the core does not know (all three since 3.11.4). |
 | `event` | `seq`, `event` | One event of the core. A companion does not get back the events it sent itself. |
 | `gap` | `from`, `to` | Events `from` to `to` were not delivered. The companion writes an event about it. |
 | `act-result` | `id`, `ok`, `message` | The answer to an `act`. |
 | `request` | `id`, `kind` (`scan`), `pid`, `processStartUtc`, `processName`, `imagePath`, `incidentId` | Work for the antivirus bridge (the playbook action ScanWithAntivirus). Logged and dropped when none is connected. |
-| `refused` | `for`, `reason` | An event, a detection or a message was not taken, and why. A companion may ignore it. |
-| `pong`, `bye` | `reason`, `last` for `bye` | `bye` comes before the core closes the connection (a protocol version it does not speak, too many companions, or the core stopping). |
+| `refused` | `for`, `reason`, `again` (optional) | An event, a detection or a message was not taken, and why. A companion may ignore it. `again` holds the detection when nothing was scored only because the engine's queue was full: it is taken when it is sent again. The antivirus bridge does that five times at most, after 2, 10 and 30 seconds and 2 and 5 minutes. Every other refusal is final. |
+| `pong`, `bye` | `reason`, `last`, `taken` for `bye` | `bye` comes before the core closes the connection (a protocol version it does not speak, too many companions, or the core stopping). |
 
 ### Numbers, the ring and gaps
 
 The hub numbers every event and keeps the last `companions.eventBuffer` of them (20,000 by default) in a ring. A companion
 that was stopped remembers the number of the last event it handled in `companions\<name>.cursor`, and subscribes with
 `sinceSeq` set to it when it starts again. If the ring has already forgotten some of what it missed, the hub says so with a
-`gap`. Numbers only go up, across restarts of the core too: they start from the clock, so a number saved before a restart
-is always lower than any number of the new run, and the `gap` that follows says the span is gone. A new run's first numbers go to
-what the core logged before it opened the pipe, so a companion that was away is handed that too.
+`gap`. Numbers only go up within a run of the core. A new run starts them from the clock, so they are higher than those of the
+run before unless the PC's clock was set back in between. That is why `welcome` names the run, and the companion keeps that name in
+`companions\<name>.run`. When it differs from the run of the saved number, that number says nothing about the new run, whether it is higher or
+lower: the companion follows from the new run's first event, so what the core logged before the companion started arrives, and it reports
+one gap for what the earlier run may still have logged. A new run's first numbers go to what the core logged before it opened the pipe, so a
+companion that was away is handed that too. A core or a companion before 3.11.4 does not know the run's name; the two still work
+together, and go by the numbers alone.
+
+A companion's position stays on the PC when BruceEDR is uninstalled and its data is kept. When the service is made again where there
+was none (not by an upgrade), the position is marked as one of an earlier install: the companion follows the new run from its first event, notes that in its
+log, and reports no gap, because nobody was there to miss anything.
 
 When the core stops and a companion was handed every event, the `bye` says so: `last` is the number of the run's last event. The
-companion keeps that with its cursor. The `gap` after the restart then starts right after `last` and stands for numbers that were
-never events, so the companion says in plain words that the core was restarted and nothing is missing (the Forwarder in an `INFO`
-event with the trigger `core restarted`, the antivirus bridge in its log). Every other gap is one:
+companion keeps that with its cursor. When the next run it meets says in `previousRun` that it followed directly on that one, the numbers
+in between were never events: the companion reports no gap and says in plain words that the core was restarted and that it had been handed
+every event of the run it followed last (the Forwarder in an `INFO` event with the trigger `core restarted`, the antivirus bridge in its
+log). When `previousRun` names another run, the core started and stopped once or more while the companion was away, and those events never
+reached it: that is a gap. A core that cannot name its previous run (one before 3.11.4, or the first run that keeps the name) leaves the
+companion without that knowledge; it then says the same sentence, which claims nothing about a run it never met.
 
 The cursor is saved a moment after an event is handled, so after a crash the last few events can arrive twice. A companion
 treats an event it has already handled as harmless.
@@ -145,8 +158,9 @@ The numbers themselves are not on the events in that file, so the core writes th
 
 A companion that had not been handed everything when the core stopped, or whose core ended without a `bye` (a crash), reports one
 gap after the restart, ending at N - 1. Of that gap only the
-numbers up to S were events; S + 1 to N - 1 were never used. So a gap that starts after S lost nothing, and one that starts at
-or before S lost exactly the events the `unconfirmed at shutdown` line lists.
+numbers up to S were events; S + 1 to N - 1 were never used, unless the core ran in between without the companion: the incident file
+then holds the lines of that run too, and all of its events are in the gap. Without such a run a gap that starts after S lost nothing,
+and one that starts at or before S lost exactly the events the `unconfirmed at shutdown` line lists.
 
 A client that falls behind loses events first (the ring is the queue: what it did not read before the ring turned over is
 announced as a gap). A client that falls behind again and again, or that stops reading altogether, is disconnected. The core is
@@ -161,6 +175,7 @@ SYSTEM and Administrators full control and inherits nothing. A folder that a sta
 | --- | --- |
 | `<name>.status.json` | Written every 5 seconds: name, version, pid, when it started, state (`starting`, `running`, `degraded`, `stopping`), whether the hub is `connected` or `retrying`, the number of the last event, counters, the last problem. Never a secret. |
 | `<name>.cursor` | The number of the last event handled. |
+| `<name>.run` | Which run of the core that number belongs to. `core.run` is the core's own: the name of its last run. |
 | `logs\<name>.log` | A small rolling log (1 MiB, three older files kept). Never a secret. |
 
 The core, the desktop app and the doctor read the status files, never the pipe. A status is **fresh** when it was written in
@@ -181,10 +196,16 @@ BruceEDR.Scout.exe --config <path>
 
 The service is created to start automatically a little after the core (delayed start), runs as LocalSystem, and the service
 manager restarts it after 5 seconds, then 30 seconds, then 5 minutes, counting failures from the last day. There is no
-scheduled task: those recovery actions are its watchdog. It does not depend on the core service, on purpose: Scout's
+scheduled task: those recovery actions are its watchdog. They also run when a companion cannot start (its folder or its config cannot
+be trusted, for example): it then stops with an error code, and Windows tries again after the same waits, every 5 minutes in the end. It does not depend on the core service, on purpose: Scout's
 tripwires and the forwarder's queue should keep working while the core is stopped, and the core never waits for a companion.
 `--install` refuses a program in a folder that a standard user can write, and a config that a standard user can change, for the
 same reason the core does: the service runs as SYSTEM.
+
+**One copy at a time.** A companion that finds another copy of itself running does not start: it names the process id of the other one
+and how to stop it (`sc stop <service>`), and `--console` ends with exit code 2. So stop the service before you use `--console` beside
+it. The core holds to the same rule: the copy that is connected keeps its place, a second one is turned away and asks again only at a
+slow pace, up to every 30 seconds.
 
 The old command names of the core keep working. `BruceEDR.exe --scan file` finds `BruceEDR.AvBridge.exe` beside itself (in
 `companions\` first), runs it with the same arguments on the same console, and returns its exit code. A file name without a
@@ -200,7 +221,7 @@ the app's and the console's questions from them, and it runs the steps Scout ask
 - **It watches by itself.** When enabled, it starts a kernel event session of its own, `BruceEDR-Scout` (process events only; the core's sessions are
   `BruceEDR-Kernel` and the others), and falls back to WMI when that cannot start, the same fallback the core uses. A core that is
   stopped, busy or in monitor mode does not stop it. Only one Scout runs at a time (a machine-wide lock named
-  `Global\BruceEDR-Scout`, SYSTEM and Administrators only): a second one, such as `--console` beside the service, says so and does nothing.
+  `Global\BruceEDR-Scout`, SYSTEM and Administrators only): a second one, such as `--console` beside the service, says so and does not start.
 - **It reads its own config.** `scout.*` and `response.isolationAllowlist` from `bruce.config.json`, the same file as everything else. It
   refuses a config a standard user can change, keeps working on what it has when a reload is refused, and applies a reload that disarms
   immediately (waiting steps are cancelled). With no readable config it does nothing and says why.
@@ -252,8 +273,8 @@ answer that is not a success, such as HTTP 400 or 503, is final: that event is c
 Forwarder stops, it spends at most 3 seconds an output on what still waits, and says in one `WARN` event how many events were
 left. After a timeout an event can arrive twice.
 
-- It reads `bruce.config.json` itself, refuses it while a standard user could change it, and rebuilds its outputs when the file (or the
-  secret file) changes; what waits goes to the new outputs. While it runs, a file that is missing or holds a value that cannot be
+- It reads `bruce.config.json` itself, refuses it while a standard user could change it, and makes an output again when a setting of that
+  output (or the webhook's secret file) changes; what waits goes to the new one. Any other save of the config leaves its connections alone. While it runs, a file that is missing or holds a value that cannot be
   used changes nothing: the outputs stay as they are and it says so. A relative path in the config means beside `BruceEDR.exe`, not beside the Forwarder.
 - Its status file shows `received`, `syslogSent`, `syslogFailed`, `syslogDropped`, `webhookSent`, `webhookFailed`, `webhookDropped`,
   `queueDepth` and `gaps`, and the last problem of an output. When an output starts failing, or works again, it says so once in an event

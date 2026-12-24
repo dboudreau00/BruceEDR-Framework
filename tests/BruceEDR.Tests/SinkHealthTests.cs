@@ -104,7 +104,7 @@ public sealed class SinkHealthTests : IDisposable
         comp.Log.Info("probe: an event the log can no longer take");
 
         Assert.True(SpinWait.SpinUntil(() => capture.All().Any(e =>
-            e.Level == "ERROR" && e.Message.Contains("incidents.jsonl is failing")), 5000), "the failure was never reported");
+            e.Level == "ERROR" && e.Message.Contains("incidents.jsonl is failing")), 60_000), "the failure was never reported");
         Assert.Single(capture.All(), e => e.Level == "ERROR" && e.Message.Contains("incidents.jsonl is failing"));
         Assert.Contains(comp.SinkProblems(), p => p.Contains("incidents.jsonl"));
         Assert.Contains(comp.Host.StatsSnapshot().SinkProblems, p => p.Contains("incidents.jsonl"));

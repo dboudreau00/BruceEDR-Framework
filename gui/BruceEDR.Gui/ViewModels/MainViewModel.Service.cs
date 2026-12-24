@@ -70,6 +70,7 @@ public sealed partial class MainViewModel
                 RunModeViewModel.ConfirmText(live), RunModeViewModel.ConfirmLabels, defaultIndex: 0, cancelIndex: 1) == 0,
             SaveChoices = SaveChoicesForService,
             StopEngine = StopEngineForServiceAsync,
+            StartEngine = StartEngineAgainAsync,
             ServiceChanged = RefreshServiceWatchAsync,
             ServiceRunning = () => _serviceWatch.ServiceRunning,
             EngineLiveHere = () => EngineLiveHere,
@@ -123,6 +124,7 @@ public sealed partial class MainViewModel
     {
         if (_vault is not { } vault) return;
         var row = SelectedThreat;
+        _vaultShownFor = row?.State ?? "";
         try
         {
             if (row is null || IsReplay) vault.Clear();
@@ -131,11 +133,29 @@ public sealed partial class MainViewModel
         catch (Exception ex) { AppLog.Error("vault files", ex); }
     }
 
+    // The state the selected row had when its files were listed: containment moves files after the row was selected.
+    private string _vaultShownFor = "";
+
+    /// <summary>The rows were read again: the selected one may have been contained, released or ended since its files were listed.</summary>
+    private void VaultFollowsState()
+    {
+        if (_vault is not null && (SelectedThreat?.State ?? "") != _vaultShownFor) _ = ShowVaultFilesAsync();
+    }
+
+    // One object per vault: the section keeps what a restore said only while it is given the same one.
+    private (object Of, IVaultAccess Access)? _vaultAccess;
+
+    private IVaultAccess AccessTo(object of, Func<IVaultAccess> open)
+    {
+        if (_vaultAccess is not { } known || !known.Of.Equals(of)) _vaultAccess = known = (of, open());
+        return known.Access;
+    }
+
     /// <summary>The vault of this app's engine (list and restore), the service's (list only, from its manifest), or none.</summary>
     private IVaultAccess? VaultAccess()
     {
-        if (_composition?.Vault is { } own) return new EngineVault(own);
-        if (FollowsService && _serviceWatcher.Current().VaultDirectory is { Length: > 0 } folder) return new ServiceVault(folder);
+        if (_composition?.Vault is { } own) return AccessTo(own, () => new EngineVault(own));
+        if (FollowsService && _serviceWatcher.Current().VaultDirectory is { Length: > 0 } folder) return AccessTo(folder, () => new ServiceVault(folder));
         return null;
     }
 
@@ -174,6 +194,24 @@ public sealed partial class MainViewModel
             try { await stopping; }
             catch (Exception ex) { AppLog.Error("stop before installing the service", ex); }
         }
+        return true;
+    }
+
+    /// <summary>The service install failed after this app's engine was stopped for it: the engine runs again as it did before.</summary>
+    private async Task<bool> StartEngineAgainAsync()
+    {
+        if (IsLive || _stopping || _starting) return IsLive;
+        _starting = true;
+        CommandManager.InvalidateRequerySuggested();
+        try { await StartAsync(); }
+        finally
+        {
+            _starting = false;
+            CommandManager.InvalidateRequerySuggested();
+        }
+        if (!IsLive) return false;
+        IsSetupOpen = false;
+        LastMessage = "The service was not installed; monitoring in this app has started again. Settings, When BruceEDR monitors, says why.";
         return true;
     }
 
@@ -286,6 +324,7 @@ public sealed partial class MainViewModel
             {
                 foreach (var image in allowed) feed.Book.Forget(image);
                 feed.Poll();
+                feed.Book.LookForEnded(ProcessProbe.Look, DateTime.UtcNow);
                 return _serviceWatcher.Current();
             });
             if (!ReferenceEquals(feed, _serviceFeed) || _isLive) return;   // stopped, or an engine of this app's took over meanwhile

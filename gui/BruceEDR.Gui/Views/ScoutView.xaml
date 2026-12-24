@@ -418,7 +418,7 @@
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center" v:FlowPanel.Basis="260" v:FlowPanel.Grow="1">
                         <TextBlock Text="{Binding Message}" TextWrapping="Wrap" TextAlignment="Right" HorizontalAlignment="Right"
-                                   AutomationProperties.LiveSetting="Polite">
+                                   AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
                                     <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>

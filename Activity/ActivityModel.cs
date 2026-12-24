@@ -100,7 +100,8 @@ public sealed class ActivityModel
     private int[]? _curBucket;
     private string _name;
 
-    private const int MaxDestinations = 4096;
+    internal const int MaxDestinations = 4096;
+    private bool _destinationsDropped, _domainsDropped;
 
     public ActivityModel(ActivityModelOptions? options = null)
     {
@@ -152,8 +153,8 @@ public sealed class ActivityModel
             case SignalKind.FileRename: RenameFile(s); return;
         }
 
-        // A directory being opened or made is not a file: nothing for the maps or the charts.
-        if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal)) return;
+        // A directory being opened or made is not a file, and neither is the note about short names: nothing for the maps or the charts.
+        if (s.Kind == SignalKind.FileCreate && s.Detail is "dir" or Monitoring.ShortNames.FloodDetail) return;
 
         var kind = KindOf(s);
         var p = s.Pid > 0 ? Known(s) : null;
@@ -166,10 +167,11 @@ public sealed class ActivityModel
                 if (kind == ActivityKind.FileCreate) CreateFile(p, s);
                 break;
             case SignalKind.NetworkConnect:
-                if (!string.IsNullOrEmpty(s.RemoteAddress)) Tally(_destinations, $"{s.RemoteAddress}:{s.RemotePort}");
+                if (!string.IsNullOrEmpty(s.RemoteAddress))
+                    _destinationsDropped |= Tally(_destinations, $"{s.RemoteAddress}:{s.RemotePort}");
                 break;
             case SignalKind.DnsQuery:
-                if (!string.IsNullOrEmpty(s.Domain)) Tally(_domains, s.Domain);
+                if (!string.IsNullOrEmpty(s.Domain)) _domainsDropped |= Tally(_domains, s.Domain);
                 break;
         }
     }
@@ -211,11 +213,23 @@ public sealed class ActivityModel
         _curBucket[(int)kind]++;
     }
 
-    private static void Tally(Dictionary<string, int> map, string key)
+    /// <summary>
+    /// Counts one more for a destination or a name. A full table drops its quarter with the lowest counts rather than refuse the
+    /// new key: the address a program starts to use late in a long run is the one that matters. True when something was dropped.
+    /// </summary>
+    private static bool Tally(Dictionary<string, int> map, string key)
     {
-        if (map.TryGetValue(key, out var n)) map[key] = n + 1;
-        else if (map.Count < MaxDestinations) map[key] = 1;
+        if (map.TryGetValue(key, out var n)) { map[key] = n + 1; return false; }
+        bool full = map.Count >= MaxDestinations;
+        if (full)
+            foreach (var low in map.OrderBy(kv => kv.Value).Take(MaxDestinations / 4).Select(kv => kv.Key).ToList())
+                map.Remove(low);
+        map[key] = 1;
+        return full;
     }
+
+    /// <summary>How many different keys there were: the table's size, or one more than it holds once any had to be dropped.</summary>
+    private static int Distinct(Dictionary<string, int> map, bool dropped) => dropped ? MaxDestinations + 1 : map.Count;
 
     // ------------------------------------------------------------------ processes
 
@@ -513,7 +527,7 @@ public sealed class ActivityModel
 
     private static readonly string[] NoiseHints =
     {
-        @"\cache\", @"\code cache\", @"\gpucache\", @"\inetcache\", @"\windows\prefetch\", @"\windows\winsxs\",
+        @"\cache\", @"\cache2\", @"\code cache\", @"\gpucache\", @"\inetcache\", @"\windows\prefetch\", @"\windows\winsxs\",
         @"\windows\servicing\", @"\$recycle.bin\", @"\windows\system32\logfiles\", @"\windows\logs\",
         @"\microsoft\windows\notifications\", @"\microsoft\windows defender\", @"\crashpad\", @"\service worker\",
         @"\__psscriptpolicytest_"   // PowerShell probes the execution policy with a file it makes and removes at every start
@@ -704,10 +718,10 @@ public sealed class ActivityModel
 
     private void PruneFiles()
     {
-        // Cache churn and plain creations first, oldest first; deletes, renames and runs last.
+        // Cache churn first (removed or not), then plain creations, oldest first; deletes, renames and runs next; melts last.
         int target = _o.MaxFiles * 9 / 10;
         foreach (var t in _files.Values
-                     .OrderBy(t => t.Melt != MeltKind.None ? 3 : t.Deleted || t.Renamed || t.Executed ? 2 : t.Noisy ? 0 : 1)
+                     .OrderBy(t => t.Melt != MeltKind.None ? 3 : t.Noisy ? 0 : t.Deleted || t.Renamed || t.Executed ? 2 : 1)
                      .ThenBy(t => t.Last).ToList())
         {
             if (_files.Count <= target) return;
@@ -790,6 +804,7 @@ public sealed class ActivityModel
             _named.Clear();
             _rundown.Clear();
             Array.Clear(_totals);
+            _destinationsDropped = _domainsDropped = false;
             _first = DateTime.MaxValue; _last = DateTime.MinValue;
             _curSecond = long.MinValue; _curBucket = null;
             _nextProc = _nextFile = _melted = _flagged = 0;
@@ -826,7 +841,8 @@ public sealed class ActivityModel
                 StartedUtc = _first == DateTime.MaxValue ? default : _first,
                 EndedUtc = _last == DateTime.MinValue ? default : _last,
                 Processes = procs, Files = files, Series = series,
-                Destinations = Top(_destinations, 200), Domains = Top(_domains, 200), Totals = (long[])_totals.Clone()
+                Destinations = Top(_destinations, 200), Domains = Top(_domains, 200), Totals = (long[])_totals.Clone(),
+                DestinationCount = Distinct(_destinations, _destinationsDropped), DomainCount = Distinct(_domains, _domainsDropped)
             };
             _cachedVersion = _version;
             return _cached;

@@ -180,9 +180,10 @@ public sealed class CompanionServiceInstaller
     /// <summary>
     /// Creates (or updates) the service and starts it. With <paramref name="afterUpgrade"/> (the MSI passes it on an upgrade) the record the
     /// replaced version left is read once: a service that was stopped is set up and left stopped. Without it any such record is dropped, so
-    /// a fresh install and a first enable of the feature always start the service.
+    /// a fresh install and a first enable of the feature always start the service. <paramref name="firstInstall"/> is called before the service
+    /// is made when there was none and this is no upgrade: whatever the companion left on this PC is from an install that was removed.
     /// </summary>
-    public int Install(CompanionDescriptor d, string exe, string configPath, bool afterUpgrade = false)
+    public int Install(CompanionDescriptor d, string exe, string configPath, bool afterUpgrade = false, Action? firstInstall = null)
     {
         string fileName = Path.GetFileName(exe).ToLowerInvariant();
         if (string.IsNullOrEmpty(exe) || fileName is "dotnet.exe" or "dotnet")
@@ -205,7 +206,9 @@ public sealed class CompanionServiceInstaller
             return 1;
         }
 
-        int rc = SetUp(d, exe, fullConfig);
+        int? before = QueryState(d.ServiceName);
+        if (firstInstall is not null && !afterUpgrade && before is null) firstInstall();
+        int rc = SetUp(d, exe, fullConfig, out bool existed);
         // An upgrade deletes the old service just before this, and Windows removes it only once every program that has it open (the
         // Services window, a monitoring tool) lets go. Until then it can be neither changed nor created.
         var waited = Stopwatch.StartNew();
@@ -214,7 +217,7 @@ public sealed class CompanionServiceInstaller
         while (rc == ErrorServiceMarkedForDelete && waited.Elapsed < DeleteWait && _waitCheck(waited.Elapsed))
         {
             Thread.Sleep(500);
-            rc = SetUp(d, exe, fullConfig);
+            rc = SetUp(d, exe, fullConfig, out existed);
         }
         if (rc == ErrorServiceMarkedForDelete)
         {
@@ -228,7 +231,7 @@ public sealed class CompanionServiceInstaller
             return rc;
         }
 
-        bool keepStopped = afterUpgrade ? WasStoppedBeforeUpgrade(d) : ForgetQuietly(UpgradeRecordName(d));
+        bool keepStopped = afterUpgrade ? WasStoppedBeforeUpgrade(d, untouchedAndStopped: existed && before == StateStopped) : ForgetQuietly(UpgradeRecordName(d));
         if (keepStopped)
         {
             _out.WriteLine($"Service '{d.ServiceName}' installed and left stopped, as it was before the upgrade. It starts again at the next boot " +
@@ -244,9 +247,9 @@ public sealed class CompanionServiceInstaller
         return running ? 0 : start != 0 ? start : 1;
     }
 
-    private int SetUp(CompanionDescriptor d, string exe, string fullConfig)
+    private int SetUp(CompanionDescriptor d, string exe, string fullConfig, out bool exists)
     {
-        bool exists = QueryState(d.ServiceName) is not null;
+        exists = QueryState(d.ServiceName) is not null;
         int rc = 0;
         foreach (var args in CreateCommands(d, exe, fullConfig, exists))
         {
@@ -343,6 +346,11 @@ public sealed class CompanionServiceInstaller
             _out.WriteLine($"Service '{d.ServiceName}' is not installed; nothing to remove.");
             return 0;
         }
+        if (rc == ErrorServiceMarkedForDelete)
+        {
+            _out.WriteLine($"Service '{d.ServiceName}' is removed already; it disappears when the program that still has it open (the Services window, for example) is closed.");
+            return 0;
+        }
         _out.WriteLine(rc == 0 ? $"Service '{d.ServiceName}' removed." : $"Service '{d.ServiceName}' could not be removed (sc exit {rc}).");
         return rc;
     }
@@ -375,8 +383,10 @@ public sealed class CompanionServiceInstaller
     /// After an upgrade: true only when the replaced version recorded, within the last hour, that the service was stopped. The record is
     /// read once and deleted. No record (a version before 3.9.3 keeps none), one that cannot be read or trusted, one that is not
     /// understood, or one too old to be from this upgrade, all start the service, and the output (the installer's log) says which.
+    /// The one exception is <paramref name="untouchedAndStopped"/>: an upgrade cancelled before it removed anything is undone too, and the
+    /// service that is still there, stopped, is as its owner left it. One that only waits to be deleted cannot be set up, so it is not that.
     /// </summary>
-    private bool WasStoppedBeforeUpgrade(CompanionDescriptor d)
+    private bool WasStoppedBeforeUpgrade(CompanionDescriptor d, bool untouchedAndStopped)
     {
         string name = UpgradeRecordName(d);
         object? value;
@@ -388,6 +398,7 @@ public sealed class CompanionServiceInstaller
             return false;
         }
         ForgetQuietly(name);
+        if (value is null && untouchedAndStopped) return true;
         if (value is null)
         {
             _out.WriteLine($"No record says whether '{d.ServiceName}' was running before the upgrade (the version replaced may keep none), so it is started.");

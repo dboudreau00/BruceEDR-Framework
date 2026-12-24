@@ -94,6 +94,7 @@ public sealed class DetectionExceptionList
     {
         Entries = entries;
         Version = Interlocked.Increment(ref _versions);
+        NamesHash = entries.Any(e => e.Sha256.Length > 0);
         foreach (var e in entries)
         {
             if (!_byRule.TryGetValue(e.RuleId, out var list)) _byRule[e.RuleId] = list = new List<DetectionException>();
@@ -105,6 +106,9 @@ public sealed class DetectionExceptionList
     public long Version { get; }
     public IReadOnlyList<DetectionException> Entries { get; }
     public int Count => Entries.Count;
+
+    /// <summary>True when some exception names a program by its SHA-256.</summary>
+    internal bool NamesHash { get; }
 
     /// <summary>True when some exception names <paramref name="ruleId"/>: the cheap test before a subject is built.</summary>
     public bool Names(string ruleId) => ruleId.Length > 0 && _byRule.ContainsKey(ruleId);
@@ -125,10 +129,11 @@ public sealed class DetectionExceptionList
     public const int MinCommandLinePart = 6;
 
     /// <summary>
-    /// The largest program file the engine hashes (the hash is made on the detection thread). An entry or exception that names a
-    /// larger file by its SHA-256 can never match, so the app must not write one and say it works.
+    /// The largest program file the engine hashes. An entry or exception that names a larger file by its SHA-256 can never match, so
+    /// the app must not write one and say it works. A file over 64 MB is hashed in the background, so its entry counts a moment after
+    /// the first start of that version.
     /// </summary>
-    public const long MaxHashedBytes = 64L * 1024 * 1024;
+    public const long MaxHashedBytes = 1024L * 1024 * 1024;
 
     /// <summary>
     /// Why <paramref name="c"/> cannot be used, in words for the person who wrote it, or null when it can. The desktop app asks
@@ -142,12 +147,14 @@ public sealed class DetectionExceptionList
         if (rule.Length == 0) return "it names no rule. An exception stops one rule for one program; to stop all scoring for a program, allow it instead";
         if (rule == "*" || !RuleIdShape.IsMatch(rule)) return $"'{rule}' is not a rule id. Use the id a reason shows, for example builtin-beacon";
 
-        string path = Expand(c.Path);
+        string path = Expand(c.Path, out string? variable);
         string sha = (c.Sha256 ?? "").Trim();
         string signer = (c.Signer ?? "").Trim();
-        string parent = Expand(c.Parent);
+        string parent = Expand(c.Parent, out string? parentVariable);
         string cmd = (c.CommandLineContains ?? "").Trim();
 
+        if (variable is not null) return $"in the path '{c.Path}', {variable}";
+        if (parentVariable is not null) return $"in the parent '{c.Parent}', {parentVariable}";
         if (path.Length == 0 && sha.Length == 0) return "it names no program. Give the program's full path, or its SHA-256";
         if (path.Length > 0 && (!System.IO.Path.IsPathFullyQualified(path) || path.IndexOfAny(new[] { '*', '?' }) >= 0))
             return $"'{c.Path}' is not the full path of one file (no wildcards). A name is not enough: any program can copy it";
@@ -187,8 +194,8 @@ public sealed class DetectionExceptionList
                 continue;
             }
             list.Add(new DetectionException(
-                (c.Rule ?? "").Trim(), Expand(c.Path), (c.Signer ?? "").Trim(), (c.Sha256 ?? "").Trim().ToLowerInvariant(),
-                Expand(c.Parent), (c.CommandLineContains ?? "").Trim(), (c.Note ?? "").Trim(), (c.ParentSigner ?? "").Trim()));
+                (c.Rule ?? "").Trim(), Expand(c.Path, out _), (c.Signer ?? "").Trim(), (c.Sha256 ?? "").Trim().ToLowerInvariant(),
+                Expand(c.Parent, out _), (c.CommandLineContains ?? "").Trim(), (c.Note ?? "").Trim(), (c.ParentSigner ?? "").Trim()));
         }
         return list.Count == 0 ? Empty : new DetectionExceptionList(list);
     }
@@ -196,11 +203,14 @@ public sealed class DetectionExceptionList
     /// <summary>The production judgement of a path: nobody but SYSTEM, Administrators or TrustedInstaller can change it.</summary>
     public static bool AdminOnly(string path) => Driver.KernelPolicy.WriteRiskOfNearest(path) is null;
 
-    private static string Expand(string? raw)
+    private static string Expand(string? raw, out string? problem)
     {
+        problem = null;
         string s = (raw ?? "").Trim().Trim('"');
         if (s.Length == 0) return "";
-        try { s = Environment.ExpandEnvironmentVariables(s); } catch { }
+        // Not Environment.ExpandEnvironmentVariables: in the service %LOCALAPPDATA% is the SYSTEM profile, so the exception was
+        // accepted and excepted nothing for the user who wrote it.
+        s = PathVariables.Expand(s, out problem);
         if (!System.IO.Path.IsPathFullyQualified(s)) return s;
         try { return System.IO.Path.GetFullPath(s); } catch { return s; }
     }

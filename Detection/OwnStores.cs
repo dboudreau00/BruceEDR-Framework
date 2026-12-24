@@ -9,8 +9,9 @@ namespace BruceEDR.Detection;
 /// Two answers. <see cref="IsImageOwn"/>, used under both profiles, starts from the program's verified,
 /// signed image and where it is installed. <see cref="IsOwn"/>, used only under the neutral profile, is by
 /// name: a folder under AppData or ProgramData whose name is the program's own name (or the name of the
-/// folder it is installed in). A program that reads a folder named after a different program, or after a
-/// browser, is not exempt. A stealer named after the folder it reads is, but only for a folder that is its own.
+/// folder it is installed in). A program that reads a folder named after a different program, or a browser's store
+/// (<see cref="BrowserStores"/>), is not exempt. A stealer named after the folder it reads is, but only for a folder that
+/// belongs to none of those.
 /// </summary>
 public static class OwnStores
 {
@@ -33,8 +34,14 @@ public static class OwnStores
         "programfiles", "programfilesx86", "desktop", "downloads", "documents", "onedrive",
     };
 
-    /// <summary>True when <paramref name="filePath"/> lies under an AppData or ProgramData folder named after this process.</summary>
+    /// <summary>
+    /// True when <paramref name="filePath"/> lies under an AppData or ProgramData folder named after this process, and that folder
+    /// is not a browser's: a name proves nothing, and the genuine browsers are recognised by their signature (<see cref="IsImageOwn"/>).
+    /// </summary>
     public static bool IsOwn(string? processName, string? imagePath, string? filePath)
+        => IsNamedLike(processName, imagePath, filePath, browsersToo: false);
+
+    private static bool IsNamedLike(string? processName, string? imagePath, string? filePath, bool browsersToo)
     {
         if (string.IsNullOrEmpty(filePath)) return false;
         var keys = OwnerKeys(processName, imagePath);
@@ -45,6 +52,14 @@ public static class OwnStores
         for (int i = 0; i < segments.Length; i++)
             if (Array.IndexOf(Roots, segments[i].ToLowerInvariant()) >= 0) { root = i; break; }
         if (root < 0) return false;
+
+        if (!browsersToo)
+        {
+            // Asked below the root only, so a user who is called "discord" is not taken for the program.
+            string below = "\\" + string.Join('\\', segments, root + 1, segments.Length - root - 1).ToLowerInvariant();
+            foreach (string store in BrowserStores)
+                if (below.Contains(store, StringComparison.Ordinal)) return false;
+        }
 
         // The folder is named by what follows the root, past "Roaming" or "Local" (AppData\Roaming\Example Bot).
         // The last segment is the file; a program is not "owner" of a file only because it is named like it.
@@ -99,6 +114,14 @@ public static class OwnStores
     };
 
     /// <summary>
+    /// The stores no program owns by its name: the pinned ones, and the browsers that are not pinned. A folder inside a browser's
+    /// store has a name of its own ("Brave-Browser", "Opera Stable", "Profile 1"), and a stealer can be called that. Of Mozilla's
+    /// folder only Firefox's part: SeaMonkey keeps its own profile there and is not signed.
+    /// </summary>
+    private static readonly string[] BrowserStores = PinnedStores.Select(p => p.Fragment).Where(f => f != @"\mozilla\")
+        .Concat(new[] { @"\mozilla\firefox\", @"\yandex\yandexbrowser\", @"\chromium\" }).ToArray();
+
+    /// <summary>
     /// The browsers that install per user as well as for the machine, and the publisher whose valid signature makes a
     /// program of that name the browser wherever it sits. Installed where only administrators write, any of the browser
     /// names counts without this table.
@@ -140,14 +163,15 @@ public static class OwnStores
     {
         if (string.IsNullOrEmpty(imagePath) || string.IsNullOrEmpty(filePath) || !Path.IsPathFullyQualified(imagePath)) return false;
         string file = filePath.ToLowerInvariant();
+        string store = BelowTheProfile(file);
         string trimmedPublisher = (publisher ?? "").Trim();
         foreach (var (fragment, pinned) in PinnedStores)
-            if (file.Contains(fragment, StringComparison.Ordinal) && !string.Equals(trimmedPublisher, pinned, StringComparison.OrdinalIgnoreCase))
+            if (store.Contains(fragment, StringComparison.Ordinal) && !string.Equals(trimmedPublisher, pinned, StringComparison.OrdinalIgnoreCase))
                 return false;
 
         string exe = Path.GetFileName(imagePath);
         foreach (var (proc, fragment) in Core.IocDatabase.CredentialStoreOwners)
-            if (string.Equals(exe, proc, StringComparison.OrdinalIgnoreCase) && file.Contains(fragment, StringComparison.Ordinal))
+            if (string.Equals(exe, proc, StringComparison.OrdinalIgnoreCase) && store.Contains(fragment, StringComparison.Ordinal))
                 return true;
 
         // Data kept beside the program (portable installs, Tor Browser's profile), unless the program sits loose in a folder
@@ -162,7 +186,23 @@ public static class OwnStores
         foreach (var key in ProductKeys(filePath))
             if (mine.Contains(key)) return true;
 
-        return IsOwn(exe, imagePath, filePath);
+        return IsNamedLike(exe, imagePath, filePath, browsersToo: true);   // a pinned store has met its vendor's signature above
+    }
+
+    /// <summary>
+    /// The part of <paramref name="lowerPath"/> below the user's profile, with a separator in front; the whole path when it is in none. A
+    /// user can be called "discord" or "vivaldi", and then every file of theirs looked like that program's store.
+    /// </summary>
+    private static string BelowTheProfile(string lowerPath)
+    {
+        string path = lowerPath.Replace('/', '\\');
+        // The profile can be anywhere (a second drive, a server); its AppData folder says where it ends.
+        int at = path.IndexOf(@"\appdata\", StringComparison.Ordinal);
+        if (at >= 0) return path[at..];
+        const string users = @"\users\";
+        if (path.IndexOf(users, StringComparison.Ordinal) is not 2) return path;
+        int name = path.IndexOf('\\', users.Length + 2);
+        return name < 0 ? "" : path[name..];
     }
 
     /// <summary>

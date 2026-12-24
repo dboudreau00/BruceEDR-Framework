@@ -64,6 +64,44 @@ public sealed class CompanionCursorStore
         }
         catch (Exception ex) { problem = $"{ex.GetType().Name}: {ex.Message}"; return false; }
     }
+
+    /// <summary>
+    /// Which run of the core the number belongs to (<see cref="WelcomeMessage.Run"/>). It has a file of its own beside the number, so that an
+    /// older companion, back after an upgrade that was undone, can still read the number.
+    /// </summary>
+    public string RunPath => System.IO.Path.ChangeExtension(_path, ".run");
+
+    /// <summary>In place of a run: the number was left by an install that has been removed since.</summary>
+    internal const string EarlierInstall = "earlier install";
+
+    /// <summary>The run the saved number belongs to, or null when that is not known.</summary>
+    public string? ReadRun()
+    {
+        try { return File.Exists(RunPath) && File.ReadAllText(RunPath).Trim() is { Length: > 0 and <= 64 } run ? run : null; }
+        catch { return null; }
+    }
+
+    /// <summary>Saves which run the number belongs to. False, with the reason, when it could not; never throws.</summary>
+    public bool TryWriteRun(string run, out string? problem)
+    {
+        problem = null;
+        try
+        {
+            if (_folderProblem() is { } folder) { problem = folder; return false; }
+            SafePaths.ReplacePrivateFile(RunPath, System.Text.Encoding.ASCII.GetBytes(run));
+            return true;
+        }
+        catch (Exception ex) { problem = $"{ex.GetType().Name}: {ex.Message}"; return false; }
+    }
+
+    /// <summary>
+    /// Called when the companion's service is made where there was none: a number that lies here is from an install that was removed. What the
+    /// core did in between was nobody's to miss, so it must not be reported as a gap. Nothing to do without a saved number.
+    /// </summary>
+    public void MarkEarlierInstall()
+    {
+        if (File.Exists(_path)) TryWriteRun(EarlierInstall, out _);
+    }
 }
 
 public sealed class CompanionClientOptions
@@ -129,6 +167,9 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
     private long _flushedSeq = -1;
     private long _endedSeq = -1;     // the last event of a run of the core that ended and handed over everything; -1 when not known
     private long _flushedEnd = -1;
+    private string? _run;            // the run of the core _lastSeq belongs to; null when not known
+    private volatile bool _runUnsaved;
+    private long _lastRunTryMillis;
     private readonly object _takeGate = new();
     private volatile bool _taking = true;
     private long _lastFlushMillis;
@@ -137,25 +178,32 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
     private long _outboxQueued, _outboxWritten;
     private long _outboxDropped, _reconnects, _eventsReceived, _gapsReceived;
     private readonly LogBackoff _refusals;
+    private readonly LogBackoff _takenLog;
 
     public CompanionClient(CompanionClientOptions options)
     {
         _o = options;
         _refusals = new LogBackoff(options.RefusalLogInterval, options.RefusalLogInterval, options.Millis);
+        _takenLog = new LogBackoff(options.RefusalLogInterval, options.RefusalLogInterval, options.Millis);
         _outbox = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(Math.Max(1, options.OutboxEvents))
         { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
         bool ended = false;
         _lastSeq = options.Cursor?.Read(out ended) ?? 0;
         _flushedSeq = _lastSeq;
         if (ended) _endedSeq = _flushedEnd = _lastSeq;
+        if (options.Subscribe) _run = options.Cursor?.ReadRun();
     }
 
     /// <summary>An event of the core, with its number. Not called for an event this companion sent itself.</summary>
     public Action<long, BruceEvent>? OnEvent { get; set; }
-    /// <summary>Events <c>from</c> to <c>to</c> were not delivered (the companion was away too long, or too slow). The companion logs an event for it.</summary>
+    /// <summary>
+    /// Events <c>from</c> to <c>to</c> were not delivered (the companion was away too long, or too slow). The companion logs an event for it.
+    /// After a restart of the core with the PC's clock set back, <c>to</c> is the smaller one; <see cref="DescribeMissed"/> has words for both.
+    /// </summary>
     public Action<long, long>? OnGap { get; set; }
     /// <summary>
-    /// The core was restarted, after it had handed this companion everything: the numbers <c>from</c> to <c>to</c> were never events.
+    /// The core was restarted, after it had handed this companion everything: the numbers <c>from</c> to <c>to</c> were never events. A core
+    /// before 3.11.4 cannot say whether it also ran in between without this companion, so claim only what is known of the run followed last.
     /// Called in place of <see cref="OnGap"/>.
     /// </summary>
     public Action<long, long>? OnCoreRestarted { get; set; }
@@ -309,6 +357,10 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
             if (type == CompanionMessageTypes.Bye)
             {
                 var bye = CompanionCodec.Read<ByeMessage>(root, out _);
+                // Not welcomed, so the wait before the next try doubles up to its limit: a second copy does not knock every second.
+                if (bye is { Taken: true } && _takenLog.ShouldLog(out _))
+                    (_o.Warn ?? _o.Log)?.Invoke($"{bye.Reason}. It gets no events and keeps asking at a slow pace, so it takes over when the other one ends. " +
+                        $"This is said again at most once every {LogBackoff.Describe(_o.RefusalLogInterval)}.");
                 throw new IOException("the core refused this companion: " + (bye?.Reason ?? "no reason given"));
             }
             if (type != CompanionMessageTypes.Welcome || CompanionCodec.Read<WelcomeMessage>(root, out _) is not { } w)
@@ -319,12 +371,8 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         ServerVersion = welcome.ServerVersion;
         LastProblem = null;
         _refusals.Reset();      // the core holds the pipe again: a later impostor is said at once
-        // A saved number above the hub's own is from a different run of the core: follow from now.
-        if (LastSeq > welcome.Seq && welcome.Seq > 0)
-        {
-            _o.Log?.Invoke($"the saved event number {LastSeq} is ahead of the core's {welcome.Seq}; following from the core's number");
-            Interlocked.Exchange(ref _lastSeq, welcome.Seq);
-        }
+        _takenLog.Reset();
+        if (_o.Subscribe) EnterRun(welcome);
         var lastPong = Stopwatch.StartNew();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
@@ -371,6 +419,62 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         }
         return true;
     }
+
+    /// <summary>
+    /// Finds out whether the last number handled belongs to the run of the core that answered. When it does not, that number says nothing
+    /// about this run, higher or lower: everything this run logged is new, so the companion follows from the run's first event. What the
+    /// earlier run may have logged after the number is reported as a gap, unless that run had handed over everything and no other run came
+    /// between it and this one (a core that started and stopped while this companion was away), or the number was left by an install that is
+    /// gone. A core before 3.11.4 does not name its run; there only a number ahead of its own tells.
+    /// </summary>
+    private void EnterRun(WelcomeMessage w)
+    {
+        lock (_takeGate)
+        {
+            if (!_taking) return;
+            long last = LastSeq;
+            bool earlierInstall = _run == CompanionCursorStore.EarlierInstall;
+            bool outside = last > 0 && (w.Run is null ? last > w.Seq && w.Seq > 0 : last < w.RunStart || last > w.Seq);
+            if (outside || (w.Run is not null && _run is not null && !earlierInstall && _run != w.Run))
+            {
+                long start = w.RunStart ?? (w.First > 0 ? w.First - 1 : w.Seq);
+                if (earlierInstall)
+                    _o.Log?.Invoke($"the saved event number {last} was left by an earlier install; following this run of the core from its first event");
+                else if (last > 0)
+                {
+                    bool ended = Interlocked.Read(ref _endedSeq) == last && (w.PreviousRun is null || _run is null || w.PreviousRun == _run);
+                    if (!ended) Interlocked.Increment(ref _gapsReceived);
+                    try { (ended ? OnCoreRestarted : OnGap)?.Invoke(last + 1, start); }
+                    catch (Exception ex) { _o.Log?.Invoke($"handling a restart of the core failed: {ex.GetType().Name}: {ex.Message}"); }
+                }
+                Interlocked.Exchange(ref _lastSeq, start);
+                Interlocked.Exchange(ref _endedSeq, -1);
+            }
+            if (w.Run is null || _run == w.Run) return;
+            _run = w.Run;
+            Interlocked.Exchange(ref _lastRunTryMillis, 0);
+            _runUnsaved = true;
+        }
+        FlushCursor(force: true);
+    }
+
+    /// <summary>
+    /// Saves which run the number belongs to, again and again until it worked: another program can hold the file open at the moment the run
+    /// changes, and with the old name left in it the next start would take this run for a new one and send all of it a second time.
+    /// </summary>
+    private void SaveRun(CompanionCursorStore store, bool force)
+    {
+        if (!_runUnsaved || _run is not { } run) return;
+        long now = Environment.TickCount64, last = Interlocked.Read(ref _lastRunTryMillis);
+        if (!force && now - last < 1000) return;
+        Interlocked.Exchange(ref _lastRunTryMillis, now);
+        if (store.TryWriteRun(run, out var problem)) _runUnsaved = false;
+        else if (last == 0) _o.Log?.Invoke($"which run of the core the event cursor belongs to could not be saved: {problem}; it is tried again");
+    }
+
+    /// <summary>The missed events in words, for the event a companion makes of <see cref="OnGap"/>: "numbered 5 to 9".</summary>
+    public static string DescribeMissed(long from, long to)
+        => to >= from ? $"numbered {from} to {to}" : $"after number {from - 1} (the PC's clock was set back since; the core's numbers go on from {to + 1})";
 
     private async Task PumpOutboxAsync(Stream stream, CancellationToken ct)
     {
@@ -577,6 +681,8 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
     {
         var store = _o.Cursor;
         if (store is null) return;
+        // The run first: with it and the old number, a crash in between is still seen as a change of run, because the number lies outside.
+        SaveRun(store, force);
         long seq = LastSeq;
         long end = Interlocked.Read(ref _endedSeq);
         if (seq == Interlocked.Read(ref _flushedSeq) && (end != seq || end == Interlocked.Read(ref _flushedEnd))) return;

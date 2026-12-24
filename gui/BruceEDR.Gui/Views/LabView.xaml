@@ -1,6 +1,7 @@
 <UserControl x:Class="BruceEDR.Gui.Views.LabView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BruceEDR.Gui.Views"
              Style="{StaticResource View.Root}">
     <UserControl.RenderTransform>
         <TranslateTransform/>
@@ -248,7 +249,7 @@
                     <TextBlock Style="{StaticResource LevelIcon}" Tag="{Binding ResultLevel}"/>
                     <StackPanel Grid.Column="1">
                         <TextBlock Text="{Binding ResultTitle}" Style="{StaticResource Notice.Title}"/>
-                        <TextBlock Text="{Binding ResultHeadline}" Style="{StaticResource Notice.Text}" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding ResultHeadline}" Style="{StaticResource Notice.Text}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -294,7 +295,7 @@
                                 </Button>
                             </Grid>
                             <TextBlock Text="{Binding FileLine}" Style="{StaticResource Sentence}" Margin="0,12,0,0"
-                                       Foreground="{Binding FileLevel, Converter={StaticResource LevelBrush}}" AutomationProperties.LiveSetting="Polite"/>
+                                       Foreground="{Binding FileLevel, Converter={StaticResource LevelBrush}}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                             <TextBlock Text="{Binding FileDescription}" Style="{StaticResource Text.Caption}" Margin="0,4,0,0"
                                        Visibility="{Binding FileDescription, Converter={StaticResource NonEmptyToVis}}"/>
 
@@ -425,7 +426,7 @@
                         <ProgressBar Style="{StaticResource Meter}" Maximum="1" Value="{Binding Progress, Mode=OneWay}" Margin="0,16,0,0"
                                      AutomationProperties.Name="Replay progress"/>
                         <TextBlock Text="{Binding Progress, StringFormat={}{0:P0}}" Style="{StaticResource Text.Data}" Margin="0,6,0,0"/>
-                        <TextBlock Text="{Binding RunLine}" Style="{StaticResource Sentence}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding RunLine}" Style="{StaticResource Sentence}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True" v:LiveRegion.Quiet="{Binding IsRunning}"/>
                         <Button Style="{StaticResource Btn.Primary}" Command="{Binding RunCommand}" Height="37" Margin="0,14,0,0"
                                 AutomationProperties.Name="Start replay of the chosen file">
                             <StackPanel Orientation="Horizontal">
@@ -686,7 +687,7 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Style="{StaticResource LevelIcon}" Tag="{Binding ExportLevel}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding ExportLine}" Style="{StaticResource Notice.Text}" Margin="0" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock Grid.Column="1" Text="{Binding ExportLine}" Style="{StaticResource Notice.Text}" Margin="0" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                         </Grid>
                     </Border>
                 </StackPanel>

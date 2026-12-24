@@ -45,7 +45,8 @@ public static class ScoutDoctor
             else
                 Ok($"Scout mode '{scout.Mode}': {armed} armed rule(s) and {dry} dry-run rule(s). An armed rule acts even while the core is in monitor mode.");
             foreach (var i in issues.Where(i => i.Severity == ScoutIssueSeverity.Error))
-                Problem($"Scout config{(i.RuleId.Length > 0 ? $", rule '{i.RuleId}'" : "")}: {i.Message}", "Correct the rule; one with an error never loads.");
+                Problem($"Scout config{(i.RuleId.Length > 0 ? $", rule '{i.RuleId}'" : "")}: {i.Message}",                     i.RuleId.Length == 0 ? "Correct the setting." : ScoutValidation.FallbackFields.Contains(i.Field) ? "Correct the rule; until then it runs as the line above says."
+                        : "Correct the rule; one with this error never loads.");
             foreach (var i in issues.Where(i => i.Severity == ScoutIssueSeverity.Warning))
                 Warn($"Scout config{(i.RuleId.Length > 0 ? $", rule '{i.RuleId}'" : "")}: {i.Message}", "Read docs/SCOUT.md for that step.");
             if (invalid.Count > 0) Warn($"{invalid.Count} rule(s) do not load and will never fire.", "See the problems above.");

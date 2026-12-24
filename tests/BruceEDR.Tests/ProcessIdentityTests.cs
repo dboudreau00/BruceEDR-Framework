@@ -692,4 +692,111 @@ public sealed class ProcessIdentityTests
         Assert.True(feed.Offer(again, "chrome", store, @"C:\Temp\stealer2.exe", T0.AddSeconds(6)));
         Assert.Equal(2, sent.Count);
     }
+
+    // ------------------------------------------------------------ pids that changed hands while a start was lost
+
+    [Fact]
+    public void A_Listing_After_A_Restart_Of_The_Session_Replaces_The_Program_The_Pid_Had()
+    {
+        const int pid = 70091;
+        var (engine, tree, surface, _) = NewEngine();
+        engine.Ingest(Start(pid, "good.exe", T0));
+        engine.Ingest(new Signal { Kind = SignalKind.NetworkConnect, Pid = pid, RemoteAddress = "203.0.113.7", RemotePort = 443, TimestampUtc = T0.AddSeconds(1) });
+
+        // The session was down: good.exe ended and evil.exe got its pid, and neither was seen. The new session lists what runs.
+        Assert.Empty(engine.Ingest(Rundown(pid, "evil.exe", T0.AddSeconds(22), ppid: 70077, cmd: "evil.exe -x")));
+        engine.Ingest(LoginData(pid, T0.AddSeconds(26)));
+
+        var s = engine.SnapshotOne(pid)!;
+        Assert.Equal("evil.exe", s.ProcessName);
+        Assert.Equal("evil.exe -x", s.CommandLine);
+        Assert.Equal(T0.AddSeconds(22), s.StartedUtc);
+        Assert.True(s.StartSeen);
+        Assert.True(s.Score > 0);
+        Assert.Equal("evil.exe", tree.Get(pid)!.Name);
+        Assert.Equal("good.exe", Assert.Single(surface.All(), e => e.Retired > 0).ProcessName);
+
+        // An event of the first one that was still queued is not charged to the second.
+        int before = engine.SnapshotOne(pid)!.Score;
+        engine.Ingest(LoginData(pid, T0.AddSeconds(2)));
+        Assert.Equal(before, engine.SnapshotOne(pid)!.Score);
+    }
+
+    [Theory]
+    [InlineData(0.0)]     // the same process, listed again
+    [InlineData(1.5)]     // the same process, its creation time read from another clock
+    [InlineData(null)]    // Windows would not say when it was created: nothing is confirmed, so nothing is given away
+    public void A_Listing_That_Does_Not_Prove_Another_Process_Keeps_The_Profile(double? createdAfter)
+    {
+        const int pid = 70093;
+        var (engine, tree, _, _) = NewEngine();
+        engine.Ingest(Start(pid, "good.exe", T0));
+        engine.Ingest(LoginData(pid, T0.AddSeconds(1)));
+        var before = engine.SnapshotOne(pid)!;
+        engine.Ingest(Rundown(pid, "good.exe", createdAfter is { } at ? T0.AddSeconds(at) : null) with { TimestampUtc = T0.AddSeconds(30) });
+        var after = engine.SnapshotOne(pid)!;
+        Assert.Equal(before.Generation, after.Generation);
+        Assert.Equal(before.Score, after.Score);
+        Assert.Equal(T0, tree.Get(pid)!.StartUtc);
+    }
+
+    [Fact]
+    public void A_Listed_Process_Replaces_One_That_Is_Known_To_Have_Ended()
+    {
+        const int pid = 70095;
+        var (engine, tree, _, _) = NewEngine();
+        engine.Ingest(Start(pid, "good.exe", T0));
+        engine.Ingest(LoginData(pid, T0.AddSeconds(1)));
+        engine.Ingest(Stop(pid, "good.exe", T0.AddSeconds(3)));
+        engine.Ingest(Rundown(pid, "next.exe", T0.AddSeconds(20)));
+        engine.Ingest(LoginData(pid, T0.AddSeconds(26)));
+        Assert.Equal("next.exe", engine.SnapshotOne(pid)!.ProcessName);
+        Assert.Equal("next.exe", tree.Get(pid)!.Name);
+        Assert.Null(tree.Get(pid)!.ExitUtc);
+    }
+
+    [Fact]
+    public void A_Dead_Programs_Connections_Keep_Its_Name_When_The_Next_Start_On_Its_Pid_Was_Lost()
+    {
+        const int pid = 70097;
+        var (engine, _, surface, _) = NewEngine(resolve: _ => "browser.exe");
+        engine.Ingest(Start(pid, "beacon.exe", T0));
+        engine.Ingest(new Signal { Kind = SignalKind.NetworkConnect, Pid = pid, RemoteAddress = "203.0.113.7", RemotePort = 8443, TimestampUtc = T0.AddSeconds(1) });
+        engine.Ingest(Stop(pid, "beacon.exe", T0.AddSeconds(2)));
+        engine.Ingest(new Signal { Kind = SignalKind.NetworkConnect, Pid = pid, RemoteAddress = "203.0.113.7", RemotePort = 8443, TimestampUtc = T0.AddSeconds(9) });
+
+        var all = surface.All();
+        Assert.Equal(2, all.Count);
+        Assert.Equal("beacon.exe", Assert.Single(all, e => e.Retired > 0).ProcessName);
+        Assert.NotEqual("beacon.exe", Assert.Single(all, e => e.Retired == 0).ProcessName);
+    }
+
+    // ------------------------------------------------------------ the lists a profile keeps
+
+    [Fact]
+    public void A_Flagged_Process_Keeps_A_Bounded_List_Of_Names_And_Addresses_And_Later_Ones_Still_Score()
+    {
+        const int pid = 70099, more = 500;
+        var feed = BruceEDR.Intel.IocFeed.Parse(new[] { "late-indicator.example ; test" }, "unit");
+        var engine = new DetectionEngine(new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70 }, _ => false,
+            new EngineDependencies { Clock = new ManualClock(T0), Intel = feed });
+        engine.Ingest(Start(pid, "busy.exe", T0));
+        for (int i = 0; i < ThreatProfile.MaxKeptDestinations + more; i++)
+        {
+            engine.Ingest(new Signal { Kind = SignalKind.DnsQuery, Pid = pid, Domain = $"host{i}.example", TimestampUtc = T0.AddSeconds(1) });
+            engine.Ingest(new Signal { Kind = SignalKind.NetworkConnect, Pid = pid, RemoteAddress = $"203.0.{i / 250}.{i % 250 + 1}", RemotePort = 443, TimestampUtc = T0.AddSeconds(1) });
+        }
+        var s = engine.SnapshotOne(pid)!;
+        Assert.Equal(ThreatProfile.MaxKeptDestinations, s.Domains.Count);
+        Assert.Equal(ThreatProfile.MaxKeptDestinations, s.RemoteEndpoints.Count);
+        Assert.Equal(more, s.DomainsNotKept);
+        Assert.Equal(more, s.RemoteEndpointsNotKept);
+
+        engine.Ingest(new Signal { Kind = SignalKind.DnsQuery, Pid = pid, Domain = "late-indicator.example", TimestampUtc = T0.AddSeconds(2) });
+        Assert.True(engine.SnapshotOne(pid)!.Score > s.Score);
+        // Beyond the cap a name that is asked for again is counted again and scores no more than once.
+        int score = engine.SnapshotOne(pid)!.Score;
+        engine.Ingest(new Signal { Kind = SignalKind.DnsQuery, Pid = pid, Domain = "late-indicator.example", TimestampUtc = T0.AddSeconds(3) });
+        Assert.Equal(score, engine.SnapshotOne(pid)!.Score);
+    }
 }

@@ -142,6 +142,7 @@
                     <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
                     <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>

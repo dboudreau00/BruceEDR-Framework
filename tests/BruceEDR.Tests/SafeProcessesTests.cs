@@ -23,6 +23,26 @@ public sealed class SafeProcessesTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { }
     }
 
+    [Theory]
+    [InlineData("%LOCALAPPDATA%")]
+    [InlineData("%TEMP%")]
+    [InlineData("%USERPROFILE%")]
+    public void A_variable_that_is_another_folder_for_each_user_is_refused_with_what_to_write_instead(string variable)
+    {
+        Assert.Empty(Parse("{\"processes\":[{\"image\":\"" + variable + "\\\\Agent\\\\agent.exe\"}]}"));
+        string note = Assert.Single(_notes);
+        Assert.Contains(variable, note);
+        Assert.Contains(@"Write the full path instead, such as C:\Users\<name>\", note);
+    }
+
+    [Fact]
+    public void A_running_program_s_path_is_taken_as_it_is()
+    {
+        var safe = SafeProcesses.Of(@"%SystemRoot%\System32\SearchIndexer.exe");
+        Assert.True(safe.Contains(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "SearchIndexer.exe")));
+        Assert.False(safe.Contains(@"%SystemRoot%\System32\SearchIndexer.exe"));
+    }
+
     private IReadOnlyList<string> Parse(string json) => SafeProcesses.Parse("test.json", json, _notes.Add);
 
     [Fact]

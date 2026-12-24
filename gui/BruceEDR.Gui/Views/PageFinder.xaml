@@ -1,6 +1,7 @@
 <UserControl x:Class="BruceEDR.Gui.Views.PageFinder"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="clr-namespace:BruceEDR.Gui.Views"
         Width="530" MaxHeight="640" Focusable="False" FontFamily="{StaticResource Font.Ui}"
         AutomationProperties.Name="Find a page"
         PreviewKeyDown="OnKey" PreviewTextInput="OnText">
@@ -70,7 +71,7 @@
                 </ListBox.ItemContainerStyle>
             </ListBox>
             <TextBlock Text="No matching pages. Try a shorter name." HorizontalAlignment="Center"
-                       VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite">
+                       VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True" v:LiveRegion.OnShow="True">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Muted}">
                         <Style.Triggers>

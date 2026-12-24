@@ -307,7 +307,7 @@ public static class PurgeCommandLine
         Logs("the incident log", incidents, Array.Empty<string>());
         string audit = Resolve(config.Telemetry.AuditPath);
         string auditDir = Path.GetDirectoryName(audit) ?? install;
-        var auditBeside = new[] { audit + ".key", audit + ".anchor", audit + ".anchor.tmp" }
+        var auditBeside = new[] { audit + ".key", audit + ".anchor", audit + ".anchor.tmp", AuditLogSink.RequestPath(audit) }
             .Concat(Directory.Exists(auditDir) ? SafeFiles(auditDir).Where(f => Path.GetFileName(f).StartsWith(Path.GetFileName(audit) + ".corrupt-", StringComparison.OrdinalIgnoreCase)) : Array.Empty<string>());
         Logs("the audit log", audit, auditBeside);
 

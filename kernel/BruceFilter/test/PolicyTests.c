@@ -125,6 +125,69 @@ static void TestAncestors(void)
     CHECK(Ancestor(&g_live, L"Google") == BRUCE_NO_MATCH);   // not separator-aligned
 }
 
+// The next match and what is left of its fragment below the folder.
+static BOOLEAN NextIs(const WCHAR* path, ULONG* cursor, ULONG prefix, const WCHAR* rest)
+{
+    WCHAR buffer[BRUCE_MAX_PATH];
+    USHORT chars = 0;
+    ULONG match = BrucePolicyNextAncestor(&g_live, path, wcslen(path), cursor, buffer, &chars);
+    if (match != prefix) return FALSE;
+    return chars == wcslen(rest) && wcscmp(buffer, rest) == 0;
+}
+
+static void TestAncestorRest(void)
+{
+    const WCHAR* local = L"\\Users\\bob\\AppData\\Local\\Google";
+    ULONG cursor = 0;
+
+    CHECK(Send(&g_live, BruceClearPolicy, 0, NULL) == BruceApplyOk);
+    CHECK(Send(&g_live, BruceAddSensitivePath, 0, L"\\google\\chrome\\user data\\") == BruceApplyOk);        // 0
+    CHECK(Send(&g_live, BruceAddSensitivePath, 0, L"\\exodus\\") == BruceApplyOk);                            // 1
+    CHECK(Send(&g_live, BruceAddSensitivePath, 0, L"\\google\\chrome beta\\user data\\") == BruceApplyOk);   // 2
+    CHECK(Send(&g_live, BruceAddSensitivePath, 0, L"\\ab\\cd\\ab\\ef\\") == BruceApplyOk);                    // 3
+
+    // A folder whose name begins two stores: both have to be looked for.
+    CHECK(NextIs(local, &cursor, 0, L"CHROME\\USER DATA"));
+    CHECK(NextIs(local, &cursor, 2, L"CHROME BETA\\USER DATA"));
+    CHECK(NextIs(local, &cursor, BRUCE_NO_MATCH, L""));
+    CHECK(NextIs(local, &cursor, BRUCE_NO_MATCH, L""));   // and it stays at the end
+    // Further down, only what is still missing; the store itself leaves nothing.
+    cursor = 0;
+    CHECK(NextIs(L"\\x\\Google\\Chrome", &cursor, 0, L"USER DATA"));
+    CHECK(NextIs(L"\\x\\Google\\Chrome", &cursor, BRUCE_NO_MATCH, L""));
+    cursor = 0;
+    CHECK(NextIs(L"\\x\\Google\\Chrome\\User Data\\", &cursor, 0, L""));
+    cursor = 0;
+    CHECK(NextIs(L"\\x\\Exodus", &cursor, 1, L""));
+    // One fragment that matches in two places gives both.
+    cursor = 0;
+    CHECK(NextIs(L"\\x\\ab\\cd\\ab", &cursor, 3, L"CD\\AB\\EF"));
+    CHECK(NextIs(L"\\x\\ab\\cd\\ab", &cursor, 3, L"EF"));
+    CHECK(NextIs(L"\\x\\ab\\cd\\ab", &cursor, BRUCE_NO_MATCH, L""));
+    // Nothing to find, and no path at all.
+    cursor = 0;
+    CHECK(NextIs(L"\\x\\Googleplex", &cursor, BRUCE_NO_MATCH, L""));
+    {
+        WCHAR buffer[BRUCE_MAX_PATH];
+        USHORT chars = 1;
+        cursor = 0;
+        CHECK(BrucePolicyNextAncestor(&g_live, NULL, 0, &cursor, buffer, &chars) == BRUCE_NO_MATCH && chars == 0);
+    }
+    // The longest fragment the policy takes still fits the buffer.
+    {
+        WCHAR longest[BRUCE_MAX_PATH];
+        for (int i = 0; i < BRUCE_MAX_PATH - 1; i++) longest[i] = L'a';
+        longest[0] = longest[3] = longest[BRUCE_MAX_PATH - 2] = L'\\';
+        longest[BRUCE_MAX_PATH - 1] = L'\0';
+        CHECK(Send(&g_live, BruceClearPolicy, 0, NULL) == BruceApplyOk);
+        CHECK(Send(&g_live, BruceAddSensitivePath, 0, longest) == BruceApplyOk);
+        longest[BRUCE_MAX_PATH - 2] = L'\0';
+        for (int i = 0; i < BRUCE_MAX_PATH - 2; i++) longest[i] = (WCHAR)towupper(longest[i]);
+        cursor = 0;
+        CHECK(NextIs(L"\\x\\aa", &cursor, 0, longest + 4));
+    }
+}
+
 static BOOLEAN ShortName(const WCHAR* path)
 {
     return BrucePolicyMayHaveShortName(path, wcslen(path));
@@ -137,6 +200,23 @@ static void TestShortNames(void)
     CHECK(ShortName(L"\\Users\\bob\\Documents\\~$report.docx") == FALSE);
     CHECK(ShortName(L"\\Users\\bob\\notes~") == FALSE);
     CHECK(BrucePolicyMayHaveShortName(NULL, 0) == FALSE);
+}
+
+static void TestDestructiveOpens(void)
+{
+    const ULONG byId = 0x00002000, synchronous = 0x00000020, anyOption = 0x00FFFFFF & ~BRUCE_OPTION_DELETE_ON_CLOSE;
+    // FILE_SUPERSEDE, FILE_OVERWRITE and FILE_OVERWRITE_IF, whatever the options below them say.
+    CHECK(BrucePolicyOpenDestroys(0u << 24) == TRUE);
+    CHECK(BrucePolicyOpenDestroys((4u << 24) | byId | synchronous) == TRUE);
+    CHECK(BrucePolicyOpenDestroys((5u << 24) | byId) == TRUE);
+    CHECK(BrucePolicyOpenDestroys((0u << 24) | anyOption) == TRUE);
+    // FILE_OPEN, FILE_CREATE and FILE_OPEN_IF leave what is there as it is.
+    CHECK(BrucePolicyOpenDestroys((1u << 24) | anyOption) == FALSE);
+    CHECK(BrucePolicyOpenDestroys((2u << 24) | byId) == FALSE);
+    CHECK(BrucePolicyOpenDestroys((3u << 24) | anyOption) == FALSE);
+    // Unless the file goes when the handle closes.
+    CHECK(BrucePolicyOpenDestroys((1u << 24) | BRUCE_OPTION_DELETE_ON_CLOSE) == TRUE);
+    CHECK(BrucePolicyOpenDestroys((3u << 24) | byId | BRUCE_OPTION_DELETE_ON_CLOSE) == TRUE);
 }
 
 static void TestFragmentRules(void)
@@ -314,13 +394,9 @@ C_ASSERT((BRUCE_THREAD_STRIP & (THREAD_TERMINATE | THREAD_GET_CONTEXT | THREAD_Q
     THREAD_QUERY_LIMITED_INFORMATION | THREAD_SET_LIMITED_INFORMATION | SYNCHRONIZE | READ_CONTROL)) == 0);
 C_ASSERT(BRUCE_PROCESS_STRIP == 0x0AEA);
 C_ASSERT(BRUCE_THREAD_STRIP == 0x0232);
-// The creator keeps resuming the first thread, and nothing that writes or runs code.
-C_ASSERT(BRUCE_CREATOR_PROCESS_STRIP == BRUCE_PROCESS_STRIP);
-C_ASSERT((BRUCE_CREATOR_THREAD_STRIP & THREAD_SUSPEND_RESUME) == 0);
-C_ASSERT((BRUCE_CREATOR_THREAD_STRIP & (THREAD_SET_CONTEXT | THREAD_SET_INFORMATION | THREAD_DIRECT_IMPERSONATION)) ==
-         (THREAD_SET_CONTEXT | THREAD_SET_INFORMATION | THREAD_DIRECT_IMPERSONATION));
-C_ASSERT((BRUCE_CREATOR_THREAD_STRIP & ~BRUCE_THREAD_STRIP) == 0);
-C_ASSERT(BRUCE_CREATOR_THREAD_STRIP == 0x0230);
+// What CreateProcess needs of its own handles is among what the guard takes from everyone else.
+C_ASSERT((BRUCE_PROCESS_STRIP & (PROCESS_VM_OPERATION | PROCESS_VM_WRITE)) == (PROCESS_VM_OPERATION | PROCESS_VM_WRITE));
+C_ASSERT((BRUCE_THREAD_STRIP & THREAD_SUSPEND_RESUME) == THREAD_SUSPEND_RESUME);
 
 static void TestTrustMask(void)
 {
@@ -445,36 +521,19 @@ static void TestGuardAccess(void)
     CHECK(BruceGuardAccess(&request) == all);
     request.ReceiverExempt = FALSE;
     CHECK(BruceGuardAccess(&request) == (all & ~BRUCE_PROCESS_STRIP));
-    // The creator (residual 1, closed): its CreateProcess handles keep resuming the first
-    // thread and lose every way to write into the process or run code in it.
-    request.ReceiverIsCreator = TRUE;
-    CHECK(BruceGuardAccess(&request) == (all & ~BRUCE_PROCESS_STRIP));
-    request.Desired = PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_CREATE_THREAD | PROCESS_SET_INFORMATION;
-    CHECK(BruceGuardAccess(&request) == 0);
-    request.Desired = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE;
-    CHECK(BruceGuardAccess(&request) == (PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE));
-    request.IsThread = TRUE;
-    request.Desired = THREAD_ALL_ACCESS;
-    CHECK(BruceGuardAccess(&request) == (THREAD_ALL_ACCESS & ~BRUCE_CREATOR_THREAD_STRIP));
-    CHECK((BruceGuardAccess(&request) & THREAD_SUSPEND_RESUME) == THREAD_SUSPEND_RESUME);
-    request.Desired = THREAD_SUSPEND_RESUME;
-    CHECK(BruceGuardAccess(&request) == THREAD_SUSPEND_RESUME);
-    request.Desired = THREAD_SET_CONTEXT;
-    CHECK(BruceGuardAccess(&request) == 0);
-    request.Desired = MAXIMUM_ALLOWED;
-    CHECK(BruceGuardAccess(&request) == (THREAD_ALL_ACCESS & ~BRUCE_CREATOR_THREAD_STRIP));
-    request.Desired = GENERIC_ALL;
-    CHECK(BruceGuardAccess(&request) == (THREAD_ALL_ACCESS & ~BRUCE_CREATOR_THREAD_STRIP));
-    // A creator trusted for the target's stores (Chrome starting its renderers) keeps all.
-    request.ReceiverTrust = 0x1;
-    request.Desired = THREAD_ALL_ACCESS;
-    CHECK(BruceGuardAccess(&request) == THREAD_ALL_ACCESS);
-    request.IsThread = FALSE;
-    request.Desired = all;
+    // The handles of the target's own start stay whole, asked for as CreateProcess asks
+    // (MAXIMUM_ALLOWED, not rewritten): it writes into the new process and resumes it.
+    request.StartHandle = TRUE;
     CHECK(BruceGuardAccess(&request) == all);
-    request.ReceiverTrust = 0;
-    request.ReceiverIsCreator = FALSE;
-    request.Desired = all;
+    request.Desired = MAXIMUM_ALLOWED;
+    CHECK(BruceGuardAccess(&request) == MAXIMUM_ALLOWED);
+    request.IsThread = TRUE;
+    CHECK(BruceGuardAccess(&request) == MAXIMUM_ALLOWED);
+    // Any other handle of the same starter is judged like anyone's.
+    request.StartHandle = FALSE;
+    CHECK(BruceGuardAccess(&request) == (THREAD_ALL_ACCESS & ~BRUCE_THREAD_STRIP));
+    request.IsThread = FALSE;
+    CHECK(BruceGuardAccess(&request) == (PROCESS_ALL_ACCESS & ~BRUCE_PROCESS_STRIP));
     // A request that names no right is not left to be resolved afterwards.
     CHECK(Guard(FALSE, 0x1, 0, MAXIMUM_ALLOWED) == (PROCESS_ALL_ACCESS & ~BRUCE_PROCESS_STRIP));
     CHECK(Guard(FALSE, 0x1, 0, GENERIC_ALL) == (PROCESS_ALL_ACCESS & ~BRUCE_PROCESS_STRIP));
@@ -494,11 +553,33 @@ static void TestGuardAccess(void)
     CHECK(BruceGuardCares(FALSE, 0) == FALSE);
 }
 
+static void TestStartHandles(void)
+{
+    ULONG pending = BRUCE_START_PROCESS_HANDLE | BRUCE_START_THREAD_HANDLE;
+    ULONG used = 99;
+
+    // Another thread or program, or a duplicate, never takes a start handle's place.
+    CHECK(BruceGuardIsStartHandle(pending, FALSE, FALSE, FALSE, &used) == FALSE && used == 0);
+    CHECK(BruceGuardIsStartHandle(pending, FALSE, TRUE, TRUE, &used) == FALSE && used == 0);
+    CHECK(BruceGuardIsStartHandle(pending, TRUE, TRUE, TRUE, &used) == FALSE && used == 0);
+    // One process handle and one thread handle, in either order, and no second of either.
+    CHECK(BruceGuardIsStartHandle(pending, FALSE, FALSE, TRUE, &used) == TRUE && used == BRUCE_START_PROCESS_HANDLE);
+    pending &= ~used;
+    CHECK(BruceGuardIsStartHandle(pending, FALSE, FALSE, TRUE, &used) == FALSE && used == 0);
+    CHECK(BruceGuardIsStartHandle(pending, TRUE, FALSE, TRUE, &used) == TRUE && used == BRUCE_START_THREAD_HANDLE);
+    pending &= ~used;
+    CHECK(pending == 0);
+    CHECK(BruceGuardIsStartHandle(pending, TRUE, FALSE, TRUE, &used) == FALSE && used == 0);
+    CHECK(BruceGuardIsStartHandle(pending, FALSE, FALSE, TRUE, &used) == FALSE && used == 0);
+}
+
 int main(void)
 {
     TestMatching();
     TestAncestors();
+    TestAncestorRest();
     TestShortNames();
+    TestDestructiveOpens();
     TestFragmentRules();
     TestTrust();
     TestCommit();
@@ -506,6 +587,7 @@ int main(void)
     TestMidPathStreams();
     TestTrustMask();
     TestGuardAccess();
+    TestStartHandles();
     printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

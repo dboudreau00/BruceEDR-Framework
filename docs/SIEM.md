@@ -402,13 +402,13 @@ syslog-ng and Graylog.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `enabled`, `url` | `false`, empty | POST each event to this address |
+| `enabled`, `url` | `false`, empty | POST each event to this address. A login in it (`https://user:password@host/`) is sent as a Basic `Authorization` header and is never shown in a log, a status or an event, but every user of the PC can read the config file: use `secretHeader` and `secretFile` instead |
 | `headers` | none | extra headers that are not secrets: `[ { "name": "X-Tenant", "value": "lab" } ]` |
 | `secretHeader` | empty | the header that carries the secret, for example `Authorization` |
 | `secretPrefix` | empty | text before the secret: `Splunk `, `ApiKey `, `Bearer ` |
 | `secretFile` | empty | the protected file that holds the secret (`--set-webhook-secret` writes it) |
 | `secretEnv` | empty | or the name of an environment variable that holds it |
-| `allowSecretOverHttp` | `false` | allow the secret header over plain http to another machine |
+| `allowSecretOverHttp` | `false` | allow the secret header, or a login in the address, over plain http to another machine |
 | `envelope` | `none` | `none`, or `splunk-hec` to wrap events for Splunk's HTTP Event Collector |
 | `hecSourcetype`, `hecSource`, `hecIndex` | `bruceedr:<format>`, `bruceedr`, the token's default | `splunk-hec` only |
 
@@ -421,6 +421,7 @@ syslog-ng and Graylog.
   (`forwarder.log`) says it at once and then, while it keeps failing, again after 1 minute, 2, 4 and
   so on, at most once an hour; its status file (`BruceEDR.Forwarder.exe --status`) has the latest
   count of lost events all the time.
+- Syslog that is on with an empty `host` sends nothing, and the Forwarder's status says so.
 - Events are sent one at a time, in order, each with a 10 second limit. A slow receiver slows the
   queue, never detection.
 - Syslog over TLS does not present a client certificate.

@@ -34,6 +34,12 @@ public sealed partial class Composition
             ReleaseIsolation = () => Isolation.Release()
         });
         if (pipeName is not null) hub.UsePipeName(pipeName);
+        else
+        {
+            // Without the companions' folder no companion ever ran here and nobody asks: the core does not make it for this alone.
+            var paths = CompanionPaths.Machine;
+            hub.RunMemory = new CompanionCursorStore(paths.CursorFile("core"), () => Directory.Exists(paths.Root) ? paths.FolderProblem() : "no companion has run on this PC");
+        }
         // What the core found while it was being built (config errors, refused rule packs) was logged before the pipe could open.
         hub.Earlier = () => Events.Recent(512).Reverse();
         // The hub numbers this run's events from the clock, starting with what was logged before it listens. A companion that was running

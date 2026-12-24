@@ -52,12 +52,15 @@ public sealed class YaraMemoryScanner : IMemoryScanner, IDisposable
         }
     }
 
-    public IReadOnlyList<string> Scan(int pid)
+    public IReadOnlyList<string> Scan(int pid) => Scan(pid, out _);
+
+    public IReadOnlyList<string> Scan(int pid, out string? cutShort)
     {
+        cutShort = null;
         if (!Available || _scanner is null || _rules is null) return Array.Empty<string>();
 
         var hits = new HashSet<string>();
-        ProcessMemoryReader.ReadRegions(pid, (buf, len) =>
+        cutShort = ProcessMemoryReader.ReadRegions(pid, (buf, len) =>
         {
             try
             {

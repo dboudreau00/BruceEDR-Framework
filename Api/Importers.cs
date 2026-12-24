@@ -102,11 +102,14 @@ public static class ApiImporters
         {
             // Not JSON. The only text format we read is a curl command line, and it has
             // to announce itself: curl treats any bare word as a hostname, so without
-            // this gate every unrecognised blob would "successfully" import as a request.
+            // this gate every unrecognised blob would "successfully" import as a request. A saved BruceEDR export
+            // puts '#' lines in front of the command, which the curl reader skips.
+            string code = string.Join('\n', trimmed.Split('\n').SkipWhile(l => l.TrimStart().StartsWith('#') || l.Trim().Length == 0))
+                                .TrimStart();
             bool looksLikeCurl =
-                trimmed.StartsWith("curl", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+                code.StartsWith("curl", StringComparison.OrdinalIgnoreCase) ||
+                code.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                code.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
             if (!looksLikeCurl)
                 return ImportResult.Fail("unrecognised format: expected JSON (Postman, OpenAPI or HAR) or a curl command");
 
@@ -137,7 +140,7 @@ public static class ApiImporters
                 (Jx.Prop(root, "values", out var vals) && vals.ValueKind == JsonValueKind.Array &&
                  !Jx.Prop(root, "item", out _)))
                 return ImportResult.Fail(
-                    "this looks like a Postman environment, not a collection: import it with PostmanEnvironments()");
+                    "this looks like a Postman environment, not a collection: 'api import' in the console loads it as variables");
 
             if (Jx.Prop(root, "item", out var item) && item.ValueKind == JsonValueKind.Array) kind = "postman";
             else if (Jx.Str(root, "openapi").Length > 0 || Jx.Str(root, "swagger").Length > 0) kind = "openapi";
@@ -322,14 +325,14 @@ public static class ApiImporters
         if (req.ValueKind == JsonValueKind.String)
         {
             // v2.0 shorthand: "request": "https://host/path" means GET that URL.
-            url = req.GetString() ?? "";
+            url = PostmanPathVariables(req.GetString() ?? "", default, label, warnings);
         }
         else if (req.ValueKind == JsonValueKind.Object)
         {
             string m = Jx.Str(req, "method").Trim();
             if (m.Length > 0) method = m.ToUpperInvariant();
             description = Jx.Description(req);
-            (url, query) = PostmanUrl(req);
+            (url, query) = PostmanUrl(req, label, warnings);
             headers = PostmanKeyValues(req, "header");
             body = PostmanBody(req, headers, label, warnings);
             auth = PostmanAuth(req, "request '" + label + "'", warnings);
@@ -353,14 +356,30 @@ public static class ApiImporters
         return id.Length > 0 ? request with { Id = id } : request;
     }
 
-    private static (string Url, List<ApiKeyValue> Query) PostmanUrl(JsonElement req)
+    private static (string Url, List<ApiKeyValue> Query) PostmanUrl(JsonElement req, string label, List<string> warnings)
     {
         var query = new List<ApiKeyValue>();
         if (!Jx.Prop(req, "url", out var u)) return ("", query);
-        if (u.ValueKind == JsonValueKind.String) return (u.GetString() ?? "", query);
+        if (u.ValueKind == JsonValueKind.String) return (PostmanPathVariables(u.GetString() ?? "", default, label, warnings), query);
         if (u.ValueKind != JsonValueKind.Object) return ("", query);
 
-        query = PostmanKeyValues(u, "query");
+        // Postman stores query values as they go on the wire. The client encodes them again, so they are decoded here. A raw
+        // '+' is the exception: Postman sends it as it is and the client would send %2B, so that pair stays in the address.
+        var onTheWire = new List<string>();
+        foreach (var q in PostmanKeyValues(u, "query"))
+        {
+            string pair = q.Name + "=" + q.Value;
+            if (q.Enabled && pair.Contains('+') && !pair.Contains("{{", StringComparison.Ordinal))
+                onTheWire.Add(WireText(q.Name).Replace("=", "%3D", StringComparison.Ordinal) + "=" + WireText(q.Value));
+            else
+                query.Add(q with { Name = PostmanQueryText(q.Name, label, warnings), Value = PostmanQueryText(q.Value, label, warnings) });
+        }
+
+        static string WireText(string s) => s.Replace("&", "%26", StringComparison.Ordinal)
+                                             .Replace("#", "%23", StringComparison.Ordinal)
+                                             .Replace(" ", "%20", StringComparison.Ordinal);
+        string WithWire(string url) => onTheWire.Count == 0 ? url
+            : url + (url.Contains('?') ? "&" : "?") + string.Join('&', onTheWire);
 
         string raw = Jx.Str(u, "raw");
         if (raw.Length > 0)
@@ -368,7 +387,8 @@ public static class ApiImporters
             // The raw form repeats the query string. When the structured array is present
             // it is authoritative, so the raw copy is stripped rather than sent twice.
             int qm = raw.IndexOf('?');
-            return (query.Count > 0 && qm >= 0 ? raw[..qm] : raw, query);
+            bool listed = query.Count > 0 || onTheWire.Count > 0;
+            return (WithWire(PostmanPathVariables(listed && qm >= 0 ? raw[..qm] : raw, u, label, warnings)), query);
         }
 
         var sb = new StringBuilder();
@@ -383,7 +403,64 @@ public static class ApiImporters
             if (!path.StartsWith("/", StringComparison.Ordinal)) sb.Append('/');
             sb.Append(path);
         }
-        return (sb.ToString(), query);
+        return (WithWire(PostmanPathVariables(sb.ToString(), u, label, warnings)), query);
+    }
+
+    private static readonly Regex EncodedByte = new("%[0-9A-Fa-f]{2}", RegexOptions.CultureInvariant);
+
+    private static string PostmanQueryText(string text, string label, List<string> warnings)
+    {
+        if (!EncodedByte.IsMatch(text) || text.Contains("{{", StringComparison.Ordinal)) return text;
+        // One stray '%' beside real escapes must not stop the others from being read.
+        string? decoded = PercentDecode(StrayPercent.Replace(text, "%25"), plusIsBlank: false);
+        // Encoded braces are text. Decoded, they would turn into a variable and send its value.
+        if (decoded is not null && !decoded.Contains("{{", StringComparison.Ordinal)) return decoded;
+        warnings.Add($"request '{label}' has an encoded query value that cannot be decoded safely; it will be sent encoded twice, so check it");
+        return text;
+    }
+
+    private static readonly Regex StrayPercent = new("%(?![0-9A-Fa-f]{2})", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The reverse of the decoding on import, for the Postman export: a '%' that would be read as an escape is written as %25,
+    /// and a '+' that is text as %2B, because a raw '+' is read back as the one Postman puts on the wire.
+    /// </summary>
+    internal static string EscapePostmanQueryText(string text) =>
+        text.Contains("{{", StringComparison.Ordinal)
+            ? text
+            : EncodedByte.Replace(text, m => "%25" + m.Value[1..]).Replace("+", "%2B", StringComparison.Ordinal);
+
+    private static readonly Regex PathVariable = new(@"^:([A-Za-z0-9_\-.]+)$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Fills Postman's ":name" path segments from url.variable; one without a value becomes {{name}}, which API Studio shows
+    /// as unresolved. The host and port are never touched.
+    /// </summary>
+    private static string PostmanPathVariables(string url, JsonElement u, string label, List<string> warnings)
+    {
+        int end = url.IndexOfAny(new[] { '?', '#' });
+        string tail = end < 0 ? "" : url[end..];
+        string path = end < 0 ? url : url[..end];
+        var parts = path.Split('/');
+        // "scheme://host" splits into three parts and "host" into one; an address that starts with '/' has an empty first one.
+        int first = path.Contains("://", StringComparison.Ordinal) ? 3 : 1;
+        for (int i = first; i < parts.Length; i++)
+        {
+            var m = PathVariable.Match(parts[i]);
+            if (!m.Success) continue;
+            string key = m.Groups[1].Value;
+            string value = "";
+            foreach (var v in Jx.Arr(u, "variable"))
+                if (string.Equals(Jx.Str(v, "key"), key, StringComparison.Ordinal)) value = Jx.Str(v, "value");
+            if (value.Length > 0)
+                parts[i] = value.Replace("?", "%3F").Replace("#", "%23");
+            else
+            {
+                parts[i] = "{{" + key + "}}";
+                warnings.Add($"request '{label}' has no value for the path variable '{key}': set {{{{{key}}}}} before sending");
+            }
+        }
+        return string.Join('/', parts) + tail;
     }
 
     private static string JoinParts(JsonElement owner, string name, string separator)
@@ -427,16 +504,14 @@ public static class ApiImporters
             string key = Jx.Str(e, "key");
             if (key.Length == 0) key = Jx.Str(e, "name");
             if (key.Length == 0) continue;
-            string value = Jx.Str(e, "value");
-            // formdata file entries carry the path in "src" instead of "value".
-            if (value.Length == 0 && string.Equals(Jx.Str(e, "type"), "file", StringComparison.OrdinalIgnoreCase))
-                value = JoinParts(e, "src", ",");
+            // A file field names a path on its author's PC. It is never sent as text and never read on import.
+            bool file = string.Equals(Jx.Str(e, "type"), "file", StringComparison.OrdinalIgnoreCase);
             list.Add(new ApiKeyValue
             {
                 Name = key,
-                Value = value,
-                Enabled = !Jx.Bool(e, "disabled"),
-                Description = Jx.Description(e)
+                Value = file ? "" : Jx.Str(e, "value"),
+                Enabled = !file && !Jx.Bool(e, "disabled"),
+                Description = file ? "was a file upload; not imported" : Jx.Description(e)
             });
         }
         return list;
@@ -457,6 +532,9 @@ public static class ApiImporters
                 return new ApiBody { Kind = ApiBodyKind.UrlEncoded, Form = PostmanKeyValues(b, "urlencoded") };
 
             case "formdata":
+                foreach (var e in Jx.Arr(b, "formdata"))
+                    if (string.Equals(Jx.Str(e, "type"), "file", StringComparison.OrdinalIgnoreCase))
+                        warnings.Add($"request '{label}' uploads a file in form field '{Jx.Str(e, "key")}': files are not imported, so the field is disabled");
                 return new ApiBody { Kind = ApiBodyKind.Multipart, Form = PostmanKeyValues(b, "formdata") };
 
             case "file":
@@ -464,6 +542,8 @@ public static class ApiImporters
                 string src = Jx.Prop(b, "file", out var f) ? Jx.Str(f, "src") : "";
                 if (src.Length == 0)
                     warnings.Add($"request '{label}' has a file body with no path; nothing will be sent");
+                else
+                    warnings.Add($"request '{label}' sends a file as its body: the file was not read, and it is only sent when it is under api.studio.fileBodyRoot");
                 return new ApiBody { Kind = ApiBodyKind.File, FilePath = src };
             }
 
@@ -819,7 +899,10 @@ public static class ApiImporters
                         if (!HttpMethods.Contains(opProp.Name)) continue;
                         if (opProp.Value.ValueKind != JsonValueKind.Object) continue;
 
-                        var request = OpenApiOperation(root, v3, baseUrl, rawPath, opProp.Name,
+                        // The nearest 'servers' says where an operation goes: its own, else the path's, else the document's.
+                        string server = (v3 ? OwnServer(opProp.Value, vars, warnings) ?? OwnServer(pathItem, vars, warnings) : null)
+                                        ?? baseUrl;
+                        var request = OpenApiOperation(root, v3, server, rawPath, opProp.Name,
                                                        pathItem, opProp.Value, vars, warnings);
 
                         string group = FirstTag(opProp.Value) ?? FirstSegment(rawPath);
@@ -865,18 +948,41 @@ public static class ApiImporters
 
     private static string Oas3Server(JsonElement root, Dictionary<string, string> vars, List<string> warnings)
     {
-        foreach (var s in Jx.Arr(root, "servers"))
+        if (OwnServer(root, vars, warnings) is { } server) return server;
+        warnings.Add("no 'servers' entry: request URLs were prefixed with a {{baseUrl}} variable you must fill in");
+        SetVar(vars, "baseUrl", "");
+        return "{{baseUrl}}";
+    }
+
+    /// <summary>The first 'servers' entry of the document, a path or an operation, as a URL prefix; null without one.</summary>
+    private static string? OwnServer(JsonElement element, Dictionary<string, string> vars, List<string> warnings)
+    {
+        foreach (var s in Jx.Arr(element, "servers"))
         {
             string url = Jx.Str(s, "url");
             if (url.Length == 0) continue;
             if (Jx.Prop(s, "variables", out var sv) && sv.ValueKind == JsonValueKind.Object)
                 foreach (var p in sv.EnumerateObject())
-                    SetVar(vars, p.Name, Jx.Str(p.Value, "default"));
-            return Templatize(url).TrimEnd('/');
+                {
+                    // Two servers may give one variable name different defaults (prod, staging): this one's is then written
+                    // into its address, so that the request does not go to the other's host.
+                    string value = Jx.Str(p.Value, "default");
+                    if (value.Length > 0 && vars.TryGetValue(p.Name, out var other) && other.Length > 0 && other != value)
+                        url = url.Replace("{" + p.Name + "}", value, StringComparison.Ordinal);
+                    else SetVar(vars, p.Name, value);
+                }
+            string server = Templatize(url).TrimEnd('/');
+            if (url.Contains("://", StringComparison.Ordinal) || url.StartsWith('{')) return server;
+            // "//host/path" has a host and only lacks the scheme.
+            if (url.StartsWith("//", StringComparison.Ordinal)) return "https:" + server;
+            // A path relative to wherever the document was served from: without a host no request could be sent.
+            const string relative = "the 'servers' address is relative: request URLs were prefixed with a {{baseUrl}} variable you must fill in";
+            if (!warnings.Contains(relative)) warnings.Add(relative);
+            SetVar(vars, "baseUrl", "");
+            string path = server.TrimStart('.').TrimStart('/');
+            return path.Length == 0 ? "{{baseUrl}}" : "{{baseUrl}}/" + path;
         }
-        warnings.Add("no 'servers' entry: request URLs were prefixed with a {{baseUrl}} variable you must fill in");
-        SetVar(vars, "baseUrl", "");
-        return "{{baseUrl}}";
+        return null;
     }
 
     private static string Swagger2Server(JsonElement root, Dictionary<string, string> vars, List<string> warnings)
@@ -940,7 +1046,7 @@ public static class ApiImporters
         {
             var d = Deref(root, p, warnings);
             if (d.ValueKind != JsonValueKind.Object) return;
-            string key = Jx.Str(d, "in").ToLowerInvariant() + " " + Jx.Str(d, "name");
+            string key = Jx.Str(d, "in").ToLowerInvariant() + "\0" + Jx.Str(d, "name");
             int i = merged.FindIndex(x => string.Equals(x.Key, key, StringComparison.Ordinal));
             if (i >= 0) merged[i] = (key, d); else merged.Add((key, d));
         }
@@ -964,11 +1070,20 @@ public static class ApiImporters
                     query.Add(new ApiKeyValue { Name = pname, Value = value, Enabled = required, Description = pdesc });
                     break;
                 case "header":
+                    // The specification says these three are not described by parameters; an empty Authorization header
+                    // would also beat the login the user sets.
+                    if (pname.Equals("Accept", StringComparison.OrdinalIgnoreCase) ||
+                        pname.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) break;
+                    if (pname.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
+                    {
+                        warnings.Add($"header parameter Authorization on {method} {rawPath} was ignored: set the request's authorization instead");
+                        break;
+                    }
                     headers.Add(new ApiKeyValue { Name = pname, Value = value, Enabled = required, Description = pdesc });
                     break;
                 case "path":
                     // Without an example the variable stays unknown, so {{name}} stays in the address instead of vanishing from it.
-                    if (value.Length > 0) SetVar(vars, pname, value);
+                    if (value.Length > 0) SetVar(vars, PathVariableName(pname), value);
                     break;
                 case "formdata":
                     formData.Add(new ApiKeyValue { Name = pname, Value = value, Enabled = required, Description = pdesc });
@@ -993,6 +1108,17 @@ public static class ApiImporters
         if (v3 && body.Kind == ApiBodyKind.None && Jx.Prop(op, "requestBody", out var rb))
             body = Oas3Body(root, Deref(root, rb, warnings), warnings);
 
+        // A path parameter named like a credential must not share the credential's variable: the live value would go into the URL.
+        string path = BracedParam.Replace(rawPath, m =>
+        {
+            string named = m.Groups[1].Value;
+            string variable = PathVariableName(named);
+            if (variable != named)
+                warnings.Add($"path parameter '{named}' on {method} {rawPath} was imported as {{{{{variable}}}}}, so it does not take the value used to sign in");
+            return "{{" + variable + "}}";
+        });
+        var auth = OpenApiAuth(root, v3, op, method + " " + rawPath, headers, vars, warnings);
+
         var assertions = new List<ApiAssertion>();
         if (Jx.Prop(op, "responses", out var responses) && responses.ValueKind == JsonValueKind.Object)
         {
@@ -1010,12 +1136,12 @@ public static class ApiImporters
         {
             Name = name,
             Method = method,
-            Url = baseUrl + Templatize(rawPath),
+            Url = baseUrl + path,
             Description = Jx.Description(op),
             Headers = headers,
             Query = query,
             Body = body,
-            Auth = OpenApiAuth(root, v3, op, vars, warnings),
+            Auth = auth,
             Assertions = assertions
         };
     }
@@ -1103,7 +1229,15 @@ public static class ApiImporters
         return "";
     }
 
-    private static ApiAuth OpenApiAuth(JsonElement root, bool v3, JsonElement op,
+    private static readonly string[] CredentialVariables = { "token", "username", "password", "apiKey" };
+
+    private static string PathVariableName(string name)
+    {
+        string? credential = CredentialVariables.FirstOrDefault(c => c.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return credential is null ? name : "path_" + credential;
+    }
+
+    private static ApiAuth OpenApiAuth(JsonElement root, bool v3, JsonElement op, string label, List<ApiKeyValue> headers,
                                        Dictionary<string, string> vars, List<string> warnings)
     {
         JsonElement sec;
@@ -1116,6 +1250,10 @@ public static class ApiImporters
         string schemeName = "";
         foreach (var p in first.EnumerateObject()) { schemeName = p.Name; break; }
         if (schemeName.Length == 0) return ApiAuth.None;   // {} means "no auth required here"
+
+        var others = first.EnumerateObject().Skip(1).Select(p => "'" + p.Name + "'").ToList();
+        if (others.Count > 0)
+            warnings.Add($"{label} needs several security schemes together: only '{schemeName}' was set up, add {string.Join(", ", others)} by hand");
 
         JsonElement defs;
         if (v3)
@@ -1158,6 +1296,12 @@ public static class ApiImporters
             case "apikey":
             {
                 SetVar(vars, "apiKey", "");
+                if (string.Equals(Jx.Str(scheme, "in"), "cookie", StringComparison.OrdinalIgnoreCase))
+                {
+                    // There is no cookie kind of authorization, so the key is a Cookie header the user can see.
+                    headers.Add(ApiKeyValue.Of("Cookie", Jx.Str(scheme, "name") + "={{apiKey}}"));
+                    return ApiAuth.None;
+                }
                 bool inQuery = string.Equals(Jx.Str(scheme, "in"), "query", StringComparison.OrdinalIgnoreCase);
                 return new ApiAuth
                 {
@@ -1425,8 +1569,10 @@ public static class ApiImporters
                 var groups = new List<(string Host, List<ApiRequest> Items)>();
                 bool sawCredentials = false;
 
+                int entryNumber = 0;
                 foreach (var entry in entries.EnumerateArray())
                 {
+                    entryNumber++;
                     if (entry.ValueKind != JsonValueKind.Object) continue;
                     if (!Jx.Prop(entry, "request", out var req) || req.ValueKind != JsonValueKind.Object) continue;
 
@@ -1441,8 +1587,9 @@ public static class ApiImporters
                         string hn = Jx.Str(h, "name");
                         // HTTP/2 pseudo-headers (:method, :authority, ...) are protocol
                         // framing, not headers; sending them would be rejected.
-                        if (hn.Length == 0 || hn[0] == ':') continue;
-                        if (LooksSecret(hn)) sawCredentials = true;
+                        if (hn.Length == 0 || hn[0] == ':' || HarConnectionHeaders.Contains(hn)) continue;
+                        // Cookie is not a secret NAME for environments, but a recorded one is a live session.
+                        if (LooksSecret(hn) || hn.Equals("Cookie", StringComparison.OrdinalIgnoreCase)) sawCredentials = true;
                         headers.Add(new ApiKeyValue { Name = hn, Value = Jx.Str(h, "value") });
                     }
 
@@ -1457,7 +1604,7 @@ public static class ApiImporters
                         Method = method.ToUpperInvariant(),
                         Url = url,
                         Headers = headers,
-                        Body = HarBody(req)
+                        Body = HarBody(req, $"request {entryNumber} ({method.ToUpperInvariant()} {host})", headers, warnings)
                     };
 
                     int idx = groups.FindIndex(g => string.Equals(g.Host, host, StringComparison.OrdinalIgnoreCase));
@@ -1488,35 +1635,88 @@ public static class ApiImporters
         }
     }
 
-    private static ApiBody HarBody(JsonElement req)
+    // They describe the recorded connection. Replayed, a stale length stops the request, and an offered compression that
+    // this client cannot unpack makes the answer unreadable.
+    private static readonly HashSet<string> HarConnectionHeaders = new(StringComparer.OrdinalIgnoreCase)
+        { "Content-Length", "Accept-Encoding", "Host", "Connection", "Transfer-Encoding" };
+
+    private static readonly Regex PartName = new("\\bname=\"([^\"\r\n]*)\"", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static bool NamesASecret(string formText) =>
+        formText.Split('&').Any(p => p.IndexOf('=') is > 0 and var eq && ApiExporters.IsSecretName(p[..eq]));
+
+    /// <summary>
+    /// The recorded text is what was sent, so it is kept as it is. A form that holds a field named like a credential is
+    /// imported field by field instead, because only fields are redacted by the exports. The parameters are used when there
+    /// is no text.
+    /// </summary>
+    private static ApiBody HarBody(JsonElement req, string label, List<ApiKeyValue> headers, List<string> warnings)
     {
         if (!Jx.Prop(req, "postData", out var pd) || pd.ValueKind != JsonValueKind.Object) return ApiBody.None;
         string mime = Jx.Str(pd, "mimeType");
         string text = Jx.Str(pd, "text");
+        bool multipart = mime.IndexOf("multipart/form-data", StringComparison.OrdinalIgnoreCase) >= 0;
+        bool urlEncoded = mime.IndexOf("x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) >= 0;
 
         var parameters = new List<ApiKeyValue>();
+        bool files = false;
         foreach (var p in Jx.Arr(pd, "params"))
         {
             string pn = Jx.Str(p, "name");
             if (pn.Length == 0) continue;
-            parameters.Add(new ApiKeyValue { Name = pn, Value = Jx.Str(p, "value") });
+            bool file = Jx.Str(p, "fileName").Length > 0;
+            files |= file;
+            parameters.Add(new ApiKeyValue
+            {
+                Name = pn,
+                Value = file ? "" : Jx.Str(p, "value"),
+                Enabled = !file,
+                Description = file ? "was a file upload; not imported" : ""
+            });
         }
 
         if (mime.IndexOf("json", StringComparison.OrdinalIgnoreCase) >= 0)
             return new ApiBody { Kind = ApiBodyKind.Json, Text = text };
-        if (mime.IndexOf("x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) >= 0 && parameters.Count > 0)
-            return new ApiBody { Kind = ApiBodyKind.UrlEncoded, Form = parameters };
-        if (mime.IndexOf("multipart/form-data", StringComparison.OrdinalIgnoreCase) >= 0 && parameters.Count > 0)
-            return new ApiBody { Kind = ApiBodyKind.Multipart, Form = parameters };
-        if (text.Length == 0 && parameters.Count == 0) return ApiBody.None;
 
-        return new ApiBody
+        // A form rebuilt from fields gets the client's own boundary, so the recorded content type would name the wrong one.
+        ApiBody Rebuilt(ApiBodyKind kind, List<ApiKeyValue> fields)
         {
-            Kind = ApiBodyKind.Raw,
-            Text = text,
-            // Strip the ";charset=..." suffix: the client sets the charset itself.
-            ContentType = mime.Split(';')[0].Trim()
-        };
+            if (kind == ApiBodyKind.Multipart)
+                headers.RemoveAll(h => h.Name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase));
+            return new ApiBody { Kind = kind, Form = fields };
+        }
+
+        if (text.Length == 0)
+        {
+            if (parameters.Count == 0) return ApiBody.None;
+            if (files) warnings.Add($"{label} uploads a file that the recording does not hold: the field is disabled");
+            if (multipart) return Rebuilt(ApiBodyKind.Multipart, parameters);
+            if (urlEncoded) return Rebuilt(ApiBodyKind.UrlEncoded, parameters);
+        }
+        else if (urlEncoded)
+        {
+            bool decoded = TryFormFields(text, out var fields);
+            if (decoded && fields.Any(f => ApiExporters.IsSecretName(f.Name)))
+                return Rebuilt(ApiBodyKind.UrlEncoded, fields);
+            if (!decoded && NamesASecret(text))
+                warnings.Add($"{label} has a form field named like a credential in a body kept as recorded: exports do not redact it");
+        }
+        else if (multipart)
+        {
+            bool upload = files || text.Contains("filename=\"", StringComparison.OrdinalIgnoreCase);
+            bool inFields = parameters.Any(f => ApiExporters.IsSecretName(f.Name));
+            if (inFields && !upload) return Rebuilt(ApiBodyKind.Multipart, parameters);
+            bool secret = inFields || PartName.Matches(text).Any(m => ApiExporters.IsSecretName(m.Groups[1].Value));
+            if (upload)
+                warnings.Add($"{label} holds an upload: browsers often leave file contents out of a recording, so check the body before sending");
+            if (secret)
+                warnings.Add($"{label} has a form field named like a credential in a body kept as recorded: exports do not redact it");
+        }
+
+        if (text.Contains('\uFFFD'))
+            warnings.Add($"{label} has a binary body that the recording did not keep intact");
+        // The full type: a multipart boundary is part of it.
+        return new ApiBody { Kind = ApiBodyKind.Raw, Text = text, ContentType = mime.Trim() };
     }
 
     // ------------------------------------------------------------------ curl
@@ -1528,20 +1728,42 @@ public static class ApiImporters
     /// </summary>
     public static ApiRequest? FromCurl(string curlCommand) => ParseCurl(curlCommand, new List<string>());
 
+    /// <summary>
+    /// The same parse with its warnings, for callers that show them: a command that names a file or an option that was not
+    /// imported must not look complete.
+    /// </summary>
+    public static ImportResult ImportCurl(string curlCommand)
+    {
+        var warnings = new List<string>();
+        var request = ParseCurl(curlCommand, warnings);
+        return request is null
+            ? ImportResult.Fail("could not parse that curl command")
+            : ImportResult.From(new ApiCollection { Name = "curl", Root = new ApiFolder { Name = "curl", Requests = new[] { request } } },
+                                warnings);
+    }
+
+    // Every option that takes a value has to be listed, also the ones that are ignored: an unlisted value is taken for the URL.
     private static readonly HashSet<string> CurlValueFlags = new(StringComparer.Ordinal)
     {
         "-X", "--request", "-H", "--header", "-d", "--data", "--data-raw", "--data-binary",
-        "--data-ascii", "--data-urlencode", "--json", "-u", "--user", "--url", "-F", "--form",
+        "--data-ascii", "--data-urlencode", "--json", "-u", "--user", "--url", "-F", "--form", "--form-string",
         "-A", "--user-agent", "-b", "--cookie", "-e", "--referer", "--oauth2-bearer",
-        "-m", "--max-time", "-T", "--upload-file",
+        "-m", "--max-time", "-T", "--upload-file", "-r", "--range",
+        // Not imported, with a warning because they change what is sent or where.
+        "-K", "--config", "-C", "--continue-at", "-z", "--time-cond", "--url-query", "--aws-sigv4", "--request-target",
+        "--variable", "--netrc-file", "--cert", "-E", "--key", "--pass", "--resolve", "--connect-to", "--unix-socket",
+        "--abstract-unix-socket",
         // Consumed and ignored: their values must not be mistaken for the URL.
-        "-o", "--output", "-c", "--cookie-jar", "-w", "--write-out", "--connect-timeout",
-        "--retry", "--cacert", "--cert", "-E", "--key", "-x", "--proxy", "--proxy-user",
-        "--limit-rate", "--interface", "--resolve"
+        "-o", "--output", "-c", "--cookie-jar", "-w", "--write-out", "--connect-timeout", "-D", "--dump-header",
+        "-P", "--ftp-port", "-Q", "--quote", "-t", "--telnet-option", "-U", "--proxy-user", "-x", "--proxy", "--preproxy",
+        "-y", "--speed-time", "-Y", "--speed-limit", "--retry", "--retry-delay", "--retry-max-time", "--max-redirs",
+        "--max-filesize", "--limit-rate", "--rate", "--proto", "--proto-default", "--proto-redir", "--noproxy",
+        "--cacert", "--capath", "--crlfile", "--cert-type", "--key-type", "--pinnedpubkey", "--ciphers", "--tls13-ciphers",
+        "--tls-max", "--curves", "--interface", "--local-port", "--dns-servers", "--doh-url", "--proxy-header",
+        "--proxy-cacert", "--proxy-cert", "--proxy-key", "--socks4", "--socks4a", "--socks5", "--socks5-hostname",
+        "--trace", "--trace-ascii", "--stderr", "--output-dir", "--etag-save", "--etag-compare", "--keepalive-time",
+        "--expect100-timeout", "--happy-eyeballs-timeout-ms", "--alt-svc", "--hsts", "--parallel-max"
     };
-
-    // Short flags that take no value, so "-sSL" can be split into its parts.
-    private const string CurlBooleanShorts = "LkKsSvifgINR#";
 
     private static ApiRequest? ParseCurl(string curlCommand, List<string> warnings)
     {
@@ -1563,11 +1785,15 @@ public static class ApiImporters
         var headers = new List<ApiKeyValue>();
         var form = new List<ApiKeyValue>();
         var data = new List<string>();
-        string jsonData = "";
-        bool hasJson = false, follow = false, head = false;
+        // Data that the command takes from a file or from standard input. Nothing is read here: API Studio runs elevated.
+        var fileData = new List<(string Path, string Field, bool Json)>();
+        var jsonData = new StringBuilder();
+        bool hasJson = false, follow = false, head = false, globOff = false, otherAuth = false, dataInQuery = false;
         string user = "", bearer = "", uploadFile = "";
         int timeout = 0;
         var notes = new List<string>();
+
+        void Skipped(string option) => notes.Add($"curl option {option} was not imported.");
 
         void ApplyFlag(string flag)
         {
@@ -1575,14 +1801,124 @@ public static class ApiImporters
             {
                 case "-L": case "--location": follow = true; break;
                 case "-I": case "--head": head = true; break;
+                case "-g": case "--globoff": globOff = true; break;
                 case "-k": case "--insecure":
                     notes.Add("curl --insecure was ignored: BruceEDR never disables certificate validation.");
                     break;
-                case "-G": case "--get":
-                    notes.Add("curl -G was ignored: data was left in the body instead of being moved into the query string.");
+                case "-G": case "--get": dataInQuery = true; break;
+                case "--digest": case "--ntlm": case "--negotiate": case "--anyauth":
+                    // Sending the same login as Basic would put the password on the wire, which the command did not.
+                    otherAuth = true;
+                    notes.Add($"curl {flag} is not supported: the login was not imported.");
                     break;
+                case "-n": case "--netrc": case "--netrc-optional": Skipped(flag); break;
                 // --compressed and the noise flags (-s, -v, -i, ...) affect curl's own
                 // output, not the request, so they are dropped silently.
+            }
+        }
+
+        void Apply(string name, string value)
+        {
+            switch (name)
+            {
+                case "-X": case "--request": method = value.Trim().ToUpperInvariant(); break;
+                case "--url": url = value; break;
+
+                case "-H": case "--header":
+                {
+                    int colon = value.IndexOf(':');
+                    if (value.StartsWith('@'))
+                        notes.Add("headers that curl would read from a file were not imported.");
+                    else if (colon > 0)
+                        headers.Add(new ApiKeyValue { Name = value[..colon].Trim(), Value = value[(colon + 1)..].Trim() });
+                    else if (value.EndsWith(';'))
+                        headers.Add(new ApiKeyValue { Name = value[..^1].Trim(), Value = "" });   // curl's "send empty header"
+                    else
+                        notes.Add("a header that is not in 'Name: value' form was ignored.");
+                    break;
+                }
+
+                case "-d": case "--data": case "--data-ascii": case "--data-binary":
+                    if (value.StartsWith('@')) fileData.Add((value[1..], "", false));
+                    else data.Add(value);
+                    break;
+
+                case "--data-raw": data.Add(value); break;
+
+                case "--data-urlencode":
+                {
+                    // curl's forms: content, =content, name=content, @file and name@file. A '=' decides before an '@'.
+                    int eq = value.IndexOf('=');
+                    int at = value.IndexOf('@');
+                    if (eq >= 0) data.Add((eq == 0 ? "" : value[..eq] + "=") + Uri.EscapeDataString(value[(eq + 1)..]));
+                    else if (at >= 0) fileData.Add((value[(at + 1)..], value[..at], false));
+                    else data.Add(Uri.EscapeDataString(value));
+                    break;
+                }
+
+                case "--json":
+                    if (value.StartsWith('@')) fileData.Add((value[1..], "", true));
+                    else { jsonData.Append(value); hasJson = true; }
+                    break;
+
+                case "-u": case "--user": user = value; break;
+                case "--oauth2-bearer": bearer = value; break;
+
+                case "-F": case "--form": case "--form-string":
+                {
+                    int eq = value.IndexOf('=');
+                    if (eq <= 0) { notes.Add("a form field that is not in 'name=value' form was ignored."); break; }
+                    string field = value[..eq], content = value[(eq + 1)..];
+                    // --form-string is literal; -F reads '@' and '<' as files and ';type=' and the like as settings of the part.
+                    if (name != "--form-string" && (content.StartsWith('@') || content.StartsWith('<')))
+                    {
+                        form.Add(new ApiKeyValue { Name = field, Enabled = false, Description = "was read from a file; not imported" });
+                        notes.Add($"form field '{field}' is a file: files are not imported or sent, so the field is disabled.");
+                        break;
+                    }
+                    if (name != "--form-string" && FormPartSettings.Match(content) is { Success: true } settings)
+                    {
+                        content = content[..settings.Index];
+                        notes.Add($"the content type or file name set on form field '{field}' was not imported.");
+                    }
+                    form.Add(new ApiKeyValue { Name = field, Value = content });
+                    break;
+                }
+
+                case "-A": case "--user-agent": headers.Add(ApiKeyValue.Of("User-Agent", value)); break;
+                case "-e": case "--referer": headers.Add(ApiKeyValue.Of("Referer", value)); break;
+                case "-r": case "--range": headers.Add(ApiKeyValue.Of("Range", "bytes=" + value)); break;
+
+                case "-b": case "--cookie":
+                    // Without a '=' curl takes the value for the name of a cookie file.
+                    if (value.Contains('=')) headers.Add(ApiKeyValue.Of("Cookie", value));
+                    else notes.Add("cookies that curl would read from a file were not imported.");
+                    break;
+
+                case "-m": case "--max-time":
+                    if (double.TryParse(value, System.Globalization.NumberStyles.Float,
+                                        System.Globalization.CultureInfo.InvariantCulture, out double secs) && secs > 0)
+                        timeout = (int)Math.Clamp(Math.Ceiling(secs), 1, 3600);
+                    break;
+
+                case "-T": case "--upload-file":
+                    if (value is "-" or ".") notes.Add("the upload comes from standard input and was not imported.");
+                    else uploadFile = value;
+                    break;
+
+                case "-K": case "--config": case "--netrc-file":
+                    notes.Add($"curl option {name} reads a file, which was not read: what it holds is missing from the request.");
+                    break;
+
+                case "--cert": case "-E": case "--key": case "--pass":
+                    notes.Add("the client certificate of the command was not imported.");
+                    break;
+
+                case "-C": case "--continue-at": case "-z": case "--time-cond": case "--url-query": case "--aws-sigv4":
+                case "--request-target": case "--variable": case "--resolve": case "--connect-to": case "--unix-socket":
+                case "--abstract-unix-socket":
+                    Skipped(name);
+                    break;
             }
         }
 
@@ -1594,13 +1930,12 @@ public static class ApiImporters
             if (tok[0] != '-' || tok == "-")
             {
                 if (url is null) url = tok;
-                else warnings.Add($"the curl command lists more than one URL; only '{url}' was imported");
+                else warnings.Add("the curl command lists more than one URL; only the first one was imported");
                 continue;
             }
 
             string name = tok;
-            string attached = "";
-            bool hasAttached = false;
+            string? attached = null;
 
             if (tok.StartsWith("--", StringComparison.Ordinal))
             {
@@ -1609,81 +1944,33 @@ public static class ApiImporters
                 {
                     name = tok[..eq];
                     attached = tok[(eq + 1)..];
-                    hasAttached = true;
                 }
             }
-            else if (tok.Length > 2 && CurlValueFlags.Contains(tok[..2]))
+            else
             {
-                // curl allows the value to be glued on: -H'X: y', -XPOST.
-                name = tok[..2];
-                attached = tok[2..];
-                hasAttached = true;
-            }
-            else if (tok.Length > 2 && tok.Skip(1).All(c => CurlBooleanShorts.IndexOf(c) >= 0))
-            {
-                foreach (char c in tok[1..]) ApplyFlag("-" + c);
-                continue;
-            }
-
-            string value = "";
-            if (CurlValueFlags.Contains(name))
-            {
-                if (hasAttached) value = attached;
-                else if (i + 1 < tokens.Count) value = tokens[++i];
-                else { warnings.Add($"curl option {name} has no value and was ignored"); continue; }
-            }
-            else { ApplyFlag(name); continue; }
-
-            switch (name)
-            {
-                case "-X": case "--request": method = value.Trim().ToUpperInvariant(); break;
-                case "--url": url = value; break;
-
-                case "-H": case "--header":
+                // Short options can be written together (-sSLo file, -sX POST): the first one that takes a value uses the
+                // rest of the word, or else the next word.
+                name = "";
+                for (int k = 1; k < tok.Length; k++)
                 {
-                    int colon = value.IndexOf(':');
-                    if (colon > 0)
-                        headers.Add(new ApiKeyValue { Name = value[..colon].Trim(), Value = value[(colon + 1)..].Trim() });
-                    else if (value.EndsWith(";", StringComparison.Ordinal))
-                        headers.Add(new ApiKeyValue { Name = value[..^1].Trim(), Value = "" });   // curl's "send empty header"
-                    else
-                        warnings.Add($"header '{value}' is not in 'Name: value' form and was ignored");
+                    string flag = "-" + tok[k];
+                    if (!CurlValueFlags.Contains(flag)) { ApplyFlag(flag); continue; }
+                    name = flag;
+                    if (k + 1 < tok.Length) attached = tok[(k + 1)..];
                     break;
                 }
-
-                case "-d": case "--data": case "--data-raw":
-                case "--data-binary": case "--data-ascii": case "--data-urlencode":
-                    data.Add(value);
-                    break;
-
-                case "--json": jsonData = value; hasJson = true; break;
-
-                case "-u": case "--user": user = value; break;
-                case "--oauth2-bearer": bearer = value; break;
-
-                case "-F": case "--form":
-                {
-                    int eq = value.IndexOf('=');
-                    if (eq <= 0) { warnings.Add($"form field '{value}' is not in 'name=value' form and was ignored"); break; }
-                    form.Add(new ApiKeyValue { Name = value[..eq], Value = value[(eq + 1)..] });
-                    break;
-                }
-
-                case "-A": case "--user-agent": headers.Add(ApiKeyValue.Of("User-Agent", value)); break;
-                case "-b": case "--cookie": headers.Add(ApiKeyValue.Of("Cookie", value)); break;
-                case "-e": case "--referer": headers.Add(ApiKeyValue.Of("Referer", value)); break;
-
-                case "-m": case "--max-time":
-                    if (double.TryParse(value, System.Globalization.NumberStyles.Float,
-                                        System.Globalization.CultureInfo.InvariantCulture, out double secs) && secs > 0)
-                        timeout = (int)Math.Clamp(Math.Ceiling(secs), 1, 3600);
-                    break;
-
-                case "-T": case "--upload-file": uploadFile = value; break;
+                if (name.Length == 0) continue;
             }
+
+            if (!CurlValueFlags.Contains(name)) { ApplyFlag(name); continue; }
+            if (attached is not null) Apply(name, attached);
+            else if (i + 1 < tokens.Count) Apply(name, tokens[++i]);
+            else warnings.Add($"curl option {name} has no value and was ignored");
         }
 
         if (url is null) return null;
+        // curl reads [] and {} in an address as patterns, so a browser writes \[ \] \{ \} where it means the character.
+        if (!globOff) url = GlobEscape.Replace(url, "$1");
         if (url.IndexOf("://", StringComparison.Ordinal) < 0)
         {
             // curl would default to http. BruceEDR defaults to https instead: a silent
@@ -1691,21 +1978,75 @@ public static class ApiImporters
             url = "https://" + url.TrimStart('/');
             notes.Add("the URL had no scheme; https:// was assumed (curl would have used http://).");
         }
+        url = SplitLogin(url, out string login);
+
+        string contentType = headers.FirstOrDefault(h =>
+            string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase))?.Value ?? "";
+        if (dataInQuery)
+        {
+            // curl -G sends the data as the query of the address, and the request stays a GET.
+            if (data.Count > 0) url = WithQuery(url, string.Join("&", data));
+            if (fileData.Count > 0)
+                notes.Add("data that curl would read from a file or from standard input was not read and is missing from the address.");
+            data.Clear();
+            fileData.Clear();
+        }
+        bool hasData = data.Count > 0 || hasJson || fileData.Count > 0;
 
         var body = ApiBody.None;
         if (uploadFile.Length > 0)
+        {
             body = new ApiBody { Kind = ApiBodyKind.File, FilePath = uploadFile };
+            notes.Add(FileBodyNote);
+        }
         else if (form.Count > 0)
             body = new ApiBody { Kind = ApiBodyKind.Multipart, Form = form };
-        else if (hasJson)
-            body = ApiBody.Json(jsonData);
-        else if (data.Count > 0)
-            body = CurlDataBody(string.Join("&", data), headers);
+        else if (data.Count == 0 && !hasJson && fileData is [{ Field: "", Path: not "-" } only])
+        {
+            body = new ApiBody
+            {
+                Kind = ApiBodyKind.File,
+                FilePath = only.Path,
+                ContentType = contentType.Length > 0 ? contentType
+                    : only.Json ? "application/json" : "application/x-www-form-urlencoded"
+            };
+            notes.Add(FileBodyNote + " It is sent as it is, line breaks included.");
+        }
+        else
+        {
+            if (hasJson)
+                body = ApiBody.Json(jsonData.ToString());
+            else if (data.Count > 0)
+                body = CurlDataBody(string.Join("&", data), contentType, notes);
+
+            if (fileData.Count > 0)
+            {
+                notes.Add("data that curl would read from a file or from standard input was not read and is missing from the body.");
+                var missing = fileData.Where(f => f.Field.Length > 0).Select(f => new ApiKeyValue
+                {
+                    Name = f.Field,
+                    Enabled = false,
+                    Description = "was read from a file; not imported"
+                }).ToList();
+                if (body.Kind == ApiBodyKind.UrlEncoded || (body.Kind == ApiBodyKind.None && missing.Count > 0))
+                    body = new ApiBody { Kind = ApiBodyKind.UrlEncoded, Form = body.Form.Concat(missing).ToList() };
+                else if (body.Kind == ApiBodyKind.None)
+                    body = new ApiBody { Kind = ApiBodyKind.Raw, ContentType = "application/x-www-form-urlencoded" };
+            }
+        }
+
+        // The cmd form of "Copy as cURL" writes every line break the same way; a multipart body only works with CR LF.
+        if (IsCmdQuoted(curlCommand) && body.Kind == ApiBodyKind.Raw &&
+            contentType.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase))
+            body = body with { Text = body.Text.ReplaceLineEndings("\r\n") };
+
+        if (hasJson && !headers.Any(h => string.Equals(h.Name, "Accept", StringComparison.OrdinalIgnoreCase)))
+            headers.Add(ApiKeyValue.Of("Accept", "application/json"));
 
         string resolvedMethod = method
             ?? (head ? "HEAD"
                 : uploadFile.Length > 0 ? "PUT"
-                : body.Kind != ApiBodyKind.None ? "POST"
+                : body.Kind != ApiBodyKind.None || hasData ? "POST"
                 : "GET");
 
         var auth = ApiAuth.None;
@@ -1713,13 +2054,18 @@ public static class ApiImporters
             auth = new ApiAuth { Kind = ApiAuthKind.Bearer, Token = bearer };
         else if (user.Length > 0)
         {
-            int colon = user.IndexOf(':');
-            auth = new ApiAuth
+            if (!otherAuth) auth = BasicLogin(user);
+        }
+        else if (login.Length > 0 && !otherAuth &&
+                 !headers.Any(h => string.Equals(h.Name, "Authorization", StringComparison.OrdinalIgnoreCase)))
+        {
+            var written = BasicLogin(login);
+            auth = written with
             {
-                Kind = ApiAuthKind.Basic,
-                Username = colon >= 0 ? user[..colon] : user,
-                Password = colon >= 0 ? user[(colon + 1)..] : ""
+                Username = Uri.UnescapeDataString(written.Username),
+                Password = Uri.UnescapeDataString(written.Password)
             };
+            notes.Add("the login written in the address was moved into Basic authentication.");
         }
 
         foreach (var n in notes) warnings.Add(n);
@@ -1740,11 +2086,51 @@ public static class ApiImporters
         };
     }
 
-    private static ApiBody CurlDataBody(string text, List<ApiKeyValue> headers)
-    {
-        string ct = headers.FirstOrDefault(h =>
-            string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase))?.Value ?? "";
+    private const string FileBodyNote =
+        "the body comes from a file the command names: the file was not read, and it is only sent when it is under api.studio.fileBodyRoot.";
 
+    private static readonly Regex FormPartSettings = new(";\\s*(type|filename|headers|encoder)=",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex GlobEscape = new(@"\\([\[\]{}])", RegexOptions.CultureInvariant);
+
+    private static ApiAuth BasicLogin(string login)
+    {
+        int colon = login.IndexOf(':');
+        return new ApiAuth
+        {
+            Kind = ApiAuthKind.Basic,
+            Username = colon >= 0 ? login[..colon] : login,
+            Password = colon >= 0 ? login[(colon + 1)..] : ""
+        };
+    }
+
+    /// <summary>Takes "user:password@" out of an address: curl sends it as Basic authentication, the API client does not.</summary>
+    /// <summary>The address with more query text, before its fragment. A '#' in the text would start one, so it is encoded.</summary>
+    private static string WithQuery(string url, string query)
+    {
+        int hash = url.IndexOf('#');
+        string head = hash < 0 ? url : url[..hash];
+        string separator = !head.Contains('?') ? "?" : head.EndsWith('?') || head.EndsWith('&') ? "" : "&";
+        return head + separator + query.Replace("#", "%23", StringComparison.Ordinal) + (hash < 0 ? "" : url[hash..]);
+    }
+
+    private static string SplitLogin(string url, out string login)
+    {
+        login = "";
+        int scheme = url.IndexOf("://", StringComparison.Ordinal);
+        if (scheme < 0) return url;
+        int from = scheme + 3;
+        int to = url.IndexOfAny(new[] { '/', '?', '#' }, from);
+        if (to < 0) to = url.Length;
+        int at = url.AsSpan(from, to - from).LastIndexOf('@');
+        if (at < 0) return url;
+        login = url.Substring(from, at);
+        return url[..from] + url[(from + at + 1)..];
+    }
+
+    private static ApiBody CurlDataBody(string text, string ct, List<string> notes)
+    {
         if (ct.IndexOf("json", StringComparison.OrdinalIgnoreCase) >= 0 ||
             (ct.Length == 0 && LooksLikeJson(text)))
             return new ApiBody { Kind = ApiBodyKind.Json, Text = text };
@@ -1753,19 +2139,12 @@ public static class ApiImporters
         // pair list becomes a real form; anything else is kept as raw bytes.
         if (ct.Length == 0 || ct.IndexOf("x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) >= 0)
         {
-            var form = new List<ApiKeyValue>();
-            bool wellFormed = text.Length > 0;
-            foreach (var pair in text.Split('&'))
+            if (TryFormFields(text, out var form))
             {
-                int eq = pair.IndexOf('=');
-                if (eq <= 0) { wellFormed = false; break; }
-                form.Add(new ApiKeyValue
-                {
-                    Name = Uri.UnescapeDataString(pair[..eq]),
-                    Value = Uri.UnescapeDataString(pair[(eq + 1)..])
-                });
+                if (text.Split('&', '=').Any(p => p.Contains("{{", StringComparison.Ordinal) && p.Contains('+')))
+                    notes.Add("a + next to a {{variable}} in the form data was kept as a plus sign, not read as a blank.");
+                return new ApiBody { Kind = ApiBodyKind.UrlEncoded, Form = form };
             }
-            if (wellFormed) return new ApiBody { Kind = ApiBodyKind.UrlEncoded, Form = form };
         }
 
         return new ApiBody
@@ -1777,12 +2156,89 @@ public static class ApiImporters
     }
 
     /// <summary>
-    /// Splits a POSIX-sh style command line. Handles single quotes (literal), double
-    /// quotes (with backslash escapes) and backslash/caret line continuations, which is
-    /// everything "Copy as cURL" emits. It is not a shell: no expansion, no substitution.
+    /// Splits form data into decoded fields. False when a field has no name or no '=', or holds an escape that a text field
+    /// cannot carry: the text then has to be sent as it is. A part with a {{variable}} keeps its '+', because the curl export
+    /// writes such a value without encoding it.
+    /// </summary>
+    private static bool TryFormFields(string text, out List<ApiKeyValue> form)
+    {
+        form = new List<ApiKeyValue>();
+        if (text.Length == 0) return false;
+        foreach (var pair in text.Split('&'))
+        {
+            int eq = pair.IndexOf('=');
+            if (eq <= 0) return false;
+            string? name = DecodePart(pair[..eq]), value = DecodePart(pair[(eq + 1)..]);
+            if (name is null || value is null) return false;
+            form.Add(new ApiKeyValue { Name = name, Value = value });
+        }
+        return true;
+
+        static string? DecodePart(string s) => PercentDecode(s, plusIsBlank: !s.Contains("{{", StringComparison.Ordinal));
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>Decodes %XX; null when a '%' is not an escape or the bytes are not UTF-8, so nothing is changed silently.</summary>
+    private static string? PercentDecode(string s, bool plusIsBlank)
+    {
+        if (plusIsBlank) s = s.Replace('+', ' ');
+        if (s.IndexOf('%') < 0) return s;
+        var bytes = new List<byte>(s.Length);
+        int plain = 0;
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (s[i] != '%') continue;
+            if (i + 2 >= s.Length || !char.IsAsciiHexDigit(s[i + 1]) || !char.IsAsciiHexDigit(s[i + 2])) return null;
+            bytes.AddRange(Encoding.UTF8.GetBytes(s[plain..i]));
+            bytes.Add(Convert.ToByte(s.Substring(i + 1, 2), 16));
+            i += 2;
+            plain = i + 1;
+        }
+        bytes.AddRange(Encoding.UTF8.GetBytes(s[plain..]));
+        try { return StrictUtf8.GetString(bytes.ToArray()); }
+        catch (DecoderFallbackException) { return null; }
+    }
+
+    /// <summary>
+    /// True for the Windows form of "Copy as cURL", where the quotes themselves are escaped for cmd (^"). Only the first
+    /// quote of the command decides, so a ^" inside a quoted value changes nothing.
+    /// </summary>
+    private static bool IsCmdQuoted(string command)
+    {
+        int quote = command.AsSpan().IndexOfAny('"', '\'');
+        return quote > 0 && command[quote] == '"' && command[quote - 1] == '^';
+    }
+
+    /// <summary>Undoes cmd's escaping: ^x is x, ^ before a line end joins the lines, ^ before two line ends is one.</summary>
+    private static string UndoCmdCarets(string command)
+    {
+        static int LineEnd(string s, int at) =>
+            at >= s.Length ? 0 : s[at] == '\n' ? 1 : s[at] == '\r' && at + 1 < s.Length && s[at + 1] == '\n' ? 2 : 0;
+
+        var sb = new StringBuilder(command.Length);
+        for (int i = 0; i < command.Length; i++)
+        {
+            if (command[i] != '^') { sb.Append(command[i]); continue; }
+            if (++i >= command.Length) break;
+            int first = LineEnd(command, i);
+            if (first == 0) { sb.Append(command[i]); continue; }
+            int second = LineEnd(command, i + first);
+            sb.Append(second > 0 ? '\n' : ' ');
+            i += first + second - 1;
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Splits a command line: single quotes (literal), $'...' (with its escapes), double quotes (backslash escapes, and ""
+    /// for a quote as Windows writes it), backslash/caret line continuations, # comments and the caret escaping of the cmd
+    /// form of "Copy as cURL". It is not a shell: no expansion, no substitution.
     /// </summary>
     internal static List<string> TokenizeShell(string command)
     {
+        if (IsCmdQuoted(command)) command = UndoCmdCarets(command);
+
         var tokens = new List<string>();
         var cur = new StringBuilder();
         bool started = false;   // distinguishes an empty quoted token from no token at all
@@ -1808,6 +2264,20 @@ public static class ApiImporters
                 continue;
             }
 
+            // A comment, such as the header lines of BruceEDR's own curl export.
+            if (c == '#' && !started)
+            {
+                while (i < command.Length && command[i] != '\n') i++;
+                continue;
+            }
+
+            if (c == '$' && i + 1 < command.Length && command[i + 1] == '\'')
+            {
+                started = true;
+                i = ReadAnsiQuoted(command, i + 2, cur);
+                continue;
+            }
+
             if (c == '\'')
             {
                 started = true;
@@ -1821,8 +2291,19 @@ public static class ApiImporters
             {
                 started = true;
                 i++;
-                while (i < command.Length && command[i] != '"')
+                int from = cur.Length;
+                while (i < command.Length)
                 {
+                    if (command[i] == '"')
+                    {
+                        if (i + 1 >= command.Length || command[i + 1] != '"') break;
+                        // In bash "$HOST""/path" is two parts side by side. A quoted part that is only a variable is taken for
+                        // that; anywhere else "" is Windows' way of writing a quote.
+                        if (LoneVariable.IsMatch(cur.ToString(from, cur.Length - from))) break;
+                        cur.Append('"');
+                        i += 2;
+                        continue;
+                    }
                     if (command[i] == '\\' && i + 1 < command.Length)
                     {
                         char next = command[i + 1];
@@ -1851,6 +2332,47 @@ public static class ApiImporters
 
         if (started) tokens.Add(cur.ToString());
         return tokens;
+    }
+
+    private static readonly Regex LoneVariable = new(@"^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$", RegexOptions.CultureInvariant);
+
+    /// <summary>Reads the inside of bash's $'...' from <paramref name="i"/> and returns the position after its closing quote.</summary>
+    private static int ReadAnsiQuoted(string s, int i, StringBuilder cur)
+    {
+        var bytes = new List<byte>();   // \xHH are bytes; a run of them is one piece of UTF-8
+        void Flush()
+        {
+            if (bytes.Count == 0) return;
+            cur.Append(Encoding.UTF8.GetString(bytes.ToArray()));
+            bytes.Clear();
+        }
+        int Hex(int most)
+        {
+            int value = -1;
+            for (int n = 0; n < most && i < s.Length && char.IsAsciiHexDigit(s[i]); n++, i++)
+                value = Math.Max(value, 0) * 16 + Convert.ToInt32(s.Substring(i, 1), 16);
+            return value;
+        }
+
+        while (i < s.Length && s[i] != '\'')
+        {
+            if (s[i] != '\\' || i + 1 >= s.Length) { Flush(); cur.Append(s[i++]); continue; }
+            char e = s[i + 1];
+            i += 2;
+            if (e == 'x' && Hex(2) is >= 0 and var b) { bytes.Add((byte)b); continue; }
+            Flush();
+            if (e == 'u' && Hex(4) is >= 0 and var u) { cur.Append((char)u); continue; }
+            switch (e)
+            {
+                case 'n': cur.Append('\n'); break;
+                case 'r': cur.Append('\r'); break;
+                case 't': cur.Append('\t'); break;
+                case '\\' or '\'' or '"' or '?': cur.Append(e); break;
+                default: cur.Append('\\').Append(e); break;
+            }
+        }
+        Flush();
+        return i < s.Length ? i + 1 : i;
     }
 }
 

@@ -92,6 +92,70 @@ public sealed class KernelSupervisorTests
     }
 
     [Fact]
+    public void A_Driver_The_Config_Relies_On_Is_Looked_For_And_Armed_When_It_Is_Loaded_Later()
+    {
+        // A PC restarted with the driver installed: it is demand start, so the service finds no port, and it used to give up for good.
+        using var h = new Harness();
+        h.Connects.Enqueue(KernelConnect.NotLoaded);
+        h.Connects.Enqueue(KernelConnect.NotLoaded);
+        h.Connects.Enqueue(KernelConnect.Connected);
+
+        Assert.True(h.Sup.Start(keepLooking: true));
+        h.Finish();
+
+        var warn = Assert.Single(h.Warns);
+        Assert.Contains("not loaded", warn);
+        Assert.Contains("fltmc load BruceFilter", warn);
+        Assert.Equal(new double[] { 5, 10 }, h.Delays.Select(d => d.TotalSeconds).ToArray());
+        Assert.Same(Assert.Single(h.Armed), h.Sup.Current);
+        Assert.All(h.Ports.Take(2), p => Assert.True(p.Disposed));
+        Assert.Contains(h.Infos, m => m.Contains("connected to the BruceFilter driver"));
+        Assert.DoesNotContain(h.Infos, m => m.Contains("RESTORED"));   // there was nothing to restore
+
+        // From here on it is a link like any other: a loss is warned about and mended.
+        h.Armed[0].Lost!("the driver closed the port");
+        h.Finish();
+        Assert.Equal(2, h.Armed.Count);
+        Assert.Contains("connection to the BruceFilter driver was lost", h.Warns[1]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_Driver_That_Refuses_This_Process_Is_Not_Asked_Again(bool loadedLater)
+    {
+        // The desktop app and --console run as the user, and the port admits SYSTEM only: asking again changes nothing.
+        using var h = new Harness();
+        if (loadedLater) h.Connects.Enqueue(KernelConnect.NotLoaded);
+        h.Connects.Enqueue(KernelConnect.Refused);
+
+        Assert.Equal(loadedLater, h.Sup.Start(keepLooking: true));
+        if (loadedLater) h.Finish();
+        else Assert.Null(h.Sup.Loop);
+
+        Assert.Equal(loadedLater ? 2 : 1, h.Ports.Count);
+        Assert.All(h.Ports, p => Assert.True(p.Disposed));
+        Assert.Equal(loadedLater ? 1 : 0, h.Warns.Count);
+        Assert.Empty(h.Armed);
+        Assert.Null(h.Sup.Current);
+    }
+
+    [Fact]
+    public async Task Dispose_Ends_The_Search_For_A_Driver_That_Never_Came()
+    {
+        var h = new Harness { HangDelays = true };
+        h.Connects.Enqueue(KernelConnect.NotLoaded);
+        Assert.True(h.Sup.Start(keepLooking: true));
+        var loop = h.Sup.Loop!;
+
+        h.Dispose();
+
+        await loop.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Single(h.Ports);
+        Assert.Empty(h.Armed);
+    }
+
+    [Fact]
     public void A_Connected_Driver_Is_Armed_Once_And_Nothing_Is_Warned()
     {
         using var h = new Harness();

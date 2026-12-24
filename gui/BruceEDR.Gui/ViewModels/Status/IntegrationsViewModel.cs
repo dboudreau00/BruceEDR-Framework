@@ -48,9 +48,11 @@ public sealed record IntegrationsFacts
     /// </summary>
     public bool BridgeInstalled { get; init; } = true;
     public bool ForwarderInstalled { get; init; } = true;
+    /// <summary>The Forwarder's status file is fresh. Installed but stopped, it sends nothing.</summary>
+    public bool ForwarderRunning { get; init; } = true;
 }
 
-/// <summary>One sample service as the page shows it. <paramref name="UsedToday"/> is null when no engine runs in this app to count.</summary>
+/// <summary>One sample service as the page shows it. <paramref name="UsedToday"/> is null when nothing here can tell: the AvBridge companion counts.</summary>
 public sealed record SampleServiceFacts(SampleService Service, SampleServiceState State, string Problem, int? UsedToday);
 
 /// <summary>The four switches of <c>integrations.scan</c> the page edits.</summary>
@@ -623,9 +625,10 @@ public sealed class IntegrationsViewModel : ScoutObservable
             "tcp" => "Not encrypted (TCP).",
             _ => "Not encrypted (UDP), and nothing confirms that an event arrived.",
         };
-        // Since 3.9 syslog and the webhook are sent by the Forwarder companion: switched on without it, nothing leaves this PC.
-        bool sent = f.ForwarderInstalled;
-        string notSent = CompanionWords.ForwarderMissing + CompanionWords.AddIt("Forwarder") + ". ";
+        // Since 3.9 syslog and the webhook are sent by the Forwarder companion: switched on without it, or while it is stopped, nothing leaves this PC.
+        bool sent = f.ForwarderInstalled && f.ForwarderRunning;
+        string notSent = f.ForwarderInstalled ? CompanionWords.Forwarder(CompanionState.NotRunning).Text + " "
+            : CompanionWords.ForwarderMissing + CompanionWords.AddIt("Forwarder") + ". ";
         Outputs.Add(new OutputStateRow("Syslog", $"{s.Protocol} {s.Host}:{s.Port}", s.Enabled,
             s.Enabled ? (sent ? syslog : notSent + syslog) : "Switched off. Settings, Alert forwarding turns it on.", sent));
 

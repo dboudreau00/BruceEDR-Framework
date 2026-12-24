@@ -53,6 +53,79 @@ public sealed class RunningFileTests : IDisposable
     private static DateTime Created(Process p) => ContainmentGuard.CreatedUtc(p.Id)!.Value;
     private static string Sha(string file) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));
 
+    /// <summary>A signed program of this PC under a name of its own, running; null when a copy of none counts as signed here.</summary>
+    private Process? StartSigned(string name)
+    {
+        File.Copy(Ping, At(name));
+        if (AuthenticodeVerifier.Inspect(At(name)).State != SignatureState.Signed) return null;
+        var child = Process.Start(new ProcessStartInfo(At(name), "-n 120 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+        _children.Add(child);
+        Assert.True(SpinWait.SpinUntil(() => ResponseManager.IsFrozen(child.Id) == false, 10_000));
+        return child;
+    }
+
+    [Fact]
+    public void A_signature_counts_for_a_process_only_when_its_own_file_carries_it()
+    {
+        // While its signature was read, a program could put a genuine file at its path and its own back afterwards: the path was the
+        // same before and after. What is read then is the genuine file, for a process that is not running it.
+        var evil = StartUnsigned("evil.exe");
+        var genuine = StartSigned("genuine.exe");
+        if (genuine is null) return;
+        var ofEvil = RunningImageFile.Of(evil.Id)!;
+
+        Assert.Equal((SignatureState.Unverified, (string?)null), AuthenticodeVerifier.Inspect(At("genuine.exe"), ofEvil));
+        Assert.True(ofEvil.WasAnother);
+        Assert.Equal(SignatureState.NotSigned, AuthenticodeVerifier.Inspect(At("evil.exe"), RunningImageFile.Of(evil.Id)).State);
+
+        var ofGenuine = RunningImageFile.Of(genuine.Id)!;
+        Assert.Equal(SignatureState.Signed, AuthenticodeVerifier.Inspect(At("genuine.exe"), ofGenuine).State);
+        Assert.False(ofGenuine.WasAnother);
+    }
+
+    [Fact]
+    public void A_file_that_may_be_read_and_not_executed_in_a_folder_a_user_can_write_is_not_taken_for_the_process()
+    {
+        // The way out of the comparison: the genuine file put at the path gets an access list that refuses the handle the kernel wants.
+        var genuine = StartSigned("genuine.exe");
+        if (genuine is null) return;
+        var file = new FileInfo(At("genuine.exe"));
+        var access = file.GetAccessControl();
+        access.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+            System.Security.AccessControl.FileSystemRights.ExecuteFile, System.Security.AccessControl.AccessControlType.Deny));
+        file.SetAccessControl(access);
+        Assert.Equal(SignatureState.Unverified, AuthenticodeVerifier.Inspect(At("genuine.exe"), RunningImageFile.Of(genuine.Id)).State);
+    }
+
+    [Fact]
+    public void An_ordinary_signed_program_keeps_its_standing_from_the_file_and_from_the_cache_and_when_it_is_renamed()
+    {
+        var child = StartSigned("tool.exe");
+        if (child is null) return;
+        Assert.True(ImageStanding.Of(0, At("tool.exe")).Signed);   // read by path alone first: not enough for the running one, which is read itself
+        for (int i = 0; i < 3; i++)
+        {
+            var standing = ImageStanding.Of(child.Id, "");
+            Assert.True(standing.Signed, standing.Describe());
+        }
+        File.Move(At("tool.exe"), At("renamed.exe"));
+        Assert.True(ImageStanding.Of(child.Id, "").Signed);
+    }
+
+    [Fact]
+    public void The_question_is_answered_for_a_file_and_left_open_for_a_process_that_is_gone()
+    {
+        var evil = StartUnsigned("one.exe");
+        File.Copy(At("one.exe"), At("same-bytes.exe"));
+        using var own = File.OpenHandle(At("one.exe"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var copy = File.OpenHandle(At("same-bytes.exe"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var created = Created(evil);
+        Assert.True(RunningImageFile.Compare(evil.Id, created, own, out _));
+        Assert.False(RunningImageFile.Compare(evil.Id, created, copy, out _));
+        Assert.Null(RunningImageFile.Compare(evil.Id, created.AddSeconds(-30), copy, out _));   // another process has the pid now
+        Assert.Null(RunningImageFile.Compare(3_930_000, null, copy, out _));
+    }
+
     [Fact]
     public void A_program_that_renamed_its_running_file_is_still_suspended_released_and_ended()
     {

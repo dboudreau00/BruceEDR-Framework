@@ -129,14 +129,14 @@ public sealed class GuiExceptionTruthTests : IDisposable
     {
         var plan = ProgramAllow.Plan(UserTool, "tool.exe", new LargeFile(), Today);
         Assert.Null(plan.Entry);
-        Assert.Contains("over 64 MB", plan.Refusal);
+        Assert.Contains("over 1 GB", plan.Refusal);
 
         var editor = new RuleExceptionEditor(new ExceptionTarget
         {
             ProcessName = "tool.exe", ImagePath = UserTool, Score = 60, WarnAt = 50, Reasons = new[] { ("a-rule", 60, "A") },
         }, _config, new LargeFile(), Today);
         Assert.False(editor.CanSave);
-        Assert.Contains("over 64 MB", editor.Problem);
+        Assert.Contains("over 1 GB", editor.Problem);
 
         string big = Path.Combine(_dir, "big.exe");
         using (var file = File.Create(big)) file.SetLength(DetectionExceptionList.MaxHashedBytes + 1);

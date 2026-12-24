@@ -9,6 +9,8 @@ namespace BruceEDR.Companions;
 /// <summary>What the core answered to something a companion asked.</summary>
 public readonly record struct CompanionResult(bool Ok, string Message)
 {
+    /// <summary>Not done only for want of room: the same request is taken when it comes again.</summary>
+    public bool Again { get; init; }
     public static CompanionResult Success(string message) => new(true, message);
     public static CompanionResult Fail(string message) => new(false, message);
 }
@@ -150,6 +152,8 @@ public sealed class CompanionHub : IEventSink
     private readonly object _gate = new();
     private readonly Entry?[] _ring;
     private readonly long _base;
+    private readonly string _run = Guid.NewGuid().ToString("N");
+    private readonly LogBackoff _secondCopies;
     private long _last;
 
     private readonly object _clientsGate = new();
@@ -176,6 +180,7 @@ public sealed class CompanionHub : IEventSink
         WriteTimeout = options.WriteTimeout;
         Backend = backend;
         _millis = options.Millis ?? (() => Environment.TickCount64);
+        _secondCopies = new LogBackoff(TimeSpan.FromHours(1), TimeSpan.FromHours(1), _millis);
         _security = options.Security ?? CompanionPipe.ForThisProcess();
         _capacity = Math.Clamp(options.EventBuffer, 16, 1_000_000);
         _ring = new Entry?[_capacity];
@@ -230,6 +235,14 @@ public sealed class CompanionHub : IEventSink
     /// </summary>
     public Func<IEnumerable<BruceEvent>>? Earlier { get; set; }
 
+    /// <summary>Where the core keeps the name of its last run (<c>companions\core.run</c>). Set before <see cref="Start"/>; null keeps none.</summary>
+    public CompanionCursorStore? RunMemory { get; set; }
+
+    private string? _previousRun;
+    private bool _runUnsaved;
+
+    private void SaveRun() => _runUnsaved = RunMemory is { } memory && !memory.TryWriteRun(_run, out _);
+
     private bool Open(bool first)
     {
         if (_running) return true;
@@ -248,6 +261,8 @@ public sealed class CompanionHub : IEventSink
             return false;
         }
         _problem = null;
+        _previousRun = RunMemory?.ReadRun();
+        SaveRun();
         try
         {
             foreach (var e in Earlier?.Invoke() ?? Array.Empty<BruceEvent>())
@@ -280,6 +295,7 @@ public sealed class CompanionHub : IEventSink
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         lock (_startGate) { _retry?.Dispose(); _running = false; }
+        if (_runUnsaved) SaveRun();      // a program held the file at the start, or the first companion made the folder only since
         // Tell the companions that are connected, through their own writer so no frame is cut in two, and give them a moment.
         foreach (var c in _clients) SendBye(c, "the core is stopping");
         var deadline = Stopwatch.StartNew();
@@ -485,7 +501,14 @@ public sealed class CompanionHub : IEventSink
             c.Pid = hi.Pid;
             c.Command = hi.Command;
             where = $"companion '{c.Name}' (pid {c.Pid})";
-            Register(c);
+            if (Register(c) is { } holder)
+            {
+                Interlocked.Increment(ref _refused);
+                string taken = $"another copy of '{c.Name}' (pid {holder}) is running and connected already, so this one (pid {c.Pid}) is not let in";
+                if (_secondCopies.ShouldLog(out _)) _o.Warn?.Invoke($"companion hub: {taken}. Stop one of the two. This is said at most once an hour");
+                await TryBye(c, taken, taken: true).ConfigureAwait(false);
+                return;
+            }
             if (Interlocked.Exchange(ref _anyConnected, 1) == 0)
             {
                 try { FirstConnection?.Invoke(); }
@@ -496,7 +519,7 @@ public sealed class CompanionHub : IEventSink
             lock (_gate) { seq = _last; firstSeq = OldestLocked(); }
             SendControl(c, CompanionCodec.EncodeFrame(new WelcomeMessage
             {
-                ServerVersion = _o.ServerVersion, Seq = seq, Ring = _capacity, First = firstSeq
+                ServerVersion = _o.ServerVersion, Seq = seq, Ring = _capacity, First = firstSeq, Run = _run, RunStart = _base, PreviousRun = _previousRun
             }));
             _o.Log?.Invoke($"companion hub: {where} connected, version {c.Version}");
             writer = Task.Run(() => WriterLoop(c));
@@ -553,13 +576,18 @@ public sealed class CompanionHub : IEventSink
     /// <summary>
     /// A newer connection takes the place of the older one of the same companion. A command and the service of that companion are two:
     /// each used to put the other out, over and over until the command ended, and what either had to say then was often lost.
+    /// Two copies of the companion itself did the same, and a SIEM got every event twice: while the program that holds the place still runs,
+    /// a second one is turned away and the holder's process id is returned. A program that is gone holds no place, whatever its connection
+    /// looks like, so the service that is started after it is let in at once; one that hangs loses it with the idle time.
     /// </summary>
-    private void Register(Client c)
+    private int? Register(Client c)
     {
         Client? replaced = null;
         lock (_clientsGate)
         {
             replaced = _clients.FirstOrDefault(x => x.Registered && x.Name == c.Name && x.Command == c.Command);
+            if (replaced is { Command: false, Disposed: 0 } && replaced.Pid != c.Pid && CompanionStatusFile.ProcessExists(replaced.Pid, replaced.ConnectedUtc))
+                return replaced.Pid;
             var list = _clients.Where(x => x != replaced).ToList();
             c.Registered = true;
             list.Add(c);
@@ -571,6 +599,7 @@ public sealed class CompanionHub : IEventSink
             replaced.ByeReason = "replaced by a newer connection from the same companion";
             EndClient(replaced, replaced.ByeReason);
         }
+        return null;
     }
 
     private void Unregister(Client c)
@@ -589,12 +618,12 @@ public sealed class CompanionHub : IEventSink
         try { c.Stream.Dispose(); } catch { }
     }
 
-    private async Task TryBye(Client c, string reason)
+    private async Task TryBye(Client c, string reason, bool taken = false)
     {
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            await CompanionFrames.WriteAsync(c.Stream, CompanionCodec.EncodeFrame(new ByeMessage { Reason = reason }), cts.Token).ConfigureAwait(false);
+            await CompanionFrames.WriteAsync(c.Stream, CompanionCodec.EncodeFrame(new ByeMessage { Reason = reason, Taken = taken }), cts.Token).ConfigureAwait(false);
         }
         catch { /* the other side is gone already */ }
     }
@@ -887,7 +916,7 @@ public sealed class CompanionHub : IEventSink
         try { r = backend.IngestDetection(c.Name, d); }
         catch (Exception ex) { r = CompanionResult.Fail(ex.GetType().Name); }
         if (r.Ok) Interlocked.Increment(ref c.Detections);
-        else { Interlocked.Increment(ref c.Refused); Refuse(c, CompanionMessageTypes.IngestDetection, r.Message); }
+        else { Interlocked.Increment(ref c.Refused); Refuse(c, CompanionMessageTypes.IngestDetection, r.Message, r.Again ? d : null); }
     }
 
     private void OnAct(Client c, System.Text.Json.JsonElement root)
@@ -930,6 +959,6 @@ public sealed class CompanionHub : IEventSink
 
     private static string Clip(string? s) => s is null ? "" : s.Length > 40 ? s[..40] : s;
 
-    private void Refuse(Client c, string forType, string reason)
-        => SendControl(c, CompanionCodec.EncodeFrame(new RefusedMessage { For = forType, Reason = reason.Length > 300 ? reason[..300] : reason }));
+    private void Refuse(Client c, string forType, string reason, IngestDetectionMessage? again = null)
+        => SendControl(c, CompanionCodec.EncodeFrame(new RefusedMessage { For = forType, Reason = reason.Length > 300 ? reason[..300] : reason, Again = again }));
 }

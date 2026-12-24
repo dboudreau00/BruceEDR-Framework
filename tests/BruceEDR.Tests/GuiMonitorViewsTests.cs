@@ -106,7 +106,7 @@ public class GuiMonitorViewsTests
         var expected = new Dictionary<string, string[]>
         {
             ["DashboardView.xaml"] = new[] { "Refresh", "Show monitor health", "Process verdicts", "Filter process verdicts", "Open Live events", "Open Process map",
-                                             "Explain in triage", "Show on process map", "More actions", "Process id", "Image path", "Sample lookup result", "Result of the last action" },
+                                             "Explain in triage", "Show on process map", "More actions", "Process id", "Image path", "Sample lookup result" },
             ["EventsView.xaml"] = new[] { "Filter events", "Live events", "Show this process on the Dashboard", "Open Incident triage", "Activity over time" },
             ["InsightsView.xaml"] = new[] { "Numbers for the whole session", "Charts", "Measure" },
         };
@@ -118,6 +118,9 @@ public class GuiMonitorViewsTests
             Assert.True(twice.Count == 0, $"{file} gives two controls the same name: {string.Join(", ", twice)}");
             foreach (var name in expected[file]) Assert.Contains(name, names);
         }
+        // The result line is named with what it says, not with a label alone.
+        Assert.Contains(View("DashboardView.xaml").Descendants().Select(e => (string?)e.Attribute("AutomationProperties.Name")),
+                        n => n == "{Binding ActionNoticeText, StringFormat='Result of the last action: {0}'}");
     }
 
     // ------------------------------------------------------------------------------------------ the list

@@ -128,7 +128,7 @@ public sealed partial class Composition : IDisposable
     /// <summary>detection.exceptions as the engine reads them; a reload swaps the list.</summary>
     private ExceptionsHolder _exceptionsHolder = new();
     private FileSystemWatcher? _configWatcher;
-    private KernelSupervisor<MinifilterClient>? _kernel;
+    private volatile KernelSupervisor<MinifilterClient>? _kernel;   // a reload can set it after the start
     /// <summary>Serialises the kernel part of a reload with a reconnect, so neither pushes a stale policy over the other.</summary>
     private readonly object _kernelGate = new();
     /// <summary>The config the driver is to match: set by the build and by every reload, read by a reconnect.</summary>
@@ -161,6 +161,7 @@ public sealed partial class Composition : IDisposable
         Activity = activity;
         Config = config;
         _allowPlaybookIsolation = config.Response.AllowPlaybookIsolation;
+        _auditPath = ResolvePath(config.Telemetry.AuditPath);
         Log = log;
         _verifier = verifier;
         _sink = sink;
@@ -308,8 +309,6 @@ public sealed partial class Composition : IDisposable
         LogConfigIssues(log, cfg);
         foreach (var line in early) log.Warn(line);
         foreach (var (text, why) in unopened) log.Error(text, why);
-        ForwarderNotice.Log(cfg.Telemetry, log.Info);
-
         // allowlist.checkRevocation is a choice made once, so --doctor reports it (ConfigCheck), not every start (U14).
         var verifier = new AuthenticodeVerifier(cfg.Allowlist);
         log.Info(cfg.Response.IsEnforcing
@@ -342,7 +341,10 @@ public sealed partial class Composition : IDisposable
             ? new BeaconAnalyzer(clock, cfg.Detection.BeaconMinConnections)
             : null;
         var surface = new ApiSurfaceInventory(clock);
-        var hashes = new ImageHashCache();
+        var hashes = new ImageHashCache
+        {
+            LargeWanted = () => watchHolder.List.NeedsHash || exceptionsHolder.List.NamesHash || intelHolder.Feed is { HasHashes: true }
+        };
         var images = new ImageAnalysisCache();
 
         var options = BuildEngineOptions(cfg, cfg.Detection.AutoKill);
@@ -387,7 +389,8 @@ public sealed partial class Composition : IDisposable
             FileSignature = path =>
             {
                 if (!BoundedRead.IsLocal(path)) return (false, "");
-                if (!BoundedRead.Try($"signer|{path}|{BoundedRead.Subject}", () => AuthenticodeVerifier.Inspect(path), out var answer))
+                var image = RunningImageFile.Of(BoundedRead.SubjectPid);
+                if (!BoundedRead.Try($"signer|{path}|{BoundedRead.Subject}", () => AuthenticodeVerifier.Inspect(path, image), out var answer))
                     throw new TimeoutException($"{path} could not be read in time");
                 var (state, publisher) = answer;
                 return (state == SignatureState.Signed, publisher ?? "");
@@ -453,6 +456,7 @@ public sealed partial class Composition : IDisposable
             DefenderEventsText = () => AvBridgeNotice.DefenderEvents((compRef?.Config ?? cfg).Integrations.DefenderEvents.Enabled)
         };
         var host = new BruceHost(engine, response, scanner, log, hostOptions);
+        hashes.Large.Arrived = host.LookAtLateHashes;
         host.ScoutStatus = CachedScoutStatus(scoutService.Status, TimeSpan.FromSeconds(5));
         // The look at the installed antivirus runs with the monitors, in the background: a composition built for a
         // test or a replay never asks Windows anything.
@@ -473,6 +477,7 @@ public sealed partial class Composition : IDisposable
         };
 
         compRef = comp;
+        comp.LogForwarderNotice();
         comp._exceptionsHolder = exceptionsHolder;
         comp.CompanionHub = companionHub;
         comp.HostActuators = scoutActions;
@@ -701,6 +706,9 @@ public sealed partial class Composition : IDisposable
             log.Warn($"rules: {blocking.Count - 20} more problem(s) are not listed here; BruceEDR.exe --selftest lists them all");
         return set;
     }
+
+    /// <summary>The rules in force whose pattern ran out of time, with how often (<see cref="RuleEngine.SlowRules"/>).</summary>
+    internal IReadOnlyList<(string RuleId, long Times)> SlowRules() => _ruleHolder.Engine.SlowRules();
 
     /// <summary>The line that says how many rules are running, and how many were refused.</summary>
     internal static string DescribeRules(RuleSet rules)
@@ -1027,16 +1035,24 @@ public sealed partial class Composition : IDisposable
     // with the reason logged and user-mode detection continues on its own. Once connected, the
     // supervisor holds the link for the process lifetime: a reload re-pushes the policy and the
     // block toggle through it, and if the driver is unloaded or its port closes it warns and
-    // reconnects, arming the new connection from the current config.
+    // reconnects, arming the new connection from the current config. With detection.kernelBlocking
+    // on, a driver that is not loaded yet is waited for in the same way.
     private void ConnectMinifilter(BruceConfig cfg)
     {
         try
         {
             _kernelConfig = cfg;
+            bool first = true;
             var kernel = new KernelSupervisor<MinifilterClient>(
-                () => new MinifilterClient(Log), ArmMinifilter, Log.Warn, Log.Info);
+                () =>
+                {
+                    var client = new MinifilterClient(Log, quietWhenNotLoaded: !first);
+                    first = false;
+                    return client;
+                },
+                ArmMinifilter, Log.Warn, Log.Info);
             _kernel = kernel;
-            if (!kernel.Start()) { _kernel = null; kernel.Dispose(); }
+            if (!kernel.Start(keepLooking: cfg.Detection.KernelBlocking)) { _kernel = null; kernel.Dispose(); }
         }
         catch (Exception ex) { Log.Error("minifilter setup", ex); }
     }
@@ -1197,7 +1213,11 @@ public sealed partial class Composition : IDisposable
             // Open the audit log defensively: if its file is genuinely unreadable (permissions, a damaged key), go on without
             // it LOUDLY and keep the agent running rather than crashing startup or silently resetting the tamper-evident chain.
             Open("audit log " + auditPath, auditPath, "audit log unavailable; nothing is written to the audit log", () =>
-                new AuditLogSink(auditPath, m => Warn("AUDIT WARNING: " + m), rotation)),
+            {
+                var audit = new AuditLogSink(auditPath, m => Warn("AUDIT WARNING: " + m), rotation);
+                if (audit.RecoveryNote is { } note) Warn(note);
+                return audit;
+            }),
         };
 
         void Warn(string text) { if (built) log.Warn(text); else early.Add(text); }
@@ -1331,6 +1351,8 @@ public sealed partial class Composition : IDisposable
                     ApplyKernelBlocking(EffectiveKernelBlocking(next));
                 _kernelConfig = next;
             }
+            // Nobody has looked for the driver since the start, which gave up without the setting.
+            if (next.Detection.KernelBlocking && !Config.Detection.KernelBlocking && _kernel is null) ConnectMinifilter(next);
 
             _verifier.UpdateAllowlist(next.Allowlist);
             _profileHolder.OwnStores = MonitoringProfiles.ExemptsOwnStores(next.Detection.Profile);
@@ -1378,10 +1400,9 @@ public sealed partial class Composition : IDisposable
             var pending = RestartRequiredChanges(Config, next);
             Log.Info(ConfigReloadSummary.Describe(ConfigReloadSummary.Changed(Config, next), pending, next, packs, rulesBefore,
                 Rules.Rules.Count, watch, Intel));
-            // The syslog and webhook outputs are the Forwarder's; say so again if the new config wants one and none runs.
-            ForwarderNotice.Log(next.Telemetry, Log.Info);
-
             Config = next;
+            // The syslog and webhook outputs are the Forwarder's; say so again if the new config wants one and none runs.
+            LogForwarderNotice();
             NoteHeldRules(heldRules, atStart: false);
             NoteHeldIntel(heldIntel);
         }
@@ -1484,8 +1505,8 @@ public sealed partial class Composition : IDisposable
         // telemetry.syslog and telemetry.webhook are the Forwarder's: it reads them itself and applies a change without a restart.
 
         var oi = old.Intel; var ni = next.Intel;
-        // Turning intel OFF does take effect (the reload installs an empty feed); turning it
-        // back ON does not, because the engine was wired with a null indicator source.
+        // intel.enabled counts at once in both directions: the engine asks for the feed in force at each signal, and a reload puts
+        // the loaded feed or an empty one there. The points a match gives are fixed at the start.
         Number("intel.hitScore", oi.HitScore, ni.HitScore);
 
         var orr = old.Response; var nr = next.Response;
@@ -1496,7 +1517,6 @@ public sealed partial class Composition : IDisposable
         Flag("companions.hub.enabled", old.Companions.Hub.Enabled, next.Companions.Hub.Enabled);
         Number("companions.eventBuffer", old.Companions.EventBuffer, next.Companions.EventBuffer);
 
-        var oc = old.Api.Control; var nc = next.Api.Control;
         Flag("api.enableSurfaceInventory", old.Api.EnableSurfaceInventory, next.Api.EnableSurfaceInventory);
 
         Text("service.heartbeatPath", old.Service.HeartbeatPath, next.Service.HeartbeatPath);
@@ -1508,13 +1528,28 @@ public sealed partial class Composition : IDisposable
         return changed;
     }
 
-    /// <summary>Verifies the chain the sinks actually write to, so the same path resolution
-    /// used when opening the audit log is used when checking it.</summary>
-    public string VerifyAudit()
-        => AuditLogSink.Verify(ResolvePath(Config.Telemetry.AuditPath), out var err)
-            ? "audit chain intact (local integrity only; an equal-privilege attacker with the key could re-forge it, so off-box sinks are the true anchor)" +
-              (err.Length > 0 ? ". Note: " + err : "")
-            : "AUDIT LOG TAMPERED/BROKEN: " + err;
+    /// <summary>The audit log this run writes, or tried to open. A reload does not move it: a new telemetry.auditPath counts from the next start.</summary>
+    private readonly string _auditPath;
+
+    /// <summary>
+    /// Checks the chain this run writes to. A log that could not be read is said to be that: it is neither intact nor tampered with, and
+    /// a monitor that alerts on tampering must be able to tell the two apart.
+    /// </summary>
+    public (AuditState State, string Message) CheckAudit()
+    {
+        var state = AuditLogSink.Check(_auditPath, out var note);
+        return (state, state switch
+        {
+            AuditState.Intact => "audit chain intact (local integrity only; an equal-privilege attacker with the key could re-forge it, so off-box sinks are the true anchor)" +
+                                 (note.Length > 0 ? ". Note: " + note : "") +
+                                 (Audit is null ? ". Note: this run could not open the log, so nothing is being added to it" : ""),
+            AuditState.NotChecked => "AUDIT LOG COULD NOT BE CHECKED: " + note,
+            _ => "AUDIT LOG TAMPERED/BROKEN: " + note
+        });
+    }
+
+    /// <summary>The message of <see cref="CheckAudit"/>, for the console.</summary>
+    public string VerifyAudit() => CheckAudit().Message;
 
     /// <summary>
     /// One line per output that is failing: the event log and the audit log, which the core writes, and syslog and the webhook, as the
@@ -1637,6 +1672,7 @@ public sealed partial class Composition : IDisposable
         lock (_heldGate) _heldTimer?.Dispose();
         if (Monitor.TryEnter(_applyGate, ReloadWait)) Monitor.Exit(_applyGate);
         try { _avBridgeNotice?.Dispose(); } catch { }
+        try { _forwarderNotice?.Dispose(); } catch { }
         try { _scoreTimer?.Dispose(); } catch { }
         SaveSession();
         try { _control?.Dispose(); } catch { }
@@ -1773,7 +1809,14 @@ internal sealed class ImageAnalysisCache
 internal sealed class ImageHashCache
 {
     private const int MaxEntries = 4096;
-    private const long MaxFileBytes = Detection.DetectionExceptionList.MaxHashedBytes;
+    /// <summary>A file up to this size is waited for (<see cref="BoundedRead"/>); a larger one is <see cref="Large"/>'s.</summary>
+    internal const long WaitedForBytes = 64L * 1024 * 1024;
+
+    /// <summary>The files over <see cref="WaitedForBytes"/>.</summary>
+    internal LargeFileHashes Large { get; init; } = new();
+
+    /// <summary>Whether some entry, exception or indicator names a hash. Without one a large file is not read: nothing could match it.</summary>
+    internal Func<bool>? LargeWanted { get; init; }
 
     // Keyed on path + length + last-write so an overwrite at the same path (a dropper
     // that replaces its own binary) is re-hashed instead of answered from the cache
@@ -1803,7 +1846,8 @@ internal sealed class ImageHashCache
         try
         {
             info = new FileInfo(SafePaths.Literal(path));
-            if (!info.Exists || info.Length > MaxFileBytes) return null;
+            if (!info.Exists || info.Length > Detection.DetectionExceptionList.MaxHashedBytes) return null;
+            if (info.Length > WaitedForBytes) return LargeWanted?.Invoke() == true ? Large.Get(path, info, exact: fresh, md5: kind.Length > 0) : null;
         }
         catch { return null; }
 
@@ -2229,10 +2273,36 @@ public static class ServiceControl
             p => ConfigLoader.TrustProblem(p), Console.Out);
     }
 
-    public static int Install(BruceConfig cfg, string configPath) => Install(cfg, configPath, Environment.ProcessPath ?? "");
+    /// <param name="serviceRuns">Whether the service runs at the end, also when the exit code says that something else failed.</param>
+    public static int Install(BruceConfig cfg, string configPath, out bool serviceRuns) => Install(cfg, configPath, Environment.ProcessPath ?? "", out serviceRuns);
 
-    internal static int Install(BruceConfig cfg, string configPath, string exe)
+    /// <summary>
+    /// Leaves an <c>--install</c> that failed in the Application log, as a failed clean-up is. The MSI runs the command without a console and
+    /// goes on whatever it answers, so after an upgrade nothing said that the service had not come back.
+    /// </summary>
+    /// <param name="serviceRuns">The service itself runs, so what failed is its watchdog task.</param>
+    /// <returns><paramref name="exitCode"/>, unchanged.</returns>
+    public static int ReportInstall(int exitCode, string? reason = null, bool serviceRuns = false)
     {
+        if (exitCode == 0) return 0;
+        try
+        {
+            ServiceMachine.Current.ReportError(
+                (serviceRuns
+                    ? $"The BruceEDR service is installed and running, but its watchdog task ({WatchdogTask}) could not be created or started (exit code {exitCode}), " +
+                      "so nothing restarts the service if it stops. "
+                    : $"The BruceEDR service could not be installed or started (exit code {exitCode}), so it may not be monitoring this PC. ") +
+                (reason is null ? "" : reason + " ") + "To see why, run from an administrator prompt: BruceEDR.exe --install");
+        }
+        catch (Exception ex) { Console.Error.WriteLine($"Could not write the failed install to the Application log: {ex.Message}"); }
+        return exitCode;
+    }
+
+    internal static int Install(BruceConfig cfg, string configPath, string exe) => Install(cfg, configPath, exe, out _);
+
+    internal static int Install(BruceConfig cfg, string configPath, string exe, out bool serviceRuns)
+    {
+        serviceRuns = false;
         string fileName = Path.GetFileName(exe).ToLowerInvariant();
         if (string.IsNullOrEmpty(exe) || fileName is "dotnet.exe" or "dotnet")
         {
@@ -2304,6 +2374,7 @@ public static class ServiceControl
                                     $"watches services, then run from an administrator prompt: \"{exe}\" --install");
             return rc;
         }
+        if (rc == 0) ServiceConfigRecord.NoteInstalled(ServiceMachine.Current.Memory, svc, Console.Out);
         Sc("description", svc, "User-mode behavioural EDR agent for RAT / infostealer IOCs");
         Sc("failure", svc, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/5000");
 
@@ -2320,6 +2391,7 @@ public static class ServiceControl
         if (start == ErrorServiceAlreadyRunning) start = 0;             // on this very registration, so it goes on monitoring
         bool running = start == 0 && WaitForState(svc, StateRunning, TimeSpan.FromSeconds(30));
         Console.WriteLine(InstallSummary(svc, rc, running, start, task, taskRun, exists));
+        serviceRuns = rc == 0 && running;
         if (rc == 0 && !running) rc = start != 0 ? start : 1;
         if (rc == 0 && taskRun != 0) rc = taskRun;
         return rc;
@@ -2415,6 +2487,7 @@ public static class ServiceControl
         RunTool("schtasks", "/Delete", "/TN", WatchdogTask, "/F");
         Stop(svc);
         int rc = Sc("delete", svc);
+        if (rc is 0 or ErrorServiceDoesNotExist or ErrorServiceMarkedForDelete) ServiceConfigRecord.NoteRemoved(pc.Memory, Console.Out);
         if (rc == ErrorServiceDoesNotExist)
         {
             Console.WriteLine($"Service '{svc}' is not installed; nothing to remove.");

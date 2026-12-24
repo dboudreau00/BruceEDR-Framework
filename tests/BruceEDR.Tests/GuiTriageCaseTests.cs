@@ -52,5 +52,10 @@ public class GuiTriageCaseTests
         Assert.Contains("() => HasSelection && !FollowsService);", main);
         Assert.DoesNotContain("|| i.Pid == row.Pid", main);
         Assert.Contains("_removed.StaysRemoved(c)", Vm("TriageViewModel.cs"));
+        // A generation under way when a case is deleted or the history cleared is cancelled and saves nothing.
+        Assert.Contains("foreach (var run in _runs.Values.ToList()) run.Cancel.Cancel();", Vm("TriageViewModel.cs"));
+        Assert.Contains("!run.Cancel.IsCancellationRequested && Incidents.Contains(run.Item)", Vm("TriageViewModel.cs"));
+        // A Refresh that fails puts the saved answer back under the error instead of an empty page.
+        Assert.Contains("var saved = SavedAnswer(run.Item.Key, run.Persona.Id);", Vm("TriageViewModel.cs"));
     }
 }

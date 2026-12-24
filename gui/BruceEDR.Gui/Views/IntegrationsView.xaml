@@ -600,7 +600,7 @@
                             </ItemsControl>
                             <TextBlock Text="{Binding Format}" Style="{StaticResource Caption}"/>
                             <TextBlock Style="{StaticResource Caption}"
-                                       Text="Syslog and the webhook are set up in Settings under Alert forwarding. They take effect the next time monitoring starts."/>
+                                       Text="Syslog and the webhook are set up in Settings under Alert forwarding. The Forwarder applies them a few seconds after you save."/>
 
                             <Border Style="{StaticResource Divider}"/>
 

@@ -55,13 +55,18 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         return sb.ToString().TrimEnd();
     }
 
-    private enum StepKind
+    internal enum StepKind
     {
         Execution,
         Script,
         Lsass,
         CredentialStore,
         KernelRefusal,
+        AccountStore,
+        Recovery,
+        Ransom,
+        Protection,
+        NetworkContact,
         CrossProcess,
         ArchiveStage,
         Persistence,
@@ -73,53 +78,63 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         Other
     }
 
-    private static StepKind Classify(IncidentStep step)
+    // A rule's reason ends in the values it matched, "[commandLine=...]": text a program chose, which must not pick the lesson.
+    private static readonly Regex MatchedValues = new(@"\s\[[A-Za-z]+=.*$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+    private static readonly Regex InTheFile = new(@"\b(memory ioc|pe|packer|packed|hash)\b", RegexOptions.CultureInvariant);
+    private static readonly Regex DnsWords = new(@"\bdns\b|\bresolved\b|\bresolve a\b", RegexOptions.CultureInvariant);
+
+    private static readonly string[] ScriptWords =
+        { "amsi", "script body", "script content", "script references", "script combines", "script capturing", "obfuscated script" };
+
+    private static readonly string[] PersistenceWords =
+    {
+        "autostart", "run key", "startup folder", "scheduled task", "task definition", "service imagepath", "service image path",
+        "service created", "image file execution", "ifeo", "com server", "winlogon", "appinit", "wmi event subscription", "notification command"
+    };
+
+    /// <summary>
+    /// What a step is about, from the words of its reasons (without the values they quote) and its ATT&amp;CK ids. Each kind has one
+    /// sentence per reader, so a step must only be given a kind whose sentences are true of it; when none fits it is <see cref="StepKind.Other"/>,
+    /// which says what was seen and claims nothing more.
+    /// </summary>
+    internal static StepKind Classify(IncidentStep step)
     {
         // A trust line that took nothing off has no negative points, so a step of that line alone is known by its words.
         if (step.Points < 0 || (step.Points == 0 && step.Title.StartsWith(IncidentCase.TrustLine, StringComparison.Ordinal))) return StepKind.TrustDiscount;
-        string joined = (step.Title + " " + string.Join(" ", step.Evidence)).ToLowerInvariant();
-        var techs = step.Techniques;
+        string words = string.Join(" ", step.Evidence.Prepend(step.Title).Select(e => MatchedValues.Replace(e, ""))).ToLowerInvariant();
 
-        if (joined.Contains("kernel refused")) return StepKind.KernelRefusal;
-        if (joined.Contains("lsass") || techs.Any(t => t.StartsWith("T1003", StringComparison.OrdinalIgnoreCase)))
-            return StepKind.Lsass;
-        if (joined.Contains("credential") || joined.Contains("login data") || joined.Contains("cookies") ||
-            joined.Contains("local state") || joined.Contains("wallet") || joined.Contains("leveldb") ||
-            techs.Any(t => t.StartsWith("T1555", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1539", StringComparison.OrdinalIgnoreCase)))
+        bool Says(params string[] any) => any.Any(w => words.Contains(w, StringComparison.Ordinal));
+        bool Tagged(params string[] ids) => step.Techniques.Any(t => ids.Any(id => t.StartsWith(id, StringComparison.OrdinalIgnoreCase)));
+        bool TaggedExactly(string id) => step.Techniques.Contains(id, StringComparer.OrdinalIgnoreCase);
+
+        if (Says("kernel refused")) return StepKind.KernelRefusal;
+        if (Tagged("T1486")) return StepKind.Ransom;
+        if (Tagged("T1490")) return StepKind.Recovery;
+        // T1562 alone also marks ways of hiding a task; .001 is the security tools themselves.
+        if (TaggedExactly("T1562.001")) return StepKind.Protection;
+        if (Says("lsass") || TaggedExactly("T1003.001")) return StepKind.Lsass;
+        if (Tagged("T1003")) return StepKind.AccountStore;
+        // Running a tool that lists saved sign-ins is not the same as reading a store.
+        if (Says("enumeration utility")) return StepKind.Other;
+        if (Says("credential", "login data", "cookies", "cookie store", "local state", "wallet", "leveldb", "password database", "master key",
+                 "token store", "logins database") || Tagged("T1555", "T1539"))
             return StepKind.CredentialStore;
         // A beacon is many connections at a steady rhythm, which is not the same lesson as one upload.
-        if (joined.Contains("median cadence") || joined.Contains("check-in") || joined.Contains("beacon"))
-            return StepKind.Beacon;
-        // The engine words its exfil reason "Outbound to <endpoint> shortly after staging an archive",
-        // so it names an archive too. The connection is what the step is about: ask this before the
-        // archive test below, or the step that sends the data out is explained as the one that packed it.
-        if (joined.Contains("outbound to") ||
-            techs.Any(t => t.StartsWith("T1041", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1567", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1048", StringComparison.OrdinalIgnoreCase)))
-            return StepKind.NetworkExfil;
-        if (joined.Contains("archive") || joined.Contains("staging") || joined.Contains("compress") ||
-            techs.Any(t => t.StartsWith("T1560", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1074", StringComparison.OrdinalIgnoreCase)))
-            return StepKind.ArchiveStage;
-        if (joined.Contains("outbound") || joined.Contains("beacon") || joined.Contains("upload") ||
-            joined.Contains("exfil") || joined.Contains("ftp") || joined.Contains("smtp") ||
-            techs.Any(t => t.StartsWith("T1041", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1567", StringComparison.OrdinalIgnoreCase) || t.StartsWith("T1048", StringComparison.OrdinalIgnoreCase)))
-            return StepKind.NetworkExfil;
-        if (joined.Contains("dns") || joined.Contains("domain") || joined.Contains("dga") ||
-            techs.Any(t => t.StartsWith("T1568", StringComparison.OrdinalIgnoreCase) || t.Equals("T1071.004", StringComparison.OrdinalIgnoreCase)))
-            return StepKind.Dns;
-        if (joined.Contains("autostart") || joined.Contains("run key") || joined.Contains("startup") ||
-            joined.Contains("scheduled task") || joined.Contains("tasks") || joined.Contains("service") ||
-            joined.Contains("ifeo") || joined.Contains("clsid") || joined.Contains("winlogon") ||
-            string.Equals(step.Stage, "Persistence", StringComparison.OrdinalIgnoreCase))
-            return StepKind.Persistence;
-        if (joined.Contains("amsi") || joined.Contains("script") || joined.Contains("obfuscated"))
-            return StepKind.Script;
-        if (joined.Contains("injection-capable") || joined.Contains("opened pid") ||
-            techs.Any(t => t.StartsWith("T1055", StringComparison.OrdinalIgnoreCase)))
-            return StepKind.CrossProcess;
-        if (joined.Contains("memory ioc") || joined.Contains("pe ") || joined.Contains("packer") || joined.Contains("hash"))
-            return StepKind.StaticOrMemory;
+        if (Says("median cadence", "check-in", "beacon", "polling on a schedule")) return StepKind.Beacon;
+        // Before the exfiltration ids: a DNS rule can carry one, and a lookup is not a connection.
+        if (DnsWords.IsMatch(words) || Tagged("T1568") || TaggedExactly("T1071.004")) return StepKind.Dns;
+        if (Says(ScriptWords)) return StepKind.Script;
+        // The engine words its exfil reason "Outbound to <endpoint> shortly after staging an archive", so it names an archive too.
+        // The connection is what the step is about: ask this before the archive test below.
+        if (Says("shortly after staging") || Tagged("T1041", "T1567", "T1048")) return StepKind.NetworkExfil;
+        if (Says("archive", "compress") || Tagged("T1560")) return StepKind.ArchiveStage;
+        if (Says(PersistenceWords) || Tagged("T1547", "T1546", "T1053")) return StepKind.Persistence;
+        if (!Says("named pipe") && (Says("outbound", "contact with", "fetching a url", "webhook") || Tagged("T1071", "T1571", "T1095", "T1102")))
+            return StepKind.NetworkContact;
+        if (Says("injection-capable", "opened pid")) return StepKind.CrossProcess;
+        if (InTheFile.IsMatch(words)) return StepKind.StaticOrMemory;
         if (string.Equals(step.Stage, "Execution", StringComparison.OrdinalIgnoreCase) ||
-            joined.Contains("spawned") || joined.Contains("command") || joined.Contains("lolbin") || joined.Contains("powershell"))
+            Says("spawned", "command", "lolbin", "powershell", "certutil", "bitsadmin", "mshta", "regsvr32", "rundll32", "msbuild", "wmic"))
             return StepKind.Execution;
 
         return StepKind.Other;
@@ -183,13 +198,31 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         return new string(buf).Trim();
     }
 
+    private static bool Has(IncidentCase c, StepKind kind) => c.Steps.Any(s => Classify(s) == kind);
+
     private static string BuildHeadline(IncidentCase c, string personaId, bool redact)
     {
-        bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass or StepKind.KernelRefusal);
-        bool hasExfil = c.RemoteEndpoints.Count > 0 || c.Steps.Any(s => Classify(s) == StepKind.NetworkExfil);
+        bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass or StepKind.AccountStore or StepKind.KernelRefusal);
+        bool hasExfil = c.Steps.Any(s => Classify(s) == StepKind.NetworkExfil);
+        bool hasEgress = c.RemoteEndpoints.Count > 0 || hasExfil;
         bool hasStage = c.StagedArchives.Count > 0 || c.Steps.Any(s => Classify(s) == StepKind.ArchiveStage);
         bool hasPersist = c.Steps.Any(s => Classify(s) == StepKind.Persistence);
         string proc = string.IsNullOrWhiteSpace(c.ProcessName) ? "Suspicious process" : CleanField(c.ProcessName, redact);
+
+        if (Has(c, StepKind.Ransom))
+            return personaId switch
+            {
+                "mom" => "A program renamed many of your files at once, as ransomware does",
+                "executive" => "Many documents were renamed at once, the pattern of ransomware",
+                _ => $"{proc} renamed many documents in a short time, as ransomware does"
+            };
+        if (Has(c, StepKind.Recovery) && !hasCreds)
+            return personaId switch
+            {
+                "mom" => "A program removed or switched off a way to get files back",
+                "executive" => "A way to recover files or Windows was removed or switched off",
+                _ => $"{proc} removed or switched off a way to recover files or Windows"
+            };
 
         return personaId switch
         {
@@ -209,8 +242,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                         ? "Unauthorized system persistence attempt detected on endpoint"
                         : $"Suspicious endpoint activity flagged on {proc}",
 
-            "network" => hasExfil
-                ? $"{proc} triggered outbound egress alerts after host-side staging"
+            "network" => hasEgress
+                ? hasStage ? $"{proc} staged files and used the network" : $"{proc} raised an alert and used the network"
                 : c.Domains.Count > 0
                     ? $"{proc} generated suspicious DNS resolution activity during alert"
                     : $"{proc} triggered host-local threat detections with no recorded egress",
@@ -221,8 +254,10 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                     ? $"{proc} attempted credential harvesting reaching score {c.Score} ({c.State})"
                     : $"{proc} escalated to {c.State} at score {c.Score} across {c.Steps.Count} step(s)",
 
-            _ => hasCreds && (hasStage || hasExfil)
+            _ => hasCreds && hasStage
                 ? $"{proc} chained suspicious execution, credential access, and data staging"
+                : hasCreds && hasEgress
+                ? $"{proc} reached saved sign-ins or account secrets and used the network"
                 : $"{proc} triggered {c.Steps.Count} correlated security signal(s) on Windows"
         };
     }
@@ -254,11 +289,21 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         return kind switch
         {
             StepKind.Execution =>
-                $"First, {app} started running hidden instructions in the background without asking you.",
+                $"{char.ToUpperInvariant(app[0]) + app[1..]} ran instructions of a kind that harmful programs often use.",
             StepKind.Script =>
-                "It used scrambled wording to hide what it was doing, much like writing a note in secret code.",
+                "It ran a script, a list of instructions, that does something BruceEDR watches for because harmful programs do it too.",
             StepKind.Lsass =>
-                "Next, it tried reaching into Windows's own sign-in memory, like trying to copy the master key while the front door is unlocked.",
+                "It tried reaching into Windows's own sign-in memory, like trying to copy the master key while the front door is unlocked.",
+            StepKind.AccountStore =>
+                "It reached for the file where Windows keeps the secrets of the accounts on this computer.",
+            StepKind.Recovery =>
+                "It removed or switched off one of the ways to get your files or Windows back, like throwing away the spare copies.",
+            StepKind.Ransom =>
+                "Many of your documents were renamed or replaced in a very short time, which is what happens while ransomware locks files.",
+            StepKind.Protection =>
+                "It touched the settings or inner workings of Windows's own protection, like fiddling with the lock on the door.",
+            StepKind.NetworkContact =>
+                "It reached out, or was told to reach out, to another computer over the network.",
             StepKind.CredentialStore =>
                 "It opened the private drawer where web browsers or chat apps keep saved passwords and sign-in cookies.",
             StepKind.KernelRefusal =>
@@ -266,19 +311,19 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             StepKind.CrossProcess =>
                 "It tried reaching inside another running program to hide behind a familiar name.",
             StepKind.ArchiveStage =>
-                "Then it packed files into a temporary bundle, like stuffing copies of paperwork into a mailing envelope by the door.",
+                "It packed files into a bundle, or started a tool to do so, like stuffing copies of paperwork into an envelope by the door.",
             StepKind.Persistence =>
-                "It tried leaving a hidden spare key in Windows startup settings so it could wake back up after a restart.",
+                "It set something up to start by itself later, like leaving a spare key under the mat.",
             StepKind.NetworkExfil =>
                 c.StagedArchives.Count > 0
-                    ? "After that, it tried connecting over the internet to hand that bundle off to an outside server."
-                    : "After that, it tried connecting over the internet to an outside server.",
+                    ? "It tried connecting over the internet, a way the bundle could be handed to someone else."
+                    : "It tried connecting over the internet to send something out.",
             StepKind.Beacon =>
                 "It kept calling the same outside address again and again at a steady beat, like checking a mailbox for instructions.",
             StepKind.Dns =>
-                "It looked up an unusual internet address to find out where its outside controller was waiting.",
+                "It looked up an unusual internet name, of a kind that attackers also use.",
             StepKind.StaticOrMemory =>
-                "BruceEDR inspected the program closely and noticed hidden tools commonly used by password-stealing software.",
+                "BruceEDR looked inside the program and found signs that harmful software often has.",
             StepKind.TrustDiscount =>
                 "BruceEDR noted that the program itself carried a real publisher signature, so it weighed all the actions carefully before deciding.",
             _ =>
@@ -292,21 +337,34 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         return kind switch
         {
             StepKind.Execution =>
-                $"The process launched with suspicious execution traits ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Attackers use built-in shells like PowerShell (Windows's automation command tool) so they do not have to drop a brand-new program first.",
+                $"The process started a program or command in a way a rule watches for ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Attackers often use tools Windows already has, so they do not have to bring a new program.",
             StepKind.Script =>
-                $"Windows's script scanner surfaced concealed or downloader script code ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Obfuscation scrambles text to slip past simple keyword checks, which is why BruceEDR inspects the decoded script behavior.",
+                $"Windows's script scanner (AMSI) showed the text of a script that a rule matched ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). The scanner sees a script as it runs, so BruceEDR can judge what it does and not only how it was started.",
             StepKind.Lsass =>
                 $"The process opened LSASS (the Windows security service that holds active sign-in secrets in memory), adding {delta} points (total {step.ScoreAfter}). Attackers read LSASS to steal active account credentials without knowing the user's password.",
+            StepKind.AccountStore =>
+                $"The process touched where Windows keeps account secrets ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). The SAM, SECURITY and SYSTEM registry hives, and NTDS.dit on a domain controller, hold what is needed to recover password hashes (scrambled forms of passwords).",
+            StepKind.Recovery =>
+                $"The process removed or switched off a way back ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Shadow copies, the backup catalog and boot repair are how files or Windows are restored, and ransomware takes them away so that paying looks like the only choice.",
+            StepKind.Ransom =>
+                $"Many of the user's documents were renamed or replaced in a short time ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). That is what ransomware (software that locks files and asks for money) does while it encrypts.",
+            StepKind.Protection =>
+                $"The step touches Windows's own protection ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Attackers change security settings, or reach into the script scanner, so that what they run next is not checked.",
+            StepKind.NetworkContact =>
+                $"The step is about contact with something over the network ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). A connection or an address alone does not show what was sent; check who owns the destination and whether this program normally talks to it.",
             StepKind.CredentialStore =>
                 $"The process accessed a saved credential or token file ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Only the browser or app that owns that store should read it; another program opening it is a classic infostealer clue.",
             StepKind.KernelRefusal =>
                 $"BruceEDR's kernel driver intercepted and refused access to a guarded credential store ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Even though the read failed, the attempt proves the process tried to harvest saved secrets.",
             StepKind.ArchiveStage =>
-                $"The process created a compressed archive in a writable staging folder ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Attackers bundle stolen files into one zip in Temp so they can upload everything in a single quick connection.",
+                $"The process made, or was told to make, a compressed archive ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Attackers bundle what they collect into one file so they can send everything in a single quick connection.",
             StepKind.Persistence =>
-                $"The process modified a startup or service registration ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Persistence (planting a hook that runs automatically at boot or sign-in) lets malware survive a reboot.",
+                $"The process set up something that starts by itself ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). Persistence (a hook that runs automatically, for example at boot or sign-in) lets malware survive a restart.",
             StepKind.NetworkExfil =>
-                $"The process opened an outbound network connection ({rawSummary}), adding {delta} points (total {step.ScoreAfter}). " +
+                (step.Evidence.Any(e => e.Contains("Outbound", StringComparison.OrdinalIgnoreCase))
+                    ? $"The process opened an outbound network connection ({rawSummary})"
+                    : $"The step is about sending data out over the network ({rawSummary})") +
+                $", adding {delta} points (total {step.ScoreAfter}). " +
                 (step.Evidence.Any(e => e.Contains("staging an archive", StringComparison.OrdinalIgnoreCase))
                     ? $"It came shortly after an archive was staged, which is the collect, stage, exfiltrate pattern: this connection is the moment the data could leave ({firstTechName})."
                     : $"Notice how BruceEDR connects earlier local clues with outbound traffic to spot data exfiltration ({firstTechName})."),
@@ -343,6 +401,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 $"Lookup of a dynamic-DNS name ({rawSummary}), score {step.ScoreAfter}; check who owns the provider zone, how old the record is and its TTL, and whether any other host resolved the name.",
             StepKind.Dns =>
                 $"DNS resolution anomaly observed ({rawSummary}), score {step.ScoreAfter}; inspect recursive resolver logs for NXDOMAIN bursts, TXT/hex labels, or low-TTL answers.",
+            StepKind.NetworkContact =>
+                $"Network contact ({rawSummary}), score {step.ScoreAfter}; check the destination's owner and age, and what else on the network has talked to it.",
             StepKind.ArchiveStage =>
                 $"Host-local archive staging ({rawSummary}) raised score to {step.ScoreAfter}; no wire traffic in this step itself, but it typically precedes outbound HTTP POST, TLS, or cloud-storage egress.",
             _ => c.RemoteEndpoints.Count == 0 && c.Domains.Count == 0
@@ -356,17 +416,29 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         return kind switch
         {
             StepKind.Execution or StepKind.Script =>
-                "An automated command tool ran concealed instructions that normal office workflows do not use.",
+                "A built-in tool or a script ran in a way that ordinary office work rarely needs.",
+            StepKind.AccountStore =>
+                "The program touched the store that holds this computer's account secrets.",
+            StepKind.Recovery =>
+                "A way to recover files or Windows was removed or switched off, which raises the cost of any attack that follows.",
+            StepKind.Ransom =>
+                "Many business documents were renamed or replaced at once, the pattern of ransomware.",
+            StepKind.Protection =>
+                "The program touched the settings or inner workings of Windows's own security protection.",
+            StepKind.NetworkContact =>
+                "The program reached out, or was told to reach out, to another system over the network.",
             StepKind.Lsass or StepKind.CredentialStore =>
                 "The program attempted to access stored employee sign-ins or browser session tokens.",
             StepKind.KernelRefusal =>
                 "BruceEDR's kernel guard blocked an unauthorized attempt to read protected credential files.",
             StepKind.ArchiveStage =>
-                "The program packaged local data into a temporary archive to prepare it for transfer.",
+                "The program packed local data into an archive, a common step before data is copied out.",
             StepKind.Persistence =>
                 "The program attempted to register itself to restart automatically on the workstation.",
-            StepKind.NetworkExfil or StepKind.Dns =>
+            StepKind.NetworkExfil =>
                 "The program initiated external network communication consistent with sending data off-host.",
+            StepKind.Dns =>
+                "The program looked up an unusual internet name, which can be how it finds an outside server.",
             StepKind.Beacon =>
                 "The program repeatedly contacted the same outside address on a regular schedule, which is how remote-control software checks in for instructions.",
             StepKind.TrustDiscount =>
@@ -378,7 +450,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
 
     private static string BuildImpact(IncidentCase c, string personaId, bool redact)
     {
-        bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass);
+        bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass or StepKind.AccountStore);
+        bool ransom = Has(c, StepKind.Ransom), recovery = Has(c, StepKind.Recovery);
         bool kernelBlockedOnly = !hasCreds && c.Steps.Any(s => Classify(s) == StepKind.KernelRefusal);
         bool hasExfil = c.RemoteEndpoints.Count > 0 || c.Steps.Any(s => Classify(s) == StepKind.NetworkExfil);
         string proc = CleanField(c.ProcessName, redact);
@@ -387,12 +460,25 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         {
             return personaId switch
             {
-                "mom" => "Nothing on your real computer was touched. This was a safe practice recording showing how BruceEDR spots password thieves.",
+                "mom" => "Nothing on your real computer was touched. This was a safe practice recording showing how BruceEDR spots harmful behaviour.",
                 "executive" => "No live company assets were exposed because this alert came from a controlled training replay rather than live workstation activity.",
-                "network" => "Training replay only (no live packet egress occurred on this host); in a live incident the simulated chain risks credential and archive exfiltration.",
-                "soc" => $"Replay simulation ({CleanField(c.Source, redact)}): zero live host exposure; simulated chain reached score {c.Score} ({c.State}) demonstrating credential/exfil detection.",
-                _ => "Because this is a training replay, no real files or accounts were harmed, though in real life this pattern puts saved sign-ins and staged data at risk."
+                "network" => "Training replay only (no live packet egress occurred on this host); " +
+                             (hasCreds || hasExfil ? "in a live incident the simulated chain risks credential and archive exfiltration."
+                                                   : "nothing in it was sent over the network for real."),
+                "soc" => $"Replay simulation ({CleanField(c.Source, redact)}): zero live host exposure; simulated chain reached score {c.Score} ({c.State}).",
+                _ => "Because this is a training replay, no real files or accounts were harmed, though in real life " +
+                     (ransom || recovery ? "this pattern puts documents and the ways to restore them at risk."
+                      : hasCreds ? "this pattern puts saved sign-ins and staged data at risk." : "this behaviour would need checking.")
             };
+        }
+
+        if (ransom || recovery)
+        {
+            string happened = IncidentDigest.Outcome(c) is { Length: > 0 } done ? char.ToUpperInvariant(done[0]) + done[1..] + "."
+                : c.State == "Contained" ? "BruceEDR contained the program."
+                : "The program was not stopped.";
+            return $"{happened} " + (ransom ? "Documents it renamed may no longer open, and others may be at risk."
+                                            : "A way to restore files or Windows may be gone.");
         }
 
         // Ended, suspended or released: who did it matters more than the mode, and none of it is automatic containment.
@@ -516,7 +602,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             };
         }
 
-        bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass);
+        bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass or StepKind.AccountStore);
         bool hasNet = c.RemoteEndpoints.Count > 0 || c.Domains.Count > 0;
         bool gone = c.State is "Terminated" or "Ended";
         bool released = c.State == "Released";
@@ -526,6 +612,19 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
         string proc = CleanField(c.ProcessName, redact);
         string endpoints = c.RemoteEndpoints.Count > 0 ? CleanField(string.Join(", ", c.RemoteEndpoints.Take(3)), redact) : "";
         string domains = c.Domains.Count > 0 ? CleanField(string.Join(", ", c.Domains.Take(3)), redact) : "";
+
+        if (Has(c, StepKind.Ransom))
+            return new[]
+            {
+                "Disconnect this computer from the network, and keep the renamed files and any note as they are.",
+                "Check that your backups are whole, and restore from them only after the program that did this has been dealt with."
+            };
+        if (Has(c, StepKind.Recovery))
+            return new[]
+            {
+                "Find out who ran this and why: removing shadow copies, backups or boot repair is rare in normal use.",
+                "Check that your backups are still whole, and switch back on what was switched off."
+            };
 
         return personaId switch
         {

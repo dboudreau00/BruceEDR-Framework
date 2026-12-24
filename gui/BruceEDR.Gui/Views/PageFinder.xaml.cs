@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using BruceEDR.Gui.ViewModels;
 
@@ -7,7 +8,8 @@ namespace BruceEDR.Gui.Views;
 
 /// <summary>
 /// "Find a page" (Ctrl+K): the pages and the Learn lines in a card over the dimmed window (<see cref="DialogHost"/>). Esc closes it and
-/// the focus goes back to where it was (the host does that); Enter opens the line the words in the box pick at that moment.
+/// the focus goes back to where it was (the host does that); Enter opens the line the words in the box pick at that moment, or, with the
+/// focus in the list, the line chosen there.
 /// </summary>
 public partial class PageFinder : UserControl
 {
@@ -83,7 +85,12 @@ public partial class PageFinder : UserControl
         switch (e.Key)
         {
             case Key.Escape: Done(false); break;
-            case Key.Enter: OpenWhatTheBoxSays(); break;
+            case Key.Enter when Keyboard.FocusedElement is ButtonBase: return;   // Close closes; it must not open a page
+            case Key.Enter:
+                // In the list the highlighted line is the one the person went to, with whatever keys.
+                if (Results.IsKeyboardFocusWithin) _chosenByHand = true;
+                OpenWhatTheBoxSays();
+                break;
             case Key.Down when Query.IsKeyboardFocused: _chosenByHand = true; Select(Results.SelectedIndex + 1); break;
             case Key.Up when Query.IsKeyboardFocused: _chosenByHand = true; Select(Results.SelectedIndex - 1); break;
             default: return;

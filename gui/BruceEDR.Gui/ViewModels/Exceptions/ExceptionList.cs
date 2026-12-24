@@ -72,6 +72,9 @@ public sealed class ExceptionList : ScoutObservable
     /// <summary>Asked before an entry is removed (the window shows a message box); null removes without asking.</summary>
     public Func<ExceptionRow, bool>? Confirm { get; set; }
 
+    /// <summary>An entry is out of the file: its rule counts for that program again, so what it took off the Dashboard comes back.</summary>
+    public event Action<ExceptionRow>? Removed;
+
     private string _message = "";
     /// <summary>What the last Remove did; "" before one.</summary>
     public string Message { get => _message; private set { if (Set(ref _message, value)) OnPropertyChanged(nameof(HasMessage)); } }
@@ -94,6 +97,7 @@ public sealed class ExceptionList : ScoutObservable
         try
         {
             bool removed = ExceptionFile.Remove(_configPath, row.Config);
+            if (removed) Removed?.Invoke(row);
             Message = removed
                 ? $"{row.Rule} counts again for {row.Program}."
                 : $"{row.Rule} for {row.Program} was not in the file any more.";

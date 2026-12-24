@@ -30,6 +30,9 @@ internal static class BoundedRead
     /// </summary>
     public static string Subject => _subject ?? "";
 
+    /// <summary>The pid in <see cref="Subject"/>, or 0.</summary>
+    public static int SubjectPid => _subject is { } s && int.TryParse(s.AsSpan(0, s.IndexOf('@')), out int pid) ? pid : 0;
+
     /// <summary>Names the process while <paramref name="ask"/> runs on this thread.</summary>
     public static T For<T>(int pid, DateTime startedUtc, Func<T> ask)
     {

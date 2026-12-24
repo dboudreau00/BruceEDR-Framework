@@ -180,7 +180,9 @@ public sealed class VaultFilesViewModel : ScoutObservable
 
     public ObservableCollection<VaultFileRow> Files { get; } = new();
     public bool HasFiles => Files.Count > 0;
-    public string Heading => Files.Count == 1 ? "1 file this process staged is in the vault." : $"{Files.Count} files this process staged are in the vault.";
+    /// <summary>The section is there for files or for what the last restore did: it used to vanish together with "restored to ...".</summary>
+    public bool HasSection => HasFiles || Result.Length > 0;
+    public string Heading => Files.Count == 0 ? "No file this process staged is in the vault any more." : Files.Count == 1 ? "1 file this process staged is in the vault." : $"{Files.Count} files this process staged are in the vault.";
 
     private string _note = "";
     public string Note { get => _note; private set => Set(ref _note, value); }
@@ -188,11 +190,11 @@ public sealed class VaultFilesViewModel : ScoutObservable
     private bool _isRestoring;
     public bool CanRestore => _vault is { CanRestore: true } && Files.Count > 0 && !_isRestoring;
     /// <summary>The button is there only for a vault this window may restore from.</summary>
-    public bool ShowRestore => _vault is { CanRestore: true };
+    public bool ShowRestore => _vault is { CanRestore: true } && HasFiles;
 
     private string _result = "";
     /// <summary>What the last restore did, a line per file; "" before one.</summary>
-    public string Result { get => _result; private set => Set(ref _result, value); }
+    public string Result { get => _result; private set { if (Set(ref _result, value)) OnPropertyChanged(nameof(HasSection)); } }
 
     public ICommand RestoreCommand { get; }
 
@@ -208,9 +210,15 @@ public sealed class VaultFilesViewModel : ScoutObservable
         Raise();
     }
 
-    /// <summary>Lists the files of process <paramref name="pid"/> that started at <paramref name="startUtc"/>; reads off the calling thread.</summary>
+    /// <summary>
+    /// Lists the files of process <paramref name="pid"/> that started at <paramref name="startUtc"/>; reads off the calling thread.
+    /// Called again for the same process when its files may have changed: what the last restore said then stays, and a restore under way
+    /// (its question may be open) is left alone, since it reads the list again itself when it is done.
+    /// </summary>
     public async Task ShowAsync(IVaultAccess? vault, int pid, DateTime startUtc, string serviceName)
     {
+        bool Shown() => _pid == pid && _startUtc == startUtc && ReferenceEquals(_vault, vault);
+        if (_isRestoring && vault is not null && Shown()) return;
         int ticket = Interlocked.Increment(ref _showing);
         if (vault is null || pid <= 0) { Clear(); return; }
         IReadOnlyList<VaultEntry> files;
@@ -222,13 +230,13 @@ public sealed class VaultFilesViewModel : ScoutObservable
             files = Array.Empty<VaultEntry>();
         }
         if (ticket != Volatile.Read(ref _showing)) return;   // another process was selected meanwhile
-        bool sameProcess = _pid == pid && ReferenceEquals(_vault, vault);
+        bool sameProcess = Shown();
         _vault = vault;
         _pid = pid;
         _startUtc = startUtc;
         Files.Clear();
         foreach (var e in files) Files.Add(new VaultFileRow(e));
-        Note = vault.CanRestore ? VaultFiles.EngineNote : VaultFiles.ServiceNote(serviceName);
+        Note = Files.Count == 0 ? "" : vault.CanRestore ? VaultFiles.EngineNote : VaultFiles.ServiceNote(serviceName);
         if (!sameProcess) Result = "";
         Raise();
     }
@@ -275,6 +283,7 @@ public sealed class VaultFilesViewModel : ScoutObservable
     private void Raise()
     {
         OnPropertyChanged(nameof(HasFiles));
+        OnPropertyChanged(nameof(HasSection));
         OnPropertyChanged(nameof(Heading));
         OnPropertyChanged(nameof(CanRestore));
         OnPropertyChanged(nameof(ShowRestore));

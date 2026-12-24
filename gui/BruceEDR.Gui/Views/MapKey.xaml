@@ -57,12 +57,12 @@
             <!-- Said while the map is drawn too small for its names, so a block is never left unexplained -->
             <TextBlock Grid.Column="1" Text="{Binding Hint, ElementName=Self}" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Watch}"
                        TextAlignment="Right" VerticalAlignment="Center" Margin="18,0,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="190"
-                       AutomationProperties.Name="Map hint"
+                       AutomationProperties.Name="{Binding Hint, ElementName=Self, StringFormat='Map hint: {0}'}"
                        Visibility="{Binding Hint, ElementName=Self, Converter={StaticResource NonEmptyToVis}}"/>
             <!-- The camera's zoom, as in the reference's foot of the map: it follows the buttons, the wheel and the +/- keys -->
             <TextBlock Grid.Column="2" Text="{Binding Zoom, ElementName=Self}" Style="{StaticResource Text.Data}" Foreground="{StaticResource Brush.Mist}"
                        VerticalAlignment="Center" Margin="16,0,0,0" MinWidth="44" TextAlignment="Right"
-                       AutomationProperties.Name="Zoom" ToolTip="Zoom. Scroll, or use the minus and plus buttons."
+                       AutomationProperties.Name="{Binding Zoom, ElementName=Self, StringFormat='Zoom: {0}'}" ToolTip="Zoom. Scroll, or use the minus and plus buttons."
                        Visibility="{Binding Zoom, ElementName=Self, Converter={StaticResource NonEmptyToVis}}"/>
         </Grid>
     </Border>

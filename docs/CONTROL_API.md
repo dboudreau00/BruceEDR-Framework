@@ -65,9 +65,9 @@ trailing slash is ignored. No route reads a request body.
 | `GET /health` (also `/api/v1/health`) | no | `{"status":"ok","version":"..."}`: the agent is up, and which BruceEDR release it is |
 | `GET /api/v1/status` | yes | what the agent is doing and what it cannot see, and its `mode` (`monitor` or `enforce`) |
 | `GET /api/v1/events?limit=N` | yes | the most recent events, newest first |
-| `GET /api/v1/profiles` | yes | every process the agent is following |
+| `GET /api/v1/profiles` | yes | the flagged processes: at or above the warn score, with a contain verdict, or frozen by an analyst, including ones that have exited since |
 | `GET /api/v1/profiles?contained=true` | yes | only the processes with a contain verdict; in monitor mode nothing was done to them |
-| `GET /api/v1/profiles/{pid}` | yes | one process and its lineage |
+| `GET /api/v1/profiles/{pid}` | yes | the process the agent follows under that pid now, whatever its score, and its lineage |
 | `GET /api/v1/rules` | yes | the loaded detection rules and any rule errors |
 | `GET /api/v1/attack` | yes | ATT&CK techniques: how many rules cover each, how many processes showed each |
 | `GET /api/v1/surface` | yes | the network endpoints programs on this PC were seen talking to |
@@ -95,7 +95,8 @@ The fields: `product`, `version`, `startedUtc`, `uptimeSeconds`, `machine`, `mon
 `engineAlive`, `engineAnswering` (false when the detection engine did not answer within 10 seconds; `trackedProcesses`
 and `surfaceEndpoints` are then `null`), `notMonitoring`, `monitorProblems`, `coverageGaps`, `sinkProblems`,
 `trackedProcesses`, `detectionRules`, `ruleErrors`, `indicators`, `surfaceEndpoints`, `vaultEnabled`,
-`isolationActive` (BruceEDR has this PC isolated, also after a restart), `signals`, `dropped`, `warns`, `quarantines`, `scout` (Scout's state, read
+`isolationActive` (BruceEDR has this PC isolated, also after a restart), `signals`, `dropped`, `eventsLost` (events
+Windows threw away before BruceEDR could read them, not in `dropped`), `warns`, `quarantines`, `scout` (Scout's state, read
 only), `securityProducts` (the antivirus products Windows reports and their state, as
 `BruceEDR.exe --security-products` prints them) and `defenderEvents` (`reading`, `off`, or
 `not available: ...` with the reason: whether Microsoft Defender's detections are being read, see
@@ -135,7 +136,12 @@ is what the verdict takes off it (the reason listed as `[-30] Signed by a truste
 `VerdictScore` is the score the verdict was decided on. `GET /api/v1/profiles/{pid}` returns
 `{"profile": ..., "lineage": ...}`, or
 `{"error":"no tracked process","pid":N}` (still with status 200) when the agent is not following
-that pid.
+that pid. When a flagged process has exited and nothing the agent follows runs under its pid, the answer
+is that process, with `Exited` true and, once its pid has passed on, an empty lineage. When another program runs under the pid now, the
+answer is that program; the one that ended is still in the list, under its own `Generation`.
+
+`CommandLine`, `Reasons` and `ReasonLog` are redacted the way events are: passwords, tokens, user names and the machine name are
+replaced, and a very long command line is cut. `Pid`, `Generation`, `ImagePath` and `StartedUtc` are given as they are.
 
 ### Metrics
 
@@ -158,8 +164,18 @@ PC or behind the tunnel described below, because the API listens on loopback onl
 Invoke-RestMethod "$api/api/v1/audit/verify" -Headers $headers
 ```
 
-`{"ok":true|false,"message":"..."}`. A log that fails verification is still a `200`: the question
-was answered, and the answer is no. Alert on `ok` being `false`, not on the status code.
+`{"ok":true|false,"state":"intact|broken|not-checked","message":"..."}`. A log that fails verification is
+still a `200`: the question was answered, and the answer is no. `ok` is `true` only when the whole chain was
+read and every record is in order. Alert on `ok` being `false`, not on the status code, and read `state`
+to see which case it is:
+
+| `state` | `ok` | Meaning |
+|---|---|---|
+| `intact` | `true` | the check ran and passed |
+| `broken` | `false` | a record was changed or is missing, or the key or the head anchor is gone |
+| `not-checked` | `false` | the log, its key or its anchor could not be read (another program holds it), so nothing is known; ask again |
+
+The check reads the file this run writes. A new `telemetry.auditPath` counts from the next start.
 
 ### Actions
 

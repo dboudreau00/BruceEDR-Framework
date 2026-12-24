@@ -306,6 +306,9 @@ public static class FileAnalyzer
         public readonly List<string> Dlls = new();
         public readonly List<string> Functions = new();
 
+        /// <summary>The section headers together name more than twice the bytes the file has, so some were not measured.</summary>
+        public bool SectionsOverlap;
+
         public void Fail(string reason)
         {
             if (Error.Length == 0) Error = reason;
@@ -414,6 +417,9 @@ public static class FileAnalyzer
             pe.Fail($"section count {numSections} exceeds the loader maximum of {MaxSections}");
 
         int take = Math.Min((int)numSections, MaxSections);
+        // The sections of a real file do not overlap, so together they hold no more than the file. Headers that all point at the
+        // same bytes would have them measured up to 96 times, on the worker the firewall block and the triage steps wait for.
+        long measurable = 2L * b.Length;
         for (int i = 0; i < take; i++)
         {
             int h = secBase + i * 40;
@@ -435,8 +441,13 @@ public static class FileAnalyzer
                 long avail = Math.Min(rawSize, b.Length - (long)ptrRaw);
                 if (avail < rawSize)
                     pe.Fail($"section '{name}' claims {rawSize} raw bytes but only {avail} are present");
-                if (avail > 0)
+                if (avail > measurable)
+                    pe.SectionsOverlap = true;   // reported as an indicator, not as a failure: a file that failed to parse is not judged at all
+                else if (avail > 0)
+                {
+                    measurable -= avail;
                     sectionEntropy = Entropy.Shannon(b.AsSpan((int)ptrRaw, (int)avail));
+                }
             }
             else if (rawSize > 0)
             {
@@ -698,15 +709,25 @@ public static class FileAnalyzer
                 list.Add($"entry point RVA 0x{pe.EntryPointRva:X} falls outside every section");
         }
 
+        // What was not measured cannot be called ordinary, or decoy headers in front of a packed section would hide it.
+        if (pe.SectionsOverlap) list.Add("section headers cover the same file bytes several times");
+
+        // Incremental linking, Visual Studio's default for Debug builds, puts an empty executable and writable section called
+        // .textbss first. Alone it says nothing. It counts when anything else about the file looks packed, or when the program
+        // starts inside it, so a packer gains nothing by borrowing the name.
+        var debugHole = new List<string>();
+
         foreach (var s in pe.Sections)
         {
+            var found = s.Name == ".textbss" && s.RawSize == 0 &&
+                        !(pe.EntryPointRva >= s.VirtualAddress && pe.EntryPointRva < (ulong)s.VirtualAddress + s.VirtualSize) ? debugHole : list;
             // Classic UPX shape: UPX0 is a large empty hole the stub unpacks code into, so it is
             // executable. A .bss with no file data is just uninitialised data: every MinGW and GCC
             // build has one, which put git, grep and the rest of Git for Windows at "packed".
             if (s.RawSize == 0 && s.VirtualSize >= 0x1000 && s.IsExecutable)
-                list.Add($"section '{s.Name}' has no file data but reserves {s.VirtualSize} bytes");
+                found.Add($"section '{s.Name}' has no file data but reserves {s.VirtualSize} bytes");
             if (s.IsWritable && s.IsExecutable)
-                list.Add($"section '{s.Name}' is both writable and executable");
+                found.Add($"section '{s.Name}' is both writable and executable");
             if (s.IsExecutable && s.RawSize > 0 && Entropy.IsLikelyEncryptedOrPacked(s.Entropy))
                 list.Add($"executable section '{s.Name}' entropy {s.Entropy:0.00} suggests packed or encrypted code");
         }
@@ -717,6 +738,7 @@ public static class FileAnalyzer
         if (pe.Functions.Count <= 5 && Entropy.IsLikelyEncryptedOrPacked(overallEntropy))
             list.Add($"only {pe.Functions.Count} imported function(s) with whole-file entropy {overallEntropy:0.00}");
 
+        if (list.Count > 0) list.AddRange(debugHole);
         return list;
     }
 

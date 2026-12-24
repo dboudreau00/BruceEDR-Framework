@@ -135,6 +135,7 @@ public sealed partial class ScoutViewModel
     private void ApplySnapshot(Snapshot snap)
     {
         _status = snap.Status;
+        ForgetOldUnlock();
         string key = snap.History is null ? _historyKey : string.Join("\n", snap.History.Select(Key));
         if (snap.History is not null) { _lastRunKey = Key(snap.Status.LastRun); }
         if (snap.History is not null && (!_historyLoaded || key != _historyKey))
@@ -440,6 +441,18 @@ public sealed partial class ScoutViewModel
         Unlocked(r);
         RefreshStatus();
         return r;
+    }
+
+    // When the lockdown on the banner began. A failed or partial unlock leaves the same one in force.
+    private DateTime? _lockdownSince;
+
+    /// <summary>The answer to an earlier unlock is about that lockdown: beside the next one, "Unlocked" would be untrue.</summary>
+    private void ForgetOldUnlock()
+    {
+        if (_status.Lockdown is not { } now || now.SinceUtc == _lockdownSince) return;
+        _lockdownSince = now.SinceUtc;
+        UnlockMessage = "";
+        UnlockMessageIsError = false;
     }
 
     private ScoutResult Unlocked(ScoutResult r)

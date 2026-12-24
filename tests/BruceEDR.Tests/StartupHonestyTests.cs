@@ -73,11 +73,32 @@ public sealed class StartupHonestyTests : IDisposable
         var sink = new CaptureSink();
         using var comp = Composition.Build(config, sink);
         Assert.False(comp.KernelConnected);   // no BruceFilter driver for a test process
+        Assert.DoesNotContain(sink.All(), e => e.Level == "WARN" && e.Message.Contains("BruceFilter"));   // nobody asked for it
 
         Write("enforce", true);
         comp.ReloadConfig();
 
         Assert.Contains(sink.All(), e => e.Level == "WARN" && e.Message.Contains("kernelBlocking=true not applied"));
+        Assert.Contains(sink.All(), e => e.Level == "WARN" && e.Message.Contains("fltmc load BruceFilter"));   // and it keeps looking
+    }
+
+    [Fact]
+    public void Kernel_Blocking_On_At_Start_Without_A_Driver_Is_A_Warning_That_Names_The_Way_Out()
+    {
+        string config = Path.Combine(_dir, "bruce.config.json");
+        LiveConfig.Save(config, JsonSerializer.Serialize(new
+        {
+            detection = new { enableRuleEngine = false, kernelBlocking = true },
+            intel = new { enabled = false },
+            response = new { mode = "enforce", useEncryptedVault = false },
+            watchlist = new { enabled = false },
+            telemetry = new { jsonlPath = Path.Combine(_dir, "i.jsonl"), auditPath = Path.Combine(_dir, "audit.log") },
+        }));
+        var sink = new CaptureSink();
+        using var comp = Composition.Build(config, sink);
+
+        Assert.False(comp.KernelConnected);
+        Assert.Single(sink.All(), e => e.Level == "WARN" && e.Message.Contains("fltmc load BruceFilter"));
     }
 
     [Fact]

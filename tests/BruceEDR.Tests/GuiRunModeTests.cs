@@ -148,6 +148,49 @@ public class GuiRunModeTests
     }
 
     [Fact]
+    public async Task An_Agent_That_May_Not_Be_Run_Is_Refused_Before_The_Question_And_Before_Monitoring_Stops()
+    {
+        var runner = new FakeRunner();
+        bool asked = false, stopped = false;
+        var card = new RunModeViewModel(Installer(runner, risk: @"BUILTIN\Users can write it"), AppDir, Config)
+        {
+            Confirm = _ => { asked = true; return Task.FromResult(true); },
+            EngineLiveHere = () => true,
+            StopEngine = () => { stopped = true; return Task.FromResult(true); },
+        };
+        await card.InstallAsync();
+        Assert.False(asked);
+        Assert.False(stopped);
+        Assert.Empty(runner.Calls);
+        Assert.True(card.Failed);
+        Assert.StartsWith("Nothing was installed. ", card.Message);
+        Assert.Contains("a standard user could replace it", card.Message);
+        Assert.True(card.CanInstall);
+    }
+
+    [Theory]
+    [InlineData(true, true, false, "Monitoring in this app has started again.", 1)]
+    [InlineData(true, false, false, "Monitoring in this app has stopped; press Start to go on.", 1)]
+    [InlineData(true, true, true, "ended with code 1", 0)]              // the service runs after all: never two engines
+    [InlineData(false, true, false, "ended with code 1", 0)]            // nothing was stopped, so nothing is started
+    public async Task An_Install_That_Fails_After_The_Stop_Starts_Monitoring_Here_Again(bool live, bool starts, bool serviceRuns, string said, int started)
+    {
+        var runner = new FakeRunner { Answer = new AgentRun(1, "") };
+        bool service = false;
+        int starting = 0;
+        var card = Card(runner, live: live);
+        card.ServiceRunning = () => service;
+        card.ServiceChanged = () => { service = serviceRuns; return Task.CompletedTask; };
+        card.StartEngine = () => { starting++; return Task.FromResult(starts); };
+        await card.InstallAsync();
+        Assert.True(card.Failed);
+        Assert.Contains(said, card.Message);
+        Assert.Equal(started, starting);
+        Assert.Equal(started == 1, card.Message.Contains("Monitoring in this app"));
+        Assert.Contains("StartEngine = StartEngineAgainAsync,", Gui("ViewModels", "MainViewModel.Service.cs"));
+    }
+
+    [Fact]
     public async Task A_Yes_Stops_This_Apps_Engine_First_Installs_And_Reads_The_Service_Again()
     {
         var runner = new FakeRunner();

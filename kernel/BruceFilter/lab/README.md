@@ -67,7 +67,7 @@ the one thing `test` changes, and the dry run never does it.
 Then, as needed:
 
 ```
-.\lab.ps1 verifier on          # Driver Verifier's standard checks on BruceFilter.sys; Restart-Computer, then test again
+.\lab.ps1 verifier on          # Driver Verifier's standard checks on BruceFilter.sys; Restart-Computer, then test again (it loads the driver)
 .\lab.ps1 verifier off         # then Restart-Computer
 .\lab.ps1 agent                # the BruceEDR service end to end (a package built -WithAgent)
 .\lab.ps1 status               # the driver's protocol, policy size and counters
@@ -87,11 +87,28 @@ stays installed until `uninstall -RemoveAgent`.
 
 ## Results so far
 
-Both VMs ran with BIOS firmware (no Secure Boot) and test signing on. The first runs used the
-first 24 scenarios; the current build ran all 51 rows.
+**The 3.11.4 driver passes every row** on Windows 11 Pro 22H2 (22621): 54 passed (four of them known
+limits or by design), 0 failed, 0 skipped, 3 observed (rows 27, 30 and 31). It did so once without and
+twice under Driver Verifier, each of those straight after a restart, and unloaded clean afterwards.
 
-| Windows | 24 rows | 24 rows, Driver Verifier | 51 rows (current build) | Agent end to end |
-|---------|---------|--------------------------|-------------------------|------------------|
+One run in between failed row 12, an open by file id that was let through. That was the lab's doing:
+row 23's hard link outside the store led to the same file. When Windows has the file open under no name
+yet and the link outside is opened first, an open by file id carries that link's name (seen 14 times out
+of 14 on a volume mounted afresh). The link now leads to another file of the store, and the driver's
+README names the limit.
+
+The drivers of 3.11.1 and 3.11.2 ended with 45 passed, 2 failed and 4 observed. Row 43 failed because the
+start of the trusted copy was refused, which it had been since 3.4.3. Row 41 failed because the lab also
+counted a handle report that had nothing to do with the open. The unload and detach checks were rows
+50 and 51 then and are rows 56 and 57 now.
+
+The rest of this section is about the 3.4.0 driver and the runs before it.
+
+Both VMs ran with BIOS firmware (no Secure Boot) and test signing on. The first runs used the
+first 24 scenarios; the 3.4.0 build ran all 51 rows there were then.
+
+| Windows | 24 rows | 24 rows, Driver Verifier | 51 rows (3.4.0) | Agent end to end |
+|---------|---------|--------------------------|-----------------|------------------|
 | 10 Enterprise LTSC 21H2 (19044) | passed | passed, clean unload | passed under Driver Verifier: 46 pass, 3 observed, 2 skipped; clean unload after it | passed |
 | 11 Pro 22H2 (22621) | passed | passed | passed: 44 pass, 3 observed, 4 skipped | passed |
 
@@ -100,7 +117,7 @@ Windows 11 also 38 and 39 (the shadow copy was not made that run). Row 29 reache
 after the open and its cancel in both VMs (`reopen`, rechecked +1), row 38 showed the filter
 attaches to a shadow copy's volume, row 42 refused a short name on the folder above the store,
 rows 45 to 47 showed the process guard refusing a program that reaches into a trusted copy it
-did not start (rows 43, 44, 48 and 49 allowed, as designed), and rows 50 and 51 showed
+did not start (rows 43, 44, 48 and 49 allowed, as designed), and the last two rows showed
 `fltmc unload` and `fltmc detach` refused while blocking is on. The unload after the run, with
 the process guard's reports sent, was clean under Driver Verifier.
 
@@ -166,11 +183,11 @@ The IRP paths, in the order the I/O manager issues them:
 | 16 | renames a file into the store | refused | open | the I/O manager's open of the target folder (named for the store); the rename hook is not reached |
 | 17 | hard links a file into the store | refused | open | the same, for a link |
 | 18 | renames the store folder | refused | open | pre-create of the open of the folder being moved (it is the store); the rename hook is not reached |
-| 19 | renames a folder above the store | refused | rename | the set-information hook's ancestor check: the open of `BruceLab` and of the target folder are not guarded |
+| 19 | renames a folder above the store | refused | rename | the set-information hook's ancestor check, which finds `Secret Store` inside: the open of `BruceLab` and of the target folder are not guarded |
 | 20 | the trusted copy renames inside the store | allowed | | trust covers the target folder open and the hook |
 | 21 | reads an unguarded file | allowed | | no false refusal |
 | 22 | reads `Secret Store2\near.txt` | allowed | | whole names only |
-| 23 | reads a hard link made before blocking | allowed: a known limit | | the name is the other link's; the documented residual |
+| 23 | reads a hard link made before blocking | allowed: a known limit | | the name is the other link's; the documented residual. The link is to `sub\deep.txt`, so the rows that open `secret.txt` by file id meet a file with one name |
 | 24 | reads the file with blocking off | allowed | | the switch |
 | 25 | renames a file onto the store folder's name | refused | rename | the target folder open is `...\BruceLab` and passes; the set-information hook sees the destination, the store itself |
 | 26 | hard links a file onto the store folder's name | refused | link | the same, in the link hook |
@@ -191,32 +208,43 @@ The IRP paths, in the order the I/O manager issues them:
 | 41 | the trusted copy reads it over SMB loopback | refused: by design | open | the server's open is made by the System process, so no program is trusted through SMB |
 | 42 | gives a folder above the store a short name | refused | rename | the set-information callback decides `FileShortNameInformation` like a rename of that folder: since Windows 10 1903 any caller with DELETE access may set a short name of its choosing |
 
-Rows 43 to 49 test the [process guard](../docs/process-guard.md). Rows 45 to 49 reach into a
+Rows 43 to 49 and row 55 test the [process guard](../docs/process-guard.md). Rows 45 to 49 reach into a
 trusted copy the harness starts and keeps running (`probe hold`); the harness is its creator, so
 the probes are not. Their reports are `process` (a process handle) and `thread` (a thread handle).
 
 | # | Scenario | Expected | Report | What it exercises |
 |---|----------|----------|--------|-------------------|
-| 43 | starts the trusted copy | allowed | | `CreateProcess`, as Explorer or Task Scheduler would: the creator keeps `THREAD_SUSPEND_RESUME`, or it could not resume the new process's first thread |
-| 44 | starts the trusted copy suspended, writes into it, resumes it | observed (expected: refused, no report) | | the creator loses the write and code rights on what it starts (residual 1 of the process guard); refused only if Windows makes the creator's process handle after the notify routine, which a VM must show before this row is judged |
+| 43 | starts the trusted copy | allowed | | `CreateProcess`, as Explorer or Task Scheduler would: the process and thread handle of the start stay whole, because `CreateProcess` writes into the new process and resumes its first thread through them |
+| 44 | starts the trusted copy suspended, writes into it, resumes it | allowed: a known limit | | the price of row 43: what `CreateProcess` needs of its handle is what an injector needs (residual 1 of the process guard). A start that fails shows as error 1067, not as a refusal |
 | 45 | writes into the running trusted copy | refused | process | `PROCESS_VM_OPERATION` and `PROCESS_VM_WRITE` taken from the handle |
 | 46 | copies a handle out of it | refused | process | `PROCESS_DUP_HANDLE` taken from the handle |
 | 47 | suspends one of its threads | refused | thread | `THREAD_SUSPEND_RESUME` and `THREAD_SET_CONTEXT` taken from the handle |
 | 48 | the trusted copy writes into it | allowed | | an image trusted for the same stores keeps every right |
 | 49 | writes into it with blocking off | allowed | | the guard acts only while blocking is on |
 
+Rows 50 to 54 test that a refusal comes before any damage, and that ordinary work is left alone:
+
+| # | Scenario | Expected | Report | What it exercises |
+|---|----------|----------|--------|-------------------|
+| 50 | overwrites the file by id without the traverse right (`FILE_OVERWRITE`) | refused, the file keeps its length | open | the open of row 29, asking to empty the file: refused in pre-create, because `FltCancelFileOpen` would leave it at 0 bytes. The row fails if the file was changed, whatever the probe was told |
+| 51 | the same with `FILE_SUPERSEDE` | refused, the file keeps its length | open | the same |
+| 52 | overwrites `Secret Store2\near.txt` by id, with the traverse right | allowed | | the filter manager can name the file, and it is not guarded |
+| 53 | replaces `near.txt` through its 8.3 path (`CREATE_ALWAYS`) | allowed | | the alias expands to a name that is not guarded (needs 8.3 names) |
+| 54 | renames an empty folder called `BruceLab` elsewhere | allowed | | the driver looks for `Secret Store` inside and does not find it (row 19 is the folder that has it) |
+| 55 | starts the trusted copy, opens it again by its process id and writes into it | refused | process | only the two handles of the start itself stay whole; the starter's next handle is stripped like anyone's |
+
 Two more rows follow the scenarios, run as SYSTEM while blocking is on:
 
 | # | Check | Expected | What it exercises |
 |---|-------|----------|-------------------|
-| 50 | `FilterUnload` (what `fltmc unload` calls) | refused, 0x801F0010 | the unload callback refuses a non-mandatory unload |
-| 51 | `FilterDetach` on the system volume (what `fltmc detach` calls) | refused, 0x801F0010 | the instance-teardown callback refuses a manual detach |
+| 56 | `FilterUnload` (what `fltmc unload` calls) | refused, 0x801F0010 | the unload callback refuses a non-mandatory unload |
+| 57 | `FilterDetach` on the system volume (what `fltmc detach` calls) | refused, 0x801F0010 | the instance-teardown callback refuses a manual detach |
 
 Neither is ever allowed to succeed in a run: that would remove the filter mid-run, and the row
 fails. A mandatory unload (`sc stop BruceFilter`) cannot be refused and is not tried.
 
-Scenarios whose set-up could not be made show SKIP: no 8.3 names on the volume (11, 27, 28), no symlink privilege (10, 33), no junction (9, 32, 34, 37), a traverse
-deny that does not stop a token without the privilege (29 to 31), no SMB loopback (40, 41), no shadow
+Scenarios whose set-up could not be made show SKIP: no 8.3 names on the volume (11, 27, 28, 53), no symlink privilege (10, 33), no junction (9, 32, 34, 37), a traverse
+deny that does not stop a token without the privilege (29 to 31, 50, 51), no SMB loopback (40, 41), no shadow
 copy (38, 39), no trusted copy held (45 to 49). The `observed` rows are recorded in the report, not judged; their output says what
 the OS did.
 
@@ -234,11 +262,11 @@ The open itself is allowed: the file's own ACL is all it needs. The row sets exa
 
 - the folder above the store (`...\BruceLab`) gets an ACE denying `FILE_TRAVERSE` to Everyone (only
   a token without `SeChangeNotifyPrivilege`, "bypass traverse checking", is ever checked for it;
-  every ordinary token has the privilege, so every other row is unaffected);
+  every ordinary token has the privilege, so every other row but 50 and 51 is unaffected);
 - the probe runs with a copy of the harness's own token from which that one privilege was removed
   (`CreateRestrictedToken`, `CreateProcessAsUser`);
 - before the driver is armed, the harness opens the secret by path with that token and requires
-  access denied from the file system, or the three rows are skipped;
+  access denied from the file system, or these rows are skipped;
 - the probe opens the secret by its file id (`OpenFileById`).
 
 Pre-create then gets `STATUS_ACCESS_DENIED` from the name query, `byId` makes it request the
@@ -269,10 +297,11 @@ run never makes one.
 to (`InstanceSetup` returns `STATUS_FLT_DO_NOT_ATTACH`), so that leg is never seen. The local SMB
 server then opens the file on the local volume, where the filter is attached, in the System
 process: the open is refused as an untrusted open and reported under the System process, not the
-probe's pid, which is why these rows take a report from any process. The trusted copy is refused
+probe's pid, which is why these rows take an open, rename or link report from any process (not a
+handle report: `conhost.exe` asks for every right to the trusted copy it serves). The trusted copy is refused
 too: the server, not the trusted program, makes the open. The harness opens the share itself,
 with blocking off, before it starts, and skips the rows if it cannot (SYSTEM in a workgroup VM may
-not be able to use `C$`). The server-side attribution is UNVERIFIED until a VM run.
+not be able to use `C$`). The runs on 3.11.1 and 3.11.2 reported row 40 under process 4, System.
 
 ## When something fails
 

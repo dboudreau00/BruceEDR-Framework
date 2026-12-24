@@ -13,6 +13,8 @@ public sealed class SettingsViewModel : ViewModelBase
 {
     private readonly string _configPath;
     private BruceConfig _config = new();
+    // What this page read: see SetupChoices.Stale.
+    private bool _readWithMistake, _loadedEnforce;
     private UiState? _ui;
 
     public SettingsViewModel(string configPath)
@@ -277,7 +279,10 @@ public sealed class SettingsViewModel : ViewModelBase
                 SaveMessage = $"File does not exist yet: {Path.GetFileName(path)}";
                 return;
             }
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            var shown = DesktopOpener.ShowFile(path);
+            if (shown.Opened) return;
+            SaveFailed = true;
+            SaveMessage = shown.Message;
         }
         catch (Exception ex)
         {
@@ -333,7 +338,8 @@ public sealed class SettingsViewModel : ViewModelBase
     public void LoadFrom(BruceConfig c)
     {
         _config = c;
-        Enforce = c.Response.IsEnforcing;
+        _readWithMistake = ConfigLoader.EditProblem(c, _configPath, BruceConfig.ScoutRulesSetting) is not null;
+        Enforce = _loadedEnforce = c.Response.IsEnforcing;
         WarnThreshold = c.Detection.WarnThreshold;
         QuarantineThreshold = c.Detection.QuarantineThreshold;
         TrustDiscount = c.Detection.TrustDiscount;
@@ -384,7 +390,13 @@ public sealed class SettingsViewModel : ViewModelBase
             // Read-modify-write against the file. The Watchlist editor holds its own
             // config object loaded from the same path, so writing this editor's snapshot
             // wholesale would silently roll back entries it had already saved.
-            var onDisk = ConfigLoader.Load(_configPath);
+            var onDisk = ConfigLoader.LoadToEdit(_configPath);
+            if (SetupChoices.Stale(_readWithMistake, Enforce, _loadedEnforce, onDisk.Response.IsEnforcing) is { } stale)
+            {
+                SaveFailed = true;
+                SaveMessage = "Not saved. " + stale;
+                return;
+            }
             // Declining enforce keeps monitor mode; the rest of the edits are still saved. While monitoring, the question names the
             // processes listed as "Would contain" and asks what switching should do to them (EnforcePrompt).
             bool declined = false;

@@ -839,7 +839,7 @@ public sealed class GuiLearnTests : IDisposable
 
         picked = @"\\server\share\rule.json";
         page.ChooseFileCommand.Execute(null);
-        await Eventually(() => page.FileLine.Length > 0);
+        await Eventually(() => page.FileLine.Length > 0 && page.FileLevel == "threat");   // the level is set after the line
         Assert.Equal("A rule file on a network path is not read. Copy it to this PC and choose that copy.", page.FileLine);
         Assert.Equal("threat", page.FileLevel);
         Assert.Equal("typed by hand", page.RuleText);
@@ -1369,7 +1369,7 @@ public sealed class GuiLearnTests : IDisposable
         source.Library = LearnTestKit.Library;                                            // repaired
         Assert.True(vm.ReloadCommand.CanExecute(null));
         vm.ReloadCommand.Execute(null);
-        await Eventually(() => !vm.HasProblems && vm.IsLoaded);
+        await Eventually(() => source.Loads == 2 && !vm.HasProblems && !vm.IsLoading);
         Assert.Equal(2, source.Loads);
         Assert.Equal(LearnTestKit.Library.Challenges.Count, vm.Home.Cards[3].ChallengeCount);
         Assert.Equal("safe", vm.LoadLevel);

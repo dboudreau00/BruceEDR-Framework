@@ -155,6 +155,9 @@
           "all": [
             { "field": "commandLine", "op": "regex", "value": "(?i)(?:net\\.webclient|downloadstring|downloadfile|downloaddata|invoke-webrequest|\\biwr\\b|invoke-restmethod|\\birm\\b|\\b(?:curl|wget)\\s|start-bitstransfer)" },
             { "field": "commandLine", "op": "regex", "value": "(?i)(?:invoke-expression|\\biex\\b|\\.invoke\\(|start-process|\\bsaps\\s|add-type)" }
+          ],
+          "none": [
+            { "field": "browser", "op": "equals", "value": "true" }
           ]
         },
         {
@@ -172,7 +175,8 @@
       "falsePositives": [
         "Several well-known one-line bootstrap installers (Chocolatey, Scoop, and a number of vendor agents) are literally download-and-IEX cradles. Allowlist the exact URL rather than switching the rule off.",
         "In a script or at a prompt the short names (irm, iwr, curl, wget) count only when iex or Invoke-Expression stands on the same line, so a pasted bootstrap line (Scoop, Chocolatey) warns there as it does on a command line, and a profile that uses the two apart does not.",
-        "Internal deployment scripts that pull from an intranet file server look identical to this from the command line alone."
+        "Internal deployment scripts that pull from an intranet file server look identical to this from the command line alone.",
+        "Windows puts a clicked link on the browser's command line. A verified browser (the browser field) is not scored for the words in it; a program that is only named like one is."
       ]
     },
 
@@ -256,7 +260,7 @@
     {
       "id": "mshta-remote-payload",
       "title": "mshta executing a remote or inline script payload",
-      "description": "mshta.exe runs HTML applications with full trust and will happily execute a URL or an inline vbscript:/javascript: string. It has essentially no legitimate use on a modern endpoint, which makes this one of the cleaner LOLBin detections.",
+      "description": "mshta.exe runs HTML applications with full trust and will happily execute a URL, a file on a share given by a bare IP address or over WebDAV, or an inline vbscript:/javascript: string. It has essentially no legitimate use on a modern endpoint, which makes this one of the cleaner LOLBin detections.",
       "author": "BruceEDR",
       "severity": "critical",
       "score": 55,
@@ -270,19 +274,20 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "mshta.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:https?://|javascript:|vbscript:|about:)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:https?://|javascript:|vbscript:|about:|[\\\\/]{2}(?:\\d{1,3}(?:\\.\\d{1,3}){3}|[a-z0-9.-]{1,253}@(?:ssl(?:@\\d{2,5})?|\\d{2,5}))[\\\\/])" }
           ]
         }
       ],
       "falsePositives": [
-        "A small number of ageing line-of-business applications still deploy .hta launchers from an intranet URL; those will need an allowlist entry on the specific host."
+        "A small number of ageing line-of-business applications still deploy .hta launchers from an intranet URL; those will need an allowlist entry on the specific host.",
+        "An .hta started from a file server by name is not scored, because companies start their own tools that way. One started from a share by IP address is, the company's own address included."
       ]
     },
 
     {
       "id": "regsvr32-remote-scriptlet",
       "title": "regsvr32 registering a remote scriptlet (Squiblydoo)",
-      "description": "regsvr32 /i: with a URL, or any use of scrobj.dll, executes attacker-supplied script through a signed Microsoft binary and historically bypassed application allowlisting. Almost nothing legitimate on an endpoint does this.",
+      "description": "regsvr32 /i: with a URL, or any use of scrobj.dll (regsvr32 adds the .dll itself), executes attacker-supplied script through a signed Microsoft binary and historically bypassed application allowlisting. Almost nothing legitimate on an endpoint does this.",
       "author": "BruceEDR",
       "severity": "critical",
       "score": 60,
@@ -296,7 +301,7 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "regsvr32.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:scrobj\\.dll|[-/]i:\\s*[\"']?(?:https?|ftp):)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:scrobj\\.dll|[\\s\"'\\\\/]scrobj(?=[\\s\"']|$)|[-/]i:\\s*[\"']?(?:https?|ftp):)" }
           ]
         }
       ],
@@ -404,7 +409,7 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["wmic.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)process\\s+call\\s+create" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)process\\s+call\\s+[\"']?create" }
           ]
         }
       ],
@@ -505,15 +510,16 @@
             { "field": "commandLine", "op": "regex", "value": "(?i)\\bdelete\\s+shadows\\b(?![^&|\\r\\n]*/oldest\\b)" }
           ],
           "none": [
-            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|%win%\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         },
         {
           "all": [
-            { "field": "commandLine", "op": "regex", "value": "(?i)\\bshadowcopy\\b[^&|\\r\\n]{0,200}?\\bdelete\\b" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\b(?:path\\s+[\"']?win32_)?shadowcopy\\b[^&|\\r\\n]{0,200}?\\bdelete\\b" }
           ],
           "none": [
-            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
+            { "field": "browser", "op": "equals", "value": "true" },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|%win%\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         },
         {
@@ -521,7 +527,8 @@
             { "field": "commandLine", "op": "regex", "value": "(?i)win32_shadowcopy[\\s\\S]{0,300}?(?:\\.delete\\s*\\(|remove-ciminstance|remove-wmiobject|\\brcim\\b|\\brwmi\\b)|(?:remove-ciminstance|remove-wmiobject)[\\s\\S]{0,300}?win32_shadowcopy" }
           ],
           "none": [
-            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
+            { "field": "browser", "op": "equals", "value": "true" },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|%win%\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         },
         {
@@ -559,7 +566,7 @@
             { "field": "commandLine", "op": "regex", "value": "(?i)\\bwbadmin(?:\\.exe)?\"?\\s+delete\\s+(?:catalog\\b|(?:systemstatebackup|backup)\\b(?![^&|\\r\\n]*-keepversions\\s*:\\s*[1-9]))" }
           ],
           "none": [
-            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|%win%\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         }
       ],
@@ -589,13 +596,13 @@
         {
           "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)\\brecoveryenabled\\s+(?:no|off|false|0)\\b" }],
           "none": [
-            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|%win%\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         },
         {
           "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)\\bbootstatuspolicy\\s+ignoreallfailures\\b" }],
           "none": [
-            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|[a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:cmd\\.exe|%win%\\\\(?:system32|syswow64)\\\\cmd\\.exe)$" }
           ]
         }
       ],
@@ -652,22 +659,14 @@
             { "field": "parentName", "op": "in", "values": ["fodhelper.exe", "computerdefaults.exe", "eventvwr.exe", "sdclt.exe"] }
           ],
           "none": [
-            { "field": "imagePath", "op": "in", "values": [
-              "C:\\Windows\\System32\\mmc.exe",
-              "C:\\Windows\\System32\\dllhost.exe",
-              "C:\\Windows\\System32\\conhost.exe",
-              "C:\\Windows\\System32\\werfault.exe",
-              "C:\\Windows\\System32\\wermgr.exe",
-              "C:\\Windows\\System32\\control.exe",
-              "C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe"
-            ] },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^%win%\\\\(?:(?:system32|syswow64)\\\\(?:mmc|dllhost|conhost|werfault|wermgr|control)|immersivecontrolpanel\\\\systemsettings)\\.exe$" },
             { "field": "imagePath", "op": "regex", "value": "^[^\\\\/]*$" }
           ]
         }
       ],
       "falsePositives": [
         "An administrator who deliberately points the Settings or Event Viewer handler at their own tool, or a remote-support or accessibility product that starts a helper from one of these Windows programs. Both are rare; check who wrote the key and whether the program it names is signed.",
-        "Event Viewer starts mmc.exe and Settings starts SystemSettings.exe: they are excluded by full path, so a copy of either in a folder a user can write is still reported. A child that had already exited when its path was looked up has no path, and is not judged by this branch.",
+        "Event Viewer starts mmc.exe and Settings starts SystemSettings.exe: they are excluded by full path, on whatever drive Windows is and in SysWOW64 too, so a copy of either in a folder a user can write is still reported. A child that had already exited when its path was looked up has no path, and is not judged by this branch.",
         "The registry branch leaves out the machine-wide Classes key (HKLM): it takes administrator rights to write, so writing it is no bypass, and Windows servicing and installers write it for the handlers they register. The bypass is the copy in a user's own hive, which a standard user's program can write."
       ]
     },
@@ -725,18 +724,22 @@
             { "field": "processName", "op": "notEquals", "value": "certutil.exe" },
             { "field": "commandLine", "op": "regex", "value": "(?i)\\s[-/](?:urlcache|verifyctl)\\b" },
             { "field": "commandLine", "op": "regex", "value": "(?i)(?:https?|ftp)://" }
+          ],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:%win%\\\\(?:system32|syswow64)\\\\(?:cmd|windowspowershell\\\\v1\\.0\\\\powershell)|c:\\\\program files\\\\powershell\\\\[^\\\\]+\\\\pwsh)\\.exe$" }
           ]
         }
       ],
       "falsePositives": [
-        "A test harness or deployment tool that wraps certutil and passes its arguments through under its own name. Name that one program and path in an allow rule."
+        "A test harness or deployment tool that wraps certutil and passes its arguments through under its own name. Name that one program and path in an allow rule.",
+        "The genuine cmd.exe, powershell.exe and pwsh.exe, by full path, are left out: cmd /c certutil only starts certutil, and certutil-remote-download reports that process itself."
       ]
     },
 
     {
       "id": "system-process-name-masquerade",
       "title": "A Windows system process name running from the wrong place or started by the wrong parent",
-      "description": "A program is using the name of a core Windows process (svchost.exe, lsass.exe, services.exe, taskhostw.exe and the like) but its file is not in the Windows system folder, or an svchost.exe, lsass.exe or services.exe was started by a parent the real one never has (svchost.exe by anything but services.exe; lsass.exe and services.exe by anything but wininit.exe). Malware picks these names because people stop reading them. The name is not the evidence: read the path and the parent. Find the file, its signature and what started it.",
+      "description": "A program is using the name of a core Windows process (svchost.exe, lsass.exe, services.exe, taskhostw.exe, explorer.exe and the like) but its file is not where Windows keeps it, or an svchost.exe, lsass.exe or services.exe was started by a parent the real one never has (svchost.exe by anything but services.exe; lsass.exe and services.exe by anything but wininit.exe). Malware picks these names because people stop reading them. The name is not the evidence: read the path and the parent. Find the file, its signature and what started it.",
       "author": "BruceEDR",
       "severity": "high",
       "score": 55,
@@ -754,10 +757,19 @@
           "all": [
             { "field": "processName", "op": "in", "values": ["svchost.exe", "lsass.exe", "services.exe", "csrss.exe", "smss.exe", "wininit.exe", "winlogon.exe", "taskhostw.exe", "spoolsv.exe", "runtimebroker.exe", "dllhost.exe", "conhost.exe", "sihost.exe"] },
             { "field": "imagePath", "op": "regex", "value": "(?i)^(?:[a-z]:\\\\|\\\\\\\\)" },
-            { "field": "imagePath", "op": "regex", "value": "(?i)^(?![a-z]:\\\\windows\\\\(?:system32|syswow64)\\\\[^\\\\]+$)" }
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?!%win%\\\\(?:system32|syswow64)\\\\[^\\\\]+$)" }
           ],
           "none": [
-            { "field": "imagePath", "op": "regex", "value": "(?i)^[a-z]:\\\\windows\\\\winsxs\\\\" }
+            { "field": "imagePath", "op": "regex", "value": "(?i)^%win%\\\\winsxs\\\\" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "equals", "value": "explorer.exe" },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:[a-z]:\\\\|\\\\\\\\)" }
+          ],
+          "none": [
+            { "field": "imagePath", "op": "regex", "value": "(?i)^%win%\\\\(?:(?:syswow64\\\\)?explorer\\.exe$|winsxs\\\\)" }
           ]
         },
         {

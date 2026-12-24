@@ -38,6 +38,9 @@ public sealed class ActivityTimeline
     /// <summary>Oldest first, ending at the slice that contains <paramref name="nowUtc"/>.</summary>
     public ActivityBucket[] Snapshot(DateTime nowUtc)
     {
+        // The clock was set back: the newest slice lies ahead of now, and every event from here to there would be ignored as
+        // old, for hours if the clock had run hours fast. The counts under the wrong clock cannot be placed, so start again.
+        if (_newestSlice != long.MinValue && _newestSlice - SliceOf(nowUtc) > 1) Clear();
         Advance(SliceOf(nowUtc));
         var result = new ActivityBucket[SliceCount];
         for (int i = 0; i < SliceCount; i++)

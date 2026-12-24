@@ -46,6 +46,13 @@ ULONG BrucePolicyMatch(_In_ const BRUCE_POLICY* Policy, _In_reads_(Chars) const 
 // or BRUCE_NO_MATCH. A stream or trailing separator on the last name is ignored here too.
 ULONG BrucePolicyMatchAncestor(_In_ const BRUCE_POLICY* Policy, _In_reads_(Chars) const WCHAR* Path, _In_ SIZE_T Chars);
 
+// The same question, answered match by match: a folder's name can begin several fragments, or
+// one fragment in two places. *Cursor starts at 0 and moves past each match. Rest receives the
+// part of the fragment below the directory, without a separator at either end (empty when the
+// directory is the whole store), so the driver can look whether the store is really in there.
+ULONG BrucePolicyNextAncestor(_In_ const BRUCE_POLICY* Policy, _In_reads_(Chars) const WCHAR* Path, _In_ SIZE_T Chars,
+    _Inout_ ULONG* Cursor, _Out_writes_(BRUCE_MAX_PATH) WCHAR* Rest, _Out_ USHORT* RestChars);
+
 // TRUE when Image is exactly a trusted image for this fragment or for every fragment.
 BOOLEAN BrucePolicyIsTrusted(_In_ const BRUCE_POLICY* Policy, _In_ ULONG PrefixIndex,
     _In_reads_(Chars) const WCHAR* Image, _In_ SIZE_T Chars);
@@ -53,6 +60,17 @@ BOOLEAN BrucePolicyIsTrusted(_In_ const BRUCE_POLICY* Policy, _In_ ULONG PrefixI
 // TRUE when a path component could be an 8.3 alias (USERDA~1), which hides guarded words
 // until the name is normalized.
 BOOLEAN BrucePolicyMayHaveShortName(_In_reads_(Chars) const WCHAR* Path, _In_ SIZE_T Chars);
+
+// IRP_MJ_CREATE's Options: the disposition in the top byte, the create options below it.
+#define BRUCE_DISPOSITION_SUPERSEDE    0u
+#define BRUCE_DISPOSITION_OVERWRITE    4u
+#define BRUCE_DISPOSITION_OVERWRITE_IF 5u
+#define BRUCE_OPTION_DELETE_ON_CLOSE   0x00001000u
+
+// TRUE when the open itself empties, replaces or deletes a file that exists. Cancelling such an
+// open afterwards does not bring the contents back, so it has to be refused beforehand or not
+// at all.
+BOOLEAN BrucePolicyOpenDestroys(_In_ ULONG CreateOptions);
 
 // Applies one staged-policy command (clear, add fragment, add trusted image).
 BRUCE_APPLY_RESULT BrucePolicyApply(_Inout_ BRUCE_POLICY* Staged, _In_ const BRUCE_MESSAGE* Message);
@@ -96,15 +114,12 @@ BOOLEAN BrucePolicyReadLinkTarget(_In_reads_bytes_(Length) const VOID* Buffer, _
     (BRUCE_THREAD_SUSPEND_RESUME | BRUCE_THREAD_SET_CONTEXT | BRUCE_THREAD_SET_INFORMATION | \
      BRUCE_THREAD_DIRECT_IMPERSONATION)
 
-// The process that created the target keeps only what starting it needs. CreateProcess hands
-// back a process and a thread handle with all access, and resumes the new process's first
-// thread through that thread handle (unless asked to leave it suspended), so
-// THREAD_SUSPEND_RESUME stays on a thread handle. Everything that writes into the new process
-// or runs code in it goes, as for anyone else: memory writes and protection changes, remote
-// threads, handle copies, instrumentation callbacks, the first thread's context (APCs, hijack).
-#define BRUCE_CREATOR_PROCESS_STRIP BRUCE_PROCESS_STRIP
-#define BRUCE_CREATOR_THREAD_STRIP \
-    (BRUCE_THREAD_SET_CONTEXT | BRUCE_THREAD_SET_INFORMATION | BRUCE_THREAD_DIRECT_IMPERSONATION)
+// The two handles of a process start: the one process handle and the one thread handle that the
+// system makes for the creating thread before CreateProcess returns. CreateProcess itself then
+// allocates and writes memory in the new process through the first and resumes its first thread
+// through the second, so a start fails if either loses a right. Each is let through once.
+#define BRUCE_START_PROCESS_HANDLE 0x1
+#define BRUCE_START_THREAD_HANDLE  0x2
 
 // A request that names no right: the system may resolve these after the callback ran, so
 // they are replaced by the explicit rights that survive (all access minus the stripped ones).
@@ -122,17 +137,24 @@ typedef struct _BRUCE_HANDLE_REQUEST {
     BOOLEAN   KernelHandle;
     BOOLEAN   SameProcess;     // the process that gets the handle is the target's own process
     BOOLEAN   ReceiverExempt;  // System, a protected process, the agent
-    BOOLEAN   ReceiverIsCreator; // the process that created the target: the creator strip masks
+    BOOLEAN   StartHandle;     // one of the two handles of the target's own start (BruceGuardIsStartHandle)
     ULONGLONG TargetTrust;     // BrucePolicyTrustMask of the target process's image
     ULONGLONG ReceiverTrust;   // the same for the process that gets the handle (0 when unknown)
     ACCESS_MASK Desired;
 } BRUCE_HANDLE_REQUEST;
 
+// TRUE when a request is one of the start handles still waited for. Pending holds the
+// BRUCE_START_* bits of the target that have not been used; the caller clears *Used from it, so
+// a second handle of the same kind is judged like anyone's. A duplicate never counts: the
+// system makes the start handles, it does not copy them.
+BOOLEAN BruceGuardIsStartHandle(_In_ ULONG Pending, _In_ BOOLEAN IsThread, _In_ BOOLEAN Duplicate,
+    _In_ BOOLEAN ByStartingThread, _Out_ ULONG* Used);
+
 // The access the handle may have: Desired, less the stripped rights when the target is
 // protected and the receiver is neither the target, exempt, nor trusted for every store the
-// target is trusted for. The target's creator loses the creator strip masks instead, which
-// leave it able to resume the first thread. Never adds a right the caller did not ask for,
-// except that a request for all or maximum access becomes the explicit rights that survive.
+// target is trusted for, and the handle is not one of the target's own start. Never adds a
+// right the caller did not ask for, except that a request for all or maximum access becomes
+// the explicit rights that survive.
 ACCESS_MASK BruceGuardAccess(_In_ const BRUCE_HANDLE_REQUEST* Request);
 
 // FALSE when the request holds none of the rights the guard removes (and no wildcard), so a

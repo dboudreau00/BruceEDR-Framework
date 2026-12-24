@@ -132,7 +132,7 @@ public static class ProgramAllow
 
     /// <summary>Why an unsigned file over the hashing limit, where a standard user can write, can be named by nothing.</summary>
     public static string TooLargeToName(string name)
-        => $"{name} is unsigned, in a folder a standard user can change, and over 64 MB. BruceEDR does not hash files that large, " +
+        => $"{name} is unsigned, in a folder a standard user can change, and over 1 GB. BruceEDR does not hash files that large, " +
            "so an entry by its hash would never match. Move the program to a folder only administrators can write, where it is " +
            "named by its path.";
 
@@ -150,6 +150,7 @@ public static class ProgramAllow
     {
         if (plan.Entry is not { } entry) return (false, plan.Refusal, null, null);
         var onDisk = ConfigLoader.Load(configPath);
+        if (ConfigLoader.EditProblem(onDisk, configPath) is { } problem) return (false, "Not allowed: " + problem, null, null);
         var entries = (onDisk.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>()).ToList();
         // The first matching entry wins, so the allow entry goes to the front: it names one exact file and changes nothing for any
         // other program. Behind an older rule for the same path, name or hash it did nothing at all, and the app said "allowed".
