@@ -1,3 +1,4 @@
+using System.IO;
 using BruceEDR.Core;
 
 namespace BruceEDR.Gui.ViewModels;
@@ -81,6 +82,22 @@ public sealed class ReviewedIncidents
             Reason = reason,
         };
         Trim();
+    }
+
+    /// <summary>
+    /// An exception for this program was removed, so its rule counts again: verdicts that exception took off the list are listed
+    /// again. Without a path (an exception by hash only) nothing says whose they are, so every one set aside by an exception is.
+    /// Returns how many.
+    /// </summary>
+    public int ForgetExcepted(string? imagePath)
+    {
+        string path = Environment.ExpandEnvironmentVariables((imagePath ?? "").Trim());
+        try { if (Path.IsPathFullyQualified(path)) path = Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { }
+        var gone = _byKey.Values.Where(r => r.Reason == Excepted
+            && (path.Length == 0 || string.Equals(r.ImagePath, path, StringComparison.OrdinalIgnoreCase))).Select(r => r.Key).ToList();
+        foreach (var key in gone) _byKey.Remove(key);
+        return gone.Count;
     }
 
     /// <summary>Why the verdict was set aside, or null when it was not.</summary>

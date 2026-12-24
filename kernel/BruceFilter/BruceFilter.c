@@ -14,7 +14,9 @@
 // Names never fail open. Before an open the filter checks the opened name, and expands an
 // 8.3 alias through the normalized name. An open whose name cannot be resolved beforehand
 // (an open by file id, a failed query) is decided after the file system opens it, and
-// cancelled if it is guarded; a name that cannot be resolved even then is refused.
+// cancelled if it is guarded; a name that cannot be resolved even then is refused. An open that
+// would empty, replace or delete the file is not left to that second look, because cancelling
+// it does not restore the file: without a name beforehand it is refused at once.
 //
 // BUILD: build.ps1 (WDK NuGet packages, no WDK install needed). See README.md.
 // SIGNING: a normal machine loads it only once attestation- or WHQL-signed.
@@ -39,12 +41,18 @@ C_ASSERT(FIELD_OFFSET(FILE_LINK_INFORMATION, RootDirectory) == FIELD_OFFSET(BRUC
 C_ASSERT(FIELD_OFFSET(FILE_LINK_INFORMATION, FileNameLength) == FIELD_OFFSET(BRUCE_LINK_INFO, FileNameLength));
 C_ASSERT(FIELD_OFFSET(FILE_LINK_INFORMATION, FileName) == FIELD_OFFSET(BRUCE_LINK_INFO, FileName));
 
+C_ASSERT(BRUCE_DISPOSITION_SUPERSEDE == FILE_SUPERSEDE);
+C_ASSERT(BRUCE_DISPOSITION_OVERWRITE == FILE_OVERWRITE);
+C_ASSERT(BRUCE_DISPOSITION_OVERWRITE_IF == FILE_OVERWRITE_IF);
+C_ASSERT(BRUCE_OPTION_DELETE_ON_CLOSE == FILE_DELETE_ON_CLOSE);
+
 static PFLT_FILTER  gFilter;
 static PFLT_PORT    gServerPort;
 static PFLT_PORT    gClientPort;
 static EX_PUSH_LOCK gPolicyLock;
 static BRUCE_POLICY gLive;     // read under the shared lock; Blocking is also read without it
 static BRUCE_POLICY gStaged;   // built by the agent, swapped in by BruceCommitPolicy
+static ULONG gPolicyVersion;   // under gPolicyLock; moves with every commit
 static volatile LONG gDenied;
 static volatile LONG gRechecked;
 static volatile LONG gNotifyDropped;
@@ -287,6 +295,118 @@ static ULONG BruceMatchAncestorName(_In_ PCUNICODE_STRING Name)
     return match;
 }
 
+// ------------------------------------------------------------------ is the store really there
+
+// TRUE when the names in a directory are told apart by case (a per-directory flag since Windows
+// 10 1803). The fragments are kept in upper case, so a look into such a directory proves nothing.
+static BOOLEAN BruceCaseSensitive(_In_ PFLT_INSTANCE Instance, _In_ PFILE_OBJECT Directory)
+{
+    FILE_CASE_SENSITIVE_INFORMATION info;
+    NTSTATUS status;
+    info.Flags = 0;
+    status = FltQueryInformationFile(Instance, Directory, &info, sizeof(info), FileCaseSensitiveInformation, NULL);
+    if (NT_SUCCESS(status)) return BooleanFlagOn(info.Flags, FILE_CS_FLAG_CASE_SENSITIVE_DIR);
+    // A file system without the flag has no such directories; any other failure is not an answer.
+    return status != STATUS_INVALID_PARAMETER && status != STATUS_INVALID_INFO_CLASS && status != STATUS_NOT_SUPPORTED &&
+           status != STATUS_NOT_IMPLEMENTED && status != STATUS_INVALID_DEVICE_REQUEST;
+}
+
+// Path is a directory (FolderChars long), a separator and RestChars more. FALSE only when one of
+// the names below the directory is certainly missing. Each level is opened for its attributes
+// alone, by the driver itself: below this filter, without the caller's access check, and without
+// breaking an oplock. Every handle is closed before the caller goes on, or the file system would
+// refuse to rename the directory above it.
+static BOOLEAN BruceStoreIsThere(_In_ PCFLT_RELATED_OBJECTS FltObjects, _In_reads_(FolderChars + 1 + RestChars) PWCH Path,
+    _In_ USHORT FolderChars, _In_ USHORT RestChars)
+{
+    const USHORT total = (USHORT)(FolderChars + 1 + RestChars);
+    USHORT end = (USHORT)(FolderChars + 1);
+
+    if (RestChars == 0) return TRUE;   // the directory is the store
+    for (;;)
+    {
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES attributes;
+        IO_STATUS_BLOCK io;
+        HANDLE handle = NULL;
+        PFILE_OBJECT object = NULL;
+        BOOLEAN caseSensitive;
+        NTSTATUS status;
+
+        while (end < total && Path[end] != L'\\') end++;
+        name.Buffer = Path;
+        name.Length = name.MaximumLength = (USHORT)(end * sizeof(WCHAR));
+        InitializeObjectAttributes(&attributes, &name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+        status = FltCreateFileEx2(gFilter, FltObjects->Instance, &handle, &object, FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+            FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0, IO_IGNORE_SHARE_ACCESS_CHECK, NULL);
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND) return FALSE;
+        if (!NT_SUCCESS(status)) return TRUE;
+        caseSensitive = end < total && BruceCaseSensitive(FltObjects->Instance, object);
+        ObDereferenceObject(object);
+        (VOID)FltClose(handle);
+        if (end >= total || caseSensitive) return TRUE;
+        end++;
+    }
+}
+
+// The fragment that renaming this folder would carry away, or BRUCE_NO_MATCH. A name alone is not
+// enough: google, microsoft or discord is also what a source tree or a package folder is called,
+// so the rest of the fragment is looked for inside. Whatever cannot be looked up counts as there.
+static ULONG BruceMatchMovedFolder(_In_ PCFLT_RELATED_OBJECTS FltObjects, _In_ PCUNICODE_STRING Name)
+{
+    ULONG match = BruceMatchAncestorName(Name);
+    USHORT chars = Name->Length / sizeof(WCHAR);
+    ULONG cursor = 0;
+    ULONG version = 0;
+    UNICODE_STRING folder = *Name;
+    UNICODE_STRING path;
+
+    if (match == BRUCE_NO_MATCH) return match;
+    // The same conditions under which the filter manager will not query a name.
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL || KeAreAllApcsDisabled() || IoGetTopLevelIrp() != NULL) return match;
+    if (chars != 0 && Name->Buffer[chars - 1] == L'\\') chars--;
+    for (USHORT i = chars; i > 0 && Name->Buffer[i - 1] != L'\\'; i--)
+        if (Name->Buffer[i - 1] == L':') return match;   // named through a stream: nothing ordinary does
+    if (chars == 0 || chars > MAXUSHORT / sizeof(WCHAR) - 1 - BRUCE_MAX_PATH) return match;
+    if (BruceCaseSensitive(FltObjects->Instance, FltObjects->FileObject)) return match;
+
+    folder.Length = (USHORT)(chars * sizeof(WCHAR));
+    path.Length = 0;
+    path.MaximumLength = (USHORT)(folder.Length + (1 + BRUCE_MAX_PATH) * sizeof(WCHAR));
+    path.Buffer = (PWCH)ExAllocatePool2(POOL_FLAG_PAGED, path.MaximumLength, BRUCE_TAG);
+    if (path.Buffer == NULL) return match;
+    RtlCopyUnicodeString(&path, &folder);
+    (VOID)RtlAppendUnicodeToString(&path, L"\\");
+
+    // One look for each match, with the lock released during the open. A commit in between makes
+    // the cursor meaningless, so the walk starts over; the number of looks is limited either way,
+    // and running out of them refuses the rename.
+    for (ULONG looks = 0; looks < BRUCE_MAX_ENTRIES; looks++)
+    {
+        ULONG next;
+        USHORT rest;
+        FltAcquirePushLockShared(&gPolicyLock);
+        if (looks == 0 || version != gPolicyVersion)
+        {
+            version = gPolicyVersion;
+            cursor = 0;
+        }
+        next = BrucePolicyNextAncestor(&gLive, Name->Buffer, Name->Length / sizeof(WCHAR), &cursor,
+            path.Buffer + chars + 1, &rest);
+        FltReleasePushLock(&gPolicyLock);
+        if (next == BRUCE_NO_MATCH)
+        {
+            match = BRUCE_NO_MATCH;
+            break;
+        }
+        match = next;
+        if (BruceStoreIsThere(FltObjects, path.Buffer, chars, rest)) break;
+    }
+    ExFreePoolWithTag(path.Buffer, BRUCE_TAG);
+    return match;
+}
+
 // An unresolved name can only be trusted by an image trusted for every guarded path.
 static BOOLEAN BruceTrusted(_In_ ULONG PrefixIndex, _In_opt_ PCUNICODE_STRING Image)
 {
@@ -338,6 +458,12 @@ VOID BruceSendNotification(_In_ const BRUCE_NOTIFICATION* Note)
     if (status != STATUS_SUCCESS) InterlockedIncrement(&gNotifyDropped);
 }
 
+VOID BruceCountLostReport(VOID)
+{
+    InterlockedIncrement(&gDenied);
+    InterlockedIncrement(&gNotifyDropped);
+}
+
 static VOID BruceNotify(_In_ BRUCE_OPERATION Operation, _In_ PFLT_CALLBACK_DATA Data, _In_ ULONG PrefixIndex,
     _In_opt_ PCUNICODE_STRING Path, _In_opt_ PCUNICODE_STRING Image)
 {
@@ -345,15 +471,13 @@ static VOID BruceNotify(_In_ BRUCE_OPERATION Operation, _In_ PFLT_CALLBACK_DATA 
 
     if (gClientPort == NULL)
     {
-        InterlockedIncrement(&gDenied);
-        InterlockedIncrement(&gNotifyDropped);
+        BruceCountLostReport();
         return;
     }
     note = (PBRUCE_NOTIFICATION)ExAllocatePool2(POOL_FLAG_PAGED, sizeof(*note), BRUCE_TAG);
     if (note == NULL)
     {
-        InterlockedIncrement(&gDenied);
-        InterlockedIncrement(&gNotifyDropped);
+        BruceCountLostReport();
         return;
     }
     note->Version = BRUCE_PROTOCOL_VERSION;
@@ -386,8 +510,11 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreCreate(
     PFILE_OBJECT file = Data->Iopb->TargetFileObject;
     FLT_PREOP_CALLBACK_STATUS result = FLT_PREOP_SUCCESS_NO_CALLBACK;
     BOOLEAN byId = BooleanFlagOn(Data->Iopb->Parameters.Create.Options, FILE_OPEN_BY_FILE_ID);
+    BOOLEAN destroys = BrucePolicyOpenDestroys(Data->Iopb->Parameters.Create.Options);
     BOOLEAN recheck = FALSE;
+    BOOLEAN nameless = FALSE;
     ULONG match = BRUCE_NO_MATCH;
+    NTSTATUS status;
     UNREFERENCED_PARAMETER(FltObjects);
 
     *CompletionContext = NULL;
@@ -398,13 +525,26 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreCreate(
     if (NT_SUCCESS(FltGetFileNameInformation(Data, FLT_FILE_NAME_OPENED | FLT_FILE_NAME_QUERY_DEFAULT, &name)))
     {
         match = BruceMatchName(&name->Name);
-        if (match == BRUCE_NO_MATCH && BrucePolicyMayHaveShortName(name->Name.Buffer, name->Name.Length / sizeof(WCHAR)))
+        // USERDA~1 hides "user data" until the name is normalized. An open by file id that would
+        // destroy the file is asked here what the recheck would ask once it is too late.
+        if (match == BRUCE_NO_MATCH && ((byId && destroys) ||
+            BrucePolicyMayHaveShortName(name->Name.Buffer, name->Name.Length / sizeof(WCHAR))))
         {
-            // USERDA~1 hides "user data" until the name is normalized.
-            if (NT_SUCCESS(FltGetFileNameInformation(Data, FLT_FILE_NAME_NORMALIZED | FLT_FILE_NAME_QUERY_DEFAULT, &normalized)))
+            status = FltGetFileNameInformation(Data, FLT_FILE_NAME_NORMALIZED | FLT_FILE_NAME_QUERY_DEFAULT, &normalized);
+            if (NT_SUCCESS(status))
+            {
                 match = BruceMatchName(&normalized->Name);
+            }
             else
+            {
                 recheck = TRUE;
+                // A path whose folder is missing, or that a junction takes to another volume, has
+                // no normalized name either. The file system answers both without touching a file
+                // (not found, or a reparse that comes back here under its new name), so an
+                // ordinary program that creates a file through such a path is not refused.
+                nameless = byId || (status != STATUS_OBJECT_PATH_NOT_FOUND && status != STATUS_OBJECT_NAME_NOT_FOUND &&
+                                    status != STATUS_NOT_SAME_DEVICE);
+            }
         }
     }
     else if (file->RelatedFileObject == NULL && !byId)
@@ -413,21 +553,28 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreCreate(
         // refused here, and the rest is decided once the file is open and its name certain.
         match = BruceMatchName(&file->FileName);
         recheck = (match == BRUCE_NO_MATCH);
+        nameless = recheck;
     }
     else
     {
         recheck = TRUE;
+        nameless = TRUE;
     }
     // Before an open by file id, any name is the filter manager's reconstruction. One that
     // clears the open is checked again against the opened file's own name.
     if (byId && match == BRUCE_NO_MATCH) recheck = TRUE;
+    // The recheck can cancel an open, not undo it: FltCancelFileOpen leaves an overwritten file
+    // empty. Without a name such an open is refused now, unless the image is trusted everywhere.
+    if (nameless && destroys && match == BRUCE_NO_MATCH) match = BRUCE_ANY_PREFIX;
 
     if (match != BRUCE_NO_MATCH)
     {
         PUNICODE_STRING image = BruceRequestorImage(Data);
         if (!BruceTrusted(match, image))
         {
-            PCUNICODE_STRING shown = normalized != NULL ? &normalized->Name : name != NULL ? &name->Name : &file->FileName;
+            // The file object of an open by id holds the id in binary, not a name to report.
+            PCUNICODE_STRING shown = normalized != NULL ? &normalized->Name : name != NULL ? &name->Name :
+                                     byId ? NULL : &file->FileName;
             BruceNotify(BruceOpOpen, Data, match, shown, image);
             result = BruceRefuse(Data);
         }
@@ -581,7 +728,8 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreSetInformation(
 
     // What is moving or being hard-linked. Renaming or linking a guarded file, or renaming a
     // guarded directory or a folder above one, carries guarded data out from under its
-    // fragment, so it is refused like an operation onto a guarded path.
+    // fragment, so it is refused like an operation onto a guarded path. A short name is decided on
+    // the folder's name alone: it stays on an empty folder and would hide a store made there later.
     if (match == BRUCE_NO_MATCH && (operation == BruceOpRename || operation == BruceOpLink))
     {
         BOOLEAN checkAncestor = operation == BruceOpRename &&
@@ -591,7 +739,7 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreSetInformation(
             shown = &source->Name;
             match = BruceMatchName(&source->Name);
             if (match == BRUCE_NO_MATCH && checkAncestor)
-                match = BruceMatchAncestorName(&source->Name);
+                match = shortName ? BruceMatchAncestorName(&source->Name) : BruceMatchMovedFolder(FltObjects, &source->Name);
             if (match == BRUCE_NO_MATCH && BrucePolicyMayHaveShortName(source->Name.Buffer, source->Name.Length / sizeof(WCHAR)))
             {
                 if (NT_SUCCESS(FltGetFileNameInformation(Data, FLT_FILE_NAME_NORMALIZED | FLT_FILE_NAME_QUERY_DEFAULT, &sourceNormalized)))
@@ -599,7 +747,8 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreSetInformation(
                     shown = &sourceNormalized->Name;
                     match = BruceMatchName(&sourceNormalized->Name);
                     if (match == BRUCE_NO_MATCH && checkAncestor)
-                        match = BruceMatchAncestorName(&sourceNormalized->Name);
+                        match = shortName ? BruceMatchAncestorName(&sourceNormalized->Name)
+                                          : BruceMatchMovedFolder(FltObjects, &sourceNormalized->Name);
                 }
                 else
                 {
@@ -740,6 +889,7 @@ static NTSTATUS FLTAPI BrucePortMessage(
     case BruceCommitPolicy:
         FltAcquirePushLockExclusive(&gPolicyLock);
         BrucePolicyCommit(&gLive, &gStaged);
+        gPolicyVersion++;
         FltReleasePushLock(&gPolicyLock);
         BruceProcessGuardPolicyChanged();
         return STATUS_SUCCESS;

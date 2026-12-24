@@ -148,6 +148,18 @@ public sealed class WindowsScoutActuators : IScoutActuators
 
     public TimeSpan Uptime() => TimeSpan.FromMilliseconds(GetTickCount64());
 
+    /// <summary>When the System process (pid 4) was made. Windows stamps it once at boot and never moves it when the clock is set.</summary>
+    public string BootId()
+    {
+        try
+        {
+            using var system = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, 4);
+            return !system.IsInvalid && GetProcessTimes(system, out long created, out _, out _, out _) && created > 0
+                ? created.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+        }
+        catch { return ""; }
+    }
+
     public HypervisorFacts Hypervisor()
     {
         var facts = new HypervisorFacts();

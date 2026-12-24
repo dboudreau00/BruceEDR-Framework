@@ -147,4 +147,18 @@ internal static class NativeMethods
     [DllImport("ntdll.dll")]
     public static extern int NtQueryInformationProcess(IntPtr processHandle, int processInformationClass,
         out PROCESS_BASIC_INFORMATION processInformation, int processInformationLength, out int returnLength);
+
+    /// <summary>For the classes that take a handle in the buffer (ProcessImageFileMapping: is this file the process's image?).</summary>
+    [DllImport("ntdll.dll")]
+    public static extern int NtQueryInformationProcess(IntPtr processHandle, int processInformationClass,
+        ref IntPtr processInformation, int processInformationLength, IntPtr returnLength);
+
+    /// <summary>Another handle to the file an open handle is on, with other rights; the path is not looked at again.</summary>
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern Microsoft.Win32.SafeHandles.SafeFileHandle ReOpenFile(
+        Microsoft.Win32.SafeHandles.SafeFileHandle hOriginalFile, uint dwDesiredAccess, uint dwShareMode, uint dwFlagsAndAttributes);
+
+    /// <summary>The long form of a path with 8.3 names in it. Fails when the file or folder is not there.</summary>
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint GetLongPathNameW(string lpszShortPath, [Out] char[] lpszLongPath, uint cchBuffer);
 }

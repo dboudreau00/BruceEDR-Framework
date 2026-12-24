@@ -301,8 +301,15 @@ public static class IncidentDigest
     private static Regex Place(string before) =>
         new(before + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly Regex Base64Run = new(@"[A-Za-z0-9+/]{60,}={0,2}", RegexOptions.CultureInvariant);
-    // Log text is attacker-controlled: it must never close the evidence block early.
-    private static readonly Regex IncidentTag = new(@"<\s*/?\s*incident\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Log text is attacker-controlled: it must never close the evidence block early. These are matched against the text as it
+    // reads (see Neutralise). A closing tag needs no ">" to be read as one; an opening one does, so "sort < incidents.txt" stays.
+    // A redirect from a file or share named so ("type </incident.log") stays too: a name goes on after the word and no ">" follows it.
+    private static readonly Regex IncidentTag = new(
+        @"<(?:\s*/[\s/]*i\s*n\s*c\s*i\s*d\s*e\s*n\s*t(?![.\-][a-z0-9][^<>]*(?:<|$))|\s*i\s*n\s*c\s*i\s*d\s*e\s*n\s*t(?![a-z0-9_.])(?=[^<>]*>))(?:\s*/?\s*>)?",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex Entity = new(
+        @"\G&(?:amp;)*(?:#[xX]0*(?<hex>[0-9a-fA-F]{1,6})|#0*(?<dec>[0-9]{1,7})|(?<name>lt|gt|LT|GT|sol|bsol|lang|rang|Tab|NewLine|nbsp|shy|zwnj|zwj));?",
+        RegexOptions.CultureInvariant);
     private const int MaxChars = 12_000;
 
     public static string Redact(string? text, bool redact)
@@ -380,7 +387,7 @@ public static class IncidentDigest
 
     public static string Render(IncidentCase c, bool redact)
     {
-        string R(string? s) => FlattenControlChars(IncidentTag.Replace(Redact(s, redact), "[tag removed]"));
+        string R(string? s) => OneLine(Redact(s, redact));
         var sb = new StringBuilder();
         sb.AppendLine("<incident>");
         sb.AppendLine($"Process: {R(c.ProcessName)} (pid {c.Pid})");
@@ -403,9 +410,108 @@ public static class IncidentDigest
             sb.Append(CultureInfo.InvariantCulture, $"{st.Number}. {st.TimeUtc:HH:mm:ss} [{st.Stage}] {(st.Points >= 0 ? "+" : "")}{st.Points} points, score {st.ScoreAfter}: ");
             sb.AppendLine(Clip(R(string.Join("; ", st.Evidence.Select(e => StripPoints(redact ? Reason(e, c.CommandLine) : e)))), 700));
         }
-        sb.Append("</incident>");
-        string text = sb.ToString();
-        return text.Length <= MaxChars ? text : text[..(MaxChars - 12)] + "\n</incident>";
+        // Last, after redaction, flattening and every cut, over the whole block: a tag held apart by something one of those
+        // steps turns into a space, or made by joining two values, is only there to be found now.
+        const string open = "<incident>";
+        int start = open.Length + Environment.NewLine.Length;
+        string body = Neutralise(sb.ToString(start, sb.Length - start));
+        if (start + body.Length > MaxChars - 12) body = body[..(MaxChars - 12 - start)] + "\n";
+        return open + Environment.NewLine + body + "</incident>";
+    }
+
+    /// <summary>One value on one line: a line break, of any kind, must not let evidence start a field of its own.</summary>
+    private static string OneLine(string s)
+    {
+        var buf = s.ToCharArray();
+        for (int i = 0; i < buf.Length; i++)
+            if (char.IsControl(buf[i]) || buf[i] is '\u2028' or '\u2029') buf[i] = ' ';
+        return new string(buf);
+    }
+
+    /// <summary>
+    /// Replaces every spelling of the evidence block's tag. The text is first read the way a parser or a model might read it
+    /// (HTML entities, full-width and look-alike characters, any case, invisible characters skipped), and what matches there is
+    /// cut out of the original. The rest is left exactly as it was, so a command line with its own redirections stays readable.
+    /// </summary>
+    internal static string Neutralise(string s)
+    {
+        var read = new StringBuilder(s.Length);
+        var from = new List<int>(s.Length);
+        var to = new List<int>(s.Length);
+        for (int i = 0; i < s.Length;)
+        {
+            int code, length;
+            var entity = s[i] == '&' ? Entity.Match(s, i) : System.Text.RegularExpressions.Match.Empty;
+            if (entity.Success)
+            {
+                code = CodeOf(entity);
+                length = entity.Length;
+            }
+            else
+            {
+                Rune.DecodeFromUtf16(s.AsSpan(i), out var rune, out length);
+                code = rune.Value;
+            }
+            if (ReadAs(code) is { } c)
+            {
+                read.Append(c);
+                from.Add(i);
+                to.Add(i + length);
+            }
+            i += length;
+        }
+
+        var matches = IncidentTag.Matches(read.ToString());
+        if (matches.Count == 0) return s;
+        var clean = new StringBuilder(s);
+        for (int m = matches.Count - 1; m >= 0; m--)
+        {
+            int at = from[matches[m].Index], end = to[matches[m].Index + matches[m].Length - 1];
+            clean.Remove(at, end - at).Insert(at, "[tag removed]");
+        }
+        return clean.ToString();
+    }
+
+    private static int CodeOf(System.Text.RegularExpressions.Match entity)
+    {
+        if (entity.Groups["hex"].Success) return int.Parse(entity.Groups["hex"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        if (entity.Groups["dec"].Success) return int.Parse(entity.Groups["dec"].Value, CultureInfo.InvariantCulture);
+        return entity.Groups["name"].Value switch
+        {
+            "lt" or "LT" or "lang" => '<', "gt" or "GT" or "rang" => '>', "sol" or "bsol" => '/', "shy" or "zwnj" or "zwj" => 0xAD, _ => ' '
+        };
+    }
+
+    /// <summary>
+    /// The plain lower-case letter or sign a character is read as, or null when it shows nothing. Spelled out here because the
+    /// agent runs without the globalization library, where Unicode normalisation does nothing.
+    /// </summary>
+    private static char? ReadAs(int code)
+    {
+        if (code is >= 0xFF01 and <= 0xFF5E) code -= 0xFEE0;                       // full-width forms
+        else if (code is >= 0x1D400 and <= 0x1D6A3) code = 'a' + (code - 0x1D400) % 52 % 26;   // mathematical letters
+        if (!Rune.IsValid(code)) return ' ';
+        if (code is 0x3164 or 0x115F or 0x1160 or 0xFFA0 or 0x2800) return null;   // blank "letters"
+        var category = CharUnicodeInfo.GetUnicodeCategory(code);
+        if (category is UnicodeCategory.Format or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark) return null;
+        if (code > 0xFFFF) return '?';
+        char c = char.ToLowerInvariant((char)code);
+        if (char.IsControl(c) || char.IsWhiteSpace(c)) return ' ';
+        return c switch
+        {
+            '\u2039' or '\u27E8' or '\u2329' or '\u3008' or '\uFE64' or '\u02C2' or '\u276C' or '\u276E' or '\u2770' or '\u00AB' or '\u300A'
+                or '\u29FC' => '<',
+            '\u203A' or '\u27E9' or '\u232A' or '\u3009' or '\uFE65' or '\u02C3' or '\u276D' or '\u276F' or '\u2771' or '\u00BB' or '\u300B'
+                or '\u29FD' => '>',
+            '\u2215' or '\u2044' or '\u29F8' or '\u2571' or '\\' => '/',
+            '\u0456' or '\u03B9' or '\u0269' or '\u026A' or '\u0131' => 'i',
+            '\u0578' => 'n',
+            '\u0441' or '\u03F2' => 'c',
+            '\u0501' or '\u0257' => 'd',
+            '\u0435' or '\u04BD' => 'e',
+            '\u0442' or '\u03C4' => 't',
+            _ => c
+        };
     }
 
     /// <summary>

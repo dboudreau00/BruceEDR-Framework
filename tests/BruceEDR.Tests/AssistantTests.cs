@@ -599,6 +599,37 @@ public sealed class AssistantTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(LlmProvider.Claude, "{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"HEADLINE: x\\nSTEP 1: It began and th\"}}",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "cut off")]
+    [InlineData(LlmProvider.Gemini, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"HEADLINE: x\"}]}}]}",
+                "{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}", "cut off")]
+    [InlineData(LlmProvider.OpenAI, "{\"type\":\"response.created\"}", "{\"type\":\"response.incomplete\"}", "sent no answer")]
+    [InlineData(LlmProvider.Claude, "<html>", "Blocked by the web filter</html>", "sent no answer")]
+    public async Task Narrator_Does_Not_Call_A_Cut_Off_Or_Empty_Answer_Finished(LlmProvider provider, string first, string second, string said)
+    {
+        using var server = new SseServer(_ => Sse(first, second));
+
+        var result = await Narrator(server).GenerateAsync(Request(provider), _ => { }, CancellationToken.None);
+
+        Assert.False(result.Ok);
+        Assert.Contains(said, result.Error);
+        Assert.Single(server.Requests);   // and it is not asked again by itself
+    }
+
+    [Fact]
+    public void Practice_Replays_Do_Not_Push_Live_Detections_Out_Of_The_Library()
+    {
+        var store = new TriageStore(Path.Combine(_root, "replays"));
+        for (int i = 0; i < 6; i++) store.SaveIncident(SampleCase("live" + i) with { IsReplay = false });
+        for (int i = 0; i < TriageStore.MaxIncidents + 45; i++) store.SaveIncident(SampleCase("r" + i) with { IsReplay = true });
+
+        var loaded = store.LoadIncidents();
+
+        Assert.Equal(TriageStore.MaxIncidents, loaded.Count);
+        Assert.Equal(6, loaded.Count(c => !c.IsReplay));
+    }
+
     [Fact]
     public async Task Narrator_Never_Follows_A_Redirect()
     {

@@ -119,7 +119,7 @@ public class InstallerUpgradeTests
     public void The_Package_Reads_Whether_The_Service_Existed_Before_The_Old_Product_Is_Removed()
     {
         var prop = Package().Descendants(Wix + "Property").Single(p => Attr(p, "Id") == "BRUCE_SERVICE_PATH");
-        var search = Assert.Single(prop.Elements(Wix + "RegistrySearch"));
+        var search = prop.Elements(Wix + "RegistrySearch").First();
 
         // AppSearch runs before MajorUpgrade's RemoveExistingProducts, so this is the state the PC was in when the upgrade began.
         Assert.Equal("HKLM", Attr(search, "Root"));
@@ -127,6 +127,12 @@ public class InstallerUpgradeTests
         Assert.Equal("ImagePath", Attr(search, "Name"));
         Assert.Equal("always64", Attr(search, "Bitness"));
         Assert.Equal("yes", Attr(prop, "Secure"));   // read client side, used by an elevated deferred action
+
+        // A service with another name is found by the note the install command leaves (ServiceConfigTests has the other half).
+        var other = Assert.Single(prop.Elements(Wix + "RegistrySearch").Skip(1));
+        Assert.Equal(("HKLM", "always64"), (Attr(other, "Root"), Attr(other, "Bitness")));
+        Assert.Equal(BruceEDR.Companions.RegistryServiceMemory.KeyPath, Attr(other, "Key"));
+        Assert.Equal(BruceEDR.Hosting.ServiceConfigRecord.OtherNameValue, Attr(other, "Name"));
     }
 
     [Fact]
@@ -166,7 +172,8 @@ public class InstallerUpgradeTests
         Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause --remember-for-upgrade", Attr(set, "Value").Replace("&quot;", "\""));
         var step = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "StopBruceForRepair");
         Assert.Equal("RemoveFiles", Attr(step, "Before"));
-        Assert.Equal("BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=\"ALL\"", Attr(step, "Condition").Replace("&quot;", "\""));
+        // A repair, or an install over a copy from the zip whose service runs. In an upgrade the old package takes the service away.
+        Assert.Equal("BRUCE_SERVICE_PATH AND ((Installed AND REINSTALL AND NOT REMOVE~=\"ALL\") OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED))", Attr(step, "Condition"));
         Assert.Equal(Attr(step, "Condition"), Attr(set, "Condition"));
     }
 
@@ -206,7 +213,11 @@ public class InstallerUpgradeTests
         var upgraded = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT");
         Assert.Equal("BRUCE_SERVICE_PATH", Attr(upgraded, "Condition"));
         Assert.Equal("ui", Attr(upgraded, "Sequence"));
-        Assert.Contains("this PC stays monitored", Attr(upgraded, "Value"));
+        // The text is set before anything is installed, so it may not promise what the service does afterwards: a config that does not
+        // load, or a service another program holds open, leaves the PC without it.
+        Assert.Contains("check that the service you had is monitoring again", Attr(upgraded, "Value"));
+        Assert.DoesNotContain("stays monitored", Attr(upgraded, "Value"));
+        Assert.DoesNotContain("is put back", Attr(upgraded, "Value"));
     }
 
     // ------------------------------------------------------------ F5: an install over a zip copy replaces the packs
@@ -347,8 +358,194 @@ public class InstallerUpgradeTests
         Assert.Equal("no", Attr(deferred, "Impersonate"));
         Assert.Equal("check", Attr(deferred, "Return"));
         Assert.Equal("RemoveScoutService", Attr(check, "Before"));
-        Assert.EndsWith("BruceEDR.Scout.exe\" --lockdown-active",
-            Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "CheckScoutRemoval"), "Value"));
+        Assert.Contains("BruceEDR.Scout.exe", CheckCommand(doc));
+        Assert.Contains(" --lockdown-active", CheckCommand(doc));      // and what it answers: the next test runs it
+    }
+
+    private static string CheckCommand(XDocument doc) => Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "CheckScoutRemoval"), "Value");
+
+    [Theory]
+    [InlineData("missing", false, 0)]      // gone or damaged, and no lockdown on record: BruceEDR can be repaired, upgraded and removed
+    [InlineData("empty", false, 0)]
+    [InlineData("damaged", false, 0)]
+    [InlineData("missing", true, 1)]       // a lockdown on record is never passed over, whatever became of the program
+    [InlineData("damaged", true, 1)]
+    [InlineData("answers 0", false, 0)]
+    [InlineData("answers 0", true, 1)]
+    [InlineData("answers 1", false, 1)]    // the program's own refusal
+    public void The_Lockdown_Check_Refuses_A_Lockdown_And_Lets_A_Missing_Or_Damaged_Program_Be_Removed(string program, bool record, int expected)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bruce lockdown (check) & " + Guid.NewGuid().ToString("N"));
+        string companions = Path.Combine(root, "companions"), scout = Path.Combine(root, "BruceEDR", "scout");
+        Directory.CreateDirectory(companions);
+        Directory.CreateDirectory(scout);
+        try
+        {
+            // Stand-ins for the Scout program: Windows' own doskey ends with 0 and ping with 1 when they are given an option they do not know.
+            string exe = Path.Combine(companions, "BruceEDR.Scout.exe");
+            byte[] Tool(string name) => File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, name)).Concat(new byte[120_000]).ToArray();
+            if (program == "empty") File.WriteAllBytes(exe, Array.Empty<byte>());
+            else if (program == "damaged") File.WriteAllBytes(exe, new byte[150_000]);
+            else if (program != "missing") File.WriteAllBytes(exe, Tool(program == "answers 0" ? "doskey.exe" : "ping.exe"));
+            if (record) File.WriteAllText(Path.Combine(scout, "state.json"), "{}");
+
+            string command = CheckCommand(Package()).Replace("[System64Folder]", Environment.SystemDirectory + "\\")
+                .Replace("[CompanionDir]", companions + "\\").Replace("[CommonAppDataFolder]", root + "\\");
+            int split = command.IndexOf("\" ", StringComparison.Ordinal);
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(command[1..split], command[(split + 2)..])
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+            })!;
+            p.StandardInput.Close();
+            var output = p.StandardOutput.ReadToEndAsync();
+            var error = p.StandardError.ReadToEndAsync();
+            bool ended = p.WaitForExit(120_000);
+            if (!ended) p.Kill(entireProcessTree: true);
+            Assert.True(ended, "the check did not end");
+            Assert.Equal(expected, p.ExitCode);
+        }
+        finally { try { Directory.Delete(root, recursive: true); } catch { } }
+    }
+
+    // ------------------------------------------------------------ an installation that fails or is cancelled is undone
+
+    [Fact]
+    public void Only_The_Lockdown_Check_Can_Stop_An_Installation()
+    {
+        // A companion program that was gone or damaged failed the commands it was asked to run, and with them every repair, uninstall and upgrade.
+        var fatal = Package().Descendants(Wix + "CustomAction").Where(c => Attr(c, "Execute") is "deferred" or "rollback" && Attr(c, "Return") != "ignore")
+            .Select(c => Attr(c, "Id")).Where(i => !i.StartsWith("BruceTest", StringComparison.Ordinal));
+        Assert.Equal(new[] { "CheckScoutRemoval" }, fatal);
+    }
+
+    [Fact]
+    public void The_Old_Version_Is_Removed_Inside_The_Transaction_Behind_The_Actions_That_Put_Its_Services_Back()
+    {
+        var doc = Package();
+        // With the default (afterInstallValidate) the old version was removed for good before the new one began.
+        Assert.Equal("afterInstallExecute", Attr(Assert.Single(doc.Descendants(Wix + "MajorUpgrade")), "Schedule"));
+
+        // InstallInitialize, the PutBack actions, InstallExecute (which runs the script they are in), then the removal. A rollback runs in
+        // the reverse order, so they run when the old files are back.
+        var sequence = doc.Descendants(Wix + "InstallExecuteSequence").Elements().ToList();
+        string[] order = { "PutBackAvBridgeService", "PutBackForwarderService", "PutBackScoutService", "PutBackBruceServicePlain", "PutBackBruceService" };
+        string before = "InstallInitialize";
+        foreach (string id in order)
+        {
+            var step = sequence.Single(s => Attr(s, "Action") == id);
+            Assert.Equal(before, Attr(step, "After"));
+            Assert.Equal("rollback", Attr(CustomAction(doc, id), "Execute"));
+            Assert.Equal("no", Attr(CustomAction(doc, id), "Impersonate"));
+            var set = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id);
+            Assert.Equal(Attr(step, "Condition"), Attr(set, "Condition"));
+            before = id;
+        }
+        var execute = Assert.Single(sequence, s => s.Name.LocalName == "InstallExecute");
+        Assert.Equal((before, "NOT Installed"), (Attr(execute, "After"), Attr(execute, "Condition")));
+
+        // They run the old version's programs. Up to 3.11.2 the agent refuses an option it does not know, so the plain command follows
+        // (it stands first, a rollback being the other way round).
+        string Command(string id) => Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id), "Value");
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause --after-upgrade", Command("PutBackBruceService"));
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause", Command("PutBackBruceServicePlain"));
+        foreach (string name in new[] { "Scout", "Forwarder", "AvBridge" })
+        {
+            Assert.Equal($"\"[CompanionDir]BruceEDR.{name}.exe\" --install --after-upgrade", Command($"PutBack{name}Service"));
+            string property = $"BRUCE_{name.ToUpperInvariant()}_SERVICE";
+            Assert.Equal(property + " AND NOT Installed", Attr(sequence.Single(s => Attr(s, "Action") == $"PutBack{name}Service"), "Condition"));
+            var found = doc.Descendants(Wix + "Property").Single(p => Attr(p, "Id") == property);
+            Assert.Equal("yes", Attr(found, "Secure"));
+            Assert.Equal(@"SYSTEM\CurrentControlSet\Services\BruceEDR" + name, Attr(Assert.Single(found.Elements(Wix + "RegistrySearch")), "Key"));
+        }
+    }
+
+    [Fact]
+    public void Every_Action_That_Installs_Or_Removes_A_Service_Has_A_Rollback_Partner()
+    {
+        var doc = Package();
+        var steps = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
+        XElement Step(string id) => steps.Single(s => Attr(s, "Action") == id);
+        string Command(string id) => Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id), "Value");
+        foreach (string name in new[] { "Scout", "Forwarder", "AvBridge" })
+        {
+            string install = $"Install{name}Service", remove = $"Remove{name}Service";
+            Assert.Equal(install, Attr(Step("Rollback" + install), "Before"));
+            Assert.Equal(Attr(Step(install), "Condition"), Attr(Step("Rollback" + install), "Condition"));
+            Assert.EndsWith("--uninstall [BruceUpgradeUndoArg]", Command("Rollback" + install));
+            // Scout's stands behind the lockdown check, so a refused removal has nothing to undo.
+            if (name == "Scout") Assert.Equal("CheckScoutRemoval", Attr(Step("Rollback" + remove), "After"));
+            else Assert.Equal(remove, Attr(Step("Rollback" + remove), "Before"));
+            Assert.Equal($"BRUCE_{name.ToUpperInvariant()}_SERVICE AND {Attr(Step(remove), "Condition")} AND NOT UPGRADINGPRODUCTCODE", Attr(Step("Rollback" + remove), "Condition"));
+            Assert.EndsWith("--install", Command("Rollback" + remove));
+            // A program that is gone cannot remove its service: Windows does, directly after the attempt.
+            Assert.Equal(remove, Attr(Step($"Sweep{name}Service"), "After"));
+            Assert.Equal(Attr(Step(remove), "Condition"), Attr(Step($"Sweep{name}Service"), "Condition"));
+            Assert.Equal($"\"[System64Folder]sc.exe\" delete BruceEDR{name}", Command($"Sweep{name}Service"));
+        }
+        Assert.Equal("RemoveBruceService", Attr(Step("RollbackRemoveBruceService"), "Before"));
+        // In the removal an upgrade does, the new package's PutBack actions do it: twice would start a companion that was stopped.
+        Assert.Equal("BRUCE_SERVICE_PATH AND REMOVE~=\"ALL\" AND NOT UPGRADINGPRODUCTCODE", Attr(Step("RollbackRemoveBruceService"), "Condition"));
+        Assert.EndsWith("--install --no-pause --after-upgrade", Command("RollbackRemoveBruceService"));
+        foreach (var action in doc.Descendants(Wix + "CustomAction").Where(c => Attr(c, "Id").StartsWith("Rollback", StringComparison.Ordinal)))
+            Assert.Equal("rollback", Attr(action, "Execute"));
+    }
+
+    [Fact]
+    public void The_Last_Page_Of_A_Failed_Or_Cancelled_Installation_Does_Not_Say_Nothing_Was_Changed()
+    {
+        XNamespace wxl = "http://wixtoolset.org/schemas/v4/wxl";
+        var texts = XDocument.Load(TeachingFixtures.RepoFile("installer", "Package.en-us.wxl")).Descendants(wxl + "String").ToDictionary(s => Attr(s, "Id"), s => Attr(s, "Value"));
+        foreach (string id in new[] { "UserExitDescription1", "FatalErrorDescription1" })
+        {
+            Assert.DoesNotContain("not been modified", texts[id]);
+            Assert.Contains("check that this PC is monitored", texts[id]);
+            Assert.InRange(texts[id].Length, 1, 175);      // the room WixUI's own sentence takes
+        }
+    }
+
+    [Fact]
+    public void A_Full_Uninstall_Closes_The_App_Before_The_Clean_Up_That_It_Would_Refuse()
+    {
+        var doc = Package();
+        var steps = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
+        XElement Step(string id) => steps.Single(s => Attr(s, "Action") == id);
+        Assert.Equal("CloseBruceApp", Attr(Step("RemoveBruceFirewallRules"), "After"));
+        Assert.Equal("RemoveBruceService", Attr(Step("CloseBruceApp"), "After"));
+        Assert.Equal(Attr(Step("RemoveBruceFirewallRules"), "Condition"), Attr(Step("CloseBruceApp"), "Condition"));
+        Assert.EndsWith("taskkill.exe\" /F /IM BruceEDR.Gui.exe", Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "CloseBruceApp"), "Value"));
+    }
+
+    [Fact]
+    public void The_Lab_Hook_That_Makes_A_Package_Fail_Is_Not_In_A_Release()
+    {
+        string package = File.ReadAllText(TeachingFixtures.RepoFile("installer", "Package.wxs"));
+        int from = package.IndexOf("<?ifdef BruceTestHook ?>", StringComparison.Ordinal), to = package.IndexOf("<?endif ?>", StringComparison.Ordinal);
+        Assert.InRange(from, 0, to);
+        Assert.DoesNotContain("BruceTest", package[..from]);
+        Assert.DoesNotContain("BRUCE_TEST", package[..from]);
+        Assert.DoesNotContain("BruceTest", package[to..]);
+        Assert.DoesNotContain("BRUCE_TEST", package[to..]);
+        string project = File.ReadAllText(TeachingFixtures.RepoFile("installer", "BruceEDR.Installer.wixproj"));
+        Assert.Contains("<OutputName Condition=\"'$(InstallerTestHook)' == 'true'\">$(OutputName)-TESTHOOK</OutputName>", project);
+        Assert.DoesNotContain("TestHook", File.ReadAllText(TeachingFixtures.RepoFile("publish-release.ps1")));
+    }
+
+    // ------------------------------------------------------------ the release script
+
+    [Fact]
+    public void The_Release_Script_Ships_Only_What_Is_Committed_And_Leaves_No_Older_Package_Behind()
+    {
+        string script = File.ReadAllText(TeachingFixtures.RepoFile("publish-release.ps1"));
+        int gate = script.IndexOf("dotnet build \"$root/BruceEDR.sln\"", StringComparison.Ordinal);
+        Assert.InRange(script.IndexOf("foreach ($old in $zip, $msi)", StringComparison.Ordinal), 0, gate);     // before anything can fail
+        Assert.InRange(script.IndexOf("git -C $root status --porcelain", StringComparison.Ordinal), 0, gate);
+        Assert.DoesNotContain("(Join-Path $root \"intel/geo\")", script);                                      // by name, not the folder with its downloads
+        foreach (string file in Directory.GetFiles(TeachingFixtures.RepoFile("intel", "geo")).Select(f => Path.GetFileName(f)!)) Assert.Contains("\"" + file + "\"", script);
+        Assert.Contains("(Join-Path $companions \"BruceEDR.$unit.exe\") --version", script);
+        // A check that could not run is a failure, here and in CI, which runs the same script.
+        string verify = File.ReadAllText(TeachingFixtures.RepoFile("tools", "verify.ps1"));
+        Assert.DoesNotContain("SKIPPED", verify);
+        Assert.Contains("$failures.Add(\"rules + replay (self-test)\")", verify);
     }
 
     [Fact]
@@ -498,8 +695,8 @@ public class InstallerUpgradeTests
         Assert.Equal("ignore", Attr(action, "Return"));
         var step = actions.Single(c => Attr(c, "Action") == "RollbackRestoreBruceService");
         Assert.Equal("RestoreBruceService", Attr(step, "Before"));
-        // Repair only (the condition of StopBruceForRepair): an upgrade is a different rollback and is left as it was.
-        Assert.Equal(Attr(actions.Single(c => Attr(c, "Action") == "StopBruceForRepair"), "Condition"), Attr(step, "Condition"));
+        // Whenever RestoreBruceService runs, an upgrade included: its old version is put back in the same transaction now.
+        Assert.Equal(Attr(actions.Single(c => Attr(c, "Action") == "RestoreBruceService"), "Condition"), Attr(step, "Condition"));
         Assert.Equal(Attr(step, "Condition"), Attr(Set("RollbackRestoreBruceService"), "Condition"));
         Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause --remember-for-upgrade", Attr(Set("RollbackRestoreBruceService"), "Value").Replace("&quot;", "\""));
         // RollbackBruceRepair (create and start it again) is scheduled before StopBruceForRepair, so a rollback runs it after the files are back.
@@ -568,6 +765,9 @@ public class InstallerUpgradeTests
     {
         string readme = File.ReadAllText(TeachingFixtures.RepoFile("README.md"));
         Assert.DoesNotContain("run `--install` again after an upgrade", readme);
+        Assert.DoesNotContain("defaults to Core on new PCs", readme);
+        Assert.Contains("On a new PC the installer selects Core and the antivirus bridge", readme);
+        Assert.Contains("or that you cancel is undone", readme);
         Assert.Contains("An upgrade of an install that had the service then puts it", readme);
         Assert.Contains("the shipped rule packs, safe-process lists and scenarios are replaced by name", readme);
     }

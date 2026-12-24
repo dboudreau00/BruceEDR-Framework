@@ -33,3 +33,7 @@ ULONG BruceProcessGuardFlags(VOID);
 
 // Implemented by BruceFilter.c: sends one report to the agent without waiting.
 VOID BruceSendNotification(_In_ const BRUCE_NOTIFICATION* Note);
+
+// Implemented by BruceFilter.c: counts a refusal whose report was given up before it was sent,
+// so BRUCE_STATUS shows it as denied and as dropped.
+VOID BruceCountLostReport(VOID);

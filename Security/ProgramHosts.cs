@@ -46,4 +46,16 @@ public static class ProgramHosts
         if (cut >= 0) name = name[(cut + 1)..];
         return name.Length > 0 && Hosts.Contains(name);
     }
+
+    // Chromium's --gpu-launcher, --renderer-cmd-prefix, --utility-cmd-prefix and their like. As a switch of its own only: the same words
+    // inside a clicked link are part of the link.
+    private static readonly System.Text.RegularExpressions.Regex Wrapper = new(@"(?:^|[\s""'])(?:--?|/)[\w-]*-(?:launcher|cmd-prefix)=",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant |
+        System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    /// <summary>
+    /// True when a browser's command line has a switch that makes it start the program named behind it. What is on such a line is a
+    /// command, not a link somebody clicked, so the browser's name and signature excuse none of it.
+    /// </summary>
+    public static bool StartsAnother(string? commandLine) => !string.IsNullOrEmpty(commandLine) && Wrapper.IsMatch(commandLine);
 }

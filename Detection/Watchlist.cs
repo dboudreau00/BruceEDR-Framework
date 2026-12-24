@@ -222,6 +222,18 @@ public sealed class Watchlist
                 continue;
             }
 
+            // A path is written out before anything judges it: the engine compares it with the path Windows gives, letter by letter.
+            string written = raw;
+            if (kind == WatchMatchKind.Path)
+            {
+                written = WrittenOut(raw, out string? unfit);
+                if (unfit is not null)
+                {
+                    onError?.Invoke($"watchlist entry '{raw}' skipped: {unfit}");
+                    continue;
+                }
+            }
+
             // An allow entry stops detection for whatever matches it, so it names one file and nothing that
             // can be copied: a process name or a command line is anybody's to use.
             if (action == WatchAction.Allow && kind is not (WatchMatchKind.Path or WatchMatchKind.Hash))
@@ -231,21 +243,21 @@ public sealed class Watchlist
                 continue;
             }
             if (action == WatchAction.Allow && kind == WatchMatchKind.Path &&
-                (!Path.IsPathFullyQualified(raw) || raw.Contains('*') || raw.Contains('?')))
+                (!Path.IsPathFullyQualified(written) || written.Contains('*') || written.Contains('?')))
             {
                 onError?.Invoke($"watchlist entry '{raw}' skipped: allow needs the full path of one file, without wildcards");
                 continue;
             }
             // A shell, script engine, interpreter or proxy program runs whatever it is given: allowing it would stop
             // detection for every script on the PC. The safe-process lists refuse the same programs in the same words.
-            if (action == WatchAction.Allow && kind == WatchMatchKind.Path && Security.ProgramHosts.IsHost(raw))
+            if (action == WatchAction.Allow && kind == WatchMatchKind.Path && Security.ProgramHosts.IsHost(written))
             {
-                onError?.Invoke($"watchlist entry '{raw}' skipped: {Path.GetFileName(raw)} runs whatever it is given, so it can " +
+                onError?.Invoke($"watchlist entry '{raw}' skipped: {Path.GetFileName(written)} runs whatever it is given, so it can " +
                                 "never be allowed. Stop the one rule it trips for it with an exception instead");
                 continue;
             }
 
-            string pattern = Normalise(kind, raw);
+            string pattern = Normalise(kind, written);
             string signer = (c.Signer ?? "").Trim();
 
             if (kind == WatchMatchKind.Hash && !IsSha256(pattern))
@@ -416,6 +428,24 @@ public sealed class Watchlist
         }
         while (p < pattern.Length && pattern[p] == '*') p++;
         return p == pattern.Length;
+    }
+
+    /// <summary>
+    /// A path entry as Windows writes paths: without quotes, with backslashes, single ones, and with the variables that are the same
+    /// for every user expanded. <paramref name="unfit"/> says why no program's path could ever match it, or is null.
+    /// </summary>
+    public static string WrittenOut(string raw, out string? unfit)
+    {
+        string path = Security.PathVariables.Expand(raw.Trim().Trim('"').Trim().Replace('/', '\\'), out unfit);
+        if (unfit is not null) return raw;
+        for (int at; (at = path.IndexOf(@"\\", Math.Min(1, path.Length), StringComparison.Ordinal)) >= 0;) path = path.Remove(at, 1);
+
+        int odd = path.IndexOfAny(new[] { '"', '<', '>', '|' });
+        if (odd >= 0)
+            unfit = $"no file name can contain {path[odd]}, so it could never match. Write the full path as File Explorer shows it";
+        else if (path.Split('\\').Any(part => part is "." or ".."))
+            unfit = "a program's path never contains . or .. folders, so it could never match. Write the full path instead";
+        return path;
     }
 
     private static string Normalise(WatchMatchKind kind, string raw)

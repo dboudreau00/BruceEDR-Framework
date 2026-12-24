@@ -23,7 +23,9 @@ public static class SetupReset
     /// </summary>
     public static Result Run(string configPath, bool clearTrustMarks, DateTime? now = null)
     {
-        var config = ConfigLoader.Load(configPath);
+        // The settings below are set anew on purpose, and a Scout rule stays as typed: a mistake there is no reason to refuse.
+        var config = ConfigLoader.LoadToEdit(configPath, "response.mode", "detection.profile", "detection.warnThreshold",
+            "detection.quarantineThreshold", BruceConfig.ScoutRulesSetting);
 
         // Backup first: a failure here must stop everything, so the config is never changed without one.
         string stamp = (now ?? DateTime.Now).ToString("yyyyMMdd-HHmmss");

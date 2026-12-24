@@ -42,3 +42,6 @@ desktop.ini
 # Offline triage packages and API Studio workspaces written next to the exe
 /triage/
 /apistudio/
+
+# Raw downloads of the map data (intel/geo/README.md)
+/intel/geo/.cache/

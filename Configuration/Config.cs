@@ -79,7 +79,7 @@ public sealed class BruceConfig
     public void ClampAndValidate(ICollection<ConfigIssue>? issues = null)
     {
         void Warn(string message) => issues?.Add(new ConfigIssue(ConfigSeverity.Warning, message));
-        void Error(string message) => issues?.Add(new ConfigIssue(ConfigSeverity.Error, message));
+        void Error(string message, string setting = "") => issues?.Add(new ConfigIssue(ConfigSeverity.Error, message) { Setting = setting });
 
         // A section written as null (or an array as null) is the same as one left out of the file: the
         // defaults. Left null it crashed later, in the start-up code that reads it.
@@ -105,7 +105,7 @@ public sealed class BruceConfig
         Scout = Section(Scout, "scout");
         SettleScout(issues);
         Integrations = Section(Integrations, "integrations");
-        Integrations.SettleSecurityProducts(Warn, Error);
+        Integrations.SettleSecurityProducts(Warn, m => Error(m));
         Integrations.SettleScan(issues);
         Integrations.SettleSamples(issues);
         Companions = Section(Companions, "companions");
@@ -157,7 +157,7 @@ public sealed class BruceConfig
             // Warn is at most 999 and quarantine at most 1000, so one above warn is always in range and never overflows.
             int above = Detection.WarnThreshold + 1;
             Error($"'detection.quarantineThreshold' ({Detection.QuarantineThreshold}) is not above 'detection.warnThreshold' " +
-                  $"({Detection.WarnThreshold}), so a program would be contained before it was ever warned about; using {above}");
+                  $"({Detection.WarnThreshold}), so a program would be contained before it was ever warned about; using {above}", "detection.quarantineThreshold");
             Detection.QuarantineThreshold = above;
         }
         if (Detection.CorrelationWindowSeconds <= 0)
@@ -234,7 +234,7 @@ public sealed class BruceConfig
             int fixedValue = Math.Clamp(value, range.Min, range.Max);
             string subject = prefixed ? setting : $"'{setting}'";
             Error($"{subject} is {value}, outside the supported range {range.Min} to {range.Max}" +
-                  (why is null ? "" : $" ({why})") + $"; using {fixedValue}");
+                  (why is null ? "" : $" ({why})") + $"; using {fixedValue}", setting);
             return fixedValue;
         }
     }
@@ -259,9 +259,12 @@ public sealed class BruceConfig
         string? near = ConfigKeyCheck.Nearest(typed, valid);
         issues?.Add(new ConfigIssue(ConfigSeverity.Error,
             $"'{setting}' is '{typed}', which is not {List(valid)}" +
-            (near is null ? "" : $" (did you mean '{near}'?)") + $"; using '{fallback}'{consequence}"));
+            (near is null ? "" : $" (did you mean '{near}'?)") + $"; using '{fallback}'{consequence}") { Setting = setting });
         return fallback;
     }
+
+    /// <summary><see cref="ConfigIssue.Setting"/> of everything found in a Scout rule: those are kept in the file as they were typed.</summary>
+    public const string ScoutRulesSetting = "scout.rules";
 
     /// <summary>
     /// The Scout part of <see cref="ClampAndValidate"/>. Every finding comes from <see cref="BruceEDR.Scout.ScoutValidation"/>,
@@ -275,7 +278,7 @@ public sealed class BruceConfig
         var found = BruceEDR.Scout.ScoutValidation.Validate(Scout, BruceEDR.Scout.ScoutValidationContext.ForMachine(Response));
         foreach (var f in found)
             issues?.Add(new ConfigIssue(f.Severity == BruceEDR.Scout.ScoutIssueSeverity.Error ? ConfigSeverity.Error : ConfigSeverity.Warning,
-                f.Message));
+                f.Message) { Setting = f.RuleId.Length > 0 || f.Field == "rules" ? ScoutRulesSetting : "scout." + f.Field });
 
         Scout.Mode = BruceEDR.Scout.ScoutValidation.CanonicalMode(Scout.Mode, ScoutModes.Off);
         Scout.CooldownSeconds = Math.Clamp(Scout.CooldownSeconds, ScoutLimits.CooldownSeconds.Min, ScoutLimits.CooldownSeconds.Max);
@@ -507,7 +510,7 @@ public sealed class DetectionExceptionConfig
 {
     /// <summary>The id of the rule or built-in check, as a reason shows it (for example <c>builtin-beacon</c>).</summary>
     public string Rule { get; set; } = "";
-    /// <summary>The program's full image path. Environment variables expand. Required unless <see cref="Sha256"/> is given.</summary>
+    /// <summary>The program's full image path. Variables that are the same for every user expand (<c>%ProgramFiles%</c>); per-user ones (<c>%TEMP%</c>) are refused. Required unless <see cref="Sha256"/> is given.</summary>
     public string Path { get; set; } = "";
     /// <summary>The publisher whose valid signature the program must carry. Required with a path a standard user can write, unless <see cref="Sha256"/> is given.</summary>
     public string Signer { get; set; } = "";
@@ -610,7 +613,7 @@ public sealed class ApiStudioConfig
 {
     /// <summary>Hosts API Studio may send to. Nothing is reachable until this is populated.</summary>
     public string[] AllowedHosts { get; set; } = { "localhost", "127.0.0.1" };
-    /// <summary>Permit POST/PUT/PATCH/DELETE. Read-only probing is the default.</summary>
+    /// <summary>Permit verbs that can change something (POST, PUT, PATCH, DELETE, PURGE, ...). Read-only probing is the default.</summary>
     public bool AllowMutatingMethods { get; set; } = false;
     public bool AllowInsecureHttp { get; set; } = false;
     public double MaxRequestsPerSecond { get; set; } = 5.0;
@@ -949,6 +952,30 @@ public static class ConfigLoader
             return false;
         }
     }
+
+    /// <summary>
+    /// The config for a read-change-write editor, or a refusal. A value that could not be used is already replaced in what
+    /// <see cref="Load"/> returns, so writing it back put the replacement into the file: response.mode "enforse" became "monitor", the
+    /// running engine then took the file, and enforcement was off without a word. Such a file is not written; the person is told what
+    /// to correct in it.
+    /// </summary>
+    /// <param name="rewritten">Settings the editor writes itself, or that are kept as typed; what is wrong with those does not refuse.</param>
+    public static BruceConfig LoadToEdit(string path, params string[] rewritten)
+    {
+        var config = Load(path);
+        return EditProblem(config, path, rewritten) is { } problem ? throw new InvalidOperationException(problem) : config;
+    }
+
+    /// <summary>Why a config read from <paramref name="path"/> must not be written back, or null (<see cref="LoadToEdit"/>).</summary>
+    public static string? EditProblem(BruceConfig config, string path, params string[] rewritten)
+        => config.Issues.FirstOrDefault(i => (i.IsError || i.NameMistyped) && !rewritten.Contains(i.Setting, StringComparer.Ordinal)) is not { } issue
+            ? null
+            // A rule stays in the file as typed, so nothing would be lost, but the change would not take effect either.
+            : issue.Setting == BruceConfig.ScoutRulesSetting
+            ? $"{Path.GetFileName(path)} has a mistake in a Scout rule: {issue.Message}. While it is there a running BruceEDR refuses " +
+              "the whole file, so this change would not take effect. Correct the rule on the Scout page or in the file first."
+            : $"{Path.GetFileName(path)} has a mistake in it, and saving would write over what was typed: " +
+              $"{issue.Message}. Correct it in the file first.";
 
     public static void WriteTemplate(string path)
     {

@@ -24,6 +24,7 @@ public class GuiSampleActionsTests
         public readonly List<SampleSubject> Lookups = new();
         public readonly List<SampleSubject> Uploads = new();
 
+        public string WhyNoConfig { get; set; } = ISampleSource.NoEngine;
         public SamplesConfig? Config() => Cfg;
         public (string Sha256, long Bytes)? Inspect(string path, long maxBytes) => File is { } f && f.Bytes <= maxBytes ? f : null;
         public Task<SampleReport> LookupAsync(SampleSubject subject, Action<string> say) { Lookups.Add(subject); say("Asking..."); return Task.FromResult(Answer); }
@@ -39,6 +40,8 @@ public class GuiSampleActionsTests
         var vm = new SampleActionsViewModel(src);
         Assert.False(vm.CanLookUp(Row));
         Assert.Contains("while monitoring runs in this app", vm.Hint);
+        src.WhyNoConfig = CompanionWords.BridgeMissing("Sample lookup");       // an engine runs, and the bridge is not installed
+        Assert.StartsWith("Sample lookup needs the AvBridge companion, which is not installed", vm.Hint);
 
         src.Cfg = new SamplesConfig();
         Assert.False(vm.CanLookUp(Row));
@@ -169,7 +172,7 @@ public class GuiSampleActionsTests
         await vm.RefreshAsync();
         Assert.Equal("On, no usable key", vm.SampleServiceRows[0].State);
         Assert.Contains("No VirusTotal key is set.", vm.SampleServiceRows[0].Detail);
-        Assert.Contains("none runs in this app now", vm.SampleServiceRows[0].Usage);
+        Assert.Contains("The AvBridge companion counts them", vm.SampleServiceRows[0].Usage);
     }
 
     [Fact]

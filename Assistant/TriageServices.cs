@@ -28,6 +28,8 @@ public sealed class TriageStore
     // Keys of incidents the analyst marked a false positive: they go first when the library is over its cap, so a program that
     // keeps misfiring cannot push real incidents out.
     private readonly HashSet<string> _falsePositives = new(StringComparer.OrdinalIgnoreCase);
+    // Practice replays go next, so that playing recordings never pushes a real detection out.
+    private readonly HashSet<string> _replays = new(StringComparer.OrdinalIgnoreCase);
 
     public string Root { get; }
 
@@ -79,6 +81,8 @@ public sealed class TriageStore
     {
         if (string.Equals(c.Disposition, IncidentCase.FalsePositive, StringComparison.OrdinalIgnoreCase)) _falsePositives.Add(c.Key);
         else _falsePositives.Remove(c.Key);
+        if (c.IsReplay) _replays.Add(c.Key);
+        else _replays.Remove(c.Key);
     }
 
     public void DeleteIncident(string key)
@@ -87,6 +91,7 @@ public sealed class TriageStore
         lock (_gate)
         {
             _falsePositives.Remove(key);
+            _replays.Remove(key);
             TryDelete(Path.Combine(_incidents, key + ".json"));
             foreach (var f in Directory.EnumerateFiles(_answers, key + "--*.json")) TryDelete(f);
         }
@@ -97,6 +102,7 @@ public sealed class TriageStore
         lock (_gate)
         {
             _falsePositives.Clear();
+            _replays.Clear();
             foreach (var f in Directory.EnumerateFiles(_incidents, "*.json")) TryDelete(f);
             foreach (var f in Directory.EnumerateFiles(_answers, "*.json")) TryDelete(f);
         }
@@ -136,9 +142,10 @@ public sealed class TriageStore
 
     private void Prune()
     {
-        // Over the cap, the oldest go, and the ones the analyst marked a false positive go before any other.
+        // Over the cap, the oldest go: first the ones marked a false positive, then practice replays, and live detections last.
+        int Rank(string key) => _falsePositives.Contains(key) ? 2 : _replays.Contains(key) ? 1 : 0;
         var files = new DirectoryInfo(_incidents).GetFiles("*.json")
-            .OrderBy(f => _falsePositives.Contains(Path.GetFileNameWithoutExtension(f.Name)) ? 1 : 0)
+            .OrderBy(f => Rank(Path.GetFileNameWithoutExtension(f.Name)))
             .ThenByDescending(f => f.LastWriteTimeUtc).ToList();
         foreach (var old in files.Skip(MaxIncidents))
         {
@@ -321,7 +328,19 @@ public sealed class TriageNarrator : ITriageGenerator
         }, TimeSpan.FromSeconds(180), ct).ConfigureAwait(false);
 
         if (!result.Ok && error.Length == 0) error = Describe(r.Provider, result);
+        // An HTTP 200 is not an answer: a model stops at its length limit mid-sentence, and a web filter sends its own page. Either
+        // used to be saved as a finished explanation and to pass the Test button. Nothing is asked again by itself.
+        if (error.Length == 0 && !refused) error = Unfinished(r.Provider, stop, text.ToString());
         return new TriageResult(text.ToString(), refused, stop, error);
+    }
+
+    /// <summary>Why an answer that arrived is not a whole one; "" when it is.</summary>
+    private static string Unfinished(LlmProvider p, string stop, string text)
+    {
+        bool cut = stop is "max_tokens" or "MAX_TOKENS" or "length" or "incomplete" or "model_context_window_exceeded";
+        if (string.IsNullOrWhiteSpace(text))
+            return cut ? $"{LlmWire.Vendor(p)} sent no answer: it reached its length limit first." : $"{LlmWire.Vendor(p)} sent no answer.";
+        return cut ? "The answer is cut off: the model stopped before it had finished, usually at its length limit." : "";
     }
 
     private static string Describe(LlmProvider p, ApiStreamResult r)

@@ -6,11 +6,12 @@ for that store: opens, renames onto them or of a folder above them, and hard lin
 them. The agent pushes the policy over a SYSTEM-only filter port and logs every refusal
 the driver reports back.
 
-**Status.** Built, analysed and unit-tested by `build.ps1` (below), then loaded in two test-signed
-VMs, Windows 10 21H2 (19044) and Windows 11 22H2 (22621): the lab's 49 scenarios and its two
-unload checks pass (on Windows 10 under Driver Verifier's standard checks), it unloads clean
-under Verifier with the process guard active, and the agent service drives it end to end. It is signed with a lab
-certificate only, so a production install needs a Microsoft-signed build.
+**Status.** Built, analysed and unit-tested by `build.ps1` (below). The 3.11.4 driver passed every
+row in a Windows 11 VM (54 passed, 0 failed, 3 observed), also under Driver Verifier straight after
+a restart: see [the lab's results](lab/README.md#results-so-far). From 3.4.3 to 3.11.3 a program
+that is not trusted could not start a trusted browser while blocking was on (row 43).
+The driver is signed with a lab certificate only, so a production install needs a
+Microsoft-signed build.
 `detection.kernelBlocking` stays off by default.
 
 ## What it decides
@@ -27,10 +28,15 @@ certificate only, so a production install needs a Microsoft-signed build.
   name cannot be read beforehand, is decided after the file system opens it, on the
   normalized name, and cancelled with `FltCancelFileOpen` if the store is guarded. A name
   that cannot be resolved even then is refused unless the image is trusted for every store.
+  A cancelled open does not give back what it overwrote, so an open that would overwrite,
+  supersede or delete a file the filter cannot name is refused before the file system sees it.
 - **Renames and hard links.** The destination is resolved with
   `FltGetDestinationFileNameInformation`. Renaming a directory is refused when it is a
   guarded store or a folder above one (`...\Google\Chrome`), since moving it would carry
-  the store out from under its fragment. A rename buffer the filter cannot read, or a
+  the store out from under its fragment. For a folder above one the name is not enough: the
+  driver looks inside for the rest of the fragment, and lets the rename through when a part of it
+  is missing (a Python package called `google`, a folder called `Microsoft`). Anything
+  else it finds, or a look that fails, refuses the rename. A rename buffer the filter cannot read, or a
   destination it cannot resolve, counts as unresolved: refused unless the image is trusted
   for every store.
 - **Every refusal is reported** to the agent without waiting (`FltSendMessage`, zero
@@ -58,14 +64,17 @@ certificate only, so a production install needs a Microsoft-signed build.
   the agent logs a WARN system event saying kernel enforcement is off and why, then reconnects
   (5 s, doubling to 5 min, until the agent stops). A reloaded driver starts empty with blocking
   off, so each reconnect pushes the current policy and blocking state again, and a second WARN
-  says so once if the driver itself is not loaded.
+  says so once if the driver itself is not loaded. The driver is demand start: Windows does not load
+  it after a restart. With `detection.kernelBlocking` on, an agent that finds no driver at its
+  start warns once and looks for it on the same schedule, so `fltmc load BruceFilter` is enough.
 - **The process guard** ([docs/process-guard.md](docs/process-guard.md)) covers the other way
   into a trusted program: while blocking is on, a handle to a process whose image is trusted for
   a store, or to one of its threads, loses the rights to write its memory, create threads,
   duplicate its handles, set its information, suspend it and set a thread's context, unless the
-  process asking is trusted for the same stores. System, protected processes, the agent and the
-  process that started the trusted program are exempt; without the last, Explorer and Task
-  Scheduler could not start one. Termination, memory reads and queries stay.
+  process asking is trusted for the same stores. System, protected processes and the agent are
+  exempt. So are the two handles `CreateProcess` itself gets when a program starts the trusted one,
+  each once; without them Explorer and Task Scheduler could not start a browser. Any handle
+  the starter opens later is treated like anyone's. Termination, memory reads and queries stay.
 
 The decisions are pure functions in `BruceFilterPolicy.c`, compiled into both the driver and
 `test\PolicyTests.c`, so the tests exercise the code the kernel runs.
@@ -101,8 +110,9 @@ needs Windows 10 2004 or later (`ExAllocatePool2`).
 
 [`lab/`](lab/README.md) automates all of this: `lab\lab.ps1 prepare` signs and stages a package on
 the build machine, and in the VM `lab.ps1 testsigning`, `install` and `test` load the driver and
-run 41 scenarios through it (opens, streams, links, 8.3 names, opens by file id, renames,
-reparse points, a shadow copy, SMB loopback, trusted and untrusted copies of one program),
+run 55 scenarios through it (opens, streams, links, 8.3 names, opens by file id, renames,
+reparse points, a shadow copy, SMB loopback, the process guard, trusted and untrusted copies of
+one program),
 checking every refusal and its report, then check that an unload and a detach are refused
 while blocking is on. The manual
 steps follow.
@@ -130,7 +140,7 @@ or right-click the INF and choose Install. Then:
 ```
 fltmc load BruceFilter
 fltmc filters                              (BruceFilter at 385201)
-verifier /standard /driver BruceFilter.sys (recommended; reboot afterwards)
+verifier /standard /driver BruceFilter.sys (recommended; reboot, then fltmc load BruceFilter again)
 ```
 
 On Windows 10 1903 and later the package goes to the driver store as a primitive driver.
@@ -169,6 +179,9 @@ Changes to these reload live: the agent rebuilds the policy and swaps it in whol
   of getting into a running browser (memory writes, remote threads, handle duplication), but not
   a stealer that is already running inside it, not one reading its memory, and not one that
   starts the browser itself and writes into it before it runs.
+- **An 8.3 path is expanded before the open.** A program that swaps the folder behind a short name
+  between that moment and the file system's own look can still get one open past the check. It needs
+  the right timing and DELETE access to a folder above the store.
 - **Programs installed per user cannot be trusted.** Discord (all three builds) and Exodus
   always install per user, as Chrome can: anything running as that user could replace them. With blocking on
   they are refused their own stores unless exempted.
@@ -184,7 +197,8 @@ Changes to these reload live: the agent rebuilds the policy and swaps it in whol
   installed later is trusted after the next agent restart.
 - **Handles and links that predate blocking stay usable.** A handle opened before blocking
   was switched on keeps working, and a hard link made before then, elsewhere on the volume,
-  reaches the file under an unguarded name.
+  reaches the file under an unguarded name. An open of such a file by its file id may be named
+  after either link, so it can be let through as well.
 - **Administrators are out of scope.** Refusing `fltmc unload` and `fltmc detach` makes the
   obvious one-liner fail; it does not stop an administrator. They can stop the driver's service
   (`sc stop BruceFilter`, a mandatory unload; setting `FLTFL_REGISTRATION_DO_NOT_SUPPORT_SERVICE_STOP`
@@ -206,7 +220,8 @@ Changes to these reload live: the agent rebuilds the policy and swaps it in whol
 - **Network volumes are not attached.** A remote host's stores are that host's to guard.
 - **An open another filter has already given a handle** cannot be cancelled after the fact;
   such an open stands.
-- **A burst of refusals can outrun the reader.** The driver counts what it could not report;
+- **A burst of refusals can outrun the reader.** The driver counts what it could not report,
+  the process guard's reports included;
   the agent logs one event per process, operation and path a minute, at most 60 a minute.
 
 ## Production

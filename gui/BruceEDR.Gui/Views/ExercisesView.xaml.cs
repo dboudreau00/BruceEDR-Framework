@@ -58,7 +58,7 @@ public partial class ExercisesView : UserControl
         {
             if (File.Exists(path))
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+                DesktopOpener.ShowFile(path);
                 return;
             }
         }

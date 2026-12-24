@@ -14,7 +14,13 @@ public sealed class ScoutEngineOptions
     public required Action<BruceEvent> Emit { get; init; }
     public IScoutProcessReader? Processes { get; init; }
     public IScoutCommandFiles? CommandFiles { get; init; }
+    /// <summary>The date and time that is written down. How long ago something was is never asked of it: see <see cref="Millis"/>.</summary>
     public Func<DateTime> Now { get; init; } = () => DateTime.UtcNow;
+    /// <summary>
+    /// Milliseconds that only ever go up, for the waits, the cooldown and the hourly cap. A PC clock that is put right, either way, neither
+    /// ends one of them early nor stretches it by the size of the jump.
+    /// </summary>
+    public Func<long> Millis { get; init; } = () => Environment.TickCount64;
     public string InstallDirectory { get; init; } = AppContext.BaseDirectory;
     /// <summary>Where this engine runs: one of <see cref="ScoutEngineHosts"/>. It also decides the account RunCommand names.</summary>
     public string EngineHost { get; init; } = ScoutEngineHosts.Service;
@@ -47,7 +53,7 @@ public sealed class ScoutEngine : IDisposable
         public ScoutRuleConfig? Rule(string id) => Rules.FirstOrDefault(r => string.Equals(r.Id.Trim(), id, StringComparison.OrdinalIgnoreCase));
     }
 
-    private sealed record Pending(Signal Signal, string ObservedName, bool Candidate, DateTime SeenUtc, bool FromScan);
+    private sealed record Pending(Signal Signal, string ObservedName, bool Candidate, long SeenAt, bool FromScan);
 
     private sealed class ActiveRun
     {
@@ -68,8 +74,9 @@ public sealed class ScoutEngine : IDisposable
     private readonly SemaphoreSlim _slots = new(ScoutLimits.MaxConcurrentRuns, ScoutLimits.MaxConcurrentRuns);
     private readonly object _hostLock = new();
     private readonly object _gate = new();
-    private readonly List<DateTime> _hostRuns = new();
-    private readonly Dictionary<string, DateTime> _lastFullRun = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<long> _hostRuns = new();
+    /// <summary>When a rule last ran in full, apart for real runs and dry ones: a dry run did nothing, so it must not hold back the real one after it.</summary>
+    private readonly Dictionary<(string Rule, bool Dry), long> _lastFullRun = new();
     private readonly ConcurrentDictionary<string, ActiveRun> _active = new(StringComparer.Ordinal);
     private readonly Queue<string> _recentKeys = new();
     private readonly HashSet<string> _recent = new(StringComparer.OrdinalIgnoreCase);
@@ -78,7 +85,7 @@ public sealed class ScoutEngine : IDisposable
     private volatile Compiled _set;
     private volatile bool _disposed;
     private long _dropped;
-    private DateTime _lastDropReport = DateTime.MinValue;
+    private long? _lastDropReport;
     private Timer? _driftTimer;
     private IDisposable? _diskWatch;
     private IDisposable? _adapterWatch;
@@ -172,12 +179,9 @@ public sealed class ScoutEngine : IDisposable
         _set = next;
         foreach (var run in _active.Values)
         {
-            var now = next.Rule(run.RuleId);
-            string mode = now is null ? ScoutModes.Off : ScoutPlanner.EffectiveMode(next.Scout, now);
-            if (Rank(mode) < Rank(run.Mode))
+            if (LoweredBecause(next, run) is { } why)
             {
-                run.CancelReason = now is null ? "the rule was removed or did not load after a config reload"
-                    : mode == ScoutModes.Off ? "a config reload turned the rule or Scout off" : "a config reload lowered the rule to a dry run";
+                run.CancelReason = why;
                 try { run.Cancel.Cancel(); } catch (ObjectDisposedException) { }
             }
         }
@@ -212,7 +216,7 @@ public sealed class ScoutEngine : IDisposable
                     Kind = SignalKind.ProcessStart, Pid = p.Pid, ParentPid = p.ParentPid, ProcessName = file, ImagePath = p.ImagePath ?? "",
                     ProcessCreatedUtc = p.CreatedUtc, Detail = ProcessRundown.Detail, TimestampUtc = _o.Now()
                 };
-                Offer(new Pending(s, file, false, _o.Now(), FromScan: true));
+                Offer(new Pending(s, file, false, _o.Millis(), FromScan: true));
             }
         }
         catch (Exception ex) { _o.Emit(Error($"Scout could not list the running processes after a reload: {ex.GetType().Name}: {ex.Message}")); }
@@ -233,13 +237,13 @@ public sealed class ScoutEngine : IDisposable
         if (name.Length == 0) return;
         if (set.ByName.ContainsKey(name))
         {
-            Offer(new Pending(s, name, false, DateTime.UtcNow, ProcessRundown.Is(s)));
+            Offer(new Pending(s, name, false, _o.Millis(), ProcessRundown.Is(s)));
             return;
         }
         // The ETW kernel provider can report the 15-character kernel short name. Only then is a prefix a candidate,
         // resolved by the dispatcher from the process's full image name.
         if ((name.Length is 14 or 15 || !name.Contains('.')) && set.AllNames.Any(n => n.Length > name.Length && n.StartsWith(name, StringComparison.OrdinalIgnoreCase)))
-            Offer(new Pending(s, name, true, DateTime.UtcNow, ProcessRundown.Is(s)));
+            Offer(new Pending(s, name, true, _o.Millis(), ProcessRundown.Is(s)));
     }
 
     private static string FileName(string path)
@@ -275,9 +279,9 @@ public sealed class ScoutEngine : IDisposable
     private void ReportDrops()
     {
         long dropped = Interlocked.Read(ref _dropped);
-        if (dropped == 0 || _o.Now() - _lastDropReport < TimeSpan.FromMinutes(1)) return;
+        if (dropped == 0 || (_lastDropReport is { } last && _o.Millis() - last < 60_000)) return;
         Interlocked.Add(ref _dropped, -dropped);
-        _lastDropReport = _o.Now();
+        _lastDropReport = _o.Millis();
         _o.Emit(Error($"Scout dropped {dropped} match(es): {QueueCapacity} runs were already waiting. Those processes were NOT acted on."));
     }
 
@@ -322,15 +326,16 @@ public sealed class ScoutEngine : IDisposable
                 Pid = s.Pid, ProcessName = name, ImagePath = image, ParentPid = s.ParentPid, ProcessStartUtc = started,
                 SessionId = session, FromStartupScan = p.FromScan
             };
-            var run = BuildRun(set, rule, match, mode);
-            while (!_slots.Wait(250)) { if (_disposed) return; ReportDrops(); }
-            if (_disposed) { _slots.Release(); return; }
+            var run = BuildRun(set, rule, match);
             var cts = new CancellationTokenSource();
             var active = new ActiveRun { RuleId = match.RuleId, Mode = run.DryRun ? ScoutModes.DryRun : ScoutModes.Armed, Cancel = cts };
+            // Known before it waits for a slot, so a reload that lowers the rule calls this match off too.
             _active[match.RunId] = active;
+            while (!_slots.Wait(250)) { if (_disposed) return; ReportDrops(); }
+            if (_disposed) { _slots.Release(); return; }
             var t = new Thread(() =>
             {
-                try { Execute(run, match, p.SeenUtc, active); }
+                try { Execute(run, match, p.SeenAt, active); }
                 catch (Exception ex) { _o.Emit(Error($"Scout run {match.RunId} stopped: {ex.GetType().Name}: {ex.Message}")); }
                 finally
                 {
@@ -356,20 +361,24 @@ public sealed class ScoutEngine : IDisposable
         Account = ScoutText.Account(_o.EngineHost)
     };
 
-    private ScoutRun BuildRun(Compiled set, ScoutRuleConfig rule, ScoutMatch m, string mode)
+    private const long HourMillis = 60 * 60 * 1000;
+
+    private ScoutRun BuildRun(Compiled set, ScoutRuleConfig rule, ScoutMatch m)
     {
         DateTime now = _o.Now();
+        long at = _o.Millis();
+        var ctx = GateContext(set, rule, false, false, m.FromStartupScan);
+        var gate = ScoutPlanner.RunGate(ctx);      // real or dry does not depend on the cooldown or the cap
         bool inCooldown, capReached;
         lock (_gate)
         {
-            inCooldown = set.Scout.CooldownSeconds > 0 && _lastFullRun.TryGetValue(m.RuleId, out var last) &&
-                         now - last < TimeSpan.FromSeconds(set.Scout.CooldownSeconds);
-            _hostRuns.RemoveAll(t => now - t >= TimeSpan.FromHours(1));
+            var key = (m.RuleId.ToUpperInvariant(), gate.DryRun);
+            inCooldown = set.Scout.CooldownSeconds > 0 && _lastFullRun.TryGetValue(key, out long last) && at - last < set.Scout.CooldownSeconds * 1000L;
+            _hostRuns.RemoveAll(t => at - t >= HourMillis);
             capReached = _hostRuns.Count >= set.Scout.MaxHostActionRunsPerHour;
-            if (!inCooldown) _lastFullRun[m.RuleId] = now;
+            if (!inCooldown) _lastFullRun[key] = at;
         }
-        var ctx = GateContext(set, rule, inCooldown, capReached, m.FromStartupScan);
-        var gate = ScoutPlanner.RunGate(ctx);
+        ctx = ctx with { InCooldown = inCooldown, CapReached = capReached };
         var steps = new List<ScoutStepResult>();
         bool capped = false;
         foreach (var step in ScoutValidation.ExecutionOrder(rule.Steps))
@@ -388,7 +397,7 @@ public sealed class ScoutEngine : IDisposable
             RunId = m.RunId, RuleId = m.RuleId, Pid = m.Pid, ProcessName = m.ProcessName, ProcessStartUtc = m.ProcessStartUtc ?? default,
             TriggeredUtc = now, FromStartupScan = m.FromStartupScan, DryRun = gate.DryRun, DowngradedBecause = downgraded, Steps = steps
         };
-        if (ScoutHistoryStore.CountsAgainstCap(run)) lock (_gate) _hostRuns.Add(now);
+        if (ScoutHistoryStore.CountsAgainstCap(run)) lock (_gate) _hostRuns.Add(at);
         foreach (var problem in gate.Problems) _o.Emit(Error("Scout: " + problem));
         if (capped) _o.Emit(Error($"Scout run {m.RunId} of rule '{m.RuleId}': {downgraded}; its machine-wide steps only show what they would do"));
         _o.Emit(ActionEvent(run, m, null, run.DryRun ? "Scout match (dry run)" : "Scout match",
@@ -399,13 +408,48 @@ public sealed class ScoutEngine : IDisposable
 
     // ------------------------------------------------------------------ runner
 
-    private void Execute(ScoutRun run, ScoutMatch m, DateTime t0, ActiveRun active)
+    /// <summary>
+    /// Why a step must not begin now, or null. Asked directly before it begins, after every wait (for its time, for a slot, for another
+    /// machine-wide step to end), of the settings in force at that moment. <paramref name="endsRun"/>: nothing after it begins either.
+    /// </summary>
+    private ScoutStepResult? Refusal(ScoutStepResult r, ScoutMatch m, ActiveRun active, out bool endsRun)
+    {
+        endsRun = true;
+        if (_disposed) return r with { Outcome = ScoutStepOutcome.Cancelled, Message = "the agent stopped before this step" };
+        if (LoweredBecause(_set, active) is { } lowered)
+            return r with { Outcome = ScoutStepOutcome.Cancelled, Message = active.CancelReason.Length > 0 ? active.CancelReason : lowered };
+        if (active.Cancel.IsCancellationRequested)
+            return r with { Outcome = ScoutStepOutcome.Cancelled, Message = active.CancelReason.Length > 0 ? active.CancelReason : "cancelled" };
+        endsRun = false;
+        // The right password ends the lockdown this run made, and with it whatever else the run had planned for the machine.
+        if (ChangesMachine(r.Action) && _lockdown.UnlockedSince(m.RunId))
+            return r with { Outcome = ScoutStepOutcome.Cancelled, Message = ScoutLockdownManager.CalledOffMessage };
+        if (ScoutActions.IsHostLevel(r.Action) && !_set.Scout.AllowHostActions)
+            return r with { Outcome = ScoutStepOutcome.Skipped, Message = "'scout.allowHostActions' was turned off by a config reload" };
+        if (r.Action == ScoutActions.RunCommand && (!_set.Scout.AllowCustomCommands || !_ack.IsAcknowledged))
+            return r with { Outcome = ScoutStepOutcome.Skipped, Message = "custom commands were turned off, or are no longer acknowledged" };
+        return null;
+    }
+
+    private static bool ChangesMachine(string action) => ScoutActions.IsHostLevel(action) || ScoutActions.IsNeedsUnlock(action);
+
+    /// <summary>Why a run that began under other settings must stop, or null while its rule still ranks as high as it did then.</summary>
+    private static string? LoweredBecause(Compiled set, ActiveRun run)
+    {
+        var rule = set.Rule(run.RuleId);
+        string mode = rule is null ? ScoutModes.Off : ScoutPlanner.EffectiveMode(set.Scout, rule);
+        if (Rank(mode) >= Rank(run.Mode)) return null;
+        return rule is null ? "the rule was turned off, was removed or did not load after a config reload"
+            : mode == ScoutModes.Off ? "a config reload turned the rule or Scout off" : "a config reload lowered the rule to a dry run";
+    }
+
+    private void Execute(ScoutRun run, ScoutMatch m, long t0, ActiveRun active)
     {
         var results = run.Steps.ToList();
         var cfgSteps = ScoutValidation.ExecutionOrder(_set.Rule(m.RuleId)?.Steps ?? Array.Empty<ScoutStepConfig>()).ToArray();
         _lockdown.BeginRun(m.RunId);
         RecordRun(run with { Steps = results.ToArray() });
-        DateTime previousEnd = t0;
+        long previousEnd = t0;
         bool stop = false;
         string stopReason = "";
         for (int i = 0; i < results.Count; i++)
@@ -414,7 +458,7 @@ public sealed class ScoutEngine : IDisposable
             var step = cfgSteps.FirstOrDefault(s => string.Equals(s.Id, r.StepId, StringComparison.OrdinalIgnoreCase));
             if (r.Outcome != ScoutStepOutcome.Pending || step is null)
             {
-                if (r.Outcome == ScoutStepOutcome.Pending) results[i] = r with { Outcome = ScoutStepOutcome.Cancelled, Message = "the step left the rule after a reload" };
+                if (r.Outcome == ScoutStepOutcome.Pending) results[i] = r with { Outcome = ScoutStepOutcome.Cancelled, Message = LoweredBecause(_set, active) ?? "the step left the rule after a reload" };
                 EmitStep(run, m, results[i]);
                 continue;
             }
@@ -424,46 +468,36 @@ public sealed class ScoutEngine : IDisposable
                 EmitStep(run, m, results[i]);
                 continue;
             }
-            DateTime due = t0.AddSeconds(r.AfterSeconds);
-            if (due < previousEnd) due = previousEnd;
-            TimeSpan wait = due - _o.Now();
-            if (wait > TimeSpan.Zero) active.Cancel.Token.WaitHandle.WaitOne(wait);
-            if (active.Cancel.IsCancellationRequested || _disposed)
+            long earliest = t0 + r.AfterSeconds * 1000L;
+            long wait = Math.Max(earliest, previousEnd) - _o.Millis();
+            if (wait > 0) active.Cancel.Token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(wait));
+            bool endsRun = false;
+            ScoutStepResult? refused = null, done = null;
+            long startedAt = 0;
+            ScoutStepResult? Begin()
             {
-                stop = true;
-                stopReason = _disposed ? "the agent stopped before this step" : active.CancelReason.Length > 0 ? active.CancelReason : "cancelled";
-                results[i] = r with { Outcome = ScoutStepOutcome.Cancelled, Message = stopReason };
-                EmitStep(run, m, results[i]);
-                continue;
+                refused = Refusal(r, m, active, out endsRun);
+                if (refused is not null) return null;
+                startedAt = _o.Millis();
+                var running = r with { Outcome = ScoutStepOutcome.Running, StartedUtc = _o.Now() };
+                try { return RunStep(running, step, m, _set, active.Cancel.Token, run); }
+                catch (Exception ex) { return running with { Outcome = ScoutStepOutcome.Failed, Message = $"{ex.GetType().Name}: {ex.Message}" }; }
             }
-            // The config may have changed while this run waited.
-            var set = _set;
-            bool changesMachine = ScoutActions.IsHostLevel(r.Action) || ScoutActions.IsNeedsUnlock(r.Action);
-            // The right password ends the lockdown this run made, and with it whatever else the run had planned for the machine.
-            if (changesMachine && _lockdown.UnlockedSince(m.RunId))
-                results[i] = r with { Outcome = ScoutStepOutcome.Cancelled, Message = ScoutLockdownManager.CalledOffMessage };
-            else if (ScoutActions.IsHostLevel(r.Action) && !set.Scout.AllowHostActions)
-                results[i] = r with { Outcome = ScoutStepOutcome.Skipped, Message = "'scout.allowHostActions' was turned off by a config reload" };
-            else if (r.Action == ScoutActions.RunCommand && (!set.Scout.AllowCustomCommands || !_ack.IsAcknowledged))
-                results[i] = r with { Outcome = ScoutStepOutcome.Skipped, Message = "custom commands were turned off, or are no longer acknowledged" };
+            // A command has a process, a job and a work folder of its own, and may run for ten minutes: it never holds up another rule.
+            if (ChangesMachine(r.Action) && r.Action != ScoutActions.RunCommand) lock (_hostLock) done = Begin();
+            else done = Begin();
+            if (done is null)
+            {
+                results[i] = refused!;
+                if (endsRun) { stop = true; stopReason = refused!.Message; }
+            }
             else
             {
-                DateTime started = _o.Now();
-                var running = r with { Outcome = ScoutStepOutcome.Running, StartedUtc = started };
-                ScoutStepResult done;
-                try
-                {
-                    // A command has a process, a job and a work folder of its own, and may run for ten minutes: it never holds up another rule.
-                    done = changesMachine && r.Action != ScoutActions.RunCommand
-                        ? RunLocked(running, step, m, set, active.Cancel.Token, run)
-                        : RunStep(running, step, m, set, active.Cancel.Token, run);
-                }
-                catch (Exception ex) { done = running with { Outcome = ScoutStepOutcome.Failed, Message = $"{ex.GetType().Name}: {ex.Message}" }; }
-                double late = (started - t0.AddSeconds(r.AfterSeconds)).TotalSeconds;
+                double late = (startedAt - earliest) / 1000.0;
                 if (late >= 1) done = done with { Message = done.Message + $" (started {late:0} s after its earliest start, behind the step before it)" };
                 results[i] = done;
                 if (ScoutActions.IsNeedsUnlock(r.Action)) _lockdown.NoteLockdown(m.RunId);
-                previousEnd = _o.Now();
+                previousEnd = _o.Millis();
                 if (done.Outcome == ScoutStepOutcome.Failed && step.StopOnFailure)
                 {
                     stop = true;
@@ -480,10 +514,7 @@ public sealed class ScoutEngine : IDisposable
         WriteStatusFile();
     }
 
-    private ScoutStepResult RunLocked(ScoutStepResult r, ScoutStepConfig step, ScoutMatch m, Compiled set, CancellationToken cancel, ScoutRun run)
-    {
-        lock (_hostLock) return RunStep(r, step, m, set, cancel, run);
-    }
+
 
     private static ScoutStepResult Outcome(ScoutStepResult r, ScoutActResult a)
         => r with { Outcome = a.Ok ? ScoutStepOutcome.Done : ScoutStepOutcome.Failed, Message = a.Message };
@@ -573,8 +604,8 @@ public sealed class ScoutEngine : IDisposable
             return r with { Outcome = ScoutStepOutcome.Skipped, Message = $"the machine has been up for only {uptime.TotalMinutes:0} minute(s); PowerOff waits until {ScoutLimits.PowerOffMinUptimeMinutes}, so a tripwire that fires at boot cannot become a shutdown loop" };
         if (!step.AllowOnPhysicalHost && !ScoutChoices.IsVirtualMachine(act.Hypervisor(), out string why))
             return r with { Outcome = ScoutStepOutcome.Failed, Message = $"refused: this machine is not known to be a virtual machine ({why}); set allowOnPhysicalHost on the step to allow it" };
-        DateTime recorded = _o.Now();
-        try { _bootLoop.RecordPowerOff(m.RuleId, recorded, uptime); }
+        DateTime recorded;
+        try { recorded = _bootLoop.RecordPowerOff(m.RuleId, _o.Now(), uptime, act.BootId()); }
         catch (Exception ex) { return r with { Outcome = ScoutStepOutcome.Failed, Message = $"not done: the power-off could not be recorded first ({ex.GetType().Name}), and the boot loop breaker needs that record" }; }
         bool immediate = step.Immediate && acknowledged;
         RecordRun(run with { Steps = run.Steps.Select(s => s.StepId == r.StepId ? r with { Message = "power-off requested" } : s).ToArray() });
@@ -674,18 +705,19 @@ public sealed class ScoutEngine : IDisposable
     private void RebuildCap()
     {
         DateTime now = _o.Now();
+        long at = _o.Millis();
         lock (_gate)
         {
             _hostRuns.Clear();
             foreach (var run in _history.Read())
-                if (now - run.TriggeredUtc < TimeSpan.FromHours(1) && ScoutHistoryStore.CountsAgainstCap(run)) _hostRuns.Add(run.TriggeredUtc);
+                if (ScoutHistoryStore.AgeInCap(run, now) is { } age) _hostRuns.Add(at - (long)age.TotalMilliseconds);
         }
     }
 
     public int HostActionRunsLastHour()
     {
-        DateTime now = _o.Now();
-        lock (_gate) return _hostRuns.Count(t => now - t < TimeSpan.FromHours(1));
+        long at = _o.Millis();
+        lock (_gate) return _hostRuns.Count(t => at - t < HourMillis);
     }
 
     // ------------------------------------------------------------------ dry run and status
@@ -731,6 +763,7 @@ public sealed class ScoutEngine : IDisposable
         if (_o.Paths.LockProblem() is { } squatted) problems.Add(squatted);
         foreach (var id in set.Invalid)
             problems.Add($"rule '{id}' did not load: " + (set.Issues.FirstOrDefault(i => i.Severity == ScoutIssueSeverity.Error && i.RuleId == id)?.Message ?? "it has an error"));
+        problems.AddRange(ScoutValidation.ModeFallbacks(set.Issues));
         bool ackd = _ack.IsAcknowledged;
         if (set.Scout.AllowCustomCommands && !ackd)
             problems.Add("custom commands are switched on in the config but not acknowledged, so RunCommand steps are skipped");
@@ -766,7 +799,7 @@ public sealed class ScoutEngine : IDisposable
             .ToDictionary(r => r.Id.Trim(), r => r.BootLoopLimit, StringComparer.OrdinalIgnoreCase);
         // Every boot is recorded once a rule can power off, so a quiet boot ends a run of boot power-offs.
         if (limits.Count > 0 || _bootLoop.Held().Count > 0)
-        foreach (var hold in _bootLoop.OnAgentStart(_o.Now(), _o.Actuators.Uptime(), limits))
+        foreach (var hold in _bootLoop.OnAgentStart(_o.Now(), _o.Actuators.Uptime(), limits, _o.Actuators.BootId()))
             _o.Emit(Error(ScoutBootLoop.Banner(hold)));
         var overrides = ScoutValidation.OverrideRules(set.Scout);
         if (overrides.Count > 0) _o.Emit(Warn("scout: " + ScoutWarnings.PowerOffOverride + " " + string.Join(", ", overrides)));

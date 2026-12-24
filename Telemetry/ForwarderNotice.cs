@@ -13,6 +13,15 @@ public static class ForwarderNotice
     /// <summary>Where the notice and the doctor tell a person to go.</summary>
     public const string Fix = "Add the Forwarder feature with the BruceEDR installer, or run BruceEDR.Forwarder.exe --install from an administrator prompt (docs/COMPANIONS.md).";
 
+    /// <summary>What to do when the Forwarder is installed and stopped.</summary>
+    public const string StartFix = "Start it from an administrator prompt: sc start BruceEDRForwarder (BruceEDR.Forwarder.exe --doctor says what it needs).";
+
+    /// <summary>
+    /// How long an installed Forwarder is given to start before the notice: its service starts after the core's at boot, on purpose, and
+    /// its status file is still the one from before the restart.
+    /// </summary>
+    public static readonly TimeSpan StartGrace = TimeSpan.FromMinutes(5);
+
     /// <summary>True when the config switches on an output only the Forwarder can send.</summary>
     public static bool OutputsWanted(TelemetryConfig t)
         => t.Syslog.Enabled || (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url));
@@ -27,8 +36,9 @@ public static class ForwarderNotice
         var on = new List<string>();
         if (t.Syslog.Enabled) on.Add("syslog");
         if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url)) on.Add("webhook");
-        return $"{string.Join(" and ", on)} (telemetry) {(on.Count == 1 ? "is" : "are")} sent by the Forwarder companion, which is not running, " +
-               $"so nothing is being sent there. {Fix}";
+        bool installed = forwarder.Freshness == CompanionFreshness.Stale;
+        return $"{string.Join(" and ", on)} (telemetry) {(on.Count == 1 ? "is" : "are")} sent by the Forwarder companion, which is {(installed ? "installed and " : "")}not running, " +
+               $"so nothing is being sent there. {(installed ? StartFix : Fix)}";
     }
 
     /// <summary>
@@ -52,14 +62,53 @@ public static class ForwarderNotice
     /// <summary>Test seam: how the Forwarder's status file is read. Null reads this PC's.</summary>
     internal static Func<CompanionStatusReading>? StatusReader { get; set; }
 
-    /// <summary>Logs <see cref="Message"/> as one Info event. Reads only the Forwarder's status file, and only when an output is on.</summary>
-    public static void Log(TelemetryConfig t, Action<string> info, Func<CompanionStatusReading>? read = null)
+    /// <summary>
+    /// Says <see cref="Message"/> as one Info event: at once when the Forwarder is not installed or its status cannot be read, and after
+    /// <paramref name="grace"/> (<see cref="StartGrace"/>) when it is installed and not running, if it is still not running then. Returns
+    /// the later look, which the composition ends when it stops or reloads; null when there is none. <paramref name="config"/> is read
+    /// again at the later look. Reads only the Forwarder's status file, and only when an output is on. Never throws: a notice must never
+    /// stop the engine from starting.
+    /// </summary>
+    public static IDisposable? Start(Func<TelemetryConfig> config, Action<string> info, Func<CompanionStatusReading>? read = null, TimeSpan? grace = null)
     {
-        if (!OutputsWanted(t)) return;
         try
         {
-            if (Message(t, (read ?? StatusReader ?? (() => CompanionStatusFile.Read(CompanionNames.Forwarder)))()) is { } message) info(message);
+            var t = config();
+            if (!OutputsWanted(t)) return null;
+            var reader = read ?? StatusReader ?? (() => CompanionStatusFile.Read(CompanionNames.Forwarder));
+            var forwarder = reader();
+            if (forwarder.Freshness == CompanionFreshness.Stale) return new LaterLook(config, info, reader, grace ?? StartGrace);
+            if (Message(t, forwarder) is { } message) info(message);
         }
         catch { /* a notice must never stop the engine from starting */ }
+        return null;
+    }
+
+    /// <summary>The look after the grace time. Once it is disposed it never logs.</summary>
+    private sealed class LaterLook : IDisposable
+    {
+        private readonly object _gate = new();
+        private readonly Timer _timer;
+        private bool _done;
+
+        public LaterLook(Func<TelemetryConfig> config, Action<string> info, Func<CompanionStatusReading> read, TimeSpan after)
+        {
+            _timer = new Timer(_ =>
+            {
+                lock (_gate)
+                {
+                    if (_done) return;
+                    _done = true;
+                    try { if (Message(config(), read()) is { } message) info(message); }
+                    catch { /* a notice must never break the engine */ }
+                }
+            }, null, after, Timeout.InfiniteTimeSpan);
+        }
+
+        public void Dispose()
+        {
+            lock (_gate) _done = true;
+            _timer.Dispose();
+        }
     }
 }

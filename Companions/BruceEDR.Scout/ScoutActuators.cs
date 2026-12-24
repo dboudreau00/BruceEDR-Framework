@@ -35,6 +35,8 @@ public interface IScoutActuators
     /// </summary>
     ScoutActResult PowerOff(string message, bool immediate);
     TimeSpan Uptime();
+    /// <summary>A text that is the same for as long as the PC runs and another one after every restart, whatever the clock says; "" when it cannot be told.</summary>
+    string BootId() => "";
     HypervisorFacts Hypervisor();
 
     // ---- reversible primitives

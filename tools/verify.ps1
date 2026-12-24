@@ -84,7 +84,8 @@ if (Test-Path $exe) {
     }
 } else {
     Write-Host ""
-    Write-Host "   SKIPPED rules + replay: $exe not found" -ForegroundColor Yellow
+    Write-Host "   FAILED  rules + replay did not run: $exe not found" -ForegroundColor Red
+    $failures.Add("rules + replay (self-test)")
 }
 
 Write-Host ""

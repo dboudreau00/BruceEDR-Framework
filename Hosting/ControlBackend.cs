@@ -103,6 +103,8 @@ internal sealed class ControlBackend : IControlBackend
             isolationActive = _composition.Isolation.HostIsolated,
             signals = m.Signals,
             dropped = m.Dropped,
+            // Thrown away by Windows before BruceEDR could read them, and so not in "dropped".
+            eventsLost = host.EventsLost(),
             warns = m.Warns,
             quarantines = m.Quarantines,
             // Read only: the control API can see Scout and dry-run a rule; it can never arm, edit, acknowledge or unlock.
@@ -128,23 +130,23 @@ internal sealed class ControlBackend : IControlBackend
     /// <summary>
     /// A profile as the engine keeps it, plus the word every screen shows for it. <c>Contained</c> alone is set by a monitor-mode
     /// verdict too, so a client that reads nothing else takes a program that still runs for one that was stopped.
+    /// The command line and the reasons go through the redaction an event's go through: a dashboard that polls this keeps what it reads.
     /// </summary>
     private static JsonObject WithContainmentWord(ProfileSnapshot profile, bool monitorOnly)
     {
-        var json = JsonSerializer.SerializeToNode(profile, Json)!.AsObject();
+        var json = JsonSerializer.SerializeToNode(Logger.WithoutSecrets(profile), Json)!.AsObject();
         json["Containment"] = ContainmentWord.Of(profile, monitorOnly);
         return json;
     }
 
-    public string Profile(int pid)
+    public string Profile(int pid) => ProfileJson(_composition.Host, pid);
+
+    /// <summary>The process that holds the pid now, whatever its score; a flagged one that has exited only when nothing followed runs under it.</summary>
+    internal static string ProfileJson(BruceHost host, int pid)
     {
-        var match = ProfilesOrThrow(onlyContained: false).FirstOrDefault(p => p.Pid == pid);
+        if (!host.TryProfileOf(pid, out var match, out string lineage)) throw NoAnswer();
         if (match is null) return JsonSerializer.Serialize(new { error = "no tracked process", pid }, Json);
-        return JsonSerializer.Serialize(new
-        {
-            profile = WithContainmentWord(match, _composition.Host.MonitorOnly),
-            lineage = _composition.Host.Lineage(pid)
-        }, Json);
+        return JsonSerializer.Serialize(new { profile = WithContainmentWord(match, host.MonitorOnly), lineage }, Json);
     }
 
     public string Surface()
@@ -222,7 +224,16 @@ internal sealed class ControlBackend : IControlBackend
 
     public (bool ok, string message) VerifyAudit()
     {
-        string message = _composition.VerifyAudit();
-        return (!message.StartsWith("AUDIT LOG", StringComparison.Ordinal), message);
+        var (ok, _, message) = CheckAudit();
+        return (ok, message);
+    }
+
+    public (bool ok, string state, string message) CheckAudit()
+    {
+        var (state, message) = _composition.CheckAudit();
+        return (state == AuditState.Intact, state switch
+        {
+            AuditState.Intact => "intact", AuditState.Broken => "broken", _ => "not-checked"
+        }, message);
     }
 }

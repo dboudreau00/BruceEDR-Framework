@@ -224,6 +224,10 @@ public sealed record ProfileSnapshot
     public IReadOnlyList<string> RemoteEndpoints { get; init; } = Array.Empty<string>();
     /// <summary>Distinct DNS names this process resolved.</summary>
     public IReadOnlyList<string> Domains { get; init; } = Array.Empty<string>();
+    /// <summary>Connections to addresses that are not in <see cref="RemoteEndpoints"/> because that list is full.</summary>
+    public long RemoteEndpointsNotKept { get; init; }
+    /// <summary>Lookups of names that are not in <see cref="Domains"/> because that list is full.</summary>
+    public long DomainsNotKept { get; init; }
     /// <summary>Peak score reached before any decay, for triage ordering.</summary>
     public int PeakScore { get; init; }
 
@@ -310,6 +314,7 @@ public sealed class ThreatProfile
                 Sha256 = "";
                 HashConfirmed = false;
                 HashAttempts = 0;
+                HashComing = false;
                 FreshSignature = null;
             }
             _imagePath = value;
@@ -361,9 +366,17 @@ public sealed class ThreatProfile
     public DateTime? CredentialAccessUtc;
     public DateTime? ArchiveStagedUtc;
     public readonly HashSet<string> StagedArchives = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Distinct <c>ip:port</c> destinations contacted.</summary>
+    /// <summary>
+    /// Most addresses, and most names, kept for one process. A flagged process is kept as long as it runs, so without a limit a busy
+    /// browser, or a program that does it on purpose, grew these lists for days, and every snapshot copies them. Events past the limit are
+    /// scored like the others and counted here.
+    /// </summary>
+    public const int MaxKeptDestinations = 2_000;
+    public long RemoteEndpointsNotKept, DomainsNotKept;
+
+    /// <summary>Distinct <c>ip:port</c> destinations contacted, the first <see cref="MaxKeptDestinations"/> of them.</summary>
     public readonly HashSet<string> RemoteEndpoints = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Distinct DNS names resolved.</summary>
+    /// <summary>Distinct DNS names resolved, the first <see cref="MaxKeptDestinations"/> of them.</summary>
     public readonly HashSet<string> Domains = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Stable incident id, assigned the first time this process is flagged.</summary>
@@ -422,6 +435,8 @@ public sealed class ThreatProfile
     /// <summary>How often the image could not be hashed so far, and when that was last tried: a failed read is not repeated for every signal.</summary>
     public int HashAttempts { get; set; }
     public DateTime HashTriedUtc { get; set; }
+    /// <summary>The image is a large file whose hash is being made in the background (DetectionEngine.ApplyLateHashes looks again).</summary>
+    public bool HashComing { get; set; }
     /// <summary><see cref="Sha256"/> was read from the file for this process, not answered from the cache by size and write time.</summary>
     public bool HashConfirmed { get; set; }
     /// <summary>Who signed the image, read from the file once for this process, when an operator's entry names a signer.</summary>

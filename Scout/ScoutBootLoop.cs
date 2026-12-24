@@ -37,8 +37,21 @@ public sealed class ScoutBootLoop
         public DateTime TimeUtc { get; init; }
     }
 
+    /// <summary>
+    /// The newest boot as it was last seen, to tell a restart of the agent from a restart of the PC when the clock cannot:
+    /// <see cref="StampUtc"/> is its entry in <see cref="Log.Boots"/>, <see cref="ClockUtc"/> what the clock said then.
+    /// </summary>
+    public sealed record BootSeen
+    {
+        public DateTime StampUtc { get; init; }
+        public DateTime ClockUtc { get; init; }
+        public string BootId { get; init; } = "";
+        public double UptimeMinutes { get; init; }
+    }
+
     public sealed record Log
     {
+        public BootSeen? LastBoot { get; init; }
         public DateTime[] Boots { get; init; } = Array.Empty<DateTime>();
         public PowerOffRecord[] PowerOffs { get; init; } = Array.Empty<PowerOffRecord>();
         public Hold[] Held { get; init; } = Array.Empty<Hold>();
@@ -47,6 +60,7 @@ public sealed class ScoutBootLoop
 
     private readonly ScoutPaths _paths;
     private readonly ScoutLockdownStore _lock;
+    private DateTime? _thisBoot;      // the entry of this boot, once this program has recorded it; used only under the lock
 
     public ScoutBootLoop(ScoutPaths paths)
     {
@@ -83,12 +97,51 @@ public sealed class ScoutBootLoop
         SafePaths.ReplacePrivateFile(FilePath, ScoutJson.Bytes(log));
     }
 
-    /// <summary>Records a PowerOff about to be requested. Throws when it cannot be recorded: the caller then does not power off.</summary>
-    public void RecordPowerOff(string ruleId, DateTime nowUtc, TimeSpan uptime) => _lock.WithLock(() =>
+    /// <summary>
+    /// The entry of the boot the PC is in, added when it is a new one. Entries only go up, whatever the clock does: a new one is stamped after
+    /// everything in the file, so a clock that was put right between two boots, or starts every boot at the same time, neither hides a boot
+    /// nor puts them out of order.
+    /// </summary>
+    private (Log Log, DateTime Stamp) ThisBoot(Log log, DateTime nowUtc, TimeSpan uptime, string bootId)
     {
-        var log = Read();
-        var rec = new PowerOffRecord { RuleId = ruleId, TimeUtc = nowUtc, BootUtc = nowUtc - uptime, MinutesSinceBoot = uptime.TotalMinutes };
+        DateTime clock = nowUtc - uptime;
+        DateTime? newest = log.Boots.Length > 0 ? log.Boots.Max() : null;
+        var seen = log.LastBoot is { } l && l.StampUtc == newest ? l : null;
+        bool same = newest is not null &&
+            (_thisBoot == newest ? true
+             : seen is null ? (clock - newest.Value).Duration() < SameBoot
+             : uptime.TotalMinutes < seen.UptimeMinutes - 1.0 / 60 ? false                         // the PC has been up for less than it was then
+             : bootId.Length > 0 && seen.BootId.Length > 0 ? bootId == seen.BootId
+             : (clock - seen.ClockUtc).Duration() < SameBoot);
+        DateTime stamp = same ? newest!.Value : clock;
+        if (!same)
+        {
+            if (newest is { } before && stamp < before + SameBoot) stamp = before + SameBoot;
+            stamp = After(log, stamp);
+            log = log with { Boots = log.Boots.Append(stamp).ToArray() };
+        }
+        _thisBoot = stamp;
+        return (log with { LastBoot = new BootSeen { StampUtc = stamp, ClockUtc = clock, BootId = bootId, UptimeMinutes = uptime.TotalMinutes } }, stamp);
+    }
+
+    /// <summary><paramref name="utc"/>, or just after the last power-off, re-arm and boot in the file when one of them is dated later.</summary>
+    private static DateTime After(Log log, DateTime utc)
+    {
+        foreach (var t in log.PowerOffs.Select(p => p.TimeUtc).Concat(log.Rearms.Select(r => r.TimeUtc)).Concat(log.Boots))
+            if (t >= utc) utc = t.AddTicks(1);
+        return utc;
+    }
+
+    /// <summary>
+    /// Records a PowerOff about to be requested, and its boot when no start of the agent recorded it (the rule came with a reload). Returns the
+    /// time it is recorded under, for <see cref="WithdrawPowerOff"/>. Throws when it cannot be recorded: the caller then does not power off.
+    /// </summary>
+    public DateTime RecordPowerOff(string ruleId, DateTime nowUtc, TimeSpan uptime, string bootId = "") => _lock.WithLock(() =>
+    {
+        var (log, boot) = ThisBoot(Read(), nowUtc, uptime, bootId);
+        var rec = new PowerOffRecord { RuleId = ruleId, TimeUtc = After(log, nowUtc), BootUtc = boot, MinutesSinceBoot = uptime.TotalMinutes };
         Write(log with { PowerOffs = log.PowerOffs.Append(rec).ToArray() });
+        return rec.TimeUtc;
     });
 
     /// <summary>Takes back the record of a PowerOff that Windows refused, so a failed attempt does not count as a boot that
@@ -111,16 +164,13 @@ public sealed class ScoutBootLoop
     /// Called once at every agent start: records this boot and decides, per rule, whether its PowerOff is held back.
     /// Returns the rules newly held at this start (an ERROR event each). Never throws.
     /// </summary>
-    public IReadOnlyList<Hold> OnAgentStart(DateTime nowUtc, TimeSpan uptime, IReadOnlyDictionary<string, int> limits)
+    public IReadOnlyList<Hold> OnAgentStart(DateTime nowUtc, TimeSpan uptime, IReadOnlyDictionary<string, int> limits, string bootId = "")
     {
         try
         {
             return _lock.WithLock(() =>
             {
-                var log = Read();
-                DateTime boot = nowUtc - uptime;
-                if (!log.Boots.Any(b => (b - boot).Duration() < SameBoot))
-                    log = log with { Boots = log.Boots.Append(boot).ToArray() };
+                var (log, boot) = ThisBoot(Read(), nowUtc, uptime, bootId);
                 var (next, added) = Evaluate(log, boot, limits, nowUtc);
                 Write(next);
                 return added;
@@ -189,7 +239,7 @@ public sealed class ScoutBootLoop
                 Write(log with
                 {
                     Held = log.Held.Where(h => !string.Equals(h.RuleId, ruleId, StringComparison.OrdinalIgnoreCase)).ToArray(),
-                    Rearms = log.Rearms.Append(new Rearm { RuleId = ruleId, TimeUtc = nowUtc }).ToArray()
+                    Rearms = log.Rearms.Append(new Rearm { RuleId = ruleId, TimeUtc = After(log, nowUtc) }).ToArray()
                 });
                 return ScoutResult.Success(wasHeld
                     ? $"Power-off for {ruleId} is re-armed. Its count of boot power-offs starts again from now."

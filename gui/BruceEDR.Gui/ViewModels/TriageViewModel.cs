@@ -379,6 +379,7 @@ public sealed class TriageViewModel : ViewModelBase
             return;
         }
         _removed.Add(item.Case);
+        foreach (var run in _runs.Values.Where(r => ReferenceEquals(r.Item, item)).ToList()) run.Cancel.Cancel();
         _dirty.Remove(item.Key);
         Incidents.Remove(item);
         if (ReferenceEquals(_selected, item)) SelectedIncident = Incidents.FirstOrDefault();
@@ -401,6 +402,7 @@ public sealed class TriageViewModel : ViewModelBase
             return;
         }
         foreach (var cleared in Incidents) _removed.Add(cleared.Case);
+        foreach (var run in _runs.Values.ToList()) run.Cancel.Cancel();
         Incidents.Clear();
         _dirty.Clear();
         SelectedIncident = null;
@@ -561,6 +563,10 @@ public sealed class TriageViewModel : ViewModelBase
     private string _error = "";
     public string NarrationError { get => _error; private set => Set(ref _error, value); }
 
+    private string _errorTitle = "No answer";
+    /// <summary>The heading over the error: nothing came, only part of an answer came, or the saved one is still shown.</summary>
+    public string NarrationErrorTitle { get => _errorTitle; private set => Set(ref _errorTitle, value); }
+
     private bool _isCached;
     public bool IsCached { get => _isCached; private set => Set(ref _isCached, value); }
 
@@ -580,15 +586,9 @@ public sealed class TriageViewModel : ViewModelBase
         var item = SceneIncident;
         if (item is null) return;
 
-        TriageAnswer? cached = null;
-        try { cached = _store.LoadAnswer(item.Key, _persona.Id); }
-        catch (Exception ex) { AppLog.Error("triage cache", ex); }
-        if (cached is not null && cached.Text.Length > 0)
+        if (SavedAnswer(item.Key, _persona.Id) is { } cached)
         {
-            IsCached = true;
-            AnswerSource = $"Saved answer · {cached.Provider} · {cached.Model} · {cached.CreatedUtc.ToLocalTime():MMM d HH:mm}";
-            _revealed = cached.Text.Length;
-            ApplyText(cached.Text, streaming: false);
+            ShowSaved(cached);
             NarrationState = cached.Refused ? "refused" : "done";
             return;
         }
@@ -599,6 +599,20 @@ public sealed class TriageViewModel : ViewModelBase
         }
         if (!Assistant.HasKey) { NarrationState = "nokey"; return; }
         Generate(force: false);
+    }
+
+    private TriageAnswer? SavedAnswer(string key, string personaId)
+    {
+        try { return _store.LoadAnswer(key, personaId) is { Text.Length: > 0 } saved ? saved : null; }
+        catch (Exception ex) { AppLog.Error("triage cache", ex); return null; }
+    }
+
+    private void ShowSaved(TriageAnswer saved)
+    {
+        IsCached = true;
+        AnswerSource = $"Saved answer · {saved.Provider} · {saved.Model} · {saved.CreatedUtc.ToLocalTime():MMM d HH:mm}";
+        _revealed = saved.Text.Length;
+        ApplyText(saved.Text, streaming: false);
     }
 
     private void ResetNarration()
@@ -629,6 +643,7 @@ public sealed class TriageViewModel : ViewModelBase
         string? key = Assistant.Keys.Load(Assistant.Provider);
         if (string.IsNullOrEmpty(key))
         {
+            NarrationErrorTitle = "No answer";
             NarrationState = "error";
             NarrationError = "The saved API key could not be read. Save it again in Settings, Assistant.";
             return;
@@ -684,7 +699,8 @@ public sealed class TriageViewModel : ViewModelBase
         run.Completed = true;
         run.Result = result;
         string text = result.Text;
-        if (cacheResult && text.Length > 0 && result.Error.Length == 0)
+        // A case deleted or cleared while its explanation was being written gets none saved: that would put back what was removed.
+        if (cacheResult && text.Length > 0 && result.Error.Length == 0 && !run.Cancel.IsCancellationRequested && Incidents.Contains(run.Item))
         {
             var answer = new TriageAnswer
             {
@@ -754,8 +770,16 @@ public sealed class TriageViewModel : ViewModelBase
         ApplyText(result.Text, streaming: false);
         if (result.Error.Length > 0)
         {
+            // A run that failed takes nothing away: a saved answer goes back on screen, under the reason the new one failed.
+            var saved = SavedAnswer(run.Item.Key, run.Persona.Id);
+            if (saved is not null)
+            {
+                ResetNarration();
+                ShowSaved(saved);
+            }
+            NarrationErrorTitle = saved is not null ? "No new answer" : result.Text.Length > 0 ? "Answer not complete" : "No answer";
             NarrationState = "error";
-            NarrationError = result.Error;
+            NarrationError = saved is not null ? result.Error + " The saved answer is shown below." : result.Error;
         }
         else if (result.Refused && result.Text.Length == 0) NarrationState = "refused";
         else NarrationState = result.Refused ? "refused" : "done";

@@ -6,14 +6,13 @@
 // store, or to one of its threads, loses the rights in BRUCE_PROCESS_STRIP and
 // BRUCE_THREAD_STRIP unless the process receiving it is trusted for the same stores.
 //
-// The process that created it loses BRUCE_CREATOR_PROCESS_STRIP and BRUCE_CREATOR_THREAD_STRIP
-// instead, which keep THREAD_SUSPEND_RESUME: the thread handle CreateProcess gets back is made
-// after the notify routine has run, and stripped of resume the creator cannot start the new
-// process's first thread, so Explorer or Task Scheduler could not start a trusted program at
-// all (the lab saw Task Scheduler fail with access denied). It used to keep everything, which
-// let a program start its own chrome.exe suspended, write into it and resume it
-// (docs\process-guard.md, residual 1). Creator strips are not reported: every start of a
-// trusted program by an untrusted one makes them.
+// Two handles are let through whole: the process handle and the thread handle the system makes
+// for the thread that starts a trusted program. Both are made after the notify routine has run,
+// and CreateProcess writes into the new process through the first and resumes it through the
+// second, so without them Explorer or Task Scheduler cannot start a trusted program at all (the
+// lab saw both rights missed). Each is let through once, to the starting thread only; whatever
+// the starter opens later is judged like anyone's. What the starter does with its own two
+// handles is not controlled: docs\process-guard.md, residual 1.
 //
 // Every process is tracked, with its image path, from PsSetCreateProcessNotifyRoutineEx (new
 // processes) and one enumeration at load (running ones). The handle callback runs at
@@ -48,6 +47,8 @@ typedef struct _GUARD_PROCESS {
     LIST_ENTRY Link;
     PEPROCESS  Process;     // referenced while tracked, so the pointer cannot be reused
     PEPROCESS  Creator;     // referenced too; NULL for a process running before the driver loaded
+    PETHREAD   Starter;     // the creating thread: compared, never followed, so not referenced
+    volatile LONG StartHandles;   // BRUCE_START_* still to come; 0 unless it started under the guard
     ULONGLONG  Trust;       // BrucePolicyTrustMask of the image; 0: not protected
     USHORT     NameBytes;   // image NT path as SeLocateProcessImageName gave it
     WCHAR      Name[1];
@@ -84,7 +85,6 @@ static volatile LONG        gInFlight;       // handle callbacks inside their bo
 static volatile LONG        gWorkPending;
 static volatile LONG        gWorkItems;      // report work items allocated and not yet freed
 static volatile LONG        gQueued;
-static volatile LONG        gDropped;        // reports not queued
 static volatile LONG        gTrackFailed;    // processes whose name or entry could not be had
 static LIST_ENTRY           gReports;
 static KSPIN_LOCK           gReportLock;
@@ -167,6 +167,7 @@ static VOID BruceGuardTrack(_In_ PEPROCESS Process, _In_ BOOLEAN AlreadyReferenc
     }
     entry->Process = Process;
     entry->Creator = Creator;
+    entry->Starter = Creator != NULL ? PsGetCurrentThread() : NULL;
     entry->NameBytes = bytes;
     if (bytes != 0) RtlCopyMemory(entry->Name, image->Buffer, bytes);
     if (image != NULL) ExFreePool(image);
@@ -176,6 +177,10 @@ static VOID BruceGuardTrack(_In_ PEPROCESS Process, _In_ BOOLEAN AlreadyReferenc
 
     FltAcquirePushLockShared(gPolicyLock);
     entry->Trust = BrucePolicyTrustMask(gLive, entry->Name, entry->NameBytes / sizeof(WCHAR));
+    // Only a start the guard would otherwise break, and used up within that start: a process
+    // started while nothing was protected must not leave its starter a handle to claim later.
+    if (Creator != NULL && entry->Trust != 0 && gLive->Blocking)
+        entry->StartHandles = BRUCE_START_PROCESS_HANDLE | BRUCE_START_THREAD_HANDLE;
     FltAcquirePushLockExclusive(&gLock);
     exiting = (PsGetProcessExitStatus(Process) != STATUS_PENDING);
     existing = BruceFindLocked(Process);
@@ -340,7 +345,7 @@ static VOID BruceGuardReport(_In_ BOOLEAN IsThread, _In_ PEPROCESS Receiver, _In
     if (InterlockedCompareExchange(&gQueued, 0, 0) >= GUARD_MAX_REPORTS ||
         (report = (GUARD_REPORT*)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*report), GUARD_TAG)) == NULL)
     {
-        InterlockedIncrement(&gDropped);
+        BruceCountLostReport();
         return;
     }
     (VOID)_BitScanForward64(&first, Target->Trust);
@@ -378,6 +383,8 @@ static VOID BruceHandleDecide(_Inout_ POB_PRE_OPERATION_INFORMATION Info)
     GUARD_PROCESS* receiverEntry;
     ACCESS_MASK granted;
     BOOLEAN isThread;
+    BOOLEAN starting;
+    ULONG used;
 
     // Almost every request leaves here, without a lock or a lookup.
     if (gState != GUARD_RUNNING || !gLive->Blocking || Info->KernelHandle || gProtected == 0) return;
@@ -406,7 +413,16 @@ static VOID BruceHandleDecide(_Inout_ POB_PRE_OPERATION_INFORMATION Info)
     request.KernelHandle = FALSE;
     request.SameProcess = FALSE;
     request.ReceiverExempt = FALSE;
-    request.ReceiverIsCreator = targetEntry != NULL && targetEntry->Creator == receiver;
+    request.StartHandle = FALSE;
+    if (targetEntry != NULL && targetEntry->StartHandles != 0)
+    {
+        // The thread is compared together with its process, which the entry references. Only that
+        // one thread ever clears these bits, so the shared lock is enough.
+        starting = targetEntry->Creator == receiver && targetEntry->Starter == PsGetCurrentThread();
+        request.StartHandle = BruceGuardIsStartHandle((ULONG)targetEntry->StartHandles, isThread,
+            Info->Operation == OB_OPERATION_HANDLE_DUPLICATE, starting, &used);
+        if (request.StartHandle) InterlockedAnd(&targetEntry->StartHandles, ~(LONG)used);
+    }
     request.TargetTrust = targetEntry != NULL ? targetEntry->Trust : 0;
     request.ReceiverTrust = receiverEntry != NULL ? receiverEntry->Trust : 0;
     request.Desired = *desired;
@@ -414,10 +430,7 @@ static VOID BruceHandleDecide(_Inout_ POB_PRE_OPERATION_INFORMATION Info)
     if (granted != *desired)
     {
         *desired = granted;
-        // The creator's own CreateProcess handles ask for all access and lose the creator
-        // strip on every start; a report each time would only be noise.
-        if (targetEntry != NULL && !request.ReceiverIsCreator)
-            BruceGuardReport(isThread, receiver, targetEntry, receiverEntry);
+        if (targetEntry != NULL) BruceGuardReport(isThread, receiver, targetEntry, receiverEntry);
     }
     FltReleasePushLock(&gLock);
 }

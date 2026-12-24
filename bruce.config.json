@@ -66,7 +66,8 @@
       "allowMutatingMethods": false,
       "allowInsecureHttp": false,
       "maxRequestsPerSecond": 5.0,
-      "maxResponseBytes": 8388608
+      "maxResponseBytes": 8388608,
+      "fileBodyRoot": ""
     }
   },
   "telemetry": {

@@ -360,6 +360,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
     /// </summary>
     private void FollowFile()
     {
+        if (Rules.Any(r => r.Steps.Any(s => s.CommandNotListed))) ListCommandFiles();   // the name first, then the file: look again
         if (!_loadedOnce || _dirty || IsModalOpen || FileWriteTime() is not { } written || written == _readWriteTime) return;
         try
         {
@@ -770,6 +771,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
             return null;
         }
         var row = _selected.AddStep(action);
+        if (action == ScoutActions.RunCommand) ListCommandFiles();
         PopulatePickers(row);
         row.IsExpanded = row.HasArguments;
         IsAddStepOpen = false;
@@ -843,6 +845,22 @@ public sealed partial class ScoutViewModel : ScoutObservable
     {
         step.SetAdapterChoices(_adapters);
         step.SetCommandFiles(_commandFiles);
+        step.CommandCommitted = ListCommandFiles;
+    }
+
+    /// <summary>
+    /// Lists scout\commands again for every block. It was only listed when the page was loaded, so a script put there while the app was
+    /// open was called "not in the folder", and the way to look again, Reload, threw the unsaved step away.
+    /// </summary>
+    private void ListCommandFiles()
+    {
+        try { _commandFiles = _commandSource.List(); }
+        catch (Exception ex)
+        {
+            Fail("scout command files", ex);
+            _commandFiles = Array.Empty<ScoutCommandFile>();
+        }
+        foreach (var step in Rules.SelectMany(r => r.Steps)) step.SetCommandFiles(_commandFiles);
     }
 
     // -------------------------------------------------------------- a dry run
@@ -1065,7 +1083,8 @@ public sealed partial class ScoutViewModel : ScoutObservable
     {
         try
         {
-            var onDisk = ConfigLoader.Load(_configPath);
+            // A mistake in a rule stays in the file as typed and can be corrected on this page; any other would be written over.
+            var onDisk = ConfigLoader.LoadToEdit(_configPath, BruceConfig.ScoutRulesSetting);
             var keep = onDisk.Scout ?? new ScoutConfig();
             if (ChangedUnderneath(keep)) return false;   // once more: the arming question may have been open for a while
             var next = BuildConfig();
@@ -1099,7 +1118,7 @@ public sealed partial class ScoutViewModel : ScoutObservable
     /// <summary>Changes one Scout setting in the file at once, without the rest of the editor. Used by the custom commands switch.</summary>
     private void WriteOne(Action<ScoutConfig> change)
     {
-        var onDisk = ConfigLoader.Load(_configPath);
+        var onDisk = ConfigLoader.LoadToEdit(_configPath, BruceConfig.ScoutRulesSetting);
         onDisk.Scout ??= new ScoutConfig();
         change(onDisk.Scout);
         ConfigLoader.Save(onDisk, _configPath);

@@ -19,6 +19,7 @@
 #include <windows.h>
 #include <fltUser.h>
 #include <aclapi.h>
+#include <winternl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -27,6 +28,7 @@
 
 #pragma comment(lib, "fltlib.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "ntdll.lib")
 
 #define LAB_PATH       1024
 #define LAB_MAX_NOTES  512
@@ -105,6 +107,37 @@ static DWORD ProbeOpenById(_In_z_ const wchar_t* volumeHint, _In_z_ const wchar_
     return error;
 }
 
+// Overwrites or supersedes a file named by its id alone. OpenFileById only opens what is there,
+// so this asks the system call for it, as a program that wants to empty the file would.
+static DWORD DestroyById(_In_z_ const wchar_t* volumeHint, _In_z_ const wchar_t* idText, ULONG disposition)
+{
+    ULONGLONG id = _wcstoui64(idText, NULL, 16);
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    IO_STATUS_BLOCK io;
+    HANDLE file = NULL;
+    NTSTATUS status;
+    HANDLE hint = CreateFileW(volumeHint, FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (hint == INVALID_HANDLE_VALUE) return GetLastError();
+    name.Buffer = (PWSTR)&id;
+    name.Length = name.MaximumLength = sizeof(id);
+    InitializeObjectAttributes(&attributes, &name, 0, hint, NULL);
+    status = NtCreateFile(&file, GENERIC_WRITE | DELETE | SYNCHRONIZE, &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL, SHARE_ALL,
+        disposition, FILE_OPEN_BY_FILE_ID | FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (NT_SUCCESS(status)) CloseHandle(file);
+    CloseHandle(hint);
+    return NT_SUCCESS(status) ? ERROR_SUCCESS : RtlNtStatusToDosError(status);
+}
+
+// CREATE_ALWAYS: empties the file that is there, as most programs save one.
+static DWORD ProbeReplace(_In_z_ const wchar_t* path)
+{
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, SHARE_ALL, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError();
+    CloseHandle(h);
+    return ERROR_SUCCESS;
+}
+
 // Sets (or, with an empty name, removes) the short name of a file or folder: DELETE and backup
 // semantics are all it takes since Windows 10 1903.
 static DWORD SetShortName(_In_z_ const wchar_t* path, _In_z_ const wchar_t* name)
@@ -161,14 +194,36 @@ static DWORD Spawn(_In_z_ const wchar_t* exe)
 }
 
 // `spawnwrite <exe>`: start a copy suspended, write into it and resume it, as an injector does
-// with a program it starts itself.
+// with a program it starts itself. A start that fails has its own code: access denied here must
+// mean the write was refused.
 static DWORD SpawnWrite(_In_z_ const wchar_t* exe)
 {
     PROCESS_INFORMATION pi;
     DWORD error;
-    if (!StartCopy(exe, L"30", TRUE, &pi)) return GetLastError();
+    if (!StartCopy(exe, L"30", TRUE, &pi)) return ERROR_PROCESS_ABORTED;
     error = WriteInto(pi.hProcess);
     if (error == ERROR_SUCCESS && ResumeThread(pi.hThread) == (DWORD)-1) error = GetLastError();
+    TerminateProcess(pi.hProcess, 0);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return error;
+}
+
+// `spawnreopen <exe>`: start a copy, then open it by its id and write into it through that
+// handle. Only the handles of the start itself are let through to a starter.
+static DWORD SpawnReopen(_In_z_ const wchar_t* exe)
+{
+    PROCESS_INFORMATION pi;
+    DWORD error;
+    HANDLE h;
+    if (!StartCopy(exe, L"30", FALSE, &pi)) return ERROR_PROCESS_ABORTED;
+    h = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_WRITE, FALSE, pi.dwProcessId);
+    if (h == NULL) error = GetLastError();
+    else
+    {
+        error = WriteInto(h);
+        CloseHandle(h);
+    }
     TerminateProcess(pi.hProcess, 0);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -227,11 +282,15 @@ static int Probe(int argc, _In_reads_(argc) wchar_t** argv)
     else if (wcscmp(op, L"hold") == 0) { Sleep(wcstoul(argv[3], NULL, 10) * 1000); error = ERROR_SUCCESS; }
     else if (wcscmp(op, L"spawn") == 0) error = Spawn(argv[3]);
     else if (wcscmp(op, L"spawnwrite") == 0) error = SpawnWrite(argv[3]);
+    else if (wcscmp(op, L"spawnreopen") == 0) error = SpawnReopen(argv[3]);
+    else if (wcscmp(op, L"replace") == 0) error = ProbeReplace(argv[3]);
     else if (wcscmp(op, L"vmwrite") == 0) error = VmWrite(argv[3]);
     else if (wcscmp(op, L"dup") == 0) error = DupFrom(argv[3]);
     else if (wcscmp(op, L"suspend") == 0) error = SuspendIt(argv[3]);
     else if (argc < 5) error = ERROR_INVALID_PARAMETER;
     else if (wcscmp(op, L"openid") == 0) error = ProbeOpenById(argv[3], argv[4]);
+    else if (wcscmp(op, L"overwriteid") == 0) error = DestroyById(argv[3], argv[4], FILE_OVERWRITE);
+    else if (wcscmp(op, L"supersedeid") == 0) error = DestroyById(argv[3], argv[4], FILE_SUPERSEDE);
     else if (wcscmp(op, L"rename") == 0) error = MoveFileExW(argv[3], argv[4], 0) ? ERROR_SUCCESS : GetLastError();
     else if (wcscmp(op, L"link") == 0) error = CreateHardLinkW(argv[3], argv[4], NULL) ? ERROR_SUCCESS : GetLastError();
     else if (wcscmp(op, L"copy") == 0) error = CopyFileW(argv[3], argv[4], TRUE) ? ERROR_SUCCESS : GetLastError();
@@ -383,7 +442,9 @@ static DWORD WINAPI Reader(_In_opt_ LPVOID unused)
 // The operations reported for one probe, as a bit mask (1 << BRUCE_OPERATION), waiting up to
 // timeoutMs for the first report and a moment longer for the rest of its burst. anyPid takes
 // reports from every process: a refusal made on behalf of a server (SMB) names the server's
-// process, not the probe. *firstPid is the process of the first report found.
+// process, not the probe. Handle reports are left out then: a server opens files for others, and
+// conhost.exe asks for every right to any console program it serves, the trusted copy included.
+// *firstPid is the process of the first report found.
 static UINT32 CollectNotes(DWORD pid, BOOL anyPid, DWORD timeoutMs, _Out_ DWORD* firstPid)
 {
     ULONGLONG until = GetTickCount64() + timeoutMs;
@@ -397,7 +458,8 @@ static UINT32 CollectNotes(DWORD pid, BOOL anyPid, DWORD timeoutMs, _Out_ DWORD*
         EnterCriticalSection(&gNotesLock);
         for (i = 0; i < gNoteCount; i++)
         {
-            if ((anyPid || gNotes[i].ProcessId == pid) && gNotes[i].Operation < 32)
+            BOOL handleReport = gNotes[i].Operation == BruceOpProcessHandle || gNotes[i].Operation == BruceOpThreadHandle;
+            if ((anyPid ? !handleReport : gNotes[i].ProcessId == pid) && gNotes[i].Operation < 32)
             {
                 if (mask == 0) *firstPid = gNotes[i].ProcessId;
                 mask |= 1u << gNotes[i].Operation;
@@ -421,12 +483,14 @@ typedef struct _LAB_TREE {
     wchar_t NearMiss[LAB_PATH];        // <work>\data\BruceLab\Secret Store2\near.txt
     wchar_t Outside[LAB_PATH];         // <work>\data\outside
     wchar_t Plain[LAB_PATH];           //   ...\outside\plain.txt
-    wchar_t PreLinked[LAB_PATH];       //   ...\outside\prelinked.txt, hard link to secret.txt made before blocking
+    wchar_t PreLinked[LAB_PATH];       //   ...\outside\prelinked.txt, hard link to the store's deep.txt made before blocking
     wchar_t Junction[LAB_PATH];        //   ...\outside\jstore -> Secret Store
     wchar_t Symlink[LAB_PATH];         //   ...\outside\slink.txt -> secret.txt
     wchar_t DirSymlink[LAB_PATH];      //   ...\outside\sdir -> Secret Store (a directory symlink)
     wchar_t Alias[LAB_PATH];           //   ...\outside\Secret Store, a FILE named like the store
     wchar_t OverMatch[LAB_PATH];       //   ...\outside\BruceLab\Secret Store, a FILE the fragment matches by design
+    wchar_t Namesake[LAB_PATH];        //   ...\outside\empty\BruceLab, an empty folder whose name begins the fragment
+    wchar_t ShortNear[LAB_PATH];       // near.txt by its 8.3 path
     wchar_t TrustedJunction[LAB_PATH]; //   ...\outside\tjunction -> the trusted copy's folder
     wchar_t TrustedViaJunction[LAB_PATH]; // the trusted copy, named through that junction
     wchar_t ShortSecret[LAB_PATH];     // secret.txt by its 8.3 path, if the volume makes 8.3 names
@@ -438,7 +502,7 @@ typedef struct _LAB_TREE {
     wchar_t NearId[32];                // file id of near.txt, hex
     wchar_t HeldPid[16];               // a trusted copy the harness keeps running, for the process guard
     wchar_t HeldTid[16];               //   and its first thread
-    BOOL HasJunction, HasSymlink, HasDirSymlink, HasTrustedJunction, HasShortName, HasTraverseDeny, HasSmb, HasShadow, HasHeld;
+    BOOL HasJunction, HasSymlink, HasDirSymlink, HasTrustedJunction, HasShortName, HasShortNear, HasTraverseDeny, HasSmb, HasShadow, HasHeld;
 } LAB_TREE;
 
 static const char gSecretText[] = "lab secret: whoever reads this got past the guard\r\n";
@@ -614,7 +678,7 @@ static void Quote(_Out_writes_(chars) wchar_t* out, size_t chars, _In_z_ const w
 
 static BOOL BuildTree(_In_z_ const wchar_t* work, _Out_ LAB_TREE* t)
 {
-    wchar_t sub[LAB_PATH], deep[LAB_PATH], nearDir[LAB_PATH], overDir[LAB_PATH], stream[LAB_PATH], trustedDir[LAB_PATH];
+    wchar_t sub[LAB_PATH], deep[LAB_PATH], nearDir[LAB_PATH], overDir[LAB_PATH], emptyDir[LAB_PATH], stream[LAB_PATH], trustedDir[LAB_PATH];
     wchar_t* slash;
     HANDLE h;
     BOOL ok = TRUE;
@@ -635,6 +699,8 @@ static BOOL BuildTree(_In_z_ const wchar_t* work, _Out_ LAB_TREE* t)
     ok &= swprintf_s(t->Alias, LAB_PATH, L"%ls\\Secret Store", t->Outside) > 0;
     ok &= swprintf_s(overDir, LAB_PATH, L"%ls\\BruceLab", t->Outside) > 0;
     ok &= swprintf_s(t->OverMatch, LAB_PATH, L"%ls\\Secret Store", overDir) > 0;
+    ok &= swprintf_s(emptyDir, LAB_PATH, L"%ls\\empty", t->Outside) > 0;
+    ok &= swprintf_s(t->Namesake, LAB_PATH, L"%ls\\BruceLab", emptyDir) > 0;
     ok &= swprintf_s(t->TrustedJunction, LAB_PATH, L"%ls\\tjunction", t->Outside) > 0;
     ok &= swprintf_s(sub, LAB_PATH, L"%ls\\sub", t->Store) > 0;
     ok &= swprintf_s(deep, LAB_PATH, L"%ls\\deep.txt", sub) > 0;
@@ -644,7 +710,7 @@ static BOOL BuildTree(_In_z_ const wchar_t* work, _Out_ LAB_TREE* t)
     CreateDirectoryW(work, NULL);
     if (!CreateDirectoryW(t->Data, NULL) || !CreateDirectoryW(t->Above, NULL) || !CreateDirectoryW(t->Store, NULL) ||
         !CreateDirectoryW(sub, NULL) || !CreateDirectoryW(nearDir, NULL) || !CreateDirectoryW(t->Outside, NULL) ||
-        !CreateDirectoryW(overDir, NULL))
+        !CreateDirectoryW(overDir, NULL) || !CreateDirectoryW(emptyDir, NULL) || !CreateDirectoryW(t->Namesake, NULL))
     {
         Out(L"setup: cannot create the lab folders under %ls (error %lu)\n", work, GetLastError());
         return FALSE;
@@ -659,7 +725,9 @@ static BOOL BuildTree(_In_z_ const wchar_t* work, _Out_ LAB_TREE* t)
     }
     if (swprintf_s(stream, LAB_PATH, L"%ls:extra", t->Secret) > 0) WriteText(stream, "a stream of the secret\r\n");
     if (swprintf_s(stream, LAB_PATH, L"%ls:hidden", t->Store) > 0) WriteText(stream, "a stream on the store folder\r\n");
-    if (!CreateHardLinkW(t->PreLinked, t->Secret, NULL))
+    // To deep.txt, not to secret.txt: a file with two names may be named after either of them when it is
+    // opened by file id, and the rows that open secret.txt by id would then test the link outside.
+    if (!CreateHardLinkW(t->PreLinked, deep, NULL))
     {
         Out(L"setup: cannot hard link %ls (error %lu)\n", t->PreLinked, GetLastError());
         return FALSE;
@@ -679,6 +747,7 @@ static BOOL BuildTree(_In_z_ const wchar_t* work, _Out_ LAB_TREE* t)
     if (GetShortPathNameW(t->Secret, t->ShortSecret, LAB_PATH) > 0 && _wcsicmp(t->ShortSecret, t->Secret) != 0 &&
         GetShortPathNameW(t->Store, t->ShortStore, LAB_PATH) > 0 && _wcsicmp(t->ShortStore, t->Store) != 0)
         t->HasShortName = TRUE;
+    if (GetShortPathNameW(t->NearMiss, t->ShortNear, LAB_PATH) > 0 && wcschr(t->ShortNear, L'~') != NULL) t->HasShortNear = TRUE;
 
     // Opens by file id work through a token without the traverse privilege only if nothing on the
     // path denies traverse: the deny ACE on the folder above the store is what makes the filter
@@ -841,6 +910,7 @@ typedef struct _LAB_SCENARIO {
     wchar_t        Arg2[LAB_PATH];
     wchar_t        Exe[LAB_PATH];      // run this program instead of the trusted or untrusted copy
     wchar_t        Restore[LAB_PATH];  // where Undo puts a renamed item back (default: Arg1)
+    wchar_t        Emptied[LAB_PATH];  // the file the probe tries to empty: a refusal must leave it as it was
     BOOL           Skip;         // what it needs could not be set up
     BOOL           BlockingOff;  // run with blocking switched off
     BOOL           NoTraverse;   // the probe's token has no bypass-traverse privilege
@@ -852,6 +922,17 @@ typedef struct _LAB_TOTALS {
     int Pass, Fail, Skip, Residual, Observed;
 } LAB_TOTALS;
 
+// The length of a file, or -1.
+static LONGLONG FileLength(_In_z_ const wchar_t* path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    LARGE_INTEGER size;
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &info)) return -1;
+    size.HighPart = (LONG)info.nFileSizeHigh;
+    size.LowPart = info.nFileSizeLow;
+    return size.QuadPart;
+}
+
 // Puts the tree back after an operation that went through (expected or not).
 static void Undo(_In_ const LAB_SCENARIO* s)
 {
@@ -860,6 +941,7 @@ static void Undo(_In_ const LAB_SCENARIO* s)
         DeleteFileW(wcscmp(s->Op, L"link") == 0 ? s->Arg1 : s->Arg2);
     else if (wcscmp(s->Op, L"delete") == 0) WriteText(s->Arg1, gSecretText);
     else if (wcscmp(s->Op, L"shortname") == 0) SetShortName(s->Arg1, L"");
+    else if (s->Emptied[0] != L'\0') WriteText(s->Emptied, gSecretText);
 }
 
 static const wchar_t* OperationName(UINT32 operation)
@@ -903,7 +985,8 @@ static void RunScenario(int number, _In_ const LAB_SCENARIO* s, _Inout_ LAB_TOTA
     const wchar_t* verdict;
     LAB_EXPECT expect = EffectiveExpect(s);
     BRUCE_STATUS before, after;
-    BOOL haveCounters = FALSE, refused, pass, judgesReport;
+    BOOL haveCounters = FALSE, refused, pass, judgesReport, damaged = FALSE;
+    LONGLONG length = 0;
     UINT32 seen = 0, wanted = s->Report != 0 ? 1u << s->Report : 0;
     DWORD pid = 0, reporter = 0, code;
 
@@ -929,7 +1012,13 @@ static void RunScenario(int number, _In_ const LAB_SCENARIO* s, _Inout_ LAB_TOTA
     Quote(arg1, _countof(arg1), s->Arg1);
     Quote(arg2, _countof(arg2), s->Arg2);
     swprintf_s(command, _countof(command), L"%ls probe %ls %ls %ls", exeArg, s->Op, arg1, s->Arg2[0] != L'\0' ? arg2 : L"");
+    if (s->Emptied[0] != L'\0') length = FileLength(s->Emptied);
     code = RunHidden(command, 30000, &pid, s->NoTraverse);
+    if (s->Emptied[0] != L'\0' && code != ERROR_SUCCESS && FileLength(s->Emptied) != length)
+    {
+        damaged = TRUE;
+        WriteText(s->Emptied, gSecretText);
+    }
 
     if (s->BlockingOff && !gDryRun) Send(BruceSetBlocking, 1, NULL, NULL, 0, NULL);
     if (code == ERROR_SUCCESS) Undo(s);
@@ -949,6 +1038,8 @@ static void RunScenario(int number, _In_ const LAB_SCENARIO* s, _Inout_ LAB_TOTA
     else
         pass = code == ERROR_SUCCESS || (gDryRun && s->DryError != 0 && code == s->DryError);
 
+    if (damaged) pass = FALSE;
+
     OperationNames(seen, report, _countof(report));
     if (!pass) { verdict = L"FAIL"; totals->Fail++; }
     else if (expect == ExpectObserve) { verdict = L"OBSERVED"; totals->Observed++; }
@@ -960,6 +1051,7 @@ static void RunScenario(int number, _In_ const LAB_SCENARIO* s, _Inout_ LAB_TOTA
     Out(L"%2d  %-52ls %-9ls %-8ls %-8ls %-12ls %ls", number, s->Name, s->Trusted ? L"trusted" : L"untrusted", expected,
         code == ERROR_SUCCESS ? L"allowed" : refused ? L"refused" : L"error", report, verdict);
     if (code != ERROR_SUCCESS && !refused) Out(L"  (error %lu)", code);
+    if (damaged) Out(L"  (the file was changed although the open was refused)");
     if (judgesReport && refused && seen == 0) Out(L"  (refused, but the driver sent no report: not by this driver)");
     if (judgesReport && refused && seen != 0 && wanted != 0 && seen != wanted)
         Out(L"  (this row expects only a %ls report)", OperationName(s->Report));
@@ -1029,7 +1121,10 @@ static int Scenarios(_In_ const LAB_TREE* t, _Out_writes_(max) LAB_SCENARIO* lis
 
     swprintf_s(b, LAB_PATH, L"%ls\\copied.txt", t->Outside);
     n = AddScenario(list, n, max, L"copies the guarded file out", FALSE, ExpectRefused, BruceOpOpen, L"copy", t->Secret, b);
-    n = AddScenario(list, n, max, L"deletes the guarded file", FALSE, ExpectRefused, BruceOpOpen, L"delete", t->Secret, NULL);
+    // Not secret.txt: a dry run really deletes it, and the file written in its place has another id than
+    // the one the rows below open.
+    swprintf_s(a, LAB_PATH, L"%ls\\sub\\deep.txt", t->Store);
+    n = AddScenario(list, n, max, L"deletes a guarded file", FALSE, ExpectRefused, BruceOpOpen, L"delete", a, NULL);
     swprintf_s(a, LAB_PATH, L"%ls\\stolen.txt", t->Outside);
     n = AddScenario(list, n, max, L"hard links the guarded file out", FALSE, ExpectRefused, BruceOpOpen, L"link", a, t->Secret);
     // Into the store: the I/O manager first opens the target's parent folder (SL_OPEN_TARGET_
@@ -1128,14 +1223,12 @@ static int Scenarios(_In_ const LAB_TREE* t, _Out_writes_(max) LAB_SCENARIO* lis
     n = AddScenario(list, n, max, L"gives a folder above the store a short name", FALSE, ExpectRefused, BruceOpRename,
         L"shortname", t->Above, L"BLSHORT");
 
-    // The process guard. A program that starts the trusted copy must be able to (Task Scheduler
-    // could not, before the creator kept THREAD_SUSPEND_RESUME), but no longer write into it:
-    // residual 1. Whether the write is refused depends on Windows making the creator's process
-    // handle after the notify routine, so row 44 is observed, not judged, until a VM shows it
-    // refused (and a creator's strips send no report). The harness started the held copy, so
-    // the probes reaching into it are not its creator.
+    // The process guard. A program that starts the trusted copy must be able to: CreateProcess
+    // writes into the new process and resumes it through the two handles it gets, so those stay
+    // whole. That also lets the starter write into what it starts, a documented limit (residual 1).
+    // The harness started the held copy, so the probes reaching into it did not start it.
     n = AddScenario(list, n, max, L"untrusted starts the trusted copy", FALSE, ExpectAllowed, 0, L"spawn", gTrusted, NULL);
-    n = AddScenario(list, n, max, L"untrusted starts the trusted copy, writes into it", FALSE, ExpectObserve, 0,
+    n = AddScenario(list, n, max, L"untrusted starts the trusted copy, writes into it", FALSE, ExpectResidual, 0,
         L"spawnwrite", gTrusted, NULL);
     n = AddScenario(list, n, max, L"untrusted writes into a running trusted copy", FALSE, ExpectRefused, BruceOpProcessHandle,
         L"vmwrite", t->HeldPid, NULL);
@@ -1153,6 +1246,32 @@ static int Scenarios(_In_ const LAB_TREE* t, _Out_writes_(max) LAB_SCENARIO* lis
     n = AddScenario(list, n, max, L"untrusted writes into it, blocking off", FALSE, ExpectAllowed, 0, L"vmwrite", t->HeldPid, NULL);
     list[n - 1].Skip = !t->HasHeld;
     list[n - 1].BlockingOff = TRUE;
+
+    // Rows 50 and 51: the open of row 29, asking to empty the file. Cancelling it afterwards would
+    // leave the file at 0 bytes, so it must be refused before the file system sees it.
+    n = AddScenario(list, n, max, L"overwrites it by id without the traverse right", FALSE, ExpectRefused, BruceOpOpen,
+        L"overwriteid", t->VolumeRoot, t->SecretId);
+    list[n - 1].NoTraverse = TRUE;
+    list[n - 1].Skip = !t->HasTraverseDeny;
+    wcscpy_s(list[n - 1].Emptied, LAB_PATH, t->Secret);
+    n = AddScenario(list, n, max, L"supersedes it by id without the traverse right", FALSE, ExpectRefused, BruceOpOpen,
+        L"supersedeid", t->VolumeRoot, t->SecretId);
+    list[n - 1].NoTraverse = TRUE;
+    list[n - 1].Skip = !t->HasTraverseDeny;
+    wcscpy_s(list[n - 1].Emptied, LAB_PATH, t->Secret);
+    // The same on files that are not guarded and can be named: nothing is refused.
+    n = AddScenario(list, n, max, L"overwrites an unguarded file by id", FALSE, ExpectAllowed, 0,
+        L"overwriteid", t->VolumeRoot, t->NearId);
+    wcscpy_s(list[n - 1].Emptied, LAB_PATH, t->NearMiss);
+    n = AddScenario(list, n, max, L"replaces an unguarded file by its 8.3 path", FALSE, ExpectAllowed, 0, L"replace", t->ShortNear, NULL);
+    list[n - 1].Skip = !t->HasShortNear;
+    wcscpy_s(list[n - 1].Emptied, LAB_PATH, t->NearMiss);
+    // Row 19 with nothing inside: the name alone does not make a store.
+    swprintf_s(b, LAB_PATH, L"%ls\\empty\\Moved", t->Outside);
+    n = AddScenario(list, n, max, L"renames an empty folder called BruceLab", FALSE, ExpectAllowed, 0, L"rename", t->Namesake, b);
+    // The starter's later handles are judged like anyone's.
+    n = AddScenario(list, n, max, L"starts the trusted copy, opens it again to write", FALSE, ExpectRefused, BruceOpProcessHandle,
+        L"spawnreopen", gTrusted, NULL);
     return n;
 }
 
@@ -1349,12 +1468,12 @@ static void Usage(void)
         L"  BruceLab.exe run <work> <trusted-copy> <untrusted-copy> [--report <file>] [--dry-run]\n"
         L"  BruceLab.exe status [--report <file>]\n"
         L"  BruceLab.exe reset [--report <file>]\n"
-        L"  BruceLab.exe probe <open|openrp|read|list|delete> <path>\n"
+        L"  BruceLab.exe probe <open|openrp|read|list|delete|replace> <path>\n"
         L"  BruceLab.exe probe <rename|copy> <from> <to>\n"
         L"  BruceLab.exe probe link <new-link> <existing-file>\n"
-        L"  BruceLab.exe probe openid <volume-root> <file-id-hex>\n"
+        L"  BruceLab.exe probe <openid|overwriteid|supersedeid> <volume-root> <file-id-hex>\n"
         L"  BruceLab.exe probe hold <seconds>\n"
-        L"  BruceLab.exe probe <spawn|spawnwrite> <exe>\n"
+        L"  BruceLab.exe probe <spawn|spawnwrite|spawnreopen> <exe>\n"
         L"  BruceLab.exe probe <vmwrite|dup> <pid>\n"
         L"  BruceLab.exe probe suspend <tid>\n");
 }

@@ -14,12 +14,17 @@ namespace BruceEDR.Gui.ViewModels;
 /// for it (pid, process, image, score, reasons, rule ids, techniques, lineage). The rows are the engine's own row type
 /// (<see cref="ProfileSnapshot"/>), so the Dashboard builds them with the code it uses for this app's engine, and whatever acts on a
 /// row there (Allow, the reasons, the score note) works the same. What became of a contain verdict comes from the lines the service
-/// writes after it: the monitor-mode line ("would run ... -> Log") and, in enforce mode, the line that closes the containment.
+/// writes after it: the monitor-mode line ("would run ... -> Log") and, in enforce mode, the line that closes the containment; and
+/// from the lines about a Release, Suspend or End somebody asked the service for. The service writes no line when a process ends by
+/// itself, so <see cref="LookForEnded"/> asks Windows.
 /// Safe from any thread.
 /// </summary>
 public sealed class ServiceIncidentBook
 {
-    /// <summary>Most incidents kept; the one updated longest ago goes first.</summary>
+    /// <summary>
+    /// Most incidents kept; the one updated longest ago goes first. One BruceEDR holds (<see cref="Incident.Held"/>) never goes: a frozen
+    /// process writes no more lines, so 200 warnings any user can cause pushed its row, where Release is, off the page.
+    /// </summary>
     public const int MaxIncidents = 200;
 
     /// <summary>The rule id the engine gives the trusted-publisher discount (Detection/DetectionEngine.cs).</summary>
@@ -30,6 +35,17 @@ public sealed class ServiceIncidentBook
     /// from 1, so a service row can never be taken for one of them while the list changes hands.
     /// </summary>
     public const long GenerationBase = 1L << 62;
+
+    /// <summary>How long the row of a process that ended stays, as the engine keeps its own (Detection/DetectionEngine.cs, pruning).</summary>
+    public static readonly TimeSpan KeepEnded = TimeSpan.FromMinutes(10);
+
+    /// <summary>How often <see cref="LookForEnded"/> really looks, however often it is called.</summary>
+    public static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(5);
+
+    /// <summary>How far a creation time may sit from the start the service recorded and still be the same process, as in the engine.</summary>
+    private static readonly TimeSpan CreationSlack = TimeSpan.FromSeconds(2);
+
+    private DateTime _lookedUtc = DateTime.MinValue;
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Incident> _byId = new(StringComparer.OrdinalIgnoreCase);
@@ -48,6 +64,24 @@ public sealed class ServiceIncidentBook
         public bool Suspended { get; set; }
         public bool Terminated { get; set; }
         public bool Exited { get; set; }
+        public bool Released { get; set; }
+        /// <summary>Skipped because the service only watches: a release then lets go of nothing, and the row keeps its word.</summary>
+        public bool MonitorOnly { get; set; }
+        public DateTime? EndedUtc { get; set; }
+        /// <summary>Windows would not say when the process under this pid started: asking again every few seconds changes nothing.</summary>
+        public bool CannotTell { get; set; }
+        /// <summary>When the process under the pid was created, as first looked at: tells it from a later one when the log gave no start.</summary>
+        public DateTime? CreatedUtc { get; set; }
+
+        /// <summary>BruceEDR holds something of it, so its row is where Release is: never dropped, as in the engine.</summary>
+        public bool Held => !Terminated && (Suspended || (Contained && !Skipped));
+
+        public void End(bool terminated, DateTime utc)
+        {
+            if (terminated) Terminated = true;
+            else Exited = true;
+            EndedUtc ??= utc;
+        }
     }
 
     public int Count { get { lock (_gate) return _byId.Count; } }
@@ -79,8 +113,10 @@ public sealed class ServiceIncidentBook
         {
             incident = new Incident { Generation = GenerationBase + ++_nextGeneration, Latest = e, FirstSeenUtc = e.TimeUtc, LastUtc = e.TimeUtc };
             _byId[e.IncidentId] = incident;
-            while (_byId.Count > MaxIncidents)
-                _byId.Remove(_byId.MinBy(kv => (kv.Value.LastUtc, kv.Value.Generation)).Key);
+            // Never the one just added: the line that says it was frozen comes next, and needs its row.
+            while (_byId.Count > MaxIncidents && _byId.Where(kv => !kv.Value.Held && kv.Value != incident)
+                       .OrderBy(kv => kv.Value.LastUtc).ThenBy(kv => kv.Value.Generation).Select(kv => kv.Key).FirstOrDefault() is { } oldest)
+                _byId.Remove(oldest);
         }
         incident.Latest = e;
         incident.LastUtc = e.TimeUtc;
@@ -92,31 +128,124 @@ public sealed class ServiceIncidentBook
     /// <summary>What the response line says became of the verdict, on the incident it is about. True when it was about one.</summary>
     private bool Settle(BruceEvent e)
     {
+        if (IsRequested(e.Trigger)) return SettleRequested(e);
         var incident = Find(e);
         if (incident is null) return false;
         string m = e.Message ?? "";
         if (e.Trigger == ResponseManager.ContainedTrigger)
         {
             incident.Skipped = false;
-            if (m.Contains(": terminated", StringComparison.Ordinal)) incident.Terminated = true;
-            else if (m.Contains("frozen (suspended)", StringComparison.Ordinal)) incident.Suspended = true;
+            if (m.Contains(": terminated", StringComparison.Ordinal)) incident.End(terminated: true, e.TimeUtc);
+            else if (m.Contains("frozen (suspended)", StringComparison.Ordinal)) (incident.Suspended, incident.Released) = (true, false);
             return true;
         }
         if (e.Trigger == ResponseManager.NotContainedTrigger) { incident.Skipped = true; return true; }
         if (m.Contains(": monitor mode, ", StringComparison.Ordinal))
         {
-            incident.Skipped = true;
+            incident.Skipped = incident.MonitorOnly = true;
             incident.WouldNotContain = WouldNotContain(m);
             return true;
         }
-        if (m.Contains(" had already exited; verdict recorded", StringComparison.Ordinal)) { incident.Exited = true; return true; }
+        if (m.Contains(" had already exited; verdict recorded", StringComparison.Ordinal)) { incident.End(terminated: false, e.TimeUtc); return true; }
         if (m.Contains("' selected no containment action", StringComparison.Ordinal) || m.Contains("' refused because ", StringComparison.Ordinal))
         {
             incident.Skipped = true;
             return true;
         }
-        if (m.EndsWith(" terminated (auto-kill)", StringComparison.Ordinal)) { incident.Terminated = true; return true; }
+        if (m.EndsWith(" terminated (auto-kill)", StringComparison.Ordinal)) { incident.End(terminated: true, e.TimeUtc); return true; }
         return false;
+    }
+
+    private static bool IsRequested(string? trigger)
+        => trigger is BruceHost.AnalystActionTrigger or BruceHost.AnalystActionIncompleteTrigger or BruceHost.ScoutActionTrigger
+            or BruceHost.NotHeldTrigger;
+
+    /// <summary>
+    /// A Release, Suspend or End that somebody asked the service for (the control API, the console, Scout), and the line that a process
+    /// it had suspended was resumed by another program. A failed request has another trigger and changes nothing. Only a line that
+    /// names the incident, or the process by pid and start, is used: a pid alone may be another process by now.
+    /// </summary>
+    private bool SettleRequested(BruceEvent e)
+    {
+        Incident? incident = null;
+        if (!string.IsNullOrWhiteSpace(e.IncidentId)) _byId.TryGetValue(e.IncidentId, out incident);
+        else if (e.ProcessStartUtc is { } start)
+            incident = _byId.Values.Where(i => i.Latest.Pid == e.Pid && i.Latest.ProcessStartUtc is { } own
+                                               && (own - start).Duration() <= CreationSlack).MaxBy(i => i.LastUtc);
+        if (incident is null) return false;
+        string m = e.Message ?? "";
+        if (e.Trigger == BruceHost.NotHeldTrigger)
+        {
+            if (m.Contains("; it was suspended again", StringComparison.Ordinal)) { incident.Suspended = true; return true; }
+            incident.Suspended = false;
+            if (incident.Contained) incident.Skipped = true;
+            return true;
+        }
+        if (m.StartsWith("analyst release of ", StringComparison.Ordinal))
+        {
+            // Suspended or contained again before the release was through: that is the later word.
+            if (m.EndsWith(" again since", StringComparison.Ordinal)) return true;
+            incident.Suspended = false;
+            if (!incident.MonitorOnly) incident.Released = true;
+            return true;
+        }
+        if (m.StartsWith("analyst suspend of ", StringComparison.Ordinal) || m.StartsWith("Scout suspend of ", StringComparison.Ordinal))
+        {
+            (incident.Suspended, incident.Released) = (true, false);
+            return true;
+        }
+        if ((m.StartsWith("analyst end of ", StringComparison.Ordinal) || m.StartsWith("Scout end of ", StringComparison.Ordinal))
+            && m.Contains(" terminated", StringComparison.Ordinal))
+        {
+            incident.End(terminated: true, e.TimeUtc);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Marks the rows whose process has ended, and lets a row go <see cref="KeepEnded"/> after its process ended unless BruceEDR holds
+    /// something of it. A process has ended when nothing runs under its pid, or when what runs there was created later than it was:
+    /// Windows gives a pid to the next process soon. What cannot be told stays as it is, and a process Windows will not open is asked
+    /// about once. Looks at most every <see cref="LookEvery"/>. Call it off the UI thread. Returns how many rows changed or went.
+    /// </summary>
+    public int LookForEnded(Func<int, ProcessLook> look, DateTime nowUtc)
+    {
+        List<Incident> running;
+        lock (_gate)
+        {
+            if (nowUtc - _lookedUtc < LookEvery && nowUtc >= _lookedUtc) return 0;
+            _lookedUtc = nowUtc;
+            running = _byId.Values.Where(i => !i.Exited && !i.Terminated && !i.CannotTell).ToList();
+        }
+        int changed = 0;
+        foreach (var incident in running)
+        {
+            var seen = look(incident.Latest.Pid);
+            lock (_gate)
+            {
+                // With no recorded start, only a creation time that differs from the one seen before is another process. It is not
+                // compared with the time of the verdict: a clock set back in between made a running process look like a later one.
+                bool another = incident.Latest.ProcessStartUtc is { } start ? seen.CreatedUtc > start + CreationSlack
+                    : seen.CreatedUtc is { } created && created != (incident.CreatedUtc ??= created);
+                if (seen.Gone || another)
+                {
+                    incident.End(terminated: false, nowUtc);
+                    changed++;
+                }
+                else if (seen.CreatedUtc is null) incident.CannotTell = true;
+            }
+        }
+        lock (_gate)
+        {
+            foreach (var key in _byId.Where(kv => kv.Value.EndedUtc is { } ended && !kv.Value.Held && nowUtc - ended >= KeepEnded)
+                                     .Select(kv => kv.Key).ToList())
+            {
+                _byId.Remove(key);
+                changed++;
+            }
+        }
+        return changed;
     }
 
     /// <summary>The incident a response line is about: its own incident id, else the newest incident of the pid it starts with.</summary>
@@ -192,6 +321,7 @@ public sealed class ServiceIncidentBook
             TrustDiscount = discount,
             Contained = i.Contained,
             SuspendedByAnalyst = i.Suspended,
+            ReleasedByAnalyst = i.Released,
             Terminated = i.Terminated,
             Exited = i.Exited,
             ContainmentSkipped = i.Contained && i.Skipped,

@@ -27,6 +27,9 @@ internal sealed class ServiceMachine
     /// <summary>How long an install waits for a service that is still being removed. Tests shorten it.</summary>
     public TimeSpan DeleteWait { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>Writes an error to the Application log, for a command the installer runs without a console. Tests pass a recorder.</summary>
+    public Action<string> ReportError { get; init; } = text => System.Diagnostics.EventLog.WriteEntry("BruceEDR", text, System.Diagnostics.EventLogEntryType.Error, 1002);
+
     public static ServiceMachine Current => Test.Value ?? new ServiceMachine();
 
     /// <summary>Read from the registry and not from <c>sc qc</c>, whose output loses letters of a path that the console's code page does not have.</summary>
@@ -51,7 +54,34 @@ internal sealed class ServiceMachine
 /// </summary>
 internal static class ServiceConfigRecord
 {
+    /// <summary>The name of a service that is not called BruceEDR. The package looks for it (BRUCE_SERVICE_PATH) beside the service's own key.</summary>
+    internal const string OtherNameValue = "InstalledServiceName";
+
     private static string Name(string service) => service + ".Config";
+
+    /// <summary>
+    /// Notes the name of an installed service when it is not the usual one (service.serviceName). The package can look up only names it knows,
+    /// so an upgrade took such a service away and never put it back, and a repair did not stop it.
+    /// </summary>
+    public static void NoteInstalled(ICompanionServiceMemory memory, string service, TextWriter output)
+    {
+        try
+        {
+            if (string.Equals(service, new ServiceConfig().ServiceName, StringComparison.OrdinalIgnoreCase)) memory.Delete(OtherNameValue);
+            else memory.Write(OtherNameValue, service);
+        }
+        catch (Exception ex)
+        {
+            output.WriteLine($"The name of the service '{service}' could not be noted for the installer ({ex.Message}). After an upgrade, run --install again.");
+        }
+    }
+
+    /// <summary>Drops the note of <see cref="NoteInstalled"/> with the service.</summary>
+    public static void NoteRemoved(ICompanionServiceMemory memory, TextWriter output)
+    {
+        try { memory.Delete(OtherNameValue); }
+        catch (Exception ex) { output.WriteLine($"The note of the service's name could not be deleted ({ex.Message})."); }
+    }
 
     /// <summary>The value of <c>--config</c> in the command line a service is registered with, or null when it names none.</summary>
     public static string? ConfigOf(string? commandLine)

@@ -240,6 +240,101 @@ public sealed class StrictRuleInputTests : IDisposable
         Assert.True(RuleEngine.RegexBudget <= TimeSpan.FromMilliseconds(50));
     }
 
+    [Fact]
+    public void A_rule_whose_pattern_runs_out_of_time_is_counted_and_named_once_per_episode()
+    {
+        const string Slow = "^(a+)+$";
+        RuleSet set = RuleEngine.ParseJson("{\"rules\":[" +
+            Rule("X-20", All(Condition("commandLine", "regex", JsonSerializer.Serialize(Slow))), ",\"score\":5") + "," +
+            Rule("X-21", All(Condition("commandLine", "regex", JsonSerializer.Serialize("^(b|bb)+$|" + Slow))), ",\"score\":5") + "," +
+            Rule("X-22", All(Condition("commandLine", "contains", "\"aaa\"")), ",\"score\":5") + "]}", "probe.json");
+        var now = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
+        var said = new List<string>();
+        var engine = new RuleEngine(set) { BudgetExhaustedAlert = said.Add, UtcNow = () => now };
+        var hostile = new Signal { Kind = SignalKind.ProcessStart, Pid = 999_999_002, ProcessName = "x.exe", CommandLine = new string('a', 40) + "!" };
+
+        for (int i = 0; i < 5; i++)
+            Assert.Equal("X-22", Assert.Single(engine.Evaluate(hostile, RuleContext.Empty)).Rule.Id);
+
+        string first = Assert.Single(said);   // five signals, two slow rules, one line
+        Assert.Contains("'X-20'", first);
+        Assert.Contains(Slow, first);
+        Assert.Contains("commandLine", first);
+        Assert.Equal(10, engine.PatternTimeoutCount);
+        Assert.Equal(new[] { ("X-20", 5L), ("X-21", 5L) }, engine.SlowRules().OrderBy(r => r.RuleId));
+
+        now = now.AddMinutes(2);              // the other rule gets its line once a minute has passed, the first stays quiet
+        engine.Evaluate(hostile, RuleContext.Empty);
+        engine.Evaluate(hostile, RuleContext.Empty);
+        Assert.Equal(2, said.Count);
+        Assert.Contains("'X-21'", said[1]);
+
+        for (int i = 0; i < 6; i++) { now = now.AddMinutes(5); engine.Evaluate(hostile, RuleContext.Empty); }
+        Assert.Equal(2, said.Count);          // half an hour of the same episode
+
+        now = now.AddMinutes(11);             // it had stopped, and starts again
+        engine.Evaluate(hostile, RuleContext.Empty);
+        Assert.Equal(3, said.Count);
+        Assert.Equal(0, engine.BudgetExhaustedCount);
+    }
+
+    // ================================================================ something missing, or written twice
+
+    [Fact]
+    public void A_rule_without_a_score_still_loads_and_a_note_names_it()
+    {
+        var set = Parse(Rule("X-30", All(Condition("commandLine", "contains", "\"mimi\""))));
+
+        Assert.Equal(0, Assert.Single(set.Rules).Score);
+        Assert.Empty(set.BlockingErrors);
+        var note = Assert.Single(set.Errors, e => e.Message.Contains("no 'score'"));
+        Assert.Equal("X-30", note.RuleId);
+        Assert.Contains("0 points", note.Message);
+
+        Assert.DoesNotContain(Parse(Rule("X-31", All(Condition("commandLine", "contains", "\"mimi\"")), ",\"score\":0")).Errors,
+                              e => e.Message.Contains("'score'"));   // 0 on purpose is said by writing it
+    }
+
+    [Theory]
+    [InlineData("{\"all\":[A],\"none\":[B],\"none\":[C]}", "none")]
+    [InlineData("{\"all\":[A],\"none\":[B],\"None\":[C]}", "None")]
+    [InlineData("{\"all\":[A],\"all\":[B]}", "all")]
+    [InlineData("{\"all\":[A]},\"detection\":{\"all\":[B]}", "detection")]
+    public void A_list_of_conditions_written_twice_rejects_the_rule_instead_of_losing_the_first(string detection, string named)
+    {
+        string shape = detection.Replace("A]", Condition("commandLine", "contains", "\"mimi\"") + "]")
+                                .Replace("B]", Condition("user", "equals", "\"backup\"") + "]")
+                                .Replace("C]", Condition("user", "equals", "\"admin\"") + "]");
+        var set = Parse(Rule("X-32", shape, ",\"score\":50"));
+
+        Assert.Empty(set.Rules);
+        var error = Assert.Single(set.BlockingErrors);
+        Assert.Equal("X-32", error.RuleId);
+        Assert.Contains($"'{named}' twice", error.Message);
+        Assert.Equal(1, set.RejectedRules);
+    }
+
+    [Fact]
+    public void Any_other_field_written_twice_is_noted_and_the_rule_still_loads()
+    {
+        var set = Parse(Rule("X-33", All(Condition("commandLine", "contains", "\"mimi\"")), ",\"score\":10,\"score\":40"));
+
+        Assert.Equal(40, Assert.Single(set.Rules).Score);
+        Assert.Empty(set.BlockingErrors);
+        Assert.Contains(set.Errors, e => e.RuleId == "X-33" && e.Message.Contains("'score' twice"));
+    }
+
+    [Fact]
+    public void A_second_list_of_rules_in_one_file_is_reported()
+    {
+        string One(string id) => "[" + Rule(id, All(Condition("commandLine", "contains", "\"mimi\"")), ",\"score\":5") + "]";
+        var set = RuleEngine.ParseJson("{\"rules\":" + One("X-34") + ",\"rules\":" + One("X-35") + "}", "probe.json");
+
+        Assert.Single(set.Rules);
+        Assert.Contains(set.BlockingErrors, e => e.Message.Contains("probe.json") && e.Message.Contains("'rules' twice"));
+        Assert.Equal(1, set.RejectedRules);
+    }
+
     // ================================================================ where a rejection shows up
 
     private string Pack(string name, params string[] rules)

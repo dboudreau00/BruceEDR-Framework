@@ -30,6 +30,7 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
     private volatile bool _disposed;
     private readonly EtwPump _pumpState;
     private readonly FileNameCache _fileNames = new();
+    private readonly ShortNames _shortNames;
 
     // The event library reads the drive letters once per session, so a drive that came later keeps its device path in the events.
     // No file can be opened by such a path here: the program would never be hashed, analysed or matched by the watchlist.
@@ -49,6 +50,7 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
         _log = log;
         SessionName = sessionName;
         _processOnly = processOnly;
+        _shortNames = new ShortNames(emit, log);
         _pumpState = new EtwPump(processOnly
             ? $"Kernel event session '{SessionName}' (process starts)"
             : $"Kernel event session '{SessionName}' (process, image, file, network)", log, core: true);
@@ -133,14 +135,15 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
                 var at = d.TimeStamp.ToUniversalTime();
                 string file = DosPath(d.FileName);
                 _fileNames.Put(d.FileObject, file);
-                _emit(new Signal
+                var opened = new Signal
                 {
                     Kind = SignalKind.FileCreate,
                     Pid = d.ProcessID,
                     FilePath = file,
                     Detail = FileEvents.CreateDetail((int)d.CreateDisposition, (uint)d.CreateOptions),
                     TimestampUtc = at
-                });
+                };
+                if (!_shortNames.Take(opened)) _emit(opened);
                 // A program that removes itself opens its own file delete-on-close, so the removal
                 // is known at the open, before any delete event exists.
                 if (FileEvents.IsDeleteOnClose((uint)d.CreateOptions))
@@ -212,6 +215,8 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
     private void PumpEvents()
         => _pumpState.Run(() => _session?.Source.Process(), () => _disposed, Restart);
 
+    public void CheckLostEvents() => _pumpState.CheckLost(() => _session?.EventsLost);
+
     private void Restart()
     {
         var old = _session;
@@ -257,6 +262,7 @@ public sealed class EtwMonitor : IDisposable, IMonitorHealth
     public void Dispose()
     {
         _disposed = true;
+        _shortNames.Dispose();
         try { _session?.Dispose(); } catch { }
         _session = null;
     }

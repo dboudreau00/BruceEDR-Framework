@@ -14,6 +14,9 @@
     <InstallerPlatform>x64</InstallerPlatform>
     <StageDir Condition="'$(StageDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\BruceEDR-v$(Version)-win-x64</StageDir>
     <DefineConstants>ProductVersion=$(Version)</DefineConstants>
+    <!-- Lab builds only (see BRUCE_TEST in Package.wxs): a package that can be made to fail half way. The name says so. -->
+    <DefineConstants Condition="'$(InstallerTestHook)' == 'true'">$(DefineConstants);BruceTestHook=1</DefineConstants>
+    <OutputName Condition="'$(InstallerTestHook)' == 'true'">$(OutputName)-TESTHOOK</OutputName>
     <!-- ICE61 is the expected consequence of MajorUpgrade AllowSameVersionUpgrades="yes"
          (a rebuilt package replaces its own version); it flags nothing else. -->
     <SuppressIces>ICE61</SuppressIces>

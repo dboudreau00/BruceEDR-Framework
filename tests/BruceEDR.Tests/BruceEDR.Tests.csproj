@@ -36,6 +36,8 @@
     <!-- Handling a false positive (allow, stop one rule, mark reviewed, the enforce prompt): plain C#, run against fake file facts
          and configs in a temporary folder. -->
     <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Exceptions\*.cs" LinkBase="GuiExceptions" />
+    <!-- The Dashboard's activity chart: counting by time slice, no WPF types. -->
+    <Compile Include="..\..\gui\BruceEDR.Gui\ViewModels\Timeline.cs" LinkBase="GuiTimeline" />
     <!-- Which alerts become a tray balloon, on a manual clock. -->
     <Compile Include="..\..\gui\BruceEDR.Gui\Services\AlertThrottle.cs" LinkBase="GuiExceptions" />
   </ItemGroup>

@@ -87,6 +87,14 @@ public static class ScoutShared
     }
 
     /// <summary>
+    /// What the running Scout says keeps it from watching (a config it cannot read, a watcher that stopped, another Scout), in its own words
+    /// from its status file; null when it reports nothing of the kind.
+    /// </summary>
+    public static string? CompanionProblem(Companions.CompanionStatusReading reading)
+        => reading is { Running: true, Status: { State: Companions.CompanionStates.Degraded, LastProblem: { } problem } } &&
+           (problem.StartsWith("Scout ", StringComparison.Ordinal) || problem.StartsWith("another BruceEDR Scout", StringComparison.Ordinal)) ? problem : null;
+
+    /// <summary>
     /// The rules Scout runs for a config: its own, and the starter rules when <c>loadStarterRules</c> is on. A rule in the config wins over a
     /// starter rule with the same id, as in the engine. Every program that counts or tests the rules asks here, so none leaves the starters out.
     /// </summary>

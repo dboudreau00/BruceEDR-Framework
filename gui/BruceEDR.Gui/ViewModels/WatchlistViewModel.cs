@@ -64,6 +64,9 @@ public sealed class WatchRow : ViewModelBase
     public string Problem { get => _problem; private set { if (Set(ref _problem, value)) OnPropertyChanged(nameof(HasProblem)); } }
     public bool HasProblem => _problem.Length > 0;
 
+    /// <summary>The engine would drop this row for an earlier one (<see cref="WatchlistCheck"/>). Stands until the row is checked again.</summary>
+    public void DroppedBecause(string why) => Problem = why;
+
     private string _warning = "";
     /// <summary>Non-fatal caution, e.g. aiming containment at a protected Windows process.</summary>
     public string Warning { get => _warning; private set { if (Set(ref _warning, value)) OnPropertyChanged(nameof(HasWarning)); } }
@@ -129,12 +132,12 @@ public sealed class WatchRow : ViewModelBase
             Warning = "Zero points does nothing on its own; the hit is still reported.";
         else if (string.Equals(Action, "quarantine", StringComparison.OrdinalIgnoreCase)
                  && Watchlist.IsProtected(Value)
-                 && !(string.Equals(Match, "path", StringComparison.OrdinalIgnoreCase) && Watchlist.IsLookAlike(Value.Trim())))
+                 && !(string.Equals(Match, "path", StringComparison.OrdinalIgnoreCase) && Watchlist.IsLookAlike(Watchlist.WrittenOut(Value, out _))))
             Warning = "Protected Windows process. BruceEDR will report it but refuse to contain it.";
         else if (string.Equals(Action, "allow", StringComparison.OrdinalIgnoreCase)
                  && string.Equals(Match, "path", StringComparison.OrdinalIgnoreCase)
                  && Signer.Length == 0
-                 && Driver.KernelPolicy.WriteRisk(Value.Trim()) is not null)
+                 && Driver.KernelPolicy.WriteRisk(Watchlist.WrittenOut(Value, out _)) is not null)
             Warning = "A standard user could put another file at this path and it would be allowed too. Allow it by hash instead.";
     }
 }
@@ -147,6 +150,8 @@ public sealed class WatchlistViewModel : ViewModelBase
 {
     private readonly string _configPath;
     private BruceConfig _config = new();
+    // The page shows what replaced a mistyped value, not what the file says: that must not be written once the file is corrected.
+    private bool _readWithMistake;
 
     public ObservableCollection<WatchRow> Rows { get; } = new();
 
@@ -197,6 +202,7 @@ public sealed class WatchlistViewModel : ViewModelBase
     public void LoadFrom(BruceConfig c)
     {
         _config = c;
+        _readWithMistake = ConfigLoader.EditProblem(c, _configPath, BruceConfig.ScoutRulesSetting) is not null;
         Rows.Clear();
         foreach (var e in c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>())
             Rows.Add(new WatchRow(e));
@@ -244,6 +250,8 @@ public sealed class WatchlistViewModel : ViewModelBase
         try
         {
             foreach (var r in Rows) r.Revalidate();
+            var twice = WatchlistCheck.Duplicates(Rows.Select(r => r.ToConfig()).ToArray());
+            for (int i = 0; i < twice.Count; i++) if (twice[i].Length > 0) Rows[i].DroppedBecause(twice[i]);
             var bad = Rows.Count(r => r.HasProblem);
             if (bad > 0)
             {
@@ -289,7 +297,8 @@ public sealed class WatchlistViewModel : ViewModelBase
             // opened with. Two editors (Settings and Watchlist) each hold their own config
             // object loaded from the same path; saving a stale snapshot would silently roll
             // back whatever the other one had already written.
-            var onDisk = ConfigLoader.Load(_configPath);
+            var onDisk = ConfigLoader.LoadToEdit(_configPath);
+            if (_readWithMistake) { Message = "Not saved. " + SetupChoices.Corrected; return; }
             onDisk.Watchlist.Enabled = Enabled;
             onDisk.Watchlist.AlertOnEveryHit = AlertOnEveryHit;
             onDisk.Watchlist.Entries = Rows.Select(r => r.ToConfig()).ToArray();

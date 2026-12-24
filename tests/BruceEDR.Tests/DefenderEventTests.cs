@@ -417,7 +417,7 @@ public sealed class DefenderEventTests : IDisposable
         var host = NewHost(sink, source);
         host.Start();
 
-        using var bridge = new DefenderEventMonitor(host.ReportExternalDetection, Output(sink), () => 40, source);
+        using var bridge = new DefenderEventMonitor(d => host.ReportExternalDetection(d), Output(sink), () => 40, source);
         var failure = Assert.Throws<DefenderLogUnavailableException>(() => bridge.Start());
         Assert.Contains("no Microsoft Defender", failure.Message);
 
@@ -437,7 +437,7 @@ public sealed class DefenderEventTests : IDisposable
         var host = NewHost(sink, source);
         host.Start();
 
-        using var bridge = new DefenderEventMonitor(host.ReportExternalDetection, Output(sink), () => 40, source);
+        using var bridge = new DefenderEventMonitor(d => host.ReportExternalDetection(d), Output(sink), () => 40, source);
         bridge.Start();
 
         Assert.DoesNotContain("DefenderEvents", host.ActiveMonitors);
@@ -465,7 +465,7 @@ public sealed class DefenderEventTests : IDisposable
         var source = new FakeSource();
         var host = NewHost(sink, source);
         host.Start();
-        using var bridge = new DefenderEventMonitor(host.ReportExternalDetection, Output(sink), () => 40, source);
+        using var bridge = new DefenderEventMonitor(d => host.ReportExternalDetection(d), Output(sink), () => 40, source);
         bridge.Start();
         const int pid = 777_401;   // invented: no such process exists
 
@@ -490,7 +490,7 @@ public sealed class DefenderEventTests : IDisposable
         var source = new FakeSource();
         var host = NewHost(sink, source);
         host.Start();
-        using var bridge = new DefenderEventMonitor(host.ReportExternalDetection, Output(sink), () => 40, source);
+        using var bridge = new DefenderEventMonitor(d => host.ReportExternalDetection(d), Output(sink), () => 40, source);
         bridge.Start();
         const int pid = 777_402;
 

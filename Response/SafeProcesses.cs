@@ -37,7 +37,7 @@ public sealed class SafeProcesses
     /// True when the image path, expanded and made full, is on the list. Never for a path that making it full turns into another one
     /// (<see cref="Security.SafePaths.OpensAnotherFile"/>).
     /// </summary>
-    public bool Contains(string? imagePath) => !Security.SafePaths.OpensAnotherFile(imagePath) && Normalize(imagePath) is { } path && _images.Contains(path);
+    public bool Contains(string? imagePath) => !Security.SafePaths.OpensAnotherFile(imagePath) && FullPath(imagePath) is { } path && _images.Contains(path);
 
     /// <summary>
     /// Loads every *.json file in <paramref name="directory"/>, in name order. <paramref name="writeRisk"/>
@@ -104,10 +104,10 @@ public sealed class SafeProcesses
                                 entry.TryGetProperty("image", out var value) && value.ValueKind == JsonValueKind.String
                     ? value.GetString()
                     : null;
-                var path = Normalize(image);
+                var path = Normalize(image, out string? problem);
                 if (path is null)
                 {
-                    note($"{source}: an entry is not a full image path ({image ?? "none"}); ignored");
+                    note($"{source}: an entry is not a full image path ({image ?? "none"}{(problem is null ? "" : ": " + problem)}); ignored");
                     continue;
                 }
                 if (IsScriptHost(Path.GetFileName(path)))
@@ -121,13 +121,26 @@ public sealed class SafeProcesses
         }
     }
 
-    /// <summary>Environment variables expanded, then the full path; null unless that is fully qualified.</summary>
-    internal static string? Normalize(string? path)
+    internal static string? Normalize(string? path) => Normalize(path, out _);
+
+    /// <summary>
+    /// A path somebody wrote into a list: its machine-wide variables expanded, then the full path; null unless that is fully qualified.
+    /// <paramref name="problem"/> names a variable that cannot be used. This process's own environment is never asked: in the service
+    /// %LOCALAPPDATA% is the SYSTEM profile, and in the desktop app a variable is whatever the person who started it set.
+    /// </summary>
+    internal static string? Normalize(string? path, out string? problem)
     {
+        problem = null;
         if (string.IsNullOrWhiteSpace(path)) return null;
-        string expanded = Environment.ExpandEnvironmentVariables(path.Trim());
-        if (expanded.Contains('%') || !Path.IsPathFullyQualified(expanded)) return null;
-        try { return Path.GetFullPath(expanded); }
+        string expanded = Security.PathVariables.Expand(path.Trim(), out problem);
+        return problem is null ? FullPath(expanded) : null;
+    }
+
+    /// <summary>The path of a running program as it is: a folder can be called "%TEMP%", and that is its name.</summary>
+    internal static string? FullPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return null;
+        try { return Path.GetFullPath(path); }
         catch (Exception) { return null; }
     }
 }

@@ -137,6 +137,6 @@ public sealed class LiveImagePathTests
         int at = pack.IndexOf("\"id\": \"" + Masquerade + "\"", StringComparison.Ordinal);
         Assert.True(at > 0);
         string rule = pack[at..Math.Min(pack.Length, at + 2500)];
-        Assert.Contains("(?i)^[a-z]:", rule);
+        Assert.Contains(@"""(?i)^(?:[a-z]:\\\\|", rule);
     }
 }

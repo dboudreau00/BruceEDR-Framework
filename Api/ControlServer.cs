@@ -91,6 +91,16 @@ public interface IControlBackend
     (bool ok, string message) VerifyAudit();
 
     /// <summary>
+    /// The same with the outcome as a word: "intact", "broken", or "not-checked" when the log could not be read. <c>ok</c> is true for
+    /// "intact" only.
+    /// </summary>
+    (bool ok, string state, string message) CheckAudit()
+    {
+        var (ok, message) = VerifyAudit();
+        return (ok, ok ? "intact" : "broken", message);
+    }
+
+    /// <summary>
     /// A Scout dry run of every rule that watches <paramref name="processName"/>: what would run, in order. Executes
     /// nothing. The control API can read Scout and dry-run it; it can never arm, edit, acknowledge or unlock.
     /// </summary>
@@ -735,12 +745,13 @@ public sealed class ControlServer : IDisposable
     {
         try
         {
-            var (ok, message) = backend.VerifyAudit();
+            var (ok, state, message) = backend.CheckAudit();
             // A failed verification is a successful QUERY with a negative answer, so it
             // is 200. Returning 5xx here would make a tampered log look like an outage
             // to a monitoring system, which is precisely backwards.
             return (200, JsonContentType,
                 "{\"ok\":" + (ok ? "true" : "false") +
+                ",\"state\":" + JsonSerializer.Serialize(state) +
                 ",\"message\":" + JsonSerializer.Serialize(message ?? "") + "}");
         }
         catch (Exception)

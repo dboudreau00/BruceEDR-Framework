@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace BruceEDR.Api;
 
@@ -181,7 +182,12 @@ public static class ApiExporters
                 });
             }
         }
-        query.AddRange(r.Query);
+        // The URL's own pairs are already encoded. A '%' in a query field is text, and the importer decodes what Postman stores.
+        query.AddRange(r.Query.Select(q => q with
+        {
+            Name = ApiImporters.EscapePostmanQueryText(q.Name),
+            Value = ApiImporters.EscapePostmanQueryText(q.Value)
+        }));
 
         var enabled = query.Where(q => q.Enabled).ToList();
         string raw = basePart;
@@ -423,8 +429,15 @@ public static class ApiExporters
             url += (url.Contains('?') ? "&" : "?") + string.Join("&", encoded);
         }
 
-        parts.Add("-X " + ShQuote(SingleLine(request.Method)));
+        // -I, because curl told only the verb HEAD still waits for the body the answer announces.
+        bool head = request.Body.Kind == ApiBodyKind.None && string.Equals(request.Method, "HEAD", StringComparison.OrdinalIgnoreCase);
+        parts.Add(head ? "-I" : "-X " + ShQuote(SingleLine(request.Method)));
+        // -g: curl reads [ ] and { } in an address as a pattern, which fails or sends several requests.
+        parts.Add("-g");
         parts.Add("--url " + ShQuote(SingleLine(url)));
+        // curl reads a file for an address or a header that starts with '@'.
+        bool readsFile = url.StartsWith('@') || request.Body.Kind == ApiBodyKind.File ||
+                         request.Headers.Any(h => h.Enabled && h.Name.TrimStart().StartsWith('@'));
 
         bool hasContentType = false;
         foreach (var h in request.Headers)
@@ -488,9 +501,15 @@ public static class ApiExporters
         sb.Append("# Credentials are replaced with ").Append(RedactedPlaceholder)
           .Append(" -- substitute the real values before running this.\n");
         sb.Append("# The request body is exported verbatim and may still contain sensitive data.\n");
-        sb.Append("curl");
-        foreach (var p in parts) sb.Append(" \\\n  ").Append(p);
-        return sb.ToString();
+        string command = "curl" + string.Concat(parts.Select(p => " \\\n  " + p));
+        if (readsFile)
+        {
+            // Written as comments: a collection someone else made chooses the path, and running it would send that file.
+            sb.Append("# Not runnable as written: curl would read a local file for part of this request.\n");
+            sb.Append("# Read every line, and the file it names, before you remove the leading '# '.\n");
+            command = "# " + command.Replace("\n", "\n# ");
+        }
+        return sb.Append(command).ToString();
     }
 
     /// <summary>
@@ -503,10 +522,12 @@ public static class ApiExporters
         return "'" + value.Replace("'", "'\\''") + "'";
     }
 
-    // Percent-encoding is skipped for values that carry an unresolved {{template}},
-    // because encoding the braces would destroy the placeholder the user still has to fill in.
+    private static readonly Regex KeptPlaceholder = new(@"(\{\{[^{}]*\}\})", RegexOptions.CultureInvariant);
+
+    // An unresolved {{template}} stays as it is, because encoding the braces would destroy the placeholder the user still has
+    // to fill in. The text around it is encoded: an '&' there would otherwise start another field.
     private static string Encode(string value) =>
-        value.Contains("{{", StringComparison.Ordinal) ? value : Uri.EscapeDataString(value);
+        string.Concat(KeptPlaceholder.Split(value).Select((part, i) => i % 2 == 1 ? part : Uri.EscapeDataString(part)));
 
     // ---------------------------------------------------------------- openapi
 
@@ -519,29 +540,28 @@ public static class ApiExporters
     public static string ToOpenApi(ApiCollection collection, string title, string version)
     {
         // A login in the address is left out altogether: 'servers' and the paths describe the API, not who calls it.
-        var requests = collection.Requests().Select(r => r with { Url = WithoutLogin(r.Url) }).ToList();
-        string server = MostCommonServer(requests);
+        ApiRequest AsSent(ApiRequest r) => CollectionRunner.ApplyCollectionDefaults(r, collection) with { Url = WithoutLogin(r.Url) };
+        string server = MostCommonServer(collection.Requests().Select(AsSent).ToList());
 
-        // path -> method -> (request, tag)
-        var paths = new List<(string Path, List<(string Method, ApiRequest Request, string Tag)> Ops)>();
+        // path -> method -> (request, tag, the servers that answer it)
+        var paths = new List<(string Path, List<(string Method, ApiRequest Request, string Tag, List<string> Servers)> Ops)>();
         var operationIds = new HashSet<string>(StringComparer.Ordinal);
+        var schemes = new List<(string Id, ApiAuthKind Kind, string Name)>();
 
         foreach (var (folder, original) in WalkTagged(collection.Root, ""))
         {
-            var request = original with { Url = WithoutLogin(original.Url) };
-            string path = OpenApiPath(request.Url, server);
+            var request = AsSent(original);
+            string own = ServerPrefix(request.Url);
+            string path = OpenApiPath(request.Url, own);
+            if (own.Length == 0) own = server;
             string method = request.Method.ToLowerInvariant();
             int idx = paths.FindIndex(p => string.Equals(p.Path, path, StringComparison.Ordinal));
-            if (idx < 0) { paths.Add((path, new List<(string, ApiRequest, string)> { (method, request, folder) })); continue; }
-            // OpenAPI cannot express the same path+method twice; the first wins.
-            if (paths[idx].Ops.Any(o => string.Equals(o.Method, method, StringComparison.Ordinal))) continue;
-            paths[idx].Ops.Add((method, request, folder));
+            if (idx < 0) { paths.Add((path, new() { (method, request, folder, new() { own }) })); continue; }
+            // OpenAPI cannot express the same path+method twice; the first wins, and another host is listed beside it.
+            int same = paths[idx].Ops.FindIndex(o => string.Equals(o.Method, method, StringComparison.Ordinal));
+            if (same < 0) paths[idx].Ops.Add((method, request, folder, new() { own }));
+            else if (!paths[idx].Ops[same].Servers.Contains(own, StringComparer.Ordinal)) paths[idx].Ops[same].Servers.Add(own);
         }
-
-        var schemes = requests.Select(r => r.Auth.Kind == ApiAuthKind.None ? collection.Auth.Kind : r.Auth.Kind)
-                              .Where(k => k != ApiAuthKind.None)
-                              .Distinct()
-                              .ToList();
 
         var buffer = new ArrayBufferWriter<byte>();
         using (var w = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
@@ -555,33 +575,18 @@ public static class ApiExporters
             if (collection.Description.Length > 0) w.WriteString("description", collection.Description);
             w.WriteEndObject();
 
-            if (server.Length > 0)
-            {
-                w.WriteStartArray("servers");
-                w.WriteStartObject();
-                w.WriteString("url", TemplateToOpenApi(server));
-                var serverVars = TemplateNames(server).ToList();
-                if (serverVars.Count > 0)
-                {
-                    w.WriteStartObject("variables");
-                    foreach (var v in serverVars)
-                    {
-                        w.WriteStartObject(v);
-                        w.WriteString("default", collection.Variables.TryGetValue(v, out var dv) && !IsSecretName(v) ? dv : "");
-                        w.WriteEndObject();
-                    }
-                    w.WriteEndObject();
-                }
-                w.WriteEndObject();
-                w.WriteEndArray();
-            }
+            if (server.Length > 0) WriteOpenApiServers(w, new[] { server }, collection);
 
             w.WriteStartObject("paths");
             foreach (var (path, ops) in paths)
             {
                 w.WriteStartObject(path);
-                foreach (var (method, request, tag) in ops)
-                    WriteOpenApiOperation(w, method, request, tag, path, operationIds);
+                foreach (var (method, request, tag, servers) in ops)
+                {
+                    bool elsewhere = servers.Count > 1 || !string.Equals(servers[0], server, StringComparison.Ordinal);
+                    WriteOpenApiOperation(w, method, request, tag, path, operationIds, SchemeFor(schemes, request.Auth),
+                                          elsewhere ? servers.Where(s => s.Length > 0).ToArray() : Array.Empty<string>(), collection);
+                }
                 w.WriteEndObject();
             }
             w.WriteEndObject();
@@ -590,38 +595,21 @@ public static class ApiExporters
             {
                 w.WriteStartObject("components");
                 w.WriteStartObject("securitySchemes");
-                foreach (var kind in schemes)
+                foreach (var (id, kind, name) in schemes)
                 {
-                    switch (kind)
+                    w.WriteStartObject(id);
+                    if (kind is ApiAuthKind.Basic or ApiAuthKind.Bearer)
                     {
-                        case ApiAuthKind.Basic:
-                            w.WriteStartObject("basicAuth");
-                            w.WriteString("type", "http");
-                            w.WriteString("scheme", "basic");
-                            w.WriteEndObject();
-                            break;
-                        case ApiAuthKind.Bearer:
-                            w.WriteStartObject("bearerAuth");
-                            w.WriteString("type", "http");
-                            w.WriteString("scheme", "bearer");
-                            w.WriteEndObject();
-                            break;
-                        case ApiAuthKind.ApiKeyHeader:
-                        case ApiAuthKind.ApiKeyQuery:
-                        case ApiAuthKind.RawHeader:
-                        {
-                            string keyName = requests
-                                .Select(r => r.Auth.Kind == kind ? r.Auth.KeyName : "")
-                                .FirstOrDefault(n => n.Length > 0) ?? "";
-                            if (keyName.Length == 0) keyName = "Authorization";
-                            w.WriteStartObject(kind == ApiAuthKind.ApiKeyQuery ? "apiKeyQuery" : "apiKeyHeader");
-                            w.WriteString("type", "apiKey");
-                            w.WriteString("name", keyName);
-                            w.WriteString("in", kind == ApiAuthKind.ApiKeyQuery ? "query" : "header");
-                            w.WriteEndObject();
-                            break;
-                        }
+                        w.WriteString("type", "http");
+                        w.WriteString("scheme", kind == ApiAuthKind.Basic ? "basic" : "bearer");
                     }
+                    else
+                    {
+                        w.WriteString("type", "apiKey");
+                        w.WriteString("name", name);
+                        w.WriteString("in", kind == ApiAuthKind.ApiKeyQuery ? "query" : "header");
+                    }
+                    w.WriteEndObject();
                 }
                 w.WriteEndObject();
                 w.WriteEndObject();
@@ -632,8 +620,74 @@ public static class ApiExporters
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
+    /// <summary>
+    /// The name of the security scheme for this auth, adding it when no scheme says the same yet; null without auth. Each key
+    /// header or query name is a scheme of its own, so two never share one property name.
+    /// </summary>
+    private static string? SchemeFor(List<(string Id, ApiAuthKind Kind, string Name)> schemes, ApiAuth auth)
+    {
+        if (auth.Kind == ApiAuthKind.None) return null;
+        var (stem, name) = auth.Kind switch
+        {
+            ApiAuthKind.Basic => ("basicAuth", ""),
+            ApiAuthKind.Bearer => ("bearerAuth", ""),
+            ApiAuthKind.RawHeader => ("authorizationHeader", "Authorization"),
+            _ => (auth.Kind == ApiAuthKind.ApiKeyQuery ? "apiKeyQuery" : "apiKeyHeader",
+                  auth.KeyName.Length > 0 ? auth.KeyName : "Authorization")
+        };
+        // Header names ignore case, query names do not.
+        var comparison = auth.Kind == ApiAuthKind.ApiKeyQuery ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        foreach (var s in schemes)
+            if (s.Kind == auth.Kind && string.Equals(s.Name, name, comparison)) return s.Id;
+
+        int same = schemes.Count(s => s.Kind == auth.Kind);
+        string id = same == 0 ? stem : stem + (same + 1);
+        schemes.Add((id, auth.Kind, name));
+        return id;
+    }
+
+    private static void WriteOpenApiServers(Utf8JsonWriter w, IReadOnlyList<string> servers, ApiCollection collection)
+    {
+        w.WriteStartArray("servers");
+        foreach (var server in servers)
+        {
+            w.WriteStartObject();
+            w.WriteString("url", TemplateToOpenApi(server));
+            var serverVars = TemplateNames(server).ToList();
+            if (serverVars.Count > 0)
+            {
+                w.WriteStartObject("variables");
+                foreach (var v in serverVars)
+                {
+                    w.WriteStartObject(v);
+                    w.WriteString("default", collection.Variables.TryGetValue(v, out var dv) && !IsSecretName(v) ? dv : "");
+                    w.WriteEndObject();
+                }
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
+
+    /// <summary>The query written in the address itself, decoded: HAR and curl imports keep it there.</summary>
+    private static IEnumerable<ApiKeyValue> UrlQuery(string url)
+    {
+        int qm = url.IndexOf('?');
+        if (qm < 0) yield break;
+        int hash = url.IndexOf('#', qm);
+        string query = hash < 0 ? url[(qm + 1)..] : url[(qm + 1)..hash];
+        static string Decode(string s) => Uri.UnescapeDataString(s.Replace('+', ' '));
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=');
+            yield return ApiKeyValue.Of(Decode(eq < 0 ? pair : pair[..eq]), eq < 0 ? "" : Decode(pair[(eq + 1)..]));
+        }
+    }
+
     private static void WriteOpenApiOperation(Utf8JsonWriter w, string method, ApiRequest r,
-                                              string tag, string path, HashSet<string> usedIds)
+                                              string tag, string path, HashSet<string> usedIds, string? scheme,
+                                              IReadOnlyList<string> servers, ApiCollection collection)
     {
         w.WriteStartObject(method);
         if (tag.Length > 0)
@@ -645,11 +699,22 @@ public static class ApiExporters
         if (r.Name.Length > 0) w.WriteString("summary", r.Name);
         if (r.Description.Length > 0) w.WriteString("description", r.Description);
         w.WriteString("operationId", UniqueOperationId(method, path, r.Name, usedIds));
+        if (servers.Count > 0) WriteOpenApiServers(w, servers, collection);
 
         // Taken from the already server-stripped path, so a {{baseUrl}} that became a
         // server variable is not also declared as a path parameter.
         var pathVars = BracedNames(path).ToList();
-        bool anyParams = pathVars.Count > 0 || r.Query.Count > 0 || r.Headers.Count > 0;
+        // A name appears once. The key an auth scheme sends is the scheme's to describe, and so is Authorization; Content-Type
+        // is expressed by requestBody. Declaring any of them as a parameter as well is invalid OpenAPI.
+        bool Keyed(ApiAuthKind kind, string name) =>
+            r.Auth.Kind == kind && string.Equals(r.Auth.KeyName, name, StringComparison.OrdinalIgnoreCase);
+        var query = UrlQuery(r.Url).Concat(r.Query).Where(q => !Keyed(ApiAuthKind.ApiKeyQuery, q.Name))
+                                   .DistinctBy(q => q.Name, StringComparer.Ordinal).ToList();
+        var headers = r.Headers.Where(h => !string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase) &&
+                                           !string.Equals(h.Name, "Authorization", StringComparison.OrdinalIgnoreCase) &&
+                                           !Keyed(ApiAuthKind.ApiKeyHeader, h.Name))
+                               .DistinctBy(h => h.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        bool anyParams = pathVars.Count > 0 || query.Count > 0 || headers.Count > 0;
         if (anyParams)
         {
             w.WriteStartArray("parameters");
@@ -664,15 +729,8 @@ public static class ApiExporters
                 w.WriteEndObject();
                 w.WriteEndObject();
             }
-            foreach (var q in r.Query) WriteOpenApiParam(w, q, "query");
-            foreach (var h in r.Headers)
-            {
-                // Content-Type is expressed by requestBody and Authorization by a security
-                // scheme; declaring them as parameters as well is invalid OpenAPI.
-                if (string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase)) continue;
-                if (string.Equals(h.Name, "Authorization", StringComparison.OrdinalIgnoreCase)) continue;
-                WriteOpenApiParam(w, h, "header");
-            }
+            foreach (var q in query) WriteOpenApiParam(w, q, "query");
+            foreach (var h in headers) WriteOpenApiParam(w, h, "header");
             w.WriteEndArray();
         }
 
@@ -686,18 +744,11 @@ public static class ApiExporters
         w.WriteEndObject();
         w.WriteEndObject();
 
-        if (r.Auth.Kind != ApiAuthKind.None)
+        if (scheme is not null)
         {
-            string schemeName = r.Auth.Kind switch
-            {
-                ApiAuthKind.Basic => "basicAuth",
-                ApiAuthKind.Bearer => "bearerAuth",
-                ApiAuthKind.ApiKeyQuery => "apiKeyQuery",
-                _ => "apiKeyHeader"
-            };
             w.WriteStartArray("security");
             w.WriteStartObject();
-            w.WriteStartArray(schemeName);
+            w.WriteStartArray(scheme);
             w.WriteEndArray();
             w.WriteEndObject();
             w.WriteEndArray();
@@ -738,9 +789,9 @@ public static class ApiExporters
             w.WriteStartObject("schema");
             w.WriteString("type", "object");
             w.WriteStartObject("properties");
-            foreach (var f in body.Form)
+            foreach (var name in body.Form.Select(f => f.Name).Distinct(StringComparer.Ordinal))
             {
-                w.WriteStartObject(f.Name);
+                w.WriteStartObject(name);
                 w.WriteString("type", "string");
                 w.WriteEndObject();
             }
@@ -816,12 +867,21 @@ public static class ApiExporters
         return "";
     }
 
+    /// <summary>
+    /// The path of an address under its own server. The server is cut where the address ends it, not by comparing text: the
+    /// normalised server name differs from what was written in case and default port.
+    /// </summary>
     private static string OpenApiPath(string url, string server)
     {
         string path = url;
-        if (server.Length > 0 && path.StartsWith(server, StringComparison.Ordinal))
-            path = path[server.Length..];
-        int q = path.IndexOf('?');
+        int scheme = url.IndexOf("://", StringComparison.Ordinal);
+        if (server.StartsWith("{{", StringComparison.Ordinal)) path = url[server.Length..];
+        else if (server.Length > 0 && scheme > 0)
+        {
+            int end = url.IndexOfAny(new[] { '/', '?', '#' }, scheme + 3);
+            path = end < 0 ? "" : url[end..];
+        }
+        int q = path.IndexOfAny(new[] { '?', '#' });
         if (q >= 0) path = path[..q];
         path = TemplateToOpenApi(path);
         if (path.Length == 0) path = "/";
@@ -901,9 +961,10 @@ public static class ApiExporters
             Line("@" + SingleLine(kv.Key) + " = " + SingleLine(IsSecretName(kv.Key) && kv.Value.Length > 0 ? RedactedPlaceholder : kv.Value));
         if (collection.Variables.Count > 0) Line();
 
-        foreach (var (tag, r) in WalkTagged(collection.Root, ""))
+        var values = collection.Variables.ToDictionary(kv => kv.Key, kv => SingleLine(kv.Value), StringComparer.OrdinalIgnoreCase);
+        foreach (var (tag, original) in WalkTagged(collection.Root, ""))
         {
-            string prefix = r.Disabled ? "# " : "";
+            var r = CollectionRunner.ApplyCollectionDefaults(original, collection);
             Line("### " + SingleLine((tag.Length > 0 ? tag + " / " : "") + r.DisplayName) + (r.Disabled ? "  (disabled)" : ""));
             if (r.Description.Length > 0)
                 foreach (var l in SplitLines(r.Description)) Line("# " + SingleLine(l));
@@ -914,36 +975,65 @@ public static class ApiExporters
                 enabled.Add(new ApiKeyValue { Name = r.Auth.KeyName, Value = RedactedPlaceholder });
             if (enabled.Count > 0)
                 url += (url.Contains('?') ? "&" : "?") +
-                       string.Join("&", enabled.Select(q => q.Name + "=" + RedactByName(q.Name, q.Value)));
+                       string.Join("&", enabled.Select(q => Encode(q.Name) + "=" + Encode(RedactByName(q.Name, q.Value))));
 
-            Line(prefix + SingleLine(r.Method) + " " + SingleLine(url));
+            var request = new List<(string Text, bool Off)> { (SingleLine(r.Method) + " " + SingleLine(url), false) };
+            void Add(string text) => request.Add((text, false));
 
             foreach (var h in r.Headers)
-                Line((h.Enabled ? prefix : "# ") + SingleLine(h.Name) + ": " + SingleLine(RedactByName(h.Name, h.Value)));
+                request.Add((SingleLine(h.Name) + ": " + SingleLine(RedactByName(h.Name, h.Value)), !h.Enabled));
 
-            string? authHeader = r.Auth.Redacted().AuthorizationHeader();
-            if (authHeader is not null) Line(prefix + "Authorization: " + SingleLine(authHeader));
-            else if (r.Auth.Kind == ApiAuthKind.ApiKeyHeader && r.Auth.KeyName.Length > 0)
-                Line(prefix + SingleLine(r.Auth.KeyName) + ": " + RedactedPlaceholder);
+            // A header written on the request wins over the auth block, as it does when BruceEDR sends it.
+            bool Has(string name) => r.Headers.Any(h => h.Enabled && string.Equals(h.Name, name, StringComparison.OrdinalIgnoreCase));
+            var redacted = r.Auth.Redacted();
+            // Base64 of "name:{{password}}" could not be filled in, so Basic is written in the form REST Client and the
+            // JetBrains client encode themselves: name, space, password. A login without a password is complete as it is.
+            bool shortBasic = redacted.Kind == ApiAuthKind.Basic && redacted.Password.Length > 0;
+            bool writable = !shortBasic || redacted.Username.Length > 0 && !redacted.Username.Any(c => char.IsWhiteSpace(c) || c == ':');
+            string? authHeader = shortBasic ? "Basic " + redacted.Username + " " + redacted.Password : redacted.AuthorizationHeader();
+            if (shortBasic && !Has("Authorization"))
+                Line(writable
+                    ? "# Basic auth: replace {{password}} with the password; the HTTP client encodes the line itself."
+                    : "# Basic auth: this user name cannot be written in the short form; add the Authorization header yourself.");
+            if (authHeader is not null && !Has("Authorization"))
+            {
+                if (writable) Add("Authorization: " + SingleLine(authHeader));
+            }
+            else if (r.Auth.Kind == ApiAuthKind.ApiKeyHeader && r.Auth.KeyName.Length > 0 && !Has(r.Auth.KeyName))
+                Add(SingleLine(r.Auth.KeyName) + ": " + RedactedPlaceholder);
 
             string body = HttpBodyText(r.Body, out string? contentType);
-            if (contentType is not null &&
-                !r.Headers.Any(h => h.Enabled && string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase)))
-                Line(prefix + "Content-Type: " + SingleLine(contentType));
+            if (contentType is not null && !Has("Content-Type")) Add("Content-Type: " + SingleLine(contentType));
 
             if (body.Length > 0)
             {
-                Line();
-                foreach (var l in SplitLines(body)) Line(prefix + l);
+                Add("");
+                foreach (var l in SplitLines(body)) Add(l);
+            }
+
+            // Whole request or nothing: sent without the offending part it would be another request, such as an empty PUT.
+            bool acts = r.Body.Kind == ApiBodyKind.File ||
+                        request.Any(l => !l.Off && ActsInAnHttpFile.IsMatch(Sub(l.Text, values)));
+            if (acts)
+            {
+                Line("# Not runnable as written: an HTTP client would read a file or send another request for part of it.");
+                Line("# Read every line before you remove the leading '# '.");
             }
 
             // A disabled request is commented out rather than dropped so the operator can
             // see it exists; the query parameters of a disabled request are still redacted.
+            foreach (var (text, off) in request)
+                Line(r.Disabled || acts || off ? "# " + text : text);
             Line();
         }
 
         return sb.ToString();
     }
+
+    // What VS Code REST Client and the JetBrains client act on inside a request: a new request, a file read in place of a
+    // line, a response script or output file, and the variables that read the user's environment or sign them in.
+    private static readonly Regex ActsInAnHttpFile = new(
+        @"^\s*(?:###|<(?=[\s@.>])|>(?=\s+\S|>))|\{\{\s*\$(?:dotenv|processEnv|env\b|aad|oidc)", RegexOptions.CultureInvariant);
 
     private static string HttpBodyText(ApiBody body, out string? contentType)
     {
@@ -957,7 +1047,7 @@ public static class ApiExporters
                 return body.Text;
             case ApiBodyKind.UrlEncoded:
                 return string.Join("&", body.Form.Where(f => f.Enabled)
-                    .Select(f => f.Name + "=" + RedactByName(f.Name, f.Value)));
+                    .Select(f => Encode(f.Name) + "=" + Encode(RedactByName(f.Name, f.Value))));
             case ApiBodyKind.Multipart:
                 // Multipart needs an explicit boundary the exporter cannot know; listing
                 // the fields is more useful than emitting a body that will not parse.
@@ -1002,8 +1092,9 @@ public static class ApiExporters
             Line();
         }
 
-        foreach (var (tag, r) in WalkTagged(collection.Root, ""))
+        foreach (var (tag, original) in WalkTagged(collection.Root, ""))
         {
+            var r = CollectionRunner.ApplyCollectionDefaults(original, collection);
             Line("## " + (tag.Length > 0 ? tag + " / " : "") + r.DisplayName + (r.Disabled ? " (disabled)" : ""));
             Line();
             Line("`" + r.Method + " " + RedactUrlQuery(r.Url) + "`");

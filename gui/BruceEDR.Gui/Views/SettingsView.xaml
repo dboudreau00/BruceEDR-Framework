@@ -155,7 +155,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
                         <StackPanel Grid.Column="1">
-                            <TextBlock Text="{Binding ConfigProblem}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock Text="{Binding ConfigProblem}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                             <TextBlock Style="{StaticResource Notice.Text}" Foreground="{StaticResource Brush.Mist}"
                                        Text="Nothing below is what the file says, so Save is off. Fix the file (Open config file is under Interface), or delete it to start from defaults. Nothing was changed on disk."/>
                         </StackPanel>
@@ -192,7 +192,7 @@
                             </TextBlock.Style>
                         </TextBlock>
                         <TextBlock Grid.Column="1" Text="{Binding SaveMessage}" Style="{StaticResource Notice.Text}" Margin="0"
-                                   AutomationProperties.LiveSetting="Polite"/>
+                                   AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                     </Grid>
                 </Border>
             </StackPanel>
@@ -341,7 +341,7 @@
                                     <TextBlock Text="Undo what BruceEDR left behind" Style="{StaticResource Setting.Title}" Margin="0,8,0,0"/>
                                     <TextBlock Text="Stop monitoring first. Review recorded programs before confirming. Cleanup removes BruceEDR firewall blocks, lifts its host isolation and releases recorded suspensions. For one program, use Dashboard while monitoring. The same as BruceEDR.exe --cleanup."
                                                Style="{StaticResource Setting.Caption}"/>
-                                    <TextBlock Text="{Binding FirewallMessage}" AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0">
+                                    <TextBlock Text="{Binding FirewallMessage}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True" Margin="0,8,0,0">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
                                                 <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
@@ -719,7 +719,7 @@
                                            Style="{StaticResource Setting.Caption}" Margin="0,8,0,0"/>
                                 <TextBlock Text="{Binding Outputs.SecretMessage}" Margin="0,8,0,0"
                                            Visibility="{Binding Outputs.SecretMessage, Converter={StaticResource NonEmptyToVis}}"
-                                           AutomationProperties.LiveSetting="Polite">
+                                           AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
                                             <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
@@ -1042,7 +1042,7 @@
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="16" Margin="0,1,12,0" VerticalAlignment="Top"/>
-                                        <TextBlock Grid.Column="1" Text="{Binding AssistantStatus}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding AssistantStatus}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                                     </Grid>
                                 </Border>
 
@@ -1073,7 +1073,7 @@
                                 </WrapPanel>
                                 <TextBlock Text="{Binding AssistantMessage}" TextWrapping="Wrap" Margin="0,4,0,0"
                                            Visibility="{Binding AssistantMessage, Converter={StaticResource NonEmptyToVis}}"
-                                           AutomationProperties.LiveSetting="Polite">
+                                           AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
                                             <Setter Property="FontSize" Value="{StaticResource Size.Control}"/>

@@ -87,6 +87,16 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
 
     /// <summary>True while the monitor's source is the Windows registry event provider, false for the kernel session's fallback.</summary>
     internal bool ViaProvider => _viaProvider;
+
+    private volatile bool _onFallback;
+    private const string FallbackGap = "the Windows registry event provider could not be used, so most writes into a registry key that " +
+                                       "already exists, such as the Run key, are NOT seen";
+
+    /// <summary>
+    /// Said while the kernel session stands in for the provider. It names no key on a write and does not list the keys that are open,
+    /// so the monitor runs and sees very little.
+    /// </summary>
+    public string? CoverageGap => _onFallback ? FallbackGap : null;
     private RegistryNameStats? _summarised;
     private static readonly TimeSpan FirstSummaryAfter = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SummaryEvery = TimeSpan.FromMinutes(10);
@@ -140,6 +150,7 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
             if (_disposed) return;
             try
             {
+                _onFallback = false;
                 _viaProvider = true;   // before the session starts, so that no event of it is read as the other kind
                 try { open(true); }
                 catch (Exception ex) when (ex is not UnauthorizedAccessException)
@@ -147,8 +158,10 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
                     // The provider's own session did not start: the kernel session names keys another way, and is still better than none.
                     _viaProvider = false;
                     open(false);
-                    _log.Info("Registry: the Windows registry event provider could not be used (" + ex.Message +
-                              "). Using the kernel registry events instead: a write is placed only when Windows announced its key since monitoring began.");
+                    _onFallback = true;
+                    _log.Warn("Registry: the Windows registry event provider could not be used (" + ex.Message +
+                              "). Using the kernel registry events instead: a write is placed only when Windows announced its key since " +
+                              "monitoring began, so most writes into a key that already exists, such as the Run key, are not seen.");
                 }
                 _startup = null;
                 if (attempt > 0) _log.Info("Registry monitoring recovered.");
@@ -233,6 +246,11 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
         private Dictionary<ulong, string> _current = new();
         private Dictionary<ulong, string> _previous = new();
 
+        // Keys the monitor watches, taken out of a generation that is about to be forgotten. Without a place of their own any program
+        // could open enough other keys to make BruceEDR forget who holds the Run key open, and then write to it unseen. Looked at only
+        // then, not at every open. When this one is full too, the keys already in it stay: they were open before the flood.
+        private readonly Dictionary<ulong, string> _watched = new();
+
         public RegistryPaths(int generationSize = DefaultGenerationSize)
         {
             if (generationSize <= 0) throw new ArgumentOutOfRangeException(nameof(generationSize), generationSize, "must be positive");
@@ -247,13 +265,14 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
                 Store(handle, found);
                 return found;
             }
-            return null;
+            return _watched.GetValueOrDefault(handle);
         }
 
         public void Close(ulong handle)
         {
             _current.Remove(handle);
             _previous.Remove(handle);
+            _watched.Remove(handle);
         }
 
         public string Open(ulong handle, ulong parent, string? root, string? part)
@@ -274,8 +293,14 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
         private void Store(ulong handle, string path)
         {
             _previous.Remove(handle);
+            _watched.Remove(handle);
             if (!_current.ContainsKey(handle) && _current.Count >= _generation)
             {
+                foreach (var (old, name) in _previous)
+                {
+                    if (_watched.Count >= _generation) break;
+                    if (HoldsWatchedValues(name)) _watched[old] = name;
+                }
                 _previous = _current;
                 _current = new Dictionary<ulong, string>();
             }
@@ -407,7 +432,8 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
         if (_viaProvider)
         {
             _log.Info($"Registry: {stats.ValueWrites} value writes seen, {stats.ValueWritesWithoutKey} with no key name (not scored)" +
-                      (stats.ValueWritesWithoutKey > 0 ? ": the program opened that key before monitoring began." : "."));
+                      (stats.ValueWritesWithoutKey > 0
+                          ? ": the key is not known. It was opened before monitoring began, or forgotten because very many keys were open." : "."));
             return;
         }
         string line = $"Registry: Windows named {stats.Listed + stats.Created} registry keys ({stats.Listed} already open when " +
@@ -447,6 +473,22 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
         });
     }
 
+    // Keys that hold one watched value among others (UAC's, remote desktop's, the logon script): the value's name is part of what is watched.
+    private static readonly string[] KeysWithAWatchedValue =
+    {
+        @"\currentversion\windows", @"\policies\system", @"\control\terminal server", @"\control\session manager", @"\environment"
+    };
+
+    /// <summary>True for a key into which a write can be a signal: its own path is watched, or one of its values is.</summary>
+    internal static bool HoldsWatchedValues(string key)
+    {
+        string path = MonitorSupport.NormalizeRegistryKey(key, null).TrimEnd('\\');
+        if (path.Length == 0) return false;
+        foreach (string parent in KeysWithAWatchedValue)
+            if (path.EndsWith(parent, StringComparison.OrdinalIgnoreCase)) return true;
+        return IsInteresting(path + "\\");
+    }
+
     private static bool IsInteresting(string path)
     {
         if (MonitorSupport.IsPersistenceKey(path)) return true;
@@ -458,6 +500,8 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
     // A pump that returns while the monitor is live was stopped from outside: restart it (EtwPump).
     private void PumpEvents()
         => _pumpState.Run(() => _session?.Source.Process(), () => _disposed, Restart);
+
+    public void CheckLostEvents() => _pumpState.CheckLost(() => _session?.EventsLost);
 
     private void Restart()
     {

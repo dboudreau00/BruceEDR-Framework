@@ -14,13 +14,18 @@
 .PARAMETER Version
   Release version (x.y.z). Defaults to the <Version> in Directory.Build.props.
 
+.PARAMETER AllowDirty
+  Package a tree with uncommitted or untracked files. For a trial build only: whatever lies in rules, docs and the
+  other folders is shipped, so a release is built from exactly what is committed.
+
 .EXAMPLE
   ./publish-release.ps1 -Version 3.2.0
 #>
 [CmdletBinding()]
 param(
     [string]$Version = "",
-    [string]$Rid     = "win-x64"
+    [string]$Rid     = "win-x64",
+    [switch]$AllowDirty
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,6 +40,17 @@ $artifacts = Join-Path $root "artifacts"
 $stage = Join-Path $artifacts $name
 
 Write-Host "== BruceEDR release $Version ($Rid) ==" -ForegroundColor Cyan
+
+# The packages of an earlier run go first: a run that stops half way must not leave them looking like its result.
+$zip = Join-Path $artifacts "$name.zip"
+$msi = Join-Path $artifacts "$name.msi"
+foreach ($old in $zip, $msi) { if (Test-Path $old) { Remove-Item $old -Force } }
+
+if (-not $AllowDirty) {
+    $dirty = @(git -C $root status --porcelain)
+    if ($LASTEXITCODE -ne 0) { throw "git status failed, so it is not known whether the tree is clean (-AllowDirty skips this)" }
+    if ($dirty.Count -gt 0) { throw "the tree has uncommitted or untracked files, which would be shipped (-AllowDirty packages them anyway):`n$($dirty -join "`n")" }
+}
 
 # Clean prior artifacts
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -116,7 +132,11 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage "intel") | Out-Null
 Copy-Item (Join-Path $root "intel/feeds") (Join-Path $stage "intel/feeds") -Recurse -Force
 # intel/geo is what the GUI's Network map resolves addresses against. Without it the tab
 # degrades to "map data missing" -- shipping the feature but not its data.
-Copy-Item (Join-Path $root "intel/geo") (Join-Path $stage "intel/geo") -Recurse -Force
+# By name: a refresh of the data leaves about 25 MB of raw downloads in intel/geo/.cache.
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "intel/geo") | Out-Null
+foreach ($geo in "README.md","countries.csv","ipv4-country.bin","world.txt") {
+    Copy-Item (Join-Path $root "intel/geo/$geo") (Join-Path $stage "intel/geo") -Force
+}
 
 foreach ($doc in "README.md","LICENSE","GETTING_STARTED.md") {
     Copy-Item (Join-Path $root $doc) $stage -Force
@@ -155,6 +175,11 @@ Copy-Item "$root/installer/Companions.txt" "$companions/README.txt"
 Write-Host "-- self-test the staged build" -ForegroundColor Cyan
 & (Join-Path $stage "BruceEDR.exe") --selftest
 if ($LASTEXITCODE -ne 0) { throw "self-test failed against the staged release" }
+# Each companion starts from the shared runtime staged beside it, so a file left out of that folder shows here.
+foreach ($unit in "Scout","Forwarder","AvBridge") {
+    & (Join-Path $companions "BruceEDR.$unit.exe") --version
+    if ($LASTEXITCODE -ne 0) { throw "the staged BruceEDR.$unit.exe does not start (exit $LASTEXITCODE)" }
+}
 
 # 5) Zip
 #    Not Compress-Archive: it writes entry names with backslash separators, which Windows
@@ -163,8 +188,6 @@ if ($LASTEXITCODE -ne 0) { throw "self-test failed against the staged release" }
 #    pile of files with names like "rules\detection\x.json". ZipFile.CreateFromDirectory writes the
 #    forward slashes the zip spec calls for, so the layout survives on every platform.
 Write-Host "-- zip" -ForegroundColor Cyan
-$zip = Join-Path $artifacts "$name.zip"
-if (Test-Path $zip) { Remove-Item $zip -Force }
 if (-not ('System.IO.Compression.ZipFile' -as [type])) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
 }
@@ -183,15 +206,14 @@ if ($bad -gt 0) {
 Write-Host "-- msi" -ForegroundColor Cyan
 $msiOut = Join-Path $artifacts "_msi"
 if (Test-Path $msiOut) { Remove-Item $msiOut -Recurse -Force }
-$msi = Join-Path $artifacts "$name.msi"
-if (Test-Path $msi) { Remove-Item $msi -Force }   # never leave an older build beside the new zip
 # --no-incremental: a re-run after a failed validation must validate again, not report
 # the stale MSI the failed run left behind as up to date.
 Remove-Item (Join-Path $root "installer/obj") -Recurse -Force -ErrorAction SilentlyContinue
 dotnet build "$root/installer/BruceEDR.Installer.wixproj" -c Release --nologo --no-incremental `
     "-p:Version=$Version" "-p:StageDir=$stage" -o $msiOut
 if ($LASTEXITCODE -ne 0) { throw "msi build failed" }
-Copy-Item (Join-Path $msiOut "$name.msi") $msi -Force
+# WiX puts it in a folder named after the culture of installer/Package.en-us.wxl.
+Copy-Item (Join-Path $msiOut "en-us/$name.msi") $msi -Force
 
 foreach ($package in $zip,$msi) {
     $growth = (Get-Item $package).Length - 106168320

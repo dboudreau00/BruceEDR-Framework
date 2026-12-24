@@ -132,6 +132,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         Samples = new SampleActionsViewModel(new SampleSource(configPath, () => _composition));
         Samples.Changed += CommandManager.InvalidateRequerySuggested;
         WatchlistEditor = new WatchlistViewModel(configPath);
+        // The rule counts again, so what the exception took off the Dashboard is listed again at the next refresh.
+        WatchlistEditor.Exceptions.Removed += row => { if (_setAside.ForgetExcepted(row.Config.Path) > 0) SaveSetAside(); };
         Scout = new ScoutViewModel(configPath)
         {
             LogError = AppLog.Error,
@@ -574,11 +576,16 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         {
             string? folder = Path.GetDirectoryName(path);
             if (File.Exists(path))
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            {
+                var shown = DesktopOpener.ShowFile(path);
+                if (!shown.Opened) LastMessage = shown.Message;
+            }
             else if (folder is not null && Directory.Exists(folder))
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
-                LastMessage = "The service has not written " + Path.GetFileName(path) + " yet. Its folder is open.";
+                var opened = DesktopOpener.Folder(folder);
+                LastMessage = opened.Opened
+                    ? "The service has not written " + Path.GetFileName(path) + " yet. Its folder is open."
+                    : opened.Message;
             }
             else LastMessage = "Could not find " + path + ".";
         }
@@ -1161,11 +1168,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     /// The Allow action wherever it is offered: one confirmation that says how the program will be named (ProgramAllow), one entry
     /// in the config. A program that runs whatever it is given is never allowed as a whole: stopping one rule is offered instead.
     /// </summary>
-    private void AllowProgram(string imagePath, string name, ThreatRow? row)
+    private void AllowProgram(string imagePath, string name, ThreatRow? row) => _ = AllowProgramAsync(imagePath, name, row);
+
+    private async Task AllowProgramAsync(string imagePath, string name, ThreatRow? row)
     {
         try
         {
-            var plan = ProgramAllow.Plan(imagePath, name, DiskProgramFacts.Instance, DateTime.Now);
+            // Off the window's thread: an unsigned program is named by its hash, and its file can be up to 1 GB.
+            var plan = await Task.Run(() => ProgramAllow.Plan(imagePath, name, DiskProgramFacts.Instance, DateTime.Now));
             if (plan.IsHost)
             {
                 if (row is null || !HasExceptableReason(row))
@@ -1223,7 +1233,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 WarnAt = WarnAt,
                 Reasons = row.ReasonRows.Select(r => (r.Detail.RuleId, r.Detail.Points, r.Detail.Text)).ToArray(),
             };
-            var editor = new RuleExceptionEditor(target, _configPath, DiskProgramFacts.Instance, DateTime.Now);
+            var editor = await Task.Run(() => new RuleExceptionEditor(target, _configPath, DiskProgramFacts.Instance, DateTime.Now));
             if (!editor.HasRules)
             {
                 ShowActionNotice(row.Name, false, editor.NoRulesReason);
@@ -1392,6 +1402,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 {
                     ShowActionNotice(name, r.Ok, r.Message);
                     _ = RefreshAsync();
+                    _ = ShowVaultFilesAsync();   // a release points at the files it left in the vault
                 }
                 catch (Exception ex) { AppLog.Error("action-continuation", ex); }
             });
@@ -1420,10 +1431,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         if (string.IsNullOrEmpty(path)) return;
         try
         {
-            if (File.Exists(path))
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
-            else
-                LastMessage = "Image no longer exists on disk.";
+            var shown = DesktopOpener.ShowFile(path);
+            if (!shown.Opened) LastMessage = shown.Message;
         }
         catch (Exception ex) { AppLog.Error("open location", ex); LastMessage = "Could not open Explorer: " + ex.Message; }
     }
@@ -1435,12 +1444,16 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         catch (Exception ex) { AppLog.Error("copy event", ex); LastMessage = "Clipboard is busy. Try again."; }
     }
 
-    private static void OpenUrl(string? url)
+    private void OpenUrl(string? url)
     {
-        // Only MITRE technique pages ever reach this; still, never shell out to an
+        // Only MITRE technique pages and the guides ever reach this; still, never open an
         // arbitrary scheme from a row payload.
         if (string.IsNullOrEmpty(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        try
+        {
+            var opened = DesktopOpener.Address(url);
+            if (!opened.Opened) LastMessage = opened.Message;
+        }
         catch (Exception ex) { AppLog.Error("open url", ex); }
     }
 
@@ -1469,6 +1482,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                     // logged, the guard refused, or the suspend failed.
                     LastAlertPid = EventReason.PidOf(e.Pid, e.Message);
                     LastAlertProgram = !string.IsNullOrWhiteSpace(e.Image) ? e.Image : e.Process ?? "";
+                    // The line that closes a containment comes after its files were moved to the vault.
+                    if (e.Trigger is BruceEDR.Response.ResponseManager.ContainedTrigger or BruceEDR.Response.ResponseManager.NotContainedTrigger
+                        && e.Pid == SelectedThreat?.Pid) _ = ShowVaultFilesAsync();
                     LastAlertKind = e.Level == "QUARANTINE" ? AlertKind.Detection : AlertKind.Response;
                     if (e.Level == "QUARANTINE" && !IsReplay)
                         AlertRaised?.Invoke(IsMonitorOnly ? "Threat detected (monitor only)" : "Threat detected",
@@ -1916,6 +1932,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                     { BridgeInstalled = BridgeCommand.Installed }
                 : null;
             if (DashboardHealth?.RecoveryWarning is { } warning) lines.Add(warning);
+            _coverageGaps = host.CoverageGaps;   // a monitor that restarts can come back on a weaker source
             if (_coverageGaps.Count > 0)
                 lines.Add("Limited monitoring: " + string.Join("; ", _coverageGaps) + ".");
 
@@ -1970,7 +1987,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             }
 
             SignalsProcessed = s.SignalsProcessed.ToString("N0", CultureInfo.CurrentCulture);
-            DroppedSignals = s.SignalsDropped;
+            DroppedSignals = s.SignalsDropped + s.EventsLost;   // lost before or after the queue: neither was scored
             LatencyP95 = s.LatencyP95Ms >= 100 ? $"{s.LatencyP95Ms:F0} ms" : $"{s.LatencyP95Ms:F1} ms";
 
             var up = now - _startedUtc;
@@ -2021,6 +2038,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                     if (ReferenceEquals(Threats[i], SelectedThreat)) SelectedThreat = null;
                     Threats.RemoveAt(i);
                 }
+            VaultFollowsState();
             // A row's state can change under the selection (suspended, released, ended): the buttons follow it.
             CommandManager.InvalidateRequerySuggested();
         }

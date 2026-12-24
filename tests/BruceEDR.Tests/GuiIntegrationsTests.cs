@@ -653,8 +653,8 @@ public class GuiIntegrationsTests
         Assert.Contains("new Microsoft.Win32.OpenFileDialog", code);                    // the user picks the file
         Assert.Contains("if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;", code);
         Assert.Contains("_ = vm.ScanFileAsync(dialog.FileName);", code);
-        Assert.Contains("\"explorer.exe\", $\"/select,\\\"{path}\\\"\"", code);          // a guide is shown, never run
-        Assert.Single(Regex.Matches(code, @"Process\.Start"));
+        Assert.Contains("DesktopOpener.ShowFile(path)", code);          // a guide is shown, never run
+        Assert.DoesNotContain("Process.Start", code);
     }
 
     [Fact]

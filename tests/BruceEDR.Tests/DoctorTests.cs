@@ -769,6 +769,23 @@ public sealed class DoctorTests : IDisposable
         Assert.Equal(DoctorLevel.Ok, Assert.Single(Findings<DriverCheck>(loaded)).Level);
     }
 
+    [Theory]
+    [InlineData("enforce")]
+    [InlineData("monitor")]
+    public void A_Loaded_Driver_Is_Not_Called_Protection_Because_The_Doctor_Cannot_See_Its_Policy(string mode)
+    {
+        // A driver loaded by hand starts empty and with blocking off, and the doctor may not ask it: only SYSTEM can.
+        var pc = new FakePc();
+        pc.Services[DriverCheck.DriverService] = DoctorServiceState.Running;
+        pc.Services["BruceEDR"] = DoctorServiceState.Running;
+        var finding = Assert.Single(Findings<DriverCheck>(pc,
+            Config("{ \"detection\": { \"kernelBlocking\": true }, \"response\": { \"mode\": \"" + mode + "\" } }")));
+
+        Assert.DoesNotContain("it refuses access", finding.Text);
+        if (mode == "enforce") Assert.Contains("kernel enforcement ENABLED", finding.Text);
+        else Assert.Contains("only blocks in enforce mode", finding.Text);
+    }
+
     // ------------------------------------------------------------------ outputs
 
     [Fact]
@@ -919,6 +936,18 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains(words, f.Text);
         Assert.Contains(fix, f.Fix);
         if (level == DoctorLevel.Warning) Assert.Contains("Scout is configured but the Scout companion", f.Text);
+    }
+
+    [Fact]
+    public void A_Scout_that_runs_and_says_it_watches_nothing_is_a_warning_with_its_own_words()
+    {
+        var pc = new FakePc { ScoutCompanionReading = new BruceEDR.Companions.CompanionStatusReading(BruceEDR.Companions.CompanionFreshness.Fresh,
+            new BruceEDR.Companions.CompanionStatus { Name = "scout", State = "degraded", LastProblem = "Scout is NOT watching: the process-start watcher stopped" }, null) };
+        var findings = Findings<ScoutCheck>(pc, Config("""
+            { "scout": { "mode": "armed", "rules": [ { "id": "r1", "mode": "armed", "names": ["mimikatz.exe"], "steps": [ { "id": "s1", "action": "Log" } ] } ] } }
+            """));
+        Assert.DoesNotContain(findings, x => x.Text.Contains("are being watched", StringComparison.Ordinal));
+        Assert.Contains(findings, x => x.Level == DoctorLevel.Warning && x.Text.Contains("Scout is NOT watching: the process-start watcher stopped", StringComparison.Ordinal));
     }
 
     [Fact]

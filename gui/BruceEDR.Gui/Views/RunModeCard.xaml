@@ -1,6 +1,7 @@
 <UserControl x:Class="BruceEDR.Gui.Views.RunModeCard"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BruceEDR.Gui.Views">
     <!-- "When BruceEDR monitors", on the set-up page and in Settings (Response). Monitoring from this app lasts while the app is open;
          the service monitors from Windows start-up. DataContext: MainViewModel.RunMode (ViewModels/Status/RunMode.cs). -->
     <HeaderedContentControl Style="{StaticResource Section.Panel}" Header="When BruceEDR monitors">
@@ -26,7 +27,7 @@
                 </Button>
             </WrapPanel>
             <TextBlock Text="{Binding InstallHint}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0"/>
-            <TextBlock Text="{Binding Message}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"
+            <TextBlock Text="{Binding Message}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"
                        Visibility="{Binding Message, Converter={StaticResource NonEmptyToVis}}">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
@@ -39,7 +40,7 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
-            <TextBlock Text="{Binding CheckMessage}" Style="{StaticResource Text.Caption}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"
+            <TextBlock Text="{Binding CheckMessage}" Style="{StaticResource Text.Caption}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"
                        Visibility="{Binding CheckMessage, Converter={StaticResource NonEmptyToVis}}"/>
         </StackPanel>
     </HeaderedContentControl>

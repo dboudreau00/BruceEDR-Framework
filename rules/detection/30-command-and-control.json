@@ -219,19 +219,28 @@
       "oncePerProcess": true,
       "kinds": ["ProcessStart", "ScriptContent", "DnsQuery"],
       "detection": [
-        { "all": [{ "field": "kind", "op": "equals", "value": "ProcessStart" }, { "field": "commandLine", "op": "regex", "value": "(?i)(?:api\\.telegram\\.org/bot|discord(?:app)?\\.com/api/webhooks|hooks\\.slack\\.com/services)" }] },
-        { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)(?:api\\.telegram\\.org/bot|discord(?:app)?\\.com/api/webhooks|hooks\\.slack\\.com/services)" }] },
+        { "all": [{ "field": "kind", "op": "equals", "value": "ProcessStart" }, { "field": "commandLine", "op": "regex", "value": "(?i)(?:api\\.telegram\\.org/bot|discord(?:app)?\\.com/api/(?:v\\d{1,2}/)?webhooks|hooks\\.slack\\.com/services)" }] },
+        { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)(?:api\\.telegram\\.org/bot|discord(?:app)?\\.com/api/(?:v\\d{1,2}/)?webhooks|hooks\\.slack\\.com/services)" }] },
         {
           "all": [{ "field": "domain", "op": "regex", "value": "(?i)^api\\.telegram\\.org$" }],
           "none": [
             { "field": "processName", "op": "in", "values": ["telegram.exe"] },
             { "field": "browser", "op": "equals", "value": "true" }
           ]
+        },
+        {
+          "all": [
+            { "field": "domain", "op": "regex", "value": "(?i)^api\\.telegram\\.org$" },
+            { "field": "processName", "op": "equals", "value": "telegram.exe" }
+          ],
+          "none": [
+            { "field": "signedProgram", "op": "equals", "value": "true" }
+          ]
         }
       ],
       "falsePositives": [
         "Build pipelines, monitoring scripts and home-automation projects post to Discord and Slack webhooks constantly; this is one of the most common legitimate uses of a script-driven HTTP POST.",
-        "Telegram's own client and a browser at work (the browser field, not a program that is only named like one) resolve the Telegram API without being scored."
+        "Telegram's own client, which carries a valid signature, and a browser at work (the browser field) resolve the Telegram API without being scored. An unsigned telegram.exe, and a program that is only named like a browser, are scored."
       ]
     },
 
@@ -299,7 +308,7 @@
       "detection": [
         {
           "all": [
-            { "field": "processName", "op": "in", "values": ["anydesk.exe", "teamviewer.exe", "rustdesk.exe", "screenconnect.clientservice.exe", "connectwisecontrol.client.exe", "atera_agent.exe", "splashtop.exe", "sragent.exe", "ngrok.exe", "logmein.exe", "gotoassist.exe", "supremo.exe", "ammyy.exe", "dwagent.exe"] }
+            { "field": "processName", "op": "in", "values": ["anydesk.exe", "teamviewer.exe", "rustdesk.exe", "screenconnect.clientservice.exe", "connectwisecontrol.client.exe", "ateraagent.exe", "splashtop.exe", "sragent.exe", "ngrok.exe", "logmein.exe", "gotoassist.exe", "supremo.exe", "ammyy.exe", "dwagent.exe"] }
           ]
         }
       ],

@@ -37,6 +37,7 @@
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
                     <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
+                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -60,6 +61,7 @@
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
                     <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
+                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>

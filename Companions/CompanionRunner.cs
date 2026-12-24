@@ -200,7 +200,8 @@ public static class CompanionRunner
         if (Has("--install"))
         {
             if (!env.IsElevated()) { env.Error.WriteLine("Run as Administrator (creating a service needs it)."); return 1; }
-            return Installer().Install(d, env.ExePath, configPath, afterUpgrade: Has("--after-upgrade"));
+            return Installer().Install(d, env.ExePath, configPath, afterUpgrade: Has("--after-upgrade"),
+                firstInstall: () => new CompanionCursorStore(env.Paths.CursorFile(d.Name), env.Paths.FolderProblem).MarkEarlierInstall());
         }
         if (Has("--uninstall"))
         {
@@ -318,7 +319,7 @@ public static class CompanionRunner
             })
             .Build()
             .Run();
-        // The worker sets a failing code when it could not start, so the service manager's recovery actions run.
+        // For whoever started the program by hand. The service manager reads the service's own code, which the worker sets.
         return Environment.ExitCode;
     }
 }
@@ -330,20 +331,32 @@ internal sealed class CompanionWorker : BackgroundService
     private readonly CompanionWorkerOptions _o;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly Microsoft.Extensions.Logging.ILogger<CompanionWorker> _logger;
+    private readonly IHostLifetime _service;
     private CompanionHost? _host;
 
-    public CompanionWorker(CompanionWorkerOptions options, IHostApplicationLifetime lifetime, Microsoft.Extensions.Logging.ILogger<CompanionWorker> logger)
+    public CompanionWorker(CompanionWorkerOptions options, IHostApplicationLifetime lifetime, IHostLifetime service, Microsoft.Extensions.Logging.ILogger<CompanionWorker> logger)
     {
-        _o = options; _lifetime = lifetime; _logger = logger;
+        _o = options; _lifetime = lifetime; _service = service; _logger = logger;
     }
 
+    /// <summary>
+    /// A companion that could not start ends the service with an error code. Windows runs the recovery actions (again after 5 s, 30 s, then
+    /// every 5 minutes) for a service that stops with one, because the installer sets the failure flag; one that stops with code 0, which a
+    /// host that ends itself reports whatever <see cref="Environment.ExitCode"/> says, stayed stopped until the next boot.
+    /// </summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _host = new CompanionHost(_o.Companion, _o.Env, _o.ConfigPath, _o.Version, echoToConsole: false);
-        if (!await _host.StartAsync(stoppingToken).ConfigureAwait(false))
+        bool started;
+        string reason;
+        try { started = await _host.StartAsync(stoppingToken).ConfigureAwait(false); reason = _host.StartProblem; }
+        catch (Exception ex) { started = false; reason = $"{ex.GetType().Name}: {ex.Message}"; }
+        if (!started)
         {
-            Microsoft.Extensions.Logging.LoggerExtensions.LogCritical(_logger, "{Name} did not start: {Reason}", _o.Companion.Descriptor.DisplayName, _host.StartProblem);
+            if (stoppingToken.IsCancellationRequested) return;     // asked to stop while it started: that is no failure
+            Microsoft.Extensions.Logging.LoggerExtensions.LogCritical(_logger, "{Name} did not start: {Reason}", _o.Companion.Descriptor.DisplayName, reason);
             Environment.ExitCode = 1;
+            if (_service is System.ServiceProcess.ServiceBase service) service.ExitCode = 1;
             _lifetime.StopApplication();
             return;
         }
@@ -393,6 +406,17 @@ internal sealed class CompanionHost : IAsyncDisposable
         {
             StartProblem = "the companions folder cannot be trusted: " + folder;
             _env.Error.WriteLine(StartProblem);
+            return false;
+        }
+        // Two copies would write the same status, cursor and log and take turns at the core's pipe. One that is stopping is no obstacle: it is
+        // the service manager's restart. A file left by a program that is gone is stale and does not count.
+        if (CompanionStatusFile.Read(_env.Paths, d.Name) is { Running: true, Status: { } other } && other.Pid != Environment.ProcessId &&
+            other.State != CompanionStates.Stopping)
+        {
+            StartProblem = $"{d.DisplayName} is already running (pid {other.Pid}), so this copy was not started. To run this one instead, stop the other " +
+                           $"first: sc stop {d.ServiceName} (administrator), or end the --console window it runs in.";
+            _env.Error.WriteLine(StartProblem);
+            _stopped = 1;            // nothing to stop, and the status file is the other one's
             return false;
         }
         _log = new CompanionLog(_env.Paths.LogFile(d.Name), _echo ? _env.Out : null);

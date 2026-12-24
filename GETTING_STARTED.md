@@ -136,8 +136,10 @@ An `allow` entry has to name one exact file: a full **path** with no wildcards, 
 when only administrators can write to its folder; by its path and its publisher when it is
 signed and in a folder you can write; and otherwise by the SHA-256 of the file as it is now, so
 allow it again after an update. The first two survive the program's updates, unless a folder in
-the path carries a version number, such as `app-1.0.9271`. An unsigned file over 64 MB in a
-folder you can write is not allowed at all, because BruceEDR does not hash files that large. The
+the path carries a version number, such as `app-1.0.9271`. An unsigned file over 1 GB in a
+folder you can write is not allowed at all, because BruceEDR does not hash files that large. A file
+over 64 MB is hashed in the background, once per version (once per process on a USB or other external disk), so an entry that names its SHA-256 (allow,
+contain on sight, an exception, an indicator feed) counts a moment after that version first starts, not before. The
 Watchlist tab warns about an allow path a standard user could write to. Remove the entry to
 have the program scored again.
 
@@ -204,7 +206,8 @@ reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the das
   source picker at the top of each screen switches between the live run, a saved run, a
   recorded scenario and a file from another machine; **Earlier runs** on the set-up screen opens
   one without starting anything. Saved runs hold command lines and paths and are locked to SYSTEM,
-  Administrators and the account that made them.
+  Administrators and the account that made them. A command line longer than 4,096 characters is
+  cut in the saved run and marked, so that the run can always be opened again.
 - **Try it without malware:** replay `melted-dropper` from the set-up screen. It is a
   synthesised dropper that deletes itself, and nothing on your machine is touched.
 
@@ -273,7 +276,7 @@ detection walkthrough below works with either front-end.
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 7,238 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 7,927 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -531,10 +534,12 @@ to every program not trusted for them, and the agent logs each refusal. Built
    .\lab\lab.ps1 prepare                 # on the build machine: x64\lab-package
    .\lab.ps1 testsigning                 # in the VM, then reboot
    .\lab.ps1 install
-   .\lab.ps1 test                        # 49 scenarios and 2 unload checks through the loaded driver
+   .\lab.ps1 test                        # 55 scenarios and 2 unload checks through the loaded driver
    ```
 3. Run the agent **as the service** (section 8): the driver's port admits LocalSystem only.
    It connects on startup, pushes the policy and logs what it guards and whom it trusts.
+   Windows does not load the driver by itself after a restart: with `kernelBlocking` on, the
+   service warns, keeps looking, and connects within five minutes of `fltmc load BruceFilter`.
 
 > `"kernelBlocking": true` refuses a store to every program not trusted for it. Each
 > store's owner is trusted when it is installed where only administrators can change it,
@@ -594,6 +599,8 @@ Key settings:
 - `api.control.enabled` - the localhost REST control plane. Off by default, and
   read-only unless you also set `allowActions`.
 - `api.studio.allowedHosts` - API Studio sends nothing until a host is listed here.
+- `api.studio.fileBodyRoot` - the only folder a request may read a file body from. Empty, the default, means no
+  request can send a file: an imported collection can name any path, and BruceEDR runs with administrator rights.
 
 Editing the file **hot-reloads** the detection posture, the trusted-publisher list, **detection rules and
 indicator feeds** live (the console prints one line, such as `config reloaded: watchlist.entries changed; watchlist: 1 entry armed`).
@@ -616,8 +623,16 @@ bruce> api send 1           # send it and grade the response
 bruce> api help             # everything else
 ```
 
-It refuses to send anywhere until you allowlist a host in `api.studio.allowedHosts`, and
-refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deliberate.
+It refuses to send anywhere until you allowlist a host in `api.studio.allowedHosts`, and until you set
+`allowMutatingMethods` it sends only verbs that read (GET, HEAD, OPTIONS, TRACE, PROPFIND, REPORT, SEARCH). POST, PUT, PATCH,
+DELETE and every other verb are refused. That is deliberate.
+
+A redirect from a public host to this PC or to an internal address is refused, also when both are on the allowlist.
+
+`api import <file>` reads a Postman collection or environment, OpenAPI, Swagger or HAR file. A value you set with
+`api env set`, or loaded from an environment, is kept when a later collection brings its own or an empty one. The console masks
+values with secret names, also in addresses. An export leaves a request as comments when the tool reading it would otherwise
+read a local file or send a second request.
 
 Requests go through the proxy Windows is set to use. A target that resolves on this PC only to internal, link-local or
 metadata addresses is refused there too; a name this PC cannot look up is left to the proxy.
@@ -634,7 +649,12 @@ metadata addresses is refused there too; a name this PC cannot look up is left t
 - `audit.log` - the same events in a **keyed (HMAC-SHA256) hash chain** with a sibling
   head-anchor (`audit.log.anchor`) and key (`audit.log.key`). Run `audit` in the console
   (or `AuditLogSink.Verify`) to detect alteration, reordering, interior deletion, tail
-  truncation, and emptying.
+  truncation, and emptying. `COULD NOT BE CHECKED` means that the log could not be read, not that it was changed.
+  - **A lost or damaged anchor** (a power cut can leave one) keeps the check at `TAMPERED/BROKEN`, also after a restart,
+    because deleting the anchor is how records cut from the end are hidden. When you know why it is gone, run
+    `BruceEDR.exe --audit-ack` from an administrator prompt, with the service running or stopped. It shows what the check
+    found, asks, anchors the log again at its last record and writes that into the log. It repairs nothing else: a changed
+    or missing record stays reported.
   - **Honest scope:** the key lives on disk next to the log. This defeats an attacker who
     has only a copy of the log, or who cannot read the key; BruceEDR makes the log and the key
     readable for SYSTEM and administrators only. It does *not* defeat a same-privilege attacker who
@@ -686,7 +706,7 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-The verification script checks that the solution builds and runs 7,238 tests.
+The verification script checks that the solution builds and runs 7,927 tests.
 The release check loaded 80 pack rules and three Sigma rules. All 32 replay scenarios met their
 expectations, including the benign one that must produce no verdicts at all.
 

@@ -376,6 +376,100 @@ public sealed class CompanionRunnerTests : IDisposable
         Assert.Equal(1, c.Stopped);
     }
 
+    [Theory]
+    [InlineData(CompanionStates.Running, true)]
+    [InlineData(CompanionStates.Stopping, false)]     // a service that is being restarted is not in the way of its successor
+    public async Task A_second_copy_says_which_one_runs_and_does_not_start(string state, bool refused)
+    {
+        using var other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 300 127.0.0.1")
+        { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+        try
+        {
+            Assert.True(CompanionStatusFile.TryWrite(_paths, new CompanionStatus
+            { Name = "scout", Pid = other.Id, StartedUtc = DateTime.UtcNow, WrittenUtc = DateTime.UtcNow, State = state, Hub = "connected" }, out var problem), problem);
+            var c = new FakeCompanion();
+            using var stop = new CancellationTokenSource();
+            c.OnStart = _ => { stop.Cancel(); return Task.CompletedTask; };
+            var (env, _, err) = Env(t => t.Stop = stop.Token);
+            Assert.Equal(refused ? 2 : 0, await CompanionRunner.Run(new[] { "--console" }, c, env));
+            Assert.Equal(refused ? 0 : 1, c.Started);
+            if (!refused) return;
+            Assert.Contains($"already running (pid {other.Id})", err.ToString());
+            Assert.Contains("sc stop BruceEDRScout", err.ToString());
+            Assert.Equal(other.Id, CompanionStatusFile.Read(_paths, "scout").Status!.Pid);
+        }
+        finally { try { other.Kill(); } catch { } }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_position_of_an_earlier_install_is_no_gap_and_costs_no_event_and_an_upgrade_still_reports_one(bool upgrade)
+    {
+        var cursor = new CompanionCursorStore(_paths.CursorFile("scout"), _paths.FolderProblem);
+        Assert.True(cursor.TryWrite(900, out var problem), problem);
+        var scm = new FakeScm();
+        var env = new CompanionRunnerEnvironment
+        {
+            Out = new StringWriter(), Error = new StringWriter(), In = new StringReader(""), Paths = _paths, PipeName = RandomPipe(), VerifyServer = _ => null,
+            IsElevated = () => true, RunningAsService = () => false, ServiceTool = scm.Run, ServiceMemory = new FakeMemory(), ExePath = InstalledExe,
+            BaseDirectory = _dir, Version = "3.9.3"
+        };
+        string[] args = upgrade ? new[] { "--install", "--after-upgrade", "--config", InstalledConfig } : new[] { "--install", "--config", InstalledConfig };
+        Assert.Equal(0, await CompanionRunner.Run(args, new FakeCompanion(), env));
+
+        using var hub = NewHub();
+        hub.Emit(Event("before the companion started"));
+        int gaps = 0;
+        var seen = new List<string>();
+        using var client = new CompanionClient(new CompanionClientOptions { Name = "scout", PipeName = hub.PipeName, Cursor = cursor, VerifyServer = _ => null });
+        client.OnGap = (_, _) => Interlocked.Increment(ref gaps);
+        client.OnEvent = (_, e) => { lock (seen) seen.Add(e.Message); };
+        client.Start();
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Count == 1; }, 30000));
+        Assert.Equal(upgrade ? 1 : 0, gaps);
+    }
+
+    private sealed class FakeServiceLifetime : System.ServiceProcess.ServiceBase, Microsoft.Extensions.Hosting.IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class FakeApplicationLifetime : Microsoft.Extensions.Hosting.IHostApplicationLifetime
+    {
+        public readonly TaskCompletionSource Stopped = new();
+        public CancellationToken ApplicationStarted => default;
+        public CancellationToken ApplicationStopping => default;
+        public CancellationToken ApplicationStopped => default;
+        public void StopApplication() => Stopped.TrySetResult();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_service_that_could_not_start_stops_with_an_error_code_so_that_Windows_tries_again(bool fails)
+    {
+        int before = Environment.ExitCode;
+        try
+        {
+            var c = new FakeCompanion();
+            var started = new TaskCompletionSource();
+            c.OnStart = _ => { started.TrySetResult(); return fails ? throw new InvalidOperationException("the config is not trusted") : Task.CompletedTask; };
+            var (env, _, _) = Env();
+            using var service = new FakeServiceLifetime();
+            var application = new FakeApplicationLifetime();
+            using var worker = new CompanionWorker(new CompanionWorkerOptions(c, env, Path.Combine(_dir, "c.json"), "3.9.0"), application, service,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<CompanionWorker>.Instance);
+            await worker.StartAsync(CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            if (fails) await application.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await worker.StopAsync(CancellationToken.None);
+            Assert.Equal(fails ? 1 : 0, service.ExitCode);
+        }
+        finally { Environment.ExitCode = before; }
+    }
+
     [Fact]
     public async Task Console_install_and_uninstall_need_administrator()
     {
@@ -476,6 +570,11 @@ public sealed class CompanionRunnerTests : IDisposable
 
         var missing = new CompanionServiceInstaller(new StringWriter(), new StringWriter(), (tool, args) => args[0] == "delete" ? (1060, "") : (1060, ""));
         Assert.Equal(0, missing.Uninstall(new FakeCompanion().Descriptor));
+
+        // Deleted already and still open in another program: it is gone as soon as that one closes, so the removal has worked.
+        var held = new CompanionServiceInstaller(o, new StringWriter(), (tool, args) => args[0] == "delete" ? (1072, "") : (1060, ""));
+        Assert.Equal(0, held.Uninstall(new FakeCompanion().Descriptor));
+        Assert.Contains("is removed already", o.ToString());
     }
 
     // ------------------------------------------------------------------ #103: a repair or an upgrade keeps a stopped service stopped
@@ -566,6 +665,31 @@ public sealed class CompanionRunnerTests : IDisposable
         Assert.Equal(0, Installer(scm, memory, again).Install(d, InstalledExe, InstalledConfig, afterUpgrade: true));
         Assert.Equal(4, scm.State);
         Assert.Contains("No record", again.ToString());
+    }
+
+    /// <summary>
+    /// An upgrade cancelled before the old version removed anything is undone with the same command (PutBack in Package.wxs). There is no
+    /// record then, and the service is still there: in the lab a Forwarder its owner had stopped was running afterwards.
+    /// </summary>
+    [Fact]
+    public void A_stopped_companion_an_upgrade_never_touched_is_left_stopped()
+    {
+        var d = new FakeCompanion().Descriptor;
+        var scm = new FakeScm { State = 1 };
+        var said = new StringWriter();
+        Assert.Equal(0, Installer(scm, new FakeMemory(), said).Install(d, InstalledExe, InstalledConfig, afterUpgrade: true));
+        Assert.Equal(1, scm.State);
+        Assert.Contains("left stopped, as it was before the upgrade", said.ToString());
+
+        // Deleted already and only held open by another program: that one was removed, and without a record it is started.
+        var held = new FakeScm { State = 1, HeldOpenFor = 2 };
+        Assert.Equal(0, Installer(held, new FakeMemory(), new StringWriter()).Install(d, InstalledExe, InstalledConfig, afterUpgrade: true));
+        Assert.Equal(4, held.State);
+
+        // An --install the administrator types starts it.
+        scm.State = 1;
+        Assert.Equal(0, Installer(scm, new FakeMemory(), new StringWriter()).Install(d, InstalledExe, InstalledConfig));
+        Assert.Equal(4, scm.State);
     }
 
     [Theory]

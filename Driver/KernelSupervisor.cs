@@ -6,7 +6,9 @@ internal enum KernelConnect
     Connected,
     /// <summary>No port: the driver is not loaded.</summary>
     NotLoaded,
-    /// <summary>Anything else: refused, another protocol, a failed call.</summary>
+    /// <summary>The port admits the LocalSystem service only, and this process is not it: asking again changes nothing.</summary>
+    Refused,
+    /// <summary>Anything else: another protocol, another client on the port, a failed call.</summary>
     Failed
 }
 
@@ -88,10 +90,29 @@ internal sealed class KernelSupervisor<TPort> : IDisposable where TPort : class,
     /// ordinary (no driver installed) and starts no loop. A driver that connects but cannot be
     /// armed is treated as lost.
     /// </summary>
-    public bool Start()
+    /// <param name="keepLooking">
+    /// The config relies on the driver. It is demand start, so after a restart of the PC it is
+    /// installed and not loaded: this then warns once and waits for it, instead of leaving a driver
+    /// that is loaded later with no policy and blocking off.
+    /// </param>
+    public bool Start(bool keepLooking = false)
     {
         var port = _create();
-        if (port.Connect() != KernelConnect.Connected) { port.Dispose(); return false; }
+        var result = port.Connect();
+        if (result == KernelConnect.NotLoaded && keepLooking)
+        {
+            _warn("detection.kernelBlocking is on, but the BruceFilter driver is not loaded, so nothing is blocked in the kernel. " +
+                  "Load it from an administrator prompt (fltmc load BruceFilter): the agent keeps looking and connects by itself, " +
+                  $"within {Format(KernelBackoff.Longest)}.");
+            lock (_gate)
+            {
+                if (_disposed) { port.Dispose(); return false; }
+                _looping = true;
+                _loop = Task.Run(() => Reconnect(port, everConnected: false, _cancel.Token));
+            }
+            return true;
+        }
+        if (result != KernelConnect.Connected) { port.Dispose(); return false; }
         lock (_gate)
         {
             if (_disposed) { port.Dispose(); return false; }
@@ -121,14 +142,14 @@ internal sealed class KernelSupervisor<TPort> : IDisposable where TPort : class,
         {
             if (_disposed || _looping) return;
             _looping = true;
-            _loop = Task.Run(() => Reconnect(port, _cancel.Token));
+            _loop = Task.Run(() => Reconnect(port, everConnected: true, _cancel.Token));
         }
     }
 
-    private async Task Reconnect(TPort lost, CancellationToken stop)
+    private async Task Reconnect(TPort lost, bool everConnected, CancellationToken stop)
     {
         try { lost.Dispose(); } catch (Exception) { }   // the driver admits one client: free the port first
-        bool warnedNotLoaded = false;
+        bool warnedNotLoaded = !everConnected;   // Start said so
         int attempt = 0;
         var started = DateTime.UtcNow;
         while (!stop.IsCancellationRequested)
@@ -144,6 +165,12 @@ internal sealed class KernelSupervisor<TPort> : IDisposable where TPort : class,
             if (result != KernelConnect.Connected)
             {
                 port.Dispose();
+                // The driver came, and it is not for this process (the desktop app, --console).
+                if (result == KernelConnect.Refused && !everConnected)
+                {
+                    lock (_gate) _looping = false;
+                    return;
+                }
                 if (result == KernelConnect.NotLoaded && !warnedNotLoaded)
                 {
                     warnedNotLoaded = true;
@@ -178,6 +205,12 @@ internal sealed class KernelSupervisor<TPort> : IDisposable where TPort : class,
             {
                 port.Dispose();
                 continue;
+            }
+            if (!everConnected)
+            {
+                _info($"connected to the BruceFilter driver, loaded {Format(DateTime.UtcNow - started)} after the agent began to look for it; " +
+                      "the policy and the blocking state were pushed");
+                return;
             }
             _info($"kernel enforcement RESTORED: reconnected to the BruceFilter driver after {Format(DateTime.UtcNow - started)} " +
                   $"and {attempt} attempt(s); the policy and the blocking state were pushed again");
