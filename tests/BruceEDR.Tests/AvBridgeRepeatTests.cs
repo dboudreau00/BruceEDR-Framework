@@ -79,9 +79,9 @@ public sealed class AvBridgeRepeatTests : IDisposable
                 Assert.True(await WaitAsync(() => ctx.Counters().GetValueOrDefault("refusedByCore") == asked, 30000), $"asked {asked}");
                 Pass(60);
             }
+            Assert.True(await WaitAsync(() => ctx.Counters().GetValueOrDefault("detectionsGivenUp") == 1, 30000));
             await Task.Delay(200);
             Assert.Equal(4, backend.Detections.Count);
-            Assert.Equal(1, ctx.Counters()["detectionsGivenUp"]);
         });
     }
 
@@ -104,10 +104,12 @@ public sealed class AvBridgeRepeatTests : IDisposable
             }
             Report(bridge, 5000);
             Assert.True(await WaitAsync(() => ctx.Counters().GetValueOrDefault("refusedByCore") == 201, 30000));
-            Assert.Equal(taken ? 0 : 1, ctx.Counters().GetValueOrDefault("detectionsGivenUp"));
+            // Counted a moment after the refusal, so it is waited for.
+            if (!taken) Assert.True(await WaitAsync(() => ctx.Counters().GetValueOrDefault("detectionsGivenUp") == 1, 30000));
             Pass(3);
             Assert.True(await WaitAsync(() => asked.Count(k => k.Value == 2) == (taken ? 201 : 200), 30000));
             Assert.Equal(taken ? 2 : 1, asked[5000]);
+            Assert.Equal(taken ? 0 : 1, ctx.Counters().GetValueOrDefault("detectionsGivenUp"));
         });
     }
 
