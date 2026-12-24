@@ -129,6 +129,11 @@ public static class BuiltinRuleText
             "A program that does not own the store opened a file where a browser, chat app or wallet keeps saved passwords, cookies or keys (Login Data, Local State, logins.json, key4.db and similar). Only the owning program has a reason to read it. Check the parent process and who signed the program. Counted at most once per file per process.",
             "Backup tools, browser-profile migration tools, password-manager importers and antivirus scans read these files for a living."),
 
+        ["builtin-short-name-flood"] = E(
+            "Many short file names at once",
+            "Windows keeps a second, short name for many files, such as LOGIND~1 for Login Data. The rules know the long names, so BruceEDR looks the long name up. This program opened so many different short names in one moment that not all of them could be looked up. That can hide the one open that matters. Look at what else the program did.",
+            "An old installer or a tool that walks a folder by short names. On its own this stays below the warn score."),
+
         ["builtin-archive-staged"] = E(
             "Archive created in a staging folder",
             "A .zip, .7z, .rar, .tar, .gz or .cab file was created in a folder malware likes to stage in (Temp, ProgramData, Public). Attackers gather what they took into one archive so that it leaves in a single connection. Look at what is inside and what happened next. It counts once per process however many archives are made (each one is still kept for the vault), and a signed program that is not a shell, script engine or proxy program scores half.",

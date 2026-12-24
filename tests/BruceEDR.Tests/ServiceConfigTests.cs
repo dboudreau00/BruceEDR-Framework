@@ -51,13 +51,16 @@ public sealed class ServiceConfigTests : IDisposable
         public string? Task;
         /// <summary>How many more calls find the old service deleted but held open by another program (1072); after them it is gone.</summary>
         public int HeldOpen;
+        /// <summary>What schtasks answers when the watchdog task is created and when it is started.</summary>
+        public int TaskCreateCode, TaskRunCode, ServiceStartCode;
+        public readonly List<string> Reported = new();
         public readonly Notes Notes = new();
         public readonly List<string> Calls = new();
 
         public Pc(TimeSpan? deleteWait = null) => ServiceMachine.Test.Value = new ServiceMachine
         {
             DeleteWait = deleteWait ?? TimeSpan.FromSeconds(60),
-            Tool = Run, CommandLine = _ => CommandLine, Memory = Notes,
+            Tool = Run, CommandLine = _ => CommandLine, Memory = Notes, ReportError = Reported.Add,
             DefinitionFolder = Path.GetTempPath(),                      // the program folder of these tests does not exist
         };
 
@@ -79,10 +82,13 @@ public sealed class ServiceConfigTests : IDisposable
                 case "sc config" when State is null: return (1060, "");
                 case "sc config": CommandLine = After("binPath="); return (0, "");
                 case "sc start" when State == 4: return (1056, "[SC] StartService FAILED 1056:");
+                case "sc start" when ServiceStartCode != 0: return (ServiceStartCode, "");
                 case "sc start": State = 4; return (0, "");
                 case "sc stop": State = 1; return (0, "");
                 case "sc delete" when State is null: return (1060, "");
                 case "sc delete": State = null; CommandLine = null; return (0, "");
+                case "schtasks /Create" when TaskCreateCode != 0: return (TaskCreateCode, "");
+                case "schtasks /Run" when TaskRunCode != 0: return (TaskRunCode, "");
                 case "schtasks /Create": Task = File.ReadAllText(After("/XML")); return (0, "");
                 case "schtasks /Delete": Task = null; return (0, "");
                 default: return (0, "");
@@ -309,6 +315,63 @@ public sealed class ServiceConfigTests : IDisposable
         Assert.Contains("The watchdog task is created and running", said);
         Assert.Contains("could not be updated", ServiceControl.InstallSummary(Service, createRc: 5, false, 0, 0, 0, updated: true));
         Assert.Contains("updated but NOT running", ServiceControl.InstallSummary(Service, 0, false, 1053, 0, 0, updated: true));
+    }
+
+    // ------------------------------------------------------------------ a service with another name, and an install that fails
+
+    [Fact]
+    public void A_service_with_another_name_is_noted_for_the_installer_and_the_usual_one_is_not()
+    {
+        var pc = new Pc();
+        var guard = new BruceConfig();
+        guard.Service.ServiceName = "Guard";
+        Assert.Equal(0, ServiceControl.Install(guard, Beside, Exe));
+        Assert.Equal("Guard", pc.Notes.Values[ServiceConfigRecord.OtherNameValue]);
+        Assert.Equal(0, ServiceControl.Uninstall(guard));
+        Assert.Empty(pc.Notes.Values);
+
+        Assert.Equal(0, ServiceControl.Install(new BruceConfig(), Beside, Exe));
+        Assert.Empty(pc.Notes.Values);
+    }
+
+    [Theory]
+    [InlineData(5, 0, 0, true)]             // the task could not be created
+    [InlineData(0, 7, 0, true)]             // created, not started
+    [InlineData(0, 0, 1053, false)]         // the service itself did not start
+    [InlineData(5, 0, 1053, false)]         // neither works: the service is what matters
+    public void The_application_log_says_whether_the_service_or_only_its_watchdog_task_failed(int create, int run, int start, bool serviceRuns)
+    {
+        var pc = new Pc { TaskCreateCode = create, TaskRunCode = run, ServiceStartCode = start };
+        int rc = ServiceControl.Install(new BruceConfig(), Beside, Exe, out bool runs);
+        Assert.NotEqual(0, rc);
+        Assert.Equal(serviceRuns, runs);
+        Assert.Equal(rc, ServiceControl.ReportInstall(rc, serviceRuns: runs));
+        string text = Assert.Single(pc.Reported);
+        Assert.Equal(serviceRuns, text.Contains("is installed and running, but its watchdog task", StringComparison.Ordinal));
+        Assert.Equal(!serviceRuns, text.Contains("may not be monitoring this PC", StringComparison.Ordinal));
+        Assert.Contains($"exit code {rc}", text);
+        Assert.Contains("BruceEDR.exe --install", text);
+    }
+
+    [Fact]
+    public void An_install_that_fails_is_written_to_the_application_log_and_one_that_works_is_not()
+    {
+        var written = new List<string>();
+        ServiceMachine.Test.Value = new ServiceMachine { ReportError = written.Add };
+        Assert.Equal(0, ServiceControl.ReportInstall(0));
+        Assert.Empty(written);
+        Assert.Equal(2, ServiceControl.ReportInstall(2, "bruce.config.json line 4 is not valid."));
+        string text = Assert.Single(written);
+        Assert.Contains("exit code 2", text);
+        Assert.Contains("line 4 is not valid", text);
+        Assert.Contains("BruceEDR.exe --install", text);
+
+        ServiceMachine.Test.Value = new ServiceMachine { ReportError = _ => throw new InvalidOperationException("the log is full") };
+        Assert.Equal(5, ServiceControl.ReportInstall(5));                       // never a second failure
+        string program = File.ReadAllText(TeachingFixtures.RepoFile("Program.cs"));
+        Assert.Contains("ServiceControl.ReportInstall(2, unusableConfig)", program);
+        Assert.Contains("int rc = ServiceControl.ReportInstall(", program);
+        Assert.Contains("serviceRuns: serviceRuns)", program);
     }
 
     // ------------------------------------------------------------------ the package and the command line agree

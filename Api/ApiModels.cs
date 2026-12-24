@@ -431,7 +431,7 @@ public static class OwaspApi
 /// <summary>
 /// Guard rails for outbound requests. API Studio is a diagnostic tool for APIs the
 /// operator owns, so by default it will not send anything until a host is
-/// explicitly allowed, and it refuses state-changing verbs unless asked.
+/// explicitly allowed, and it sends only verbs that read unless asked.
 /// </summary>
 public sealed record ApiSafetyPolicy
 {
@@ -444,7 +444,7 @@ public sealed record ApiSafetyPolicy
 
     /// <summary>Host names (or <c>*</c>) this policy permits. Empty means nothing is allowed.</summary>
     public IReadOnlyCollection<string> AllowedHosts { get; init; } = Array.Empty<string>();
-    /// <summary>Allow POST/PUT/PATCH/DELETE. Off by default: read-only probing is the safe default.</summary>
+    /// <summary>Allow every verb that is not in <see cref="ReadingMethods"/>. Off by default: read-only probing is the safe default.</summary>
     public bool AllowMutatingMethods { get; init; }
     /// <summary>Allow plain http:// targets. Off by default outside loopback.</summary>
     public bool AllowInsecureHttp { get; init; }
@@ -462,8 +462,14 @@ public sealed record ApiSafetyPolicy
     /// </summary>
     public string FileBodyRoot { get; init; } = "";
 
-    private static readonly HashSet<string> Mutating =
-        new(StringComparer.OrdinalIgnoreCase) { "POST", "PUT", "PATCH", "DELETE" };
+    /// <summary>
+    /// The verbs HTTP registers as safe that a diagnostic client has a use for. A list of the ones that only read, because an
+    /// imported request can carry any word: PURGE, MOVE, MKCOL or PROPPATCH change things, and an unknown verb may.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> ReadingMethods = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "GET", "HEAD", "OPTIONS", "TRACE", "PROPFIND", "REPORT", "SEARCH"
+    };
 
     /// <summary>
     /// Whether a RESOLVED address may be connected to. The host allowlist is checked
@@ -508,7 +514,7 @@ public sealed record ApiSafetyPolicy
     /// <summary>Returns null when the request is permitted, or the refusal reason.</summary>
     public string? Refuse(string method, Uri uri)
     {
-        if (Mutating.Contains(method) && !AllowMutatingMethods)
+        if (!AllowMutatingMethods && !ReadingMethods.Contains(method))
             return $"{method} is blocked: enable allowMutatingMethods to send state-changing requests";
 
         bool loopback = uri.IsLoopback;

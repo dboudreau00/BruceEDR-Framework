@@ -55,6 +55,8 @@ public sealed class ForwarderTests : IDisposable
 
         public int Port { get; }
         public string[] Lines { get { lock (_lines) return _lines.ToArray(); } }
+        private int _connections;
+        public int Connections => Volatile.Read(ref _connections);
 
         private async Task Loop()
         {
@@ -62,6 +64,7 @@ public sealed class ForwarderTests : IDisposable
             {
                 TcpClient client;
                 try { client = await _listener.AcceptTcpClientAsync(); } catch { return; }
+                Interlocked.Increment(ref _connections);
                 _ = Task.Run(async () =>
                 {
                     using (client)
@@ -245,7 +248,7 @@ public sealed class ForwarderTests : IDisposable
         Assert.Contains("403", status.LastProblem);
         string everything;
         lock (backend.Events)
-            everything = rig.LogText() + File.ReadAllText(rig.Paths.StatusFile("forwarder")) + rig.Out + string.Join("\n", backend.Events.Select(e => e.Event.Message));
+            everything = rig.LogText() + LiveConfig.ReadLog(rig.Paths.StatusFile("forwarder")) + rig.Out + string.Join("\n", backend.Events.Select(e => e.Event.Message));
         Assert.DoesNotContain(Secret, everything);
         (string Companion, BruceEvent Event) failing;
         lock (backend.Events) failing = Assert.Single(backend.Events, e => e.Event.Level == "ERROR");
@@ -466,7 +469,7 @@ public sealed class ForwarderTests : IDisposable
         WriteConfig(Telemetry(syslog: syslog, webhook: web));              // switch both on
         Assert.True(await WaitAsync(() => rig.Status().Status?.Detail?.Contains("syslog tcp") == true, 10000), rig.LogText());
         rig.Hub.Emit(Event(2));
-        Assert.True(await WaitAsync(() => syslog.Lines.Length == 1 && web.Requests.Length == 1, 10000), $"syslog {syslog.Lines.Length} webhook {web.Requests.Length}\n{rig.LogText()}\n{string.Join(',', rig.Status().Status!.Counters)} | {rig.Status().Status!.LastProblem}");
+        Assert.True(await WaitAsync(() => syslog.Lines.Length == 1 && web.Requests.Length == 1, 10000), $"syslog {syslog.Lines.Length} webhook {web.Requests.Length}\n{rig.LogText()}\n{(rig.Status().Status is { } st ? string.Join(',', st.Counters) + " | " + st.LastProblem : "no status file at this moment")}");
         Assert.Contains("event number 2", syslog.Lines[0]);
         Assert.Contains("outputs rebuilt", rig.LogText());
 
@@ -478,6 +481,106 @@ public sealed class ForwarderTests : IDisposable
         Assert.Single(syslog.Lines);
         // What the old sinks had sent before the change still counts in the totals.
         Assert.True(await WaitAsync(() => rig.Counter("webhookSent") == 2 && rig.Counter("syslogSent") == 1, 5000));
+    }
+
+    [Fact]
+    public async Task Only_the_output_whose_settings_changed_is_made_again()
+    {
+        using var syslog = new LineCatcher();
+        using var web = new OutputsTests.HttpCatcher(_ => (503, "Busy", "later"));
+        string path = WriteConfig(Telemetry(syslog: syslog, webhook: web));
+        var rig = NewRig(path);
+        rig.Start();
+        Assert.True(await rig.ReadyAsync());
+        rig.Hub.Emit(Event(1));
+        Assert.True(await WaitAsync(() => syslog.Lines.Length == 1, 30000));
+
+        // A setting that has nothing to do with the outputs.
+        File.WriteAllText(path, JsonSerializer.Serialize(new { telemetry = Telemetry(syslog: syslog, webhook: web), detection = new { warnThreshold = 41 } }));
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
+        await Task.Delay(500);                                             // several looks at the file (every 100 ms)
+        rig.Hub.Emit(Event(2));
+        Assert.True(await WaitAsync(() => syslog.Lines.Length == 2, 30000));
+        Assert.Equal(1, syslog.Connections);
+        Assert.DoesNotContain("outputs rebuilt", rig.LogText());
+
+        // The webhook's settings: syslog keeps its connection.
+        using var other = new OutputsTests.HttpCatcher();
+        WriteConfig(Telemetry(syslog: syslog, webhook: other));
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
+        Assert.True(await WaitAsync(() => rig.LogText().Contains("outputs rebuilt"), 30000));
+        rig.Hub.Emit(Event(3));
+        Assert.True(await WaitAsync(() => syslog.Lines.Length == 3 && other.Requests.Length >= 1, 30000));
+        Assert.Equal(1, syslog.Connections);
+        Assert.DoesNotContain("unconfirmed", rig.LogText());
+    }
+
+    [Fact]
+    public async Task Syslog_without_a_server_name_sends_nothing_and_says_so()
+    {
+        var rig = NewRig(WriteConfig(new { format = "native", syslog = new { enabled = true, host = "", port = 514, protocol = "udp" } }));
+        rig.Start();
+        Assert.True(await rig.ReadyAsync());
+        rig.Hub.Emit(Event(1));
+        Assert.True(await WaitAsync(() => rig.Counter("received") == 1, 30000));
+        Assert.True(await WaitAsync(() => rig.Status().Status?.LastProblem?.Contains("telemetry.syslog.host is empty") == true, 30000), rig.LogText());
+        Assert.Equal(CompanionStates.Degraded, rig.Status().Status!.State);
+        Assert.Equal(0, rig.Counter("syslogSent"));
+    }
+
+    [Fact]
+    public async Task A_login_in_the_webhook_address_signs_in_and_is_shown_nowhere()
+    {
+        const string password = "S3cret" + "Pass%40w0rd";
+        int answers = 0;
+        using var web = new OutputsTests.HttpCatcher(_ => Interlocked.Increment(ref answers) == 1 ? (200, "OK", "{}") : (500, "Error", "bad"));
+        string url = $"http://elastic:{password}@127.0.0.1:{web.Port}/bruce/_doc?api_key=q" + "ueryS3cret";
+        string path = WriteConfig(new { format = "native", webhook = new { enabled = true, url } });
+        var rig = NewRig(path);
+        rig.Start();
+        Assert.True(await rig.ReadyAsync());
+        rig.Hub.Emit(Event(1));
+        Assert.True(await WaitAsync(() => web.Requests.Length == 1, 30000));
+        Assert.Contains("Authorization: Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("elastic:S3cret" + "Pass@w0rd")), web.Requests[0]);
+        Assert.Contains("api_key=q" + "ueryS3cret", web.Requests[0]);
+        rig.Hub.Emit(Event(2));
+        Assert.True(await WaitAsync(() => rig.Backend.Events.Any(e => e.Event.Message.Contains("is failing")), 30000));
+
+        var report = new StringWriter();
+        BruceEDR.Hosting.OutputsCommandLine.Test(path, report, _ => null, json: true, _dir);
+        var doctor = new StringWriter();
+        ForwarderDoctor.Run(doctor, path, _dir, _ => null, _ => null, rig.Paths, _ => null);
+        string all = string.Join("\n", rig.Backend.Events.Select(e => JsonSerializer.Serialize(e.Event))) + rig.LogText() + rig.Out + report + doctor +
+                     LiveConfig.ReadLog(rig.Paths.StatusFile("forwarder"));
+        foreach (string hidden in new[] { "S3cret" + "Pass", "ueryS3cret", "elastic" }) Assert.DoesNotContain(hidden, all);
+        Assert.Contains($"http://127.0.0.1:{web.Port}", all);
+        Assert.Contains("secretHeader", doctor.ToString());               // and it says where a login belongs
+    }
+
+    [Fact]
+    public async Task A_new_secret_makes_the_webhook_again_and_leaves_syslog_alone()
+    {
+        using var syslog = new LineCatcher();
+        using var web = new OutputsTests.HttpCatcher();
+        string file = Path.Combine(_dir, "webhook.secret"), first = "first-" + "value", second = "second-" + "value";
+        File.WriteAllText(file, first);
+        var rig = NewRig(WriteConfig(new
+        {
+            format = "native", syslog = new { enabled = true, host = "127.0.0.1", port = syslog.Port, protocol = "tcp" },
+            webhook = new { enabled = true, url = web.Url(), secretHeader = "Authorization", secretPrefix = "Bearer ", secretFile = file }
+        }));
+        rig.Start();
+        Assert.True(await rig.ReadyAsync());
+        rig.Hub.Emit(Event(1));
+        Assert.True(await WaitAsync(() => web.Requests.Length == 1 && syslog.Lines.Length == 1, 30000), rig.LogText());
+        File.WriteAllText(file, second);
+        Assert.True(await WaitAsync(() => rig.LogText().Contains("outputs rebuilt"), 30000));
+        rig.Hub.Emit(Event(2));
+        Assert.True(await WaitAsync(() => web.Requests.Length == 2 && syslog.Lines.Length == 2, 30000));
+        Assert.Contains("Bearer " + second, web.Requests[1]);
+        Assert.Equal(1, syslog.Connections);
+        Assert.DoesNotContain(first, rig.LogText());
+        Assert.DoesNotContain(second, rig.LogText());
     }
 
     [Fact]
@@ -737,17 +840,19 @@ public sealed class ForwarderTests : IDisposable
         foreach (var f in new[] { CompanionFreshness.Missing, CompanionFreshness.Stale, CompanionFreshness.Damaged })
         {
             string m = ForwarderNotice.Message(syslogOn, Reading(f))!;
-            Assert.Contains("syslog (telemetry) is sent by the Forwarder companion, which is not running", m);
-            Assert.Contains("BruceEDR.Forwarder.exe --install", m);
+            // An installed one that stands still is to be started; "add the feature" is for a PC that does not have it.
+            bool installed = f == CompanionFreshness.Stale;
+            Assert.Contains("syslog (telemetry) is sent by the Forwarder companion, which is " + (installed ? "installed and " : "") + "not running", m);
+            Assert.Contains(installed ? "sc start BruceEDRForwarder" : "BruceEDR.Forwarder.exe --install", m);
         }
         Assert.Contains("webhook (telemetry) is sent", ForwarderNotice.Message(webhookOn, Reading(CompanionFreshness.Missing))!);
         Assert.Contains("syslog and webhook (telemetry) are sent", ForwarderNotice.Message(
             new TelemetryConfig { Syslog = syslogOn.Syslog, Webhook = webhookOn.Webhook }, Reading(CompanionFreshness.Missing))!);
 
         var lines = new List<string>();
-        ForwarderNotice.Log(syslogOn, lines.Add, () => throw new IOException("status folder gone"));      // a notice never stops the engine
+        ForwarderNotice.Start(() => syslogOn, lines.Add, () => throw new IOException("status folder gone"));      // a notice never stops the engine
         Assert.Empty(lines);
-        ForwarderNotice.Log(syslogOn, lines.Add, () => Reading(CompanionFreshness.Missing));
+        ForwarderNotice.Start(() => syslogOn, lines.Add, () => Reading(CompanionFreshness.Missing));
         Assert.Single(lines);
     }
 

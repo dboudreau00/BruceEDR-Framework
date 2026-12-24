@@ -63,6 +63,8 @@ public enum LaunchMode
     Purge,
     /// <summary>--vault list | --vault restore &lt;id&gt; [--force]: the quarantine vault while no engine runs.</summary>
     Vault,
+    /// <summary>--audit-ack: accept a lost or damaged head anchor of the audit log, with or without a running engine.</summary>
+    AuditAck,
     /// <summary>
     /// The arguments are not something BruceEDR understands: an option it does not have, an option that needs a
     /// value and has none, or two commands that cannot both run. Nothing is started; <see cref="LaunchModes.Problem"/> says why.
@@ -93,6 +95,7 @@ public static class LaunchModes
         if (Has(args, "--doctor")) return LaunchMode.Doctor;
         if (Has(args, "--purge")) return LaunchMode.Purge;
         if (Has(args, "--vault")) return LaunchMode.Vault;
+        if (Has(args, "--audit-ack")) return LaunchMode.AuditAck;
         if (Has(args, "--scout-test")) return LaunchMode.ScoutTest;
         if (Has(args, "--scout-set-password")) return LaunchMode.ScoutSetPassword;
         if (Has(args, "--scout-unlock")) return LaunchMode.ScoutUnlock;
@@ -123,7 +126,7 @@ public static class LaunchModes
 
     private static readonly string[] Commands =
     {
-        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor", "--purge",
+        "--selftest", "--install", "--uninstall", "--watchdog", "--cleanup", "--doctor", "--purge", "--audit-ack",
         "--scout-set-password", "--scout-unlock", "--scout-ack-commands", "--scout-ack-poweroff",
         "--security-products",
         "--test-outputs", "--set-webhook-secret",

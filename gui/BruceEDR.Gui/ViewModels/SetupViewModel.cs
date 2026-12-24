@@ -585,14 +585,20 @@ public sealed class SetupViewModel : ViewModelBase
         if (!IsDirty) return true;
         try
         {
-            var onDisk = ConfigLoader.Load(_configPath);
-            onDisk.Response.Mode = Enforce ? ResponseModes.Enforce : ResponseModes.Monitor;
+            // A mistake in a Scout rule stays as typed, and Start runs without that rule: it must not keep the PC from being monitored.
+            var onDisk = ConfigLoader.LoadToEdit(_configPath, BruceConfig.ScoutRulesSetting);
+            // Only what was chosen here: the file may have been corrected or changed since this page read it, and a page that still
+            // shows "monitor" must not turn an enforcing PC off by saving something else.
+            if (Enforce != _loadedEnforce) onDisk.Response.Mode = Enforce ? ResponseModes.Enforce : ResponseModes.Monitor;
             // The scan's proposals only once they were seen (the review page, or the tick on the set-up page): until then they are
             // left out and stay proposed.
-            onDisk.Allowlist.Publishers = _proposal.ToSave(Publishers);
-            onDisk.Detection.WarnThreshold = WarnThreshold;
-            onDisk.Detection.QuarantineThreshold = QuarantineThreshold;
-            onDisk.Detection.Profile = Profile;
+            if (!_proposal.ToSave(Publishers).SequenceEqual(SplitLines(_loadedPublishers))) onDisk.Allowlist.Publishers = _proposal.ToSave(Publishers);
+            if (WarnThreshold != _loadedWarn || QuarantineThreshold != _loadedQuarantine)
+            {
+                onDisk.Detection.WarnThreshold = WarnThreshold;
+                onDisk.Detection.QuarantineThreshold = QuarantineThreshold;
+            }
+            if (Profile != _loadedProfile) onDisk.Detection.Profile = Profile;
 
             if (HasBaselineChanges && BaselineItems.Count > 0)
             {

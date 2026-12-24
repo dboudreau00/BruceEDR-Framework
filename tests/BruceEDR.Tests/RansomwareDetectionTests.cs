@@ -107,6 +107,8 @@ public sealed class RansomwareDetectionTests
     [InlineData("vssadmin.exe", "vssadmin delete shadows /for=c: /shadow={6f8b3c2a-1111-2222-3333-444455556666}", ShadowRule)]
     [InlineData("wmic.exe", "wmic.exe shadowcopy delete /nointeractive", ShadowRule)]
     [InlineData("wmic.exe", "wmic shadowcopy where \"ID='{6f8b3c2a}'\" delete", ShadowRule)]
+    [InlineData("wmic.exe", "wmic path win32_shadowcopy delete", ShadowRule)]
+    [InlineData("wmic.exe", "wmic /namespace:\\\\root\\cimv2 path Win32_ShadowCopy where \"ID like '%'\" delete", ShadowRule)]
     [InlineData("powershell.exe", "powershell.exe -Command \"Get-WmiObject Win32_Shadowcopy | ForEach-Object { $_.Delete() }\"", ShadowRule)]
     [InlineData("powershell.exe", "powershell.exe -NoProfile -Command \"Get-CimInstance Win32_ShadowCopy | Remove-CimInstance\"", ShadowRule)]
     [InlineData("pwsh.exe", "pwsh.exe -c \"Remove-CimInstance -InputObject (Get-CimInstance Win32_ShadowCopy)\"", ShadowRule)]
@@ -136,6 +138,7 @@ public sealed class RansomwareDetectionTests
     [InlineData("vssadmin.exe", "vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=401MB")]   // not covered: docs/FIRST_RULE.md writes it
     [InlineData("wmic.exe", "wmic.exe shadowcopy call create Volume=C:\\")]
     [InlineData("wmic.exe", "wmic.exe shadowcopy list brief")]
+    [InlineData("wmic.exe", "wmic path win32_shadowcopy get id,installdate")]
     [InlineData("powershell.exe", "powershell.exe -Command \"Get-CimInstance Win32_ShadowCopy | Select-Object ID, InstallDate\"")]
     [InlineData("wbadmin.exe", "wbadmin.exe get versions")]
     [InlineData("wbadmin.exe", "wbadmin.exe delete systemstatebackup -keepVersions:3 -quiet")]

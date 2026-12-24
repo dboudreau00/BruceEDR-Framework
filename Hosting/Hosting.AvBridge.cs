@@ -17,6 +17,21 @@ public sealed partial class Composition
     /// </summary>
     internal void LogAvBridgeNotice() => _avBridgeNotice = AvBridgeNotice.Start(() => Config.Integrations, Log.Info);
 
+    /// <summary>The Forwarder notice's look again after the grace time, while it is pending; <see cref="Dispose"/> ends it.</summary>
+    private IDisposable? _forwarderNotice;
+
+    /// <summary>
+    /// The same for syslog and the webhook, which the Forwarder companion sends: said at the start and after each reload that wants one of
+    /// them. An installed Forwarder gets the same time to start, because its service starts after the core's at boot.
+    /// </summary>
+    private void LogForwarderNotice()
+    {
+        var before = _forwarderNotice;
+        _forwarderNotice = null;
+        before?.Dispose();
+        _forwarderNotice = Telemetry.ForwarderNotice.Start(() => Config.Telemetry, Log.Info);
+    }
+
     /// <summary>
     /// The playbook action ScanWithAntivirus: asks the connected antivirus bridge to scan the program file of this process. The scan runs
     /// in the bridge, on its own thread, and the answer comes back as an event and, for a detection, as points through the hub. With no

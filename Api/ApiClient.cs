@@ -6,6 +6,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using BruceEDR.Analysis;
 using BruceEDR.Core;
 
 namespace BruceEDR.Api;
@@ -119,6 +120,12 @@ public sealed class ApiClient : IApiClient
     /// Windows needs about ten seconds to say so, and every request would wait for that.
     /// </summary>
     internal TimeSpan ProxiedLookup { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// How long the name a proxied redirect leads to may take before the hop is refused. Longer than
+    /// <see cref="ProxiedLookup"/>: the server chose this name, and the wait is past the time Windows takes to say a name does not exist.
+    /// </summary>
+    internal TimeSpan ProxiedRedirectLookup { get; init; } = TimeSpan.FromSeconds(15);
 
     public ApiClient(ApiSafetyPolicy policy, IClock? clock = null)
     {
@@ -237,7 +244,8 @@ public sealed class ApiClient : IApiClient
         // right request, and would also share connections (and therefore TLS sessions)
         // across targets, which is exactly what we are trying to observe.
         Uri? proxy = null;   // the proxy of the hop being sent, null when it goes direct
-        using var handler = CreateHandler(tls, () => proxy);
+        var reach = new HopReach();
+        using var handler = CreateHandler(tls, () => proxy, reach);
         using var http = new HttpClient(handler, disposeHandler: false)
         {
             // Timing is owned by the linked CTS above so a timeout is reported as a
@@ -296,9 +304,18 @@ public sealed class ApiClient : IApiClient
 
                 (method, sendBody) = RedirectMethod(method, status, sendBody);
 
+                // Where the operator's own request went. Behind a proxy that address is not seen here, so only an address
+                // that is local or internal as written counts.
+                if (hop == 0)
+                    reach.StartedInside = proxy is null ? reach.ConnectedInside : IsInsideAsWritten(uri);
+                reach.PublicOnly = !reach.StartedInside;
+
                 // Re-check every hop. Following a redirect blindly is how a diagnostic
                 // client gets turned into an SSRF pivot onto an internal host.
-                string? hopRefusal = _policy.Refuse(method, next);
+                string? hopRefusal = _policy.Refuse(method, next) ??
+                    (reach.PublicOnly
+                        ? await InwardRefusalAsync(next, ProxyFor(next) is not null, linked.Token).ConfigureAwait(false)
+                        : null);
                 if (hopRefusal is not null)
                 {
                     chain.Add(next.AbsoluteUri);
@@ -402,6 +419,45 @@ public sealed class ApiClient : IApiClient
         return found is { Length: > 0 } && _policy.FilterResolved(found, ApiSafetyPolicy.IsLoopbackHostName(url.IdnHost)).Length == 0
             ? RefusedAddresses(url.IdnHost)
             : null;
+    }
+
+    /// <summary>
+    /// What one request has reached. The operator chose the first address; a later one is chosen by the server that redirects,
+    /// so a request that started on a public host may not be sent on to this PC or an internal address.
+    /// </summary>
+    private sealed class HopReach
+    {
+        /// <summary>The address the last socket was opened to is loopback, link-local or private.</summary>
+        public bool ConnectedInside;
+        public bool StartedInside;
+        /// <summary>From here on a socket may only be opened to a public address.</summary>
+        public bool PublicOnly;
+    }
+
+    private const string InwardRedirect = "a public host may not redirect to this PC or to an internal address";
+
+    private static bool IsInsideAsWritten(Uri url) =>
+        ApiSafetyPolicy.IsLoopbackHostName(url.IdnHost) ||
+        (IPAddress.TryParse(url.IdnHost.Trim('[', ']'), out var literal) && GeoIpDatabase.IsPrivate(literal));
+
+    /// <summary>
+    /// Why a redirect's target may not be followed from a public host, or null. A direct hop is refused only when every address
+    /// of the name is inside: one host may well have both kinds (split DNS, a local IPv6 record), and the socket check drops the
+    /// inside ones when it connects, also for a name that answers differently by then. A proxy opens the socket itself, so for a
+    /// proxied hop one inside address, or no answer in time, is enough. A name that does not exist here is left to the proxy.
+    /// </summary>
+    private async Task<string?> InwardRefusalAsync(Uri url, bool proxied, CancellationToken ct)
+    {
+        if (IsInsideAsWritten(url)) return InwardRedirect;
+        var lookup = LookUpAsync(url.IdnHost, ct);
+        if (await Task.WhenAny(lookup, Task.Delay(proxied ? ProxiedRedirectLookup : ProxiedLookup, ct)).ConfigureAwait(false) != lookup)
+        {
+            ct.ThrowIfCancellationRequested();
+            return proxied ? "the address of the redirect target was not looked up in time, so it cannot be checked" : null;
+        }
+
+        if (await lookup.ConfigureAwait(false) is not { Length: > 0 } found) return null;
+        return (proxied ? found.Any(GeoIpDatabase.IsPrivate) : found.All(GeoIpDatabase.IsPrivate)) ? InwardRedirect : null;
     }
 
     private static string RefusedAddresses(string host) =>
@@ -1130,7 +1186,7 @@ public sealed class ApiClient : IApiClient
         }
     }
 
-    private SocketsHttpHandler CreateHandler(TlsCapture capture, Func<Uri?> proxyOfThisHop)
+    private SocketsHttpHandler CreateHandler(TlsCapture capture, Func<Uri?> proxyOfThisHop, HopReach? reach = null)
     {
         var handler = new SocketsHttpHandler
         {
@@ -1153,6 +1209,12 @@ public sealed class ApiClient : IApiClient
                                string.Equals(ep.Host.Trim('[', ']'), proxy.IdnHost.Trim('[', ']'), StringComparison.OrdinalIgnoreCase);
                 IPAddress[] permitted = isProxy ? found : _policy.FilterResolved(found, ApiSafetyPolicy.IsLoopbackHostName(ep.Host));
                 if (permitted.Length == 0) throw new HttpRequestException(RefusedAddresses(ep.Host));
+                if (!isProxy && reach is { PublicOnly: true })
+                {
+                    permitted = permitted.Where(a => !GeoIpDatabase.IsPrivate(a)).ToArray();
+                    if (permitted.Length == 0)
+                        throw new HttpRequestException($"blocked by API safety policy: redirect to '{ep.Host}' refused ({InwardRedirect})");
+                }
 
                 Exception? last = null;
                 foreach (var addr in permitted)
@@ -1161,6 +1223,7 @@ public sealed class ApiClient : IApiClient
                     try
                     {
                         await socket.ConnectAsync(new IPEndPoint(addr, ep.Port), ct).ConfigureAwait(false);
+                        if (!isProxy && reach is not null) reach.ConnectedInside = GeoIpDatabase.IsPrivate(addr);
                         return new NetworkStream(socket, ownsSocket: true);
                     }
                     catch (Exception ex) { last = ex; socket.Dispose(); }
@@ -1197,10 +1260,11 @@ public sealed class ApiClient : IApiClient
     private static IReadOnlyList<ApiKeyValue> FlattenHeaders(HttpResponseMessage response)
     {
         var list = new List<ApiKeyValue>();
-        foreach (var h in response.Headers)
+        // Unparsed, so a report shows each line as the server sent it and not as .NET would split it.
+        foreach (var h in response.Headers.NonValidated)
             foreach (var v in h.Value)
                 list.Add(ApiKeyValue.Of(h.Key, v));
-        foreach (var h in response.Content.Headers)
+        foreach (var h in response.Content.Headers.NonValidated)
             foreach (var v in h.Value)
                 list.Add(ApiKeyValue.Of(h.Key, v));
         return list;

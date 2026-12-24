@@ -96,6 +96,7 @@ public sealed class ScoutService : IScoutService
             problems.Add("no unlock password is set, so armed rules with a step only an unlock can undo run as dry runs");
         if (cfg.Scout.AllowCustomCommands && !ack) problems.Add("custom commands are switched on in the config but not acknowledged, so RunCommand steps are skipped");
         if (_paths.LockProblem() is { } squatted) problems.Add(squatted);
+        problems.AddRange(ScoutValidation.ModeFallbacks(issues));
         if (fresh) problems.AddRange(statusFile!.Status!.Problems.Where(p => !problems.Contains(p)));
         string mode = ScoutValidation.CanonicalMode(cfg.Scout.Mode, ScoutModes.Off);
         int armed = rules.Count(r => ScoutPlanner.EffectiveMode(cfg.Scout, r) == ScoutModes.Armed);
@@ -121,7 +122,8 @@ public sealed class ScoutService : IScoutService
             CustomCommandsActive = (running?.CustomCommandsSwitch ?? cfg.Scout.AllowCustomCommands) && ack && (running?.AllowHostActions ?? cfg.Scout.AllowHostActions),
             PowerOffAcknowledged = new ScoutPowerOffAckStore(_paths).IsAcknowledged, PowerOffOverrideRules = ScoutValidation.OverrideRules(cfg.Scout),
             PowerOffHeldBack = new ScoutBootLoop(_paths).Held().Select(ScoutBootLoop.Banner).ToArray(),
-            HostActionRunsLastHour = history.Count(r => now - r.TriggeredUtc < TimeSpan.FromHours(1) && ScoutHistoryStore.CountsAgainstCap(r)),
+            // The running Scout counts with a clock that is never set back; the dates in the history are all there is without one.
+            HostActionRunsLastHour = running?.HostActionRunsLastHour ?? history.Count(r => ScoutHistoryStore.AgeInCap(r, now) is not null),
             MaxHostActionRunsPerHour = running?.MaxHostActionRunsPerHour ?? cfg.Scout.MaxHostActionRunsPerHour,
             Lockdown = lockdown, LastRun = history.FirstOrDefault(), UnlockRetryAfterSeconds = _unlock.RetryAfterSeconds(now), Problems = problems
         };
@@ -141,6 +143,7 @@ public sealed class ScoutService : IScoutService
         return "no engine is running: " + reading.Freshness switch
         {
             CompanionFreshness.Missing => "the Scout companion (BruceEDR.Scout.exe) is not installed or has never run; run the BruceEDR installer again and add the Scout feature",
+            CompanionFreshness.Fresh when ScoutShared.CompanionProblem(reading) is { } said => "the Scout companion runs but does nothing: " + said,
             CompanionFreshness.Fresh => "the Scout companion is running but has not reported its state yet; wait half a minute",
             _ => "the Scout companion (the BruceEDRScout service) is not running; start it, or check 'BruceEDR.Scout.exe --doctor'"
         };

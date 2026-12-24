@@ -363,6 +363,14 @@ public sealed class ScoutStepRow : ScoutObservable
 
     private string SessionsDefault => _action == ScoutActions.MessageUser ? ScoutSessions.All : ScoutSessions.Owner;
 
+    /// <summary>A command was typed or chosen: the page lists the folder again, since the script may have been put there just now.</summary>
+    internal Action? CommandCommitted { get; set; }
+
+    /// <summary>RunCommand names a file of the scout\commands folder that was not in it when the folder was last listed.</summary>
+    internal bool CommandNotListed
+        => _action == ScoutActions.RunCommand && _command is not null && _command.IndexOfAny(new[] { '\\', '/', ':' }) < 0
+           && !CommandFiles.Any(f => string.Equals(f.Name, _command, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>RunCommand: a bare file name from the scout\commands folder, or a full path.</summary>
     public string CommandText
     {
@@ -377,18 +385,26 @@ public sealed class ScoutStepRow : ScoutObservable
             OnPropertyChanged(nameof(CommandVerdict));
             OnPropertyChanged(nameof(CommandVerdictSafe));
             Touch();
+            if (next is not null) CommandCommitted?.Invoke();
         }
     }
 
-    /// <summary>RunCommand: one argument per line. They are passed one by one, never joined into a command line.</summary>
+    /// <summary>
+    /// RunCommand: one argument per line. They are passed one by one, never joined into a command line. Enter after the last one is not
+    /// an argument: empty lines at the end are dropped. One in the middle stays, and so does an empty argument the file already has.
+    /// </summary>
     public string ArgumentsText
     {
         get => _arguments is null ? "" : string.Join(Environment.NewLine, _arguments);
         set
         {
+            if ((value ?? "") == ArgumentsText) return;
             string[]? next = string.IsNullOrEmpty(value)
                 ? null
                 : value.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
+            int kept = next?.Length ?? 0;
+            while (kept > 0 && next![kept - 1].Length == 0) kept--;
+            next = kept == 0 ? null : next![..kept];
             if (next is null ? _arguments is null : _arguments is not null && _arguments.SequenceEqual(next)) return;
             _arguments = next;
             OnPropertyChanged();
@@ -437,6 +453,8 @@ public sealed class ScoutStepRow : ScoutObservable
 
     internal void SetCommandFiles(IReadOnlyList<ScoutCommandFile> files)
     {
+        // Rebuilt only when it changed: leaving the box to click a file in the list commits the text first, and the click would be lost.
+        if (CommandFiles.SequenceEqual(files)) return;
         CommandFiles.Clear();
         foreach (var f in files) CommandFiles.Add(f);
         OnPropertyChanged(nameof(HasCommandFiles));

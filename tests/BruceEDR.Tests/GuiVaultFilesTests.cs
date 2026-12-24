@@ -89,6 +89,41 @@ public sealed class GuiVaultFilesTests : IDisposable
     }
 
     [Fact]
+    public async Task Files_Moved_After_The_Row_Was_Selected_Appear_And_The_Section_Stays_With_What_The_Restore_Did()
+    {
+        var (vault, _) = NewVault();
+        using var __ = vault;
+        var access = new EngineVault(vault);
+        var question = new TaskCompletionSource<bool>();
+        var panel = new VaultFilesViewModel { Confirm = _ => question.Task };
+        var raised = new List<string?>();
+        panel.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        await panel.ShowAsync(access, Pid, T0, "BruceEDR");                   // selected when its verdict arrived
+        Assert.False(panel.HasSection);
+        string file = Staged("report.zip");
+        vault.Store(file, "staged", Pid, "tool.exe");                         // containment gets to the files afterwards
+        await panel.ShowAsync(access, Pid, T0, "BruceEDR");
+        Assert.True(panel.HasSection && panel.CanRestore);
+
+        var restoring = panel.RestoreAsync();
+        await panel.ShowAsync(access, Pid, T0, "BruceEDR");                   // the row's state changed while the question was open
+        question.SetResult(true);
+        await restoring;
+        Assert.True(File.Exists(file));
+        Assert.False(panel.HasFiles || panel.ShowRestore);
+        Assert.True(panel.HasSection);
+        Assert.Contains("restored to " + file, panel.Result);
+        Assert.Equal("No file this process staged is in the vault any more.", panel.Heading);
+        Assert.Contains(nameof(panel.HasSection), raised);
+
+        await panel.ShowAsync(access, Pid, T0, "BruceEDR");
+        Assert.True(panel.HasSection);                                        // read again: still the same process
+        await panel.ShowAsync(access, Pid, T0.AddHours(1), "BruceEDR");
+        Assert.False(panel.HasSection);                                       // the next process with that pid
+    }
+
+    [Fact]
     public async Task The_Services_Vault_Is_Read_From_Its_Manifest_Listed_And_Never_Restored_Here()
     {
         var (vault, _) = NewVault();
@@ -151,14 +186,17 @@ public sealed class GuiVaultFilesTests : IDisposable
         Assert.Contains("ReleaseCommand = new RelayCommand(ReleaseSelected,", vm);
         string service = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "MainViewModel.Service.cs"));
         Assert.Contains("VaultFiles.ReleaseOffer(files)", service);
-        Assert.Contains("if (_composition?.Vault is { } own) return new EngineVault(own);", service);   // the vault of the engine that holds it
-        Assert.Contains("return new ServiceVault(folder);", service);
+        Assert.Contains("if (_composition?.Vault is { } own) return AccessTo(own, () => new EngineVault(own));", service);   // the vault of the engine that holds it
+        Assert.Contains("return AccessTo(folder, () => new ServiceVault(folder));", service);
         Assert.Contains("defaultIndex: 0, cancelIndex: 0) == VaultFiles.RestoreIndex", service);
 
         string dash = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "DashboardView.xaml"));
         Assert.Contains("<v:VaultFilesPanel DataContext=\"{Binding DataContext.Vault, RelativeSource={RelativeSource AncestorType=UserControl}}\"/>", dash);
         string panel = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "Views", "VaultFilesPanel.xaml"));
         Assert.Contains("Command=\"{Binding RestoreCommand}\"", panel);
+        Assert.Contains("Visibility=\"{Binding HasSection, Converter={StaticResource BoolToVis}}\"", panel);
+        Assert.Contains("VaultFollowsState();", vm);
+        Assert.Contains("&& e.Pid == SelectedThreat?.Pid) _ = ShowVaultFilesAsync();", vm);
         Assert.Contains("AutomationProperties.Name=\"Restore files\"", panel);
         Assert.Contains("Visibility=\"{Binding ShowRestore, Converter={StaticResource BoolToVis}}\"", panel);
         Assert.Contains("Text=\"{Binding OriginalPath}\"", panel);

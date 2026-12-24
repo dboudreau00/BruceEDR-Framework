@@ -190,6 +190,7 @@
                     <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
                     <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -205,6 +206,7 @@
                     <Setter Property="Background" Value="{StaticResource Brush.WatchDim}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.WatchLine}"/>
                     <Setter Property="Foreground" Value="{StaticResource Brush.Watch}"/>
+                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -288,7 +290,7 @@
                             <Expander Header="How to monitor from this app instead" Margin="0,8,0,0" Foreground="{StaticResource Brush.Mist}"
                                       FontSize="{StaticResource Size.Control}" AutomationProperties.Name="How to monitor from this app instead">
                                 <TextBlock Text="{Binding Setup.ServiceNotice}" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
-                                           AutomationProperties.Name="Who is monitoring this PC"/>
+                                           AutomationProperties.Name="{Binding Setup.ServiceNotice, StringFormat='Who is monitoring this PC: {0}'}"/>
                             </Expander>
                         </StackPanel>
                     </Grid>
@@ -389,6 +391,7 @@
                                                         <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
                                                     </DataTrigger>
                                                     <DataTrigger Binding="{Binding Setup.Enforce}" Value="True">
+                                                        <Setter Property="AutomationProperties.Name" Value="Start in enforce mode"/>
                                                         <Setter Property="Content">
                                                             <Setter.Value>
                                                                 <StackPanel Orientation="Horizontal">
@@ -413,10 +416,10 @@
                                     <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="13" Foreground="{StaticResource Brush.Watch}"
                                                VerticalAlignment="Top" Margin="0,2,8,0"/>
                                     <TextBlock Text="{Binding Setup.RulesSummary}" TextWrapping="Wrap" Foreground="{StaticResource Brush.Watch}" FontSize="12"
-                                               AutomationProperties.Name="Detection rules warning"/>
+                                               AutomationProperties.Name="{Binding Setup.RulesSummary, StringFormat='Detection rules warning: {0}'}"/>
                                 </DockPanel>
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="96" Margin="0,6,0,0" Focusable="False">
-                                    <TextBlock Text="{Binding Setup.Message}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                    <TextBlock Text="{Binding Setup.Message}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"
                                                Visibility="{Binding Setup.HasMessage, Converter={StaticResource BoolToVis}}">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Body}">
@@ -512,7 +515,7 @@
                                                     BorderBrush="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}">
                                                 <TextBlock Text="{Binding Scout.StatusBarText}" Style="{StaticResource Pill.Text}"
                                                            Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
-                                                           AutomationProperties.Name="Scout status"/>
+                                                           AutomationProperties.Name="{Binding Scout.StatusBarText, StringFormat='Scout status: {0}'}"/>
                                             </Border>
                                             <TextBlock Style="{StaticResource Setup.Caption}" Margin="0,8,0,0"
                                                        Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
@@ -546,7 +549,7 @@
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock Text="Trusted publishers" Style="{StaticResource Setup.RowTitle}" AutomationProperties.HeadingLevel="Level2"/>
                                         <TextBlock Text="{Binding Setup.PublisherSummary}" Style="{StaticResource Text.Caption}" Margin="0,3,0,0"
-                                                   AutomationProperties.LiveSetting="Polite"/>
+                                                   AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                                         <TextBlock Style="{StaticResource Text.Caption}" Margin="0,3,0,0"
                                                    Text="A trusted publisher's programs get points off every score, so they need more evidence to be flagged."/>
                                     </StackPanel>
@@ -857,6 +860,7 @@
                                             <Style TargetType="Button" BasedOn="{StaticResource Chip}">
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsTrusted}" Value="True">
+                                                        <Setter Property="AutomationProperties.ItemStatus" Value="Trusted"/>
                                                         <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
                                                         <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
                                                         <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
@@ -903,7 +907,7 @@
                         </Button>
                     </HeaderedContentControl.Tag>
                     <StackPanel>
-                        <TextBlock Text="{Binding Setup.BaselineSummary}" Style="{StaticResource Text.Caption}" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding Setup.BaselineSummary}" Style="{StaticResource Text.Caption}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
 
                         <!-- Search + Filter chips -->
                         <Grid Margin="0,14,0,16" Visibility="{Binding Setup.HasBaselineItems, Converter={StaticResource BoolToVis}}">
@@ -1003,6 +1007,7 @@
                                                         <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsTrustedChoice}" Value="True">
+                                                                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                                                                     <Setter Property="Background" Value="{StaticResource Brush.SafeDim}"/>
                                                                     <Setter Property="BorderBrush" Value="{StaticResource Brush.SafeLine}"/>
                                                                     <Setter Property="Foreground" Value="{StaticResource Brush.Safe}"/>
@@ -1017,6 +1022,7 @@
                                                         <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsDefaultChoice}" Value="True">
+                                                                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                                                                     <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                                                                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
                                                                     <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
@@ -1031,6 +1037,7 @@
                                                         <Style TargetType="Button" BasedOn="{StaticResource Trust.Chip}">
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsUntrustedChoice}" Value="True">
+                                                                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                                                                     <Setter Property="Background" Value="{StaticResource Brush.ThreatDim}"/>
                                                                     <Setter Property="BorderBrush" Value="{StaticResource Brush.ThreatLine}"/>
                                                                     <Setter Property="Foreground" Value="{StaticResource Brush.Threat}"/>

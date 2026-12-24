@@ -81,7 +81,7 @@ public static class ConfigKeyCheck
             string? near = Nearest(member.Name, props.Values.Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)));
             issues.Add(new ConfigIssue(ConfigSeverity.Warning,
                 $"unknown setting '{where}' is ignored" +
-                (near is null ? "" : $" (did you mean '{near}'?)")));
+                (near is null ? "" : $" (did you mean '{near}'?)")) { Setting = where, NameMistyped = near is not null && LooksMistyped(member.Name, near) });
         }
     }
 
@@ -124,6 +124,15 @@ public static class ConfigKeyCheck
         int allowed = Math.Max(2, typed.Length / 3);
         return best is not null && bestDistance <= allowed ? best : null;
     }
+
+    /// <summary>
+    /// Whether an unknown name is sure enough a slip of <paramref name="near"/> to refuse a save that would drop it. The hint in the
+    /// warning may guess; this may not, because "note", "todo" and "date" are two letters from a setting and are people's own notes.
+    /// So a short name counts for one slip only, and one that starts like a comment ("_", "$", "/") never does.
+    /// </summary>
+    private static bool LooksMistyped(string typed, string near)
+        => !(typed.Length > 0 && typed[0] is '_' or '$' or '/')
+           && (typed.Length > 5 || Distance(typed.ToLowerInvariant(), near.ToLowerInvariant()) <= 1);
 
     // Optimal string alignment distance: insert, delete, replace, or swap two neighbours.
     private static int Distance(string a, string b)

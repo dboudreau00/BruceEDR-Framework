@@ -74,7 +74,7 @@ internal sealed class CompanionBackend : ICompanionBackend
             while (_seenOrder.Count > MaxSeen) _seen.Remove(_seenOrder.Dequeue());
         }
 
-        _p.Host.ReportExternalDetection(new ExternalDetection
+        bool queued = _p.Host.ReportExternalDetection(new ExternalDetection
         {
             Source = SourceLabel(d.Source),
             Threat = d.Summary ?? "",
@@ -84,6 +84,14 @@ internal sealed class CompanionBackend : ICompanionBackend
             Processes = new[] { (d.Pid, (DateTime?)created.Value.ToUniversalTime()) },
             TimeUtc = DateTime.UtcNow
         });
+        if (!queued)
+        {
+            // Forgotten again: the same report must be taken when it comes once more.
+            lock (_seenGate) _seen.Remove(key);
+            _p.Log.Warn($"companion {companion}: {SourceLabel(d.Source)} detection '{d.ReasonId}' for pid {d.Pid} could not be scored: the engine had no room for it " +
+                        $"({d.Points} points were not added). It is scored if it is reported again");
+            return CompanionResult.Fail("the engine is busy and had no room for it, so it was not scored; report it again") with { Again = true };
+        }
         _p.Log.Info($"companion {companion}: {SourceLabel(d.Source)} detection '{d.ReasonId}' for pid {d.Pid} passed to the engine ({d.Points} points)");
         return CompanionResult.Success("passed to the engine");
     }

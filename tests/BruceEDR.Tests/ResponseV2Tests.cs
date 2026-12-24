@@ -1628,10 +1628,10 @@ public class ResponseV2TriageCollectorTests
     public void Collect_Produces_A_Readable_Zip_For_The_Current_Process()
     {
         using var tmp = new ResponseV2TempDir();
-        string temp = Path.GetTempPath();
-        var stagingBefore = new HashSet<string>(Directory.GetDirectories(temp, "BruceEDR-triage-*"));
+        // A staging folder of its own: another copy of the suite puts its packages together in the account's temp folder at the same time.
+        string staging = tmp.Sub("staging");
 
-        var result = New().Collect(Environment.ProcessId, tmp.Root);
+        var result = new TriageCollector(new ManualClock(Fixed)) { StagingRoot = staging }.Collect(Environment.ProcessId, tmp.Root);
 
         Assert.True(result.Ok, result.Error);
         Assert.Equal("", result.Error);
@@ -1648,9 +1648,7 @@ public class ResponseV2TriageCollectorTests
         }
 
         // The staging directory must not survive: it holds incident data and disk.
-        var leftovers = Directory.GetDirectories(temp, "BruceEDR-triage-*")
-            .Where(d => !stagingBefore.Contains(d)).ToArray();
-        Assert.Empty(leftovers);
+        Assert.Empty(Directory.GetFileSystemEntries(staging));
     }
 
     [Fact]

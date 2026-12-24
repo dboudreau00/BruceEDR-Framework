@@ -754,8 +754,10 @@ internal sealed class DriverCheck : IDoctorCheck
         switch (c.System.Service(DriverService))
         {
             case DoctorServiceState.Running:
+                // Loaded is all this check can see. A driver starts empty and with blocking off until the service has set it up.
                 yield return DoctorFinding.Ok("The BruceFilter driver is loaded." +
-                    (wanted ? (c.Config.Response.IsEnforcing ? " Kernel blocking is on and the response mode is enforce, so it refuses access to the guarded stores."
+                    (wanted ? (c.Config.Response.IsEnforcing ? " Kernel blocking is on and the response mode is enforce. The driver blocks once the service has connected to it " +
+                                                               "(it looks every few minutes): the log line 'kernel enforcement ENABLED' shows that it has."
                                                              : " detection.kernelBlocking is on, but the driver only blocks in enforce mode; in monitor mode it reports.")
                             : " detection.kernelBlocking is off, so it only reports."));
                 // The driver's port admits SYSTEM only (kernel/BruceFilter/BruceFilter.c), so only the service talks to it.
@@ -979,7 +981,10 @@ internal sealed class ScoutCheck : IDoctorCheck
         if (configured)
         {
             var companion = c.System.ScoutCompanion();
-            if (companion.Running)
+            if (BruceEDR.Scout.ScoutShared.CompanionProblem(companion) is { } said)
+                yield return DoctorFinding.Warning("The Scout companion (BruceEDR.Scout.exe) is running, but no rule can fire. It says: " + said,
+                    "Put right what it names; BruceEDR.Scout.exe --doctor checks its config and what it needs.");
+            else if (companion.Running)
                 yield return DoctorFinding.Ok("The Scout companion (BruceEDR.Scout.exe) is running, so the rules above are being watched.");
             else if (companion.Freshness == BruceEDR.Companions.CompanionFreshness.Missing)
                 yield return DoctorFinding.Warning("Scout is configured but the Scout companion is not installed or has never run, so no rule can fire.",

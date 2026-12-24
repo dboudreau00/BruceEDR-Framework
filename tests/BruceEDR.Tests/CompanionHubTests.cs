@@ -171,6 +171,37 @@ public sealed class CompanionHubTests
     }
 
     [Fact]
+    public async Task A_second_copy_is_told_so_and_leaves_the_running_one_alone_but_a_dead_one_holds_no_place()
+    {
+        using var hub = NewHub();
+        using var running = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 300 127.0.0.1")
+        { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+        try
+        {
+            using var first = await RawClient.ConnectAsync(hub.PipeName);
+            await first.SendAsync(new HelloMessage { Name = "forwarder", Version = "9.9.9", Pid = running.Id });
+            Assert.Equal("welcome", (await first.ReadAsync(30000))!.Value.Type);
+
+            using var second = await RawClient.HelloAsync(hub.PipeName, "forwarder");
+            var answer = (await second.ReadAsync(30000))!.Value;
+            Assert.Equal("bye", answer.Type);
+            Assert.Contains($"pid {running.Id}", answer.Root.GetProperty("reason").GetString());
+            Assert.True(await second.ClosedAsync(30000));
+            Assert.Equal(running.Id, Assert.Single(hub.Status().Clients).Pid);
+            await first.SendAsync(new PingMessage());
+            Assert.NotNull(await first.ReadUntilAsync("pong", 30000));
+
+            // The program is gone and its end of the pipe is not closed yet: the one the service manager starts next is let in.
+            running.Kill();
+            Assert.True(running.WaitForExit(30000));
+            using var next = await RawClient.HelloAsync(hub.PipeName, "forwarder");
+            Assert.Equal("welcome", (await next.ReadAsync(30000))!.Value.Type);
+            Assert.Equal(Environment.ProcessId, Assert.Single(hub.Status().Clients).Pid);
+        }
+        finally { try { running.Kill(); } catch { } }
+    }
+
+    [Fact]
     public async Task A_command_beside_the_service_leaves_it_connected_and_both_are_heard()
     {
         var backend = new FakeBackend();

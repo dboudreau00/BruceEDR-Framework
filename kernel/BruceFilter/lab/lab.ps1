@@ -349,7 +349,16 @@ function Resume-Agent($state) {
 function Invoke-Test {
     Assert-Admin
     Assert-Package
-    if (-not (Test-FilterLoaded)) { Fail "BruceFilter is not loaded: ./lab.ps1 install" }
+    if (-not (Test-FilterLoaded)) {
+        # The driver is demand start, so a restart (the Driver Verifier steps ask for one) leaves
+        # it installed and not loaded.
+        if (-not (Get-Service BruceFilter -ErrorAction SilentlyContinue)) { Fail "BruceFilter is not installed: ./lab.ps1 install" }
+        Note "BruceFilter is installed but not loaded (it does not load by itself after a restart): loading it"
+        & fltmc load BruceFilter
+        if ($LASTEXITCODE -ne 0 -or -not (Test-FilterLoaded)) {
+            Fail "fltmc load BruceFilter failed ($LASTEXITCODE); the System event log says why, or run ./lab.ps1 install again"
+        }
+    }
     $trusted, $untrusted = Install-LabCopies
     $report = Join-Path $LabRoot "report.txt"
     Remove-Item $report -ErrorAction SilentlyContinue

@@ -42,7 +42,15 @@ public sealed class ForwarderOptions
 /// </summary>
 public sealed class ForwarderCompanion : ICompanion
 {
-    private sealed record Outputs(string Fingerprint, TelemetryConfig Config, string Format, SyslogSink? Syslog, WebhookSink? Webhook, string? Note);
+    /// <summary>
+    /// The outputs in use. The two marks hold every setting an output was made from (and the time and size of the webhook's secret file), so a
+    /// save of the config leaves an output alone unless something of its own changed. They are compared in memory only and never written.
+    /// </summary>
+    private sealed record Outputs(string SyslogMark, string WebhookMark, TelemetryConfig Config, string Format, SyslogSink? Syslog, WebhookSink? Webhook,
+        string? SyslogNote, string? WebhookNote)
+    {
+        public string? Note => SyslogNote is null ? WebhookNote : WebhookNote is null ? SyslogNote : SyslogNote + "; " + WebhookNote;
+    }
 
     private readonly ForwarderOptions _o;
     private readonly object _gate = new();
@@ -87,8 +95,8 @@ public sealed class ForwarderCompanion : ICompanion
         context.Hub.OnGap = OnGap;
         context.Hub.OnCoreRestarted = (from, to) =>
         {
-            string message = $"The core was restarted. The Forwarder had been handed every event before that, up to number {from - 1}, and none is missing: " +
-                             $"the core's numbers start again at {to + 1}.";
+            string message = $"The core was restarted. The Forwarder had been handed every event of the run it followed last, up to number {from - 1}, and none of " +
+                             $"those is missing: the core's numbers start again at {to + 1}.";
             context.Log(message);
             context.Hub.SendEvent(new BruceEvent { Level = "INFO", Category = "system", Process = "BruceEDR.Forwarder.exe", Trigger = "core restarted", Message = message });
         };
@@ -144,7 +152,7 @@ public sealed class ForwarderCompanion : ICompanion
     {
         var ctx = _ctx;
         ctx?.Count("gaps");
-        string message = $"The Forwarder missed core events numbered {from} to {to}: it was stopped or could not keep up for longer than the core " +
+        string message = $"The Forwarder missed core events {CompanionClient.DescribeMissed(from, to)}: it was stopped or could not keep up for longer than the core " +
                          "keeps them, so they were not sent to the SIEM. They are still in the core's incident log.";
         ctx?.Warn(message);
         ctx?.Hub.SendEvent(new BruceEvent { Level = "WARN", Category = "system", Process = "BruceEDR.Forwarder.exe", Trigger = "forwarder gap", Message = message });
@@ -158,16 +166,18 @@ public sealed class ForwarderCompanion : ICompanion
         string stamp;
         try { var f = new FileInfo(ctx.ConfigPath); stamp = f.Exists ? $"{f.LastWriteTimeUtc.Ticks}:{f.Length}" : "missing"; } catch { stamp = "?"; }
         // A change of the secret file (made by --set-webhook-secret) is picked up like a change of the config.
-        if (t is not null && !string.IsNullOrWhiteSpace(t.Webhook.SecretFile))
+        return stamp + "|" + SecretStamp(t);
+    }
+
+    private string SecretStamp(TelemetryConfig? t)
+    {
+        if (t is null || string.IsNullOrWhiteSpace(t.Webhook.SecretFile)) return "";
+        try
         {
-            try
-            {
-                var s = new FileInfo(WebhookSecret.ResolveFile(t.Webhook.SecretFile.Trim(), _installDir));
-                stamp += s.Exists ? $"|{s.LastWriteTimeUtc.Ticks}:{s.Length}" : "|nosecret";
-            }
-            catch { stamp += "|?"; }
+            var s = new FileInfo(WebhookSecret.ResolveFile(t.Webhook.SecretFile.Trim(), _installDir));
+            return s.Exists ? $"{s.LastWriteTimeUtc.Ticks}:{s.Length}" : "nosecret";
         }
-        return stamp;
+        catch { return "?"; }
     }
 
     /// <summary>The config the way the core loads it, refused when a standard user could have changed it (the service runs as SYSTEM).</summary>
@@ -180,7 +190,7 @@ public sealed class ForwarderCompanion : ICompanion
         UpdateHealth();
     }
 
-    /// <summary>Loads the config and, when the part the Forwarder reads changed, builds new sinks and retires the old ones.</summary>
+    /// <summary>Loads the config and makes an output again when its own settings or its secret changed; the other one keeps its connection and its queue.</summary>
     private void Reload(bool first)
     {
         var ctx = _ctx!;
@@ -204,11 +214,12 @@ public sealed class ForwarderCompanion : ICompanion
         var t = cfg.Telemetry;
         _lastStamp = ConfigStamp(t);
 
-        string fingerprint = Fingerprint(t) + "|" + _lastStamp;
+        string syslogMark = JsonSerializer.Serialize(new { t.Format, t.Syslog });
+        string webhookMark = JsonSerializer.Serialize(new { t.Format, t.Webhook }) + "|" + SecretStamp(t);
         var old = _current;
-        if (old is not null && old.Fingerprint == fingerprint) return;
+        if (old is not null && old.SyslogMark == syslogMark && WebhookStands(old, webhookMark)) return;
 
-        var built = Build(t, fingerprint);
+        var built = Build(t, syslogMark, webhookMark, old);
         _current = built;
         string what = built.Note ?? Describe(built);
         if (old is null) ctx.Log(first ? $"outputs: {what}" : $"outputs now: {what}");
@@ -220,22 +231,26 @@ public sealed class ForwarderCompanion : ICompanion
         }
     }
 
-    private static string Fingerprint(TelemetryConfig t)
-        => JsonSerializer.Serialize(new { t.Format, t.Syslog, t.Webhook });
+    /// <summary>True when the webhook can go on as it is. One whose secret could not be read is made again: the file may be readable now without a new time or size.</summary>
+    private static bool WebhookStands(Outputs old, string mark) => old.WebhookMark == mark && old.Webhook is not { LacksSecret: true };
 
-    private Outputs Build(TelemetryConfig t, string fingerprint)
+    private Outputs Build(TelemetryConfig t, string syslogMark, string webhookMark, Outputs? old)
     {
         var ctx = _ctx!;
         var formatter = EventFormatters.Resolve(t.Format);
         SyslogSink? syslog = null;
         WebhookSink? webhook = null;
-        var notes = new List<string>();
-        try
+        string? syslogNote = null, webhookNote = null;
+        if (old is not null && old.SyslogMark == syslogMark) { syslog = old.Syslog; syslogNote = old.SyslogNote; }
+        else try
         {
-            if (t.Syslog.Enabled) { syslog = OutputSinks.Syslog(t.Syslog, formatter); Watch(syslog); }
+            // An empty name means this PC to Windows: the events went to nobody and were counted as sent.
+            if (t.Syslog.Enabled && string.IsNullOrWhiteSpace(t.Syslog.Host)) syslogNote = "telemetry.syslog.host is empty, so nothing is sent to syslog";
+            else if (t.Syslog.Enabled) { syslog = OutputSinks.Syslog(t.Syslog, formatter); Watch(syslog); }
         }
-        catch (Exception ex) { notes.Add("syslog could not be set up: " + ex.Message); ctx.Warn(notes[^1]); }
-        try
+        catch (Exception ex) { syslogNote = "syslog could not be set up: " + ex.Message; ctx.Warn(syslogNote); }
+        if (old is not null && WebhookStands(old, webhookMark)) { webhook = old.Webhook; webhookNote = old.WebhookNote; }
+        else try
         {
             if (t.Webhook.Enabled && !string.IsNullOrWhiteSpace(t.Webhook.Url))
             {
@@ -244,10 +259,10 @@ public sealed class ForwarderCompanion : ICompanion
                     : OutputSinks.Webhook(t.Webhook, formatter, System.Environment.MachineName, _o.SecretFileRisk, _o.Environment, _o.Resolve, _installDir);
                 Watch(webhook);
             }
-            else if (t.Webhook.Enabled) notes.Add("telemetry.webhook.url is empty, so nothing is sent to a webhook");
+            else if (t.Webhook.Enabled) webhookNote = "telemetry.webhook.url is empty, so nothing is sent to a webhook";
         }
-        catch (Exception ex) { notes.Add("the webhook could not be set up: " + ex.Message); ctx.Warn(notes[^1]); }
-        return new Outputs(fingerprint, t, formatter.Name, syslog, webhook, notes.Count == 0 ? null : string.Join("; ", notes));
+        catch (Exception ex) { webhookNote = "the webhook could not be set up: " + ex.Message; ctx.Warn(webhookNote); }
+        return new Outputs(syslogMark, webhookMark, t, formatter.Name, syslog, webhook, syslogNote, webhookNote);
     }
 
     private static string Describe(Outputs o)
@@ -268,6 +283,7 @@ public sealed class ForwarderCompanion : ICompanion
     {
         foreach (var (kind, sink) in Sinks(o))
         {
+            if (Sinks(next).Any(n => ReferenceEquals(n.Sink, sink))) continue;      // nothing of its own changed: it goes on
             foreach (var (nextKind, successor) in Sinks(next))
                 if (nextKind == kind) sink.HandOver(successor);
             try { sink.Dispose(); } catch { }

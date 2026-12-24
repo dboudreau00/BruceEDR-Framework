@@ -35,6 +35,14 @@ public sealed class AvBridgeOptions
     public BruceEDR.Core.IClock? Clock { get; init; }
     /// <summary>How long a Defender monitor that stopped for good waits before it is opened again.</summary>
     public TimeSpan DefenderRetry { get; init; } = TimeSpan.FromSeconds(60);
+    /// <summary>
+    /// How long a detection the core had no room for waits before each time it is sent again; after the last one it is given up. A core that is
+    /// busy gets fewer requests with every try.
+    /// </summary>
+    public IReadOnlyList<TimeSpan> DetectionRepeats { get; init; } = new[]
+    { TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(5) };
+    /// <summary>Test seam: the clock of those waits, in milliseconds. Null is the real one, which no change of the PC's clock moves.</summary>
+    public Func<long>? Millis { get; init; }
 }
 
 /// <summary>
@@ -89,8 +97,8 @@ public sealed class AvBridgeCompanion : ICompanion
         _probe = _o.Probe ?? new WindowsProcessProbe();
         context.Hub.OnEvent = (_, e) => OnEvent(e);
         context.Hub.OnGap = OnGap;
-        context.Hub.OnCoreRestarted = (from, to) => context.Log($"The core was restarted. The antivirus bridge had been handed every event before that, " +
-            $"up to number {from - 1}, and none is missing: the core's numbers start again at {to + 1}.");
+        context.Hub.OnCoreRestarted = (from, to) => context.Log($"The core was restarted. The antivirus bridge had been handed every event of the run " +
+            $"it followed last, up to number {from - 1}, and none of those is missing: the core's numbers start again at {to + 1}.");
         context.Hub.OnRequest = OnRequest;
         context.Hub.OnRefused = OnRefused;
 
@@ -146,7 +154,7 @@ public sealed class AvBridgeCompanion : ICompanion
     {
         var ctx = _ctx;
         ctx?.Count("gaps");
-        string message = $"The antivirus bridge missed core events numbered {from} to {to}: it was stopped or could not keep up for longer than the core " +
+        string message = $"The antivirus bridge missed core events {CompanionClient.DescribeMissed(from, to)}: it was stopped or could not keep up for longer than the core " +
                          "keeps them, so the verdicts among them got no antivirus second opinion. They are still in the core's incident log.";
         ctx?.Warn(message);
         ctx?.Hub.SendEvent(new BruceEvent { Level = "WARN", Category = "system", Process = "BruceEDR.AvBridge.exe", Trigger = "antivirus bridge gap", Message = message });
@@ -176,11 +184,84 @@ public sealed class AvBridgeCompanion : ICompanion
     {
         var ctx = _ctx;
         ctx?.Count("refusedByCore");
+        if (r.Again is { } detection) { Repeat(detection); return; }
         // A stale identity is the normal end of a scan that took longer than the process lived: say so plainly, and count it apart.
         bool gone = r.Reason.Contains("stale", StringComparison.OrdinalIgnoreCase) || r.Reason.Contains("not running", StringComparison.OrdinalIgnoreCase);
         if (gone) ctx?.Count("processGone");
         ctx?.Log(gone ? $"the core did not score a detection: the process is gone ({r.Reason})"
                       : $"the core did not take something this program sent ({r.For}): {r.Reason}");
+    }
+
+    /// <summary>A detection the core had no room for: how often it was sent again, and when it is due next (null while its answer is awaited).</summary>
+    private sealed class Repeated
+    {
+        public required IngestDetectionMessage Detection;
+        public int Times;
+        public long? DueAt;
+        public long TouchedAt;
+    }
+
+    private const int MaxRepeated = 200;
+    private const long ForgetAfterMillis = 10 * 60 * 1000;
+    private readonly Dictionary<string, Repeated> _repeated = new(StringComparer.Ordinal);
+
+    private long Millis() => _o.Millis?.Invoke() ?? Environment.TickCount64;
+
+    private static string KeyOf(IngestDetectionMessage d) => $"{d.Pid}|{d.ProcessStartUtc?.ToUniversalTime().Ticks}|{d.Source}|{d.ReasonId}";
+
+    /// <summary>
+    /// The core said that it scored nothing because its queue was full, and only then: the detection is sent again later, a limited number of
+    /// times and each time after a longer wait. One the core took gets no answer, so it is never sent twice.
+    /// </summary>
+    private void Repeat(IngestDetectionMessage d)
+    {
+        var ctx = _ctx;
+        string said;
+        lock (_repeated)
+        {
+            string key = KeyOf(d);
+            long now = Millis();
+            // One that waits for nothing was sent again and most likely taken (the core does not answer then), so it gives up its place first.
+            if (!_repeated.ContainsKey(key) && _repeated.Count >= MaxRepeated &&
+                _repeated.Where(r => r.Value.DueAt is null).OrderBy(r => r.Value.TouchedAt).Select(r => r.Key).FirstOrDefault() is { } settled)
+                _repeated.Remove(settled);
+            if (!_repeated.TryGetValue(key, out var known) && _repeated.Count < MaxRepeated)
+                known = _repeated[key] = new Repeated { Detection = d };
+            if (known is null || known.Times >= _o.DetectionRepeats.Count)
+            {
+                _repeated.Remove(key);
+                ctx?.Count("detectionsGivenUp");
+                said = "it is not sent again: " + (known is null ? $"{MaxRepeated} others wait already" : $"that was tried {known.Times} time(s)");
+            }
+            else
+            {
+                var wait = _o.DetectionRepeats[known.Times++];
+                known.DueAt = now + (long)wait.TotalMilliseconds;
+                known.TouchedAt = now;
+                said = $"it is sent again in {LogBackoff.Describe(wait)} (time {known.Times} of {_o.DetectionRepeats.Count})";
+            }
+        }
+        ctx?.Log($"the core had no room for the detection '{d.ReasonId}' about pid {d.Pid} and scored nothing; {said}");
+    }
+
+    /// <summary>Sends what is due again, and forgets what the core took (it does not answer then).</summary>
+    private void SendRepeats()
+    {
+        var due = new List<IngestDetectionMessage>();
+        lock (_repeated)
+        {
+            long now = Millis();
+            foreach (var (key, r) in _repeated.ToArray())
+            {
+                if (r.DueAt is { } at && now >= at) { r.DueAt = null; r.TouchedAt = now; due.Add(r.Detection); }
+                else if (r.DueAt is null && now - r.TouchedAt > ForgetAfterMillis) _repeated.Remove(key);
+            }
+        }
+        foreach (var d in due)
+        {
+            if (_ctx!.Hub.SendDetection(d)) _ctx.Count("detectionsRepeated");
+            else Repeat(d);              // this program's own queue is full: the core is away
+        }
     }
 
     // ------------------------------------------------------------------ config
@@ -254,6 +335,7 @@ public sealed class AvBridgeCompanion : ICompanion
 
     private void Tick()
     {
+        SendRepeats();
         string stamp = ConfigStamp();
         if (stamp != _lastStamp || _lastLoadFailed) Reload(first: false);
         else if (_config is { } cfg) ApplyDefender(cfg);
@@ -284,7 +366,7 @@ public sealed class AvBridgeCompanion : ICompanion
     /// when the core began to monitor has no start time in its event; it is looked up now, and only when what runs under the pid is the
     /// very program that was scanned.
     /// </summary>
-    private void ReportScanDetection(ScanSubject subject, string scanners, string threat, int points)
+    internal void ReportScanDetection(ScanSubject subject, string scanners, string threat, int points)
         => Report(subject, CompanionDetectionSources.Antivirus, "scan:" + Id(threat), $"{scanners}: {threat}", points, "antivirus detection");
 
     private void ReportSampleDetection(SampleSubject subject, string source, string label, int points)
@@ -319,6 +401,7 @@ public sealed class AvBridgeCompanion : ICompanion
             Pid = subject.Pid, ProcessStartUtc = start, Points = Math.Clamp(points, 1, 100), Source = source, ReasonId = reasonId,
             Summary = ScanResult.Tidy(summary, 200)
         };
+        lock (_repeated) _repeated.Remove(KeyOf(message));       // this report takes the place of one that waits to be sent again
         if (ctx.Hub.SendDetection(message)) ctx.Count("detectionsSent");
         else ctx.Count("detectionsDropped");
     }
@@ -417,6 +500,7 @@ public sealed class AvBridgeCompanion : ICompanion
                 ReasonId = opened ? OpenedReason : "defender:" + id,
                 Summary = ScanResult.Tidy("Microsoft Defender detected " + threat + (opened ? " in a file this program opened" : ""), 200)
             };
+            lock (_repeated) _repeated.Remove(KeyOf(message));
             if (ctx.Hub.SendDetection(message)) ctx.Count("detectionsSent"); else ctx.Count("detectionsDropped");
         }
     }

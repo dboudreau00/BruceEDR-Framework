@@ -12,13 +12,14 @@ namespace BruceEDR.Scout;
 public sealed class ScoutLockdownManager
 {
     public const int MaxReappliesPerHour = 5;
+    private const long HourMillis = 60 * 60 * 1000;
 
     private readonly ScoutLockdownStore _store;
     private readonly IScoutActuators _act;
     private readonly Action<BruceEvent> _event;
     private readonly Func<DateTime> _now;
     private readonly object _gate = new();
-    private readonly Dictionary<string, List<DateTime>> _reapplied = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<long>> _reapplied = new(StringComparer.Ordinal);
     private readonly HashSet<string> _stopped = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reportedDrift = new(StringComparer.Ordinal);
     private readonly HashSet<string> _offAtRestart = new(StringComparer.OrdinalIgnoreCase);
@@ -200,11 +201,17 @@ public sealed class ScoutLockdownManager
         return Combine(parts, "every name was already blocked by Scout");
     }
 
+    /// <summary>What the record already holds of one kind: a second match during a lockdown says so instead of failing or adding it again.</summary>
+    private LockdownEntry[] Recorded(string kind)
+        => _store.TryRead(out _)?.Entries.Where(e => e.Kind == kind).ToArray() ?? Array.Empty<LockdownEntry>();
+
     /// <summary>IsolateHost: the existing firewall isolation with the configured allowlist.</summary>
     public ScoutActResult Isolate(ScoutMatch m, IReadOnlyList<string> allowlist)
     {
         if (allowlist.Count == 0)
             return ScoutActResult.Failed("refused: response.isolationAllowlist is empty, and isolation never cuts every address");
+        if (_act.IsIsolated() == true && Recorded(LockdownKinds.Isolation).Length > 0)
+            return ScoutActResult.Done("the host is already isolated by this lockdown; unlock lifts it");
         if (_act.IsIsolated() == true)
             return ScoutActResult.Done("the host was already isolated; Scout did not record it, so unlock leaves that isolation in place");
         return Change(m, LockdownKinds.Isolation, "firewall", "not isolated",
@@ -216,8 +223,18 @@ public sealed class ScoutLockdownManager
     public ScoutActResult NetworkCut(ScoutMatch m, IReadOnlyList<string>? names)
     {
         var chosen = ScoutChoices.AdaptersToCut(_act.Adapters(), names, out var unmatched);
+        // Windows may leave a disabled adapter out of its list. A name it no longer knows is no mistake when this lockdown cut that adapter.
+        if (unmatched.Count > 0)
+        {
+            var cut = Recorded(LockdownKinds.Adapter).Where(e => Guid.TryParse(e.Target, out var id) && _act.AdapterDisabled(id) == true).ToArray();
+            unmatched = unmatched.Where(name => !cut.Any(e => string.Equals(Field(e.Detail, "alias"), name, StringComparison.OrdinalIgnoreCase) ||
+                                                              (Guid.TryParse(name, out var named) && Guid.Parse(e.Target) == named))).ToArray();
+        }
         if (unmatched.Count > 0)
             return ScoutActResult.Failed($"no adapter is named {string.Join(", ", unmatched.Select(u => $"'{u}'"))}; nothing was disabled");
+        // Only adapters that are up are chosen, so after this lockdown's own cut there is none. It counts only while one it disabled still is.
+        if (chosen.Count == 0 && Recorded(LockdownKinds.Adapter).Any(e => Guid.TryParse(e.Target, out var id) && _act.AdapterDisabled(id) == true))
+            return ScoutActResult.Done("the network is already cut by this lockdown; unlock brings it back");
         if (chosen.Count == 0)
             return ScoutActResult.Failed("no enabled hardware network adapter was found to disable; the network was not cut");
         var parts = new List<ScoutActResult>();
@@ -294,7 +311,9 @@ public sealed class ScoutLockdownManager
 
     /// <summary>RequireUnlock: a lockdown entry with no change, so the machine shows LOCKDOWN until it is unlocked.</summary>
     public ScoutActResult RequireUnlock(ScoutMatch m)
-        => Change(m, LockdownKinds.Marker, "lockdown", "", $"lockdown required by rule '{m.RuleId}' (no change to the machine)",
+        => !UnlockedSince(m.RunId) && Recorded(LockdownKinds.Marker).Length > 0
+            ? ScoutActResult.Done("the PC is already in a lockdown that stays until the unlock password is entered")
+            : Change(m, LockdownKinds.Marker, "lockdown", "", $"lockdown required by rule '{m.RuleId}' (no change to the machine)",
             () => ScoutActResult.Done("lockdown recorded; it stays until the unlock password is entered"));
 
     /// <summary>True while the lockdown holds a UsbLock, so the disk arrival watcher must run.</summary>
@@ -467,14 +486,14 @@ public sealed class ScoutLockdownManager
 
     private string ReapplyWithLimit(LockdownEntry e, string item, string key)
     {
-        DateTime now = _now();
+        long now = Environment.TickCount64;       // not the PC's clock: set back, it made five times in a week look like five in an hour
         int count;
         lock (_gate)
         {
             if (_stopped.Contains(key))
                 return Stopped(item);
-            var times = _reapplied.TryGetValue(key, out var t) ? t : _reapplied[key] = new List<DateTime>();
-            times.RemoveAll(x => now - x >= TimeSpan.FromHours(1));
+            var times = _reapplied.TryGetValue(key, out var t) ? t : _reapplied[key] = new List<long>();
+            times.RemoveAll(x => now - x >= HourMillis);
             if (times.Count >= MaxReappliesPerHour)
             {
                 _stopped.Add(key);
@@ -504,12 +523,12 @@ public sealed class ScoutLockdownManager
     /// <summary>The line for a change that is in force again: re-applied this hour, or one Scout stopped re-applying. Null otherwise.</summary>
     private string? Earlier(string key, string item, LockdownEntry e)
     {
-        DateTime now = _now();
+        long now = Environment.TickCount64;
         lock (_gate)
         {
             if (_stopped.Contains(key)) return Stopped(item);
             if (!_reapplied.TryGetValue(key, out var times)) return null;
-            int count = times.Count(x => now - x < TimeSpan.FromHours(1));
+            int count = times.Count(x => now - x < HourMillis);
             return count > 0 ? Reapplied(e, count) : null;
         }
     }

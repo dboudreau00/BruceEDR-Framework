@@ -84,8 +84,11 @@ public sealed class IocFeed
     // regardless of hash-table internals.
     private readonly List<IocHit> _all = new();
 
+    private static readonly System.Globalization.IdnMapping Idn = new();
+
+    // The last part is letters, or an encoded name such as xn--p1ai: never digits, or "1.2.3" would be a domain.
     private static readonly Regex DomainPattern = new(
-        @"^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z]{2,63}$",
+        @"^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         TimeSpan.FromMilliseconds(250));
 
@@ -99,6 +102,9 @@ public sealed class IocFeed
 
     /// <summary>True when some indicator is an MD5, so a caller computes one only then.</summary>
     public bool HasMd5 => _md5.Count > 0;
+
+    /// <summary>True when some indicator is a file hash of either kind.</summary>
+    internal bool HasHashes => _sha256.Count > 0 || _md5.Count > 0;
 
     /// <summary>Total distinct indicators held across every family.</summary>
     public int Count => _all.Count;
@@ -460,7 +466,8 @@ public sealed class IocFeed
     /// <summary>
     /// Lowercase, drop a trailing root dot, and drop a leading <c>*.</c> wildcard.
     /// Wildcards collapse to the parent because parent matching already covers every
-    /// subdomain, which keeps one code path instead of two.
+    /// subdomain, which keeps one code path instead of two. A name written in its own alphabet
+    /// becomes the encoded name (xn--...) that DNS carries, in a feed line and in a lookup alike.
     /// </summary>
     private static string NormalizeDomain(string? domain)
     {
@@ -468,6 +475,11 @@ public sealed class IocFeed
         string d = domain.Trim().ToLowerInvariant();
         if (d.StartsWith("*.", StringComparison.Ordinal)) d = d[2..];
         d = d.TrimEnd('.');
+        if (!System.Text.Ascii.IsValid(d))
+        {
+            try { d = Idn.GetAscii(d).ToLowerInvariant(); }
+            catch (ArgumentException) { }   // no domain name; the pattern refuses it
+        }
         return d;
     }
 

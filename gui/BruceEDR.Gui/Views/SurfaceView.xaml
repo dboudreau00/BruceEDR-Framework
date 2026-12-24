@@ -239,18 +239,23 @@
                                                            FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.DataSmall}"
                                                            Foreground="{StaticResource Brush.Mist}"/>
                                                 <Button Grid.Column="2" Style="{StaticResource Btn.ProcessLink}" VerticalAlignment="Center" Margin="0,0,10,0"
-                                                        ToolTip="Open this process on the Dashboard"
                                                         AutomationProperties.Name="{Binding Process, StringFormat='Show {0} on the Dashboard'}"
                                                         Command="{Binding DataContext.ShowProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding Pid}">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <Border Style="{StaticResource IconWell}" Width="28" Height="28" Margin="0,0,10,0">
+                                                    <Button.ToolTip>
+                                                        <TextBlock>
+                                                            <Run Text="{Binding Process, Mode=OneWay}"/><LineBreak/><Run Text="Open this process on the Dashboard"/>
+                                                        </TextBlock>
+                                                    </Button.ToolTip>
+                                                    <!-- A DockPanel: it gives the name only the room that is left, so a long one ends in an ellipsis. -->
+                                                    <DockPanel>
+                                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconWell}" Width="28" Height="28" Margin="0,0,10,0">
                                                             <TextBlock Text="&#xE7C4;" Style="{StaticResource Icon}" FontSize="12" HorizontalAlignment="Center"
                                                                        Foreground="{StaticResource Brush.Mist}"/>
                                                         </Border>
                                                         <TextBlock Text="{Binding Process}" FontSize="{StaticResource Size.Control}" FontWeight="SemiBold" VerticalAlignment="Center"
                                                                    Foreground="{StaticResource Brush.Paper}" TextTrimming="CharacterEllipsis"/>
-                                                    </StackPanel>
+                                                    </DockPanel>
                                                 </Button>
                                                 <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="0,0,10,0">
                                                     <TextBlock Text="{Binding Endpoint}" TextTrimming="CharacterEllipsis"

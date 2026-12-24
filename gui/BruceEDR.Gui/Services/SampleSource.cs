@@ -39,6 +39,9 @@ internal sealed class SampleSource : ISampleSource
 
     public SamplesConfig? Config() => BridgeCommand.Installed && _engine() is { } engine ? engine.Config.Integrations.Samples : null;
 
+    public string WhyNoConfig => _engine() is not null && !BridgeCommand.Installed
+        ? CompanionWords.BridgeMissing("Sample lookup") : ISampleSource.NoEngine;
+
     public (string Sha256, long Bytes)? Inspect(string path, long maxBytes)
     {
         if (ScanFiles.Problem(path, maxBytes, out long length) is not null) return null;

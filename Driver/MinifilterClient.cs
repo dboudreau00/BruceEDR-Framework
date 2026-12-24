@@ -103,7 +103,18 @@ public sealed class MinifilterClient : IKernelPort
     private Thread? _reader;
     private bool _disposed;
 
-    public MinifilterClient(Logger log) => _log = log;
+    private readonly bool _quietWhenNotLoaded;
+
+    /// <param name="log">Where the outcome of a connect goes.</param>
+    /// <param name="quietWhenNotLoaded">
+    /// Leaves out the "not loaded" line. The supervisor has said it once, and a search that goes on
+    /// for days would repeat it every five minutes.
+    /// </param>
+    public MinifilterClient(Logger log, bool quietWhenNotLoaded = false)
+    {
+        _log = log;
+        _quietWhenNotLoaded = quietWhenNotLoaded;
+    }
 
     public bool Connected
     {
@@ -118,7 +129,7 @@ public sealed class MinifilterClient : IKernelPort
 
     /// <summary>
     /// <see cref="TryConnect"/> with the reason told apart: a driver that is not loaded is what a
-    /// reconnect loop waits for, anything else is a refusal it keeps trying.
+    /// reconnect loop waits for, and a port that does not admit this process is not worth asking twice.
     /// </summary>
     internal KernelConnect Connect()
     {
@@ -128,6 +139,7 @@ public sealed class MinifilterClient : IKernelPort
             if (hr != S_OK)
             {
                 port.Dispose();
+                if (hr == HResultFileNotFound && _quietWhenNotLoaded) return KernelConnect.NotLoaded;
                 _log.Info(hr switch
                 {
                     HResultFileNotFound => @"minifilter not loaded (no \BruceFilterPort); kernel enforcement unavailable",
@@ -135,7 +147,12 @@ public sealed class MinifilterClient : IKernelPort
                                            "so kernel enforcement needs the agent running as the service",
                     _ => $"minifilter not connected (hr=0x{hr:X8}); kernel enforcement unavailable"
                 });
-                return hr == HResultFileNotFound ? KernelConnect.NotLoaded : KernelConnect.Failed;
+                return hr switch
+                {
+                    HResultFileNotFound => KernelConnect.NotLoaded,
+                    HResultAccessDenied => KernelConnect.Refused,
+                    _ => KernelConnect.Failed
+                };
             }
             lock (_gate) _port = port;
 

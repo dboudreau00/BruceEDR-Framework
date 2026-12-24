@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The last page after a cancelled or failed installation. WixUI's own sentence, "Your system has not been modified", was not true
+  for BruceEDR, and it cannot be known here: rollback can be switched off by policy, and a service may not start again.
+  So the page says what to check. Room: about four lines of fifty characters.
+-->
+<WixLocalization Culture="en-us" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="UserExitDescription1" Value="[ProductName] Setup was interrupted, and Windows undid what it could. If BruceEDR was installed before, open it and check that this PC is monitored." />
+  <String Id="FatalErrorDescription1" Value="[ProductName] Setup ended early because of an error, and Windows undid what it could. If BruceEDR was installed before, open it and check that this PC is monitored." />
+</WixLocalization>

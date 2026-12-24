@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using BruceEDR.Detection;
 using static BruceEDR.Native.NativeMethods;
 
@@ -20,11 +19,23 @@ public sealed class MemoryScanner : IMemoryScanner
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(2);
 
     private readonly PatternMatcher _matcher;
+    private readonly long _maxTotalBytes;
 
-    public MemoryScanner(IEnumerable<string> stringIocs) => _matcher = new PatternMatcher(stringIocs);
+    public MemoryScanner(IEnumerable<string> stringIocs) : this(stringIocs, MaxTotalBytes) { }
 
-    public IReadOnlyList<string> Scan(int pid)
+    /// <summary>For the tests: the same scan with a smaller budget, so that they can see it cut short.</summary>
+    internal MemoryScanner(IEnumerable<string> stringIocs, long maxTotalBytes)
     {
+        _matcher = new PatternMatcher(stringIocs);
+        _maxTotalBytes = maxTotalBytes;
+    }
+
+    public IReadOnlyList<string> Scan(int pid) => Scan(pid, out _);
+
+    /// <summary>Scans the most useful memory first (<see cref="ScanRegions.Rank"/>) and says so when a limit ended the scan.</summary>
+    public IReadOnlyList<string> Scan(int pid, out string? cutShort)
+    {
+        cutShort = null;
         if (_matcher.LabelCount == 0) return Array.Empty<string>();
 
         var hits = new HashSet<string>();
@@ -32,83 +43,59 @@ public sealed class MemoryScanner : IMemoryScanner
         if (h == IntPtr.Zero) return Array.Empty<string>();
 
         var sw = Stopwatch.StartNew();
-        long budget = MaxTotalBytes;
+        long budget = _maxTotalBytes, worth = 0;
+        bool cut = false;
 
         try
         {
-            IntPtr addr = IntPtr.Zero;
-            uint mbiSize = (uint)Marshal.SizeOf<MEMORY_BASIC_INFORMATION>();
+            var regions = ScanRegions.InOrder(h, () => sw.Elapsed > Deadline);
+            foreach (var r in regions) worth += r.Size;
+            cut = sw.Elapsed > Deadline;
 
-            while ((long)addr < (long)MaxUserAddress)
+            var chunk = new byte[ChunkSize];
+            var window = new byte[Overlap + ChunkSize];
+            foreach (var (address, size, _) in regions)
             {
-                if (sw.Elapsed > Deadline || budget <= 0) break;
-                if (VirtualQueryEx(h, addr, out var mbi, mbiSize) == 0) break;
+                if (hits.Count == _matcher.LabelCount) { cut = false; break; }   // nothing left to look for
+                if (sw.Elapsed > Deadline || budget <= 0) { cut = true; break; }
 
-                long regionSize = (long)mbi.RegionSize;
-                if (regionSize <= 0) break;
-
-                if (ScanRegions.ShouldScan(mbi.State, mbi.Protect, mbi.Type))
-                {
-                    long scanSize = Math.Min(Math.Min(regionSize, MaxRegionBytes), budget);
-                    budget -= ScanRegion(h, mbi.BaseAddress, scanSize, hits, sw);
-                }
-
-                long next = (long)mbi.BaseAddress + regionSize;
-                if (next <= (long)addr) break;
-                addr = new IntPtr(next);
-
-                if (hits.Count == _matcher.LabelCount) break;
+                long scanSize = Math.Min(Math.Min(size, MaxRegionBytes), budget);
+                if (scanSize < size) cut = true;
+                budget -= ScanRegion(h, address, scanSize, hits, sw, chunk, window);
             }
+            cut |= sw.Elapsed > Deadline && hits.Count < _matcher.LabelCount;
         }
         catch { /* defensive */ }
         finally { CloseHandle(h); }
 
+        if (cut) cutShort = ScanRegions.CutShort(_maxTotalBytes - budget, worth);
         return hits.Count == 0 ? Array.Empty<string>() : hits.ToArray();
     }
 
-    private long ScanRegion(IntPtr h, IntPtr baseAddr, long size, HashSet<string> hits, Stopwatch sw)
+    private long ScanRegion(IntPtr h, long baseAddr, long size, HashSet<string> hits, Stopwatch sw, byte[] chunk, byte[] window)
     {
         long offset = 0;
-        long consumed = 0;
-        byte[] tail = Array.Empty<byte>();
+        int kept = 0;   // the end of the previous chunk, at the front of the window, so a string across the boundary matches
 
         while (offset < size)
         {
             if (sw.Elapsed > Deadline) break;
 
             int want = (int)Math.Min(ChunkSize, size - offset);
-            var buf = new byte[want];
-
-            if (!ReadProcessMemory(h, new IntPtr((long)baseAddr + offset), buf, want, out var read)
+            if (!ReadProcessMemory(h, new IntPtr(baseAddr + offset), chunk, want, out var read)
                 || (long)read == 0)
                 break;
 
             int got = (int)read;
-            consumed += got;
+            Buffer.BlockCopy(chunk, 0, window, kept, got);
+            int length = kept + got;
+            _matcher.FindAndLower(window.AsSpan(0, length), hits);
 
-            // Prepend the previous chunk's tail so needles spanning the boundary match.
-            byte[] window;
-            int windowLen;
-            if (tail.Length > 0)
-            {
-                window = new byte[tail.Length + got];
-                Buffer.BlockCopy(tail, 0, window, 0, tail.Length);
-                Buffer.BlockCopy(buf, 0, window, tail.Length, got);
-                windowLen = window.Length;
-            }
-            else
-            {
-                window = buf;
-                windowLen = got;
-            }
-
-            _matcher.FindInto(window, windowLen, hits);
-
-            int keep = Math.Min(Overlap, got);
-            tail = buf[(got - keep)..got];
+            kept = Math.Min(Overlap, length);
+            Buffer.BlockCopy(window, length - kept, window, 0, kept);
             offset += got;
         }
 
-        return consumed;
+        return offset;
     }
 }

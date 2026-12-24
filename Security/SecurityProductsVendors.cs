@@ -50,7 +50,7 @@ public sealed class SecurityVendors
     {
         if (string.IsNullOrWhiteSpace(publisher) || string.IsNullOrWhiteSpace(imagePath)) return null;
         if (!_byPublisher.TryGetValue(publisher.Trim(), out var entries)) return null;
-        string? full = SafeProcesses.Normalize(imagePath);
+        string? full = SafeProcesses.FullPath(imagePath);
         if (full is null || SafeProcesses.IsScriptHost(Path.GetFileName(full))) return null;
         foreach (var entry in entries)
         {
@@ -153,13 +153,16 @@ public sealed class SecurityVendors
 
                 var folders = new List<string>();
                 bool badFolder = false;
+                string? variable = null;
                 if (entry.TryGetProperty("folders", out var f) && f.ValueKind != JsonValueKind.Null)
                 {
                     if (f.ValueKind != JsonValueKind.Array) badFolder = true;
                     else
                         foreach (var item in f.EnumerateArray())
                         {
-                            string? folder = item.ValueKind == JsonValueKind.String ? SafeProcesses.Normalize(item.GetString()) : null;
+                            string? problem = null;
+                            string? folder = item.ValueKind == JsonValueKind.String ? SafeProcesses.Normalize(item.GetString(), out problem) : null;
+                            variable ??= problem;
                             // The root of a drive is not a product's folder: it would cover every program on it.
                             if (folder is null || Path.GetPathRoot(folder) is { } root && root.TrimEnd('\\').Length >= folder.TrimEnd('\\').Length)
                             {
@@ -173,7 +176,7 @@ public sealed class SecurityVendors
                 // than its author wrote.
                 if (badFolder)
                 {
-                    note($"{source}: publisher '{publisher}' has a folder that is not a full folder path; the entry is ignored");
+                    note($"{source}: publisher '{publisher}' has a folder that is not a full folder path{(variable is null ? "" : ": " + variable)}; the entry is ignored");
                     continue;
                 }
                 if (folders.Count == 0 && publisher.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase))

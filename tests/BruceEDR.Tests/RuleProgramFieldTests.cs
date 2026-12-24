@@ -102,4 +102,24 @@ public sealed class RuleProgramFieldTests
         foreach (var name in RuleFields.KnownNames)
             Assert.Contains("`" + name + "`", readme);
     }
+
+    [Fact]
+    public void The_rule_pack_readme_names_every_signal_kind_and_says_which_field_a_live_agent_does_not_fill()
+    {
+        string[] lines = File.ReadAllLines(TeachingFixtures.RepoFile("rules", "detection", "README.md"));
+        string kinds = lines.Single(l => l.StartsWith("| `kind` |", StringComparison.Ordinal));
+        foreach (string kind in Enum.GetNames<SignalKind>())
+            Assert.Contains("`" + kind + "`", kinds);
+        Assert.Contains("only in a replay", lines.Single(l => l.StartsWith("| `user` |", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void The_rule_pack_readme_gives_the_warn_and_contain_scores_of_a_new_install()
+    {
+        using var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(TeachingFixtures.RepoFile("bruce.config.json")),
+            new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        var detection = config.RootElement.GetProperty("detection");
+        string readme = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(TeachingFixtures.RepoFile("rules", "detection", "README.md")), @"\s+", " ");
+        Assert.Contains($"warns at {detection.GetProperty("warnThreshold").GetInt32()} and contains at {detection.GetProperty("quarantineThreshold").GetInt32()}", readme);
+    }
 }

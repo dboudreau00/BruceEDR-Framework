@@ -92,7 +92,15 @@ internal sealed class IntegrationsSource : IIntegrationsSource
             Samples = SampleFacts(engine, config),
             BridgeInstalled = BridgeCommand.Installed,
             ForwarderInstalled = CompanionPassThrough.Find(CompanionNames.Forwarder, AppContext.BaseDirectory) is not null,
+            ForwarderRunning = ForwarderRuns(),
         };
+    }
+
+    /// <summary>As Settings tells it (CompanionStatesViewModel): from the companion's status file; unreadable is never "running".</summary>
+    private static bool ForwarderRuns()
+    {
+        try { return CompanionStatusFile.Read(CompanionNames.Forwarder).Running; }
+        catch (Exception) { return false; }
     }
 
     private static IReadOnlyList<SampleServiceFacts> SampleFacts(Composition? engine, BruceConfig config)
@@ -157,7 +165,7 @@ internal sealed class IntegrationsSource : IIntegrationsSource
     {
         try
         {
-            var onDisk = ConfigLoader.Load(_configPath);
+            var onDisk = ConfigLoader.LoadToEdit(_configPath);
             var scan = onDisk.Integrations.Scan;
             scan.SecondOpinion = switches.OnVerdict ? SecondOpinionModes.OnVerdict : SecondOpinionModes.Off;
             scan.UseAmsi = switches.UseAmsi;

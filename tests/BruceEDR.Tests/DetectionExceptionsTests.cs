@@ -96,6 +96,20 @@ public class DetectionExceptionsTests
         => Assert.Contains("shorter than", DetectionExceptionList.Problem(E("x-rule", Ps, cmd: "-e"), AdminOnly));
 
     [Fact]
+    public void A_per_user_variable_is_refused_in_the_log_the_doctor_and_the_app_with_what_to_write_instead()
+    {
+        var entry = new DetectionExceptionConfig { Rule = "builtin-beacon", Path = @"%LOCALAPPDATA%\Tool\tool.exe", Signer = "Vendor" };
+        const string instead = @"Write the full path instead, such as C:\Users\<name>\AppData\Local\";
+        var log = new List<string>();
+        Assert.Equal(0, DetectionExceptionList.Compile(new[] { entry }, _ => true, log.Add).Count);
+        Assert.Contains(instead, Assert.Single(log));
+        // The doctor and the self-test read this list; the row on the Watchlist page shows the row's Problem.
+        var cfg = new BruceConfig { Detection = new DetectionConfig { Exceptions = new[] { entry } } };
+        Assert.Contains(BruceEDR.Hosting.PolicyRefusals.Of(cfg, Path.GetTempPath(), _ => true), r => r.Text.Contains(instead));
+        Assert.Contains(instead, new BruceEDR.Gui.ViewModels.ExceptionRow(entry, _ => true).Problem);
+    }
+
+    [Fact]
     public void Compile_skips_and_reports_each_bad_entry_and_keeps_the_good_ones()
     {
         var errors = new List<string>();

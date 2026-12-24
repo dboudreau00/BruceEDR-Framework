@@ -84,12 +84,22 @@ public static class EndpointAnalyzer
         "127\\.0\\.0\\.1|169\\.254\\.169\\.254" +
         ")(?![0-9.])");
 
+    // A UNC path starts a word or a string, with two backslashes, or four where JSON escapes them. After a letter, digit,
+    // colon or another character the same backslashes are the separators of a Windows path ("C:\\Windows\\").
     private static readonly Regex InternalHostname = Rx(
-        "(?:\\\\\\\\[A-Za-z0-9._-]{2,}\\\\|\\b[A-Za-z0-9][A-Za-z0-9-]{0,62}\\.(?:local|internal|corp|lan|intranet)\\b)",
+        @"(?:(?<=^|[\s""'=(\[{<>,;|`]|(?<!\\)\\[nrt])\\\\(?:\\\\)?[A-Za-z0-9._-]{2,}\\|\b[A-Za-z0-9][A-Za-z0-9-]{0,62}\.(?:local|internal|corp|lan|intranet)\b)",
         RegexOptions.IgnoreCase);
 
+    // The last label is letters (or punycode), so "bootstrap@5.3.0" is not an address, and a name that ends like a web
+    // asset ("logo@2x.png") is a file.
     private static readonly Regex EmailAddress = Rx(
-        "(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+");
+        "(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@" +
+        "(?![A-Za-z0-9.-]*\\.(?:png|jpe?g|gif|svg|webp|avif|ico|css|m?js|woff2?|map)(?!\\.?[A-Za-z0-9-]))" +
+        "(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+(?:xn--[A-Za-z0-9-]{2,59}|[A-Za-z]{2,24})(?![A-Za-z0-9-])",
+        RegexOptions.IgnoreCase);
+
+    // ORA- and five digits, as Oracle writes its errors: "aurora-0" and "fedora-01" are host names.
+    private static readonly Regex OracleError = Rx("(?<![A-Za-z])ORA-[0-9]{5}(?![0-9])", RegexOptions.IgnoreCase);
 
     // Deliberately excludes the ranges the SSA never issues (000/666/9xx area, 00 group,
     // 0000 serial) so that ordinary "123-45-6789"-shaped ids fail more often than they fire.
@@ -137,8 +147,9 @@ public static class EndpointAnalyzer
         findings.AddRange(AnalyzeCookies(response));
         findings.AddRange(AnalyzeBody(response));
 
+        // After a redirect to plain http the certificate is the earlier hop's, and says nothing about this address.
         var uri = EndpointUri(response, request);
-        if (uri is not null) findings.AddRange(AnalyzeTls(response.Tls, uri, nowUtc));
+        if (uri is not null && uri.Scheme == Uri.UriSchemeHttps) findings.AddRange(AnalyzeTls(response.Tls, uri, nowUtc));
 
         var unauthenticated = UnauthenticatedDataExposure(request, response);
         if (unauthenticated is not null) findings.Add(unauthenticated);
@@ -148,6 +159,13 @@ public static class EndpointAnalyzer
             findings[i] = findings[i] with { Endpoint = endpoint };
 
         return Order(findings);
+    }
+
+    /// <summary>Every line of a list header as one: a server may send the list in parts, and the first part is not the list.</summary>
+    private static string? WholeHeader(ApiResponse response, string name)
+    {
+        var values = response.HeaderValues(name).ToArray();
+        return values.Length == 0 ? null : string.Join(", ", values);
     }
 
     // --------------------------------------------------------------------- headers
@@ -211,7 +229,7 @@ public static class EndpointAnalyzer
         //     be pure noise; they are checked only when the response is HTML.
         if (html)
         {
-            string? csp = response.Header("Content-Security-Policy");
+            string? csp = WholeHeader(response, "Content-Security-Policy");
             if (string.IsNullOrWhiteSpace(csp))
                 f.Add(New("missing-csp", "Content-Security-Policy is not set on an HTML response", FindingSeverity.Medium,
                     "This response is HTML and will be rendered, but ships no CSP, so any injected markup executes with the page's full privileges. (CSP is not checked for JSON responses: a body that is never rendered gains nothing from it.)",
@@ -270,7 +288,7 @@ public static class EndpointAnalyzer
         // --- Caching of sensitive responses.
         if (LooksSensitive(response, body))
         {
-            string cacheControl = response.Header("Cache-Control") ?? "";
+            string cacheControl = WholeHeader(response, "Cache-Control") ?? "";
             if (!cacheControl.Contains("no-store", StringComparison.OrdinalIgnoreCase))
                 f.Add(New("missing-cache-control-sensitive", "Sensitive-looking response is not marked no-store", FindingSeverity.Medium,
                     "This response sets a cookie or carries credential/PII-shaped content, but its Cache-Control does not include no-store, so a shared proxy or the browser disk cache may retain it. Note that no-cache is not sufficient: it permits storage and only forces revalidation.",
@@ -416,8 +434,8 @@ public static class EndpointAnalyzer
 
         string? acao = response.Header("Access-Control-Allow-Origin")?.Trim();
         if (string.IsNullOrEmpty(acao) &&
-            string.IsNullOrEmpty(response.Header("Access-Control-Allow-Headers")) &&
-            string.IsNullOrEmpty(response.Header("Access-Control-Allow-Methods")))
+            string.IsNullOrEmpty(WholeHeader(response, "Access-Control-Allow-Headers")) &&
+            string.IsNullOrEmpty(WholeHeader(response, "Access-Control-Allow-Methods")))
             return Array.Empty<ApiFinding>();
 
         var f = new List<ApiFinding>();
@@ -455,7 +473,7 @@ public static class EndpointAnalyzer
                 OwaspApi.SecurityMisconfiguration, Snip($"Origin: {requestOrigin.Trim()} -> Access-Control-Allow-Origin: {acao}")));
         }
         else if (concreteOrigin && credentials &&
-                 !(response.Header("Vary") ?? "").Contains("Origin", StringComparison.OrdinalIgnoreCase))
+                 !(WholeHeader(response, "Vary") ?? "").Contains("Origin", StringComparison.OrdinalIgnoreCase))
         {
             f.Add(New("cors-missing-vary-origin", "Per-origin CORS response does not send Vary: Origin", FindingSeverity.Low,
                 "The response names one concrete origin and allows credentials, but does not vary by Origin. Either the value is computed per request — in which case a shared cache can hand one origin's Allow-Origin header to another — or it is static, in which case Vary is still the correct signal to caches.",
@@ -463,7 +481,7 @@ public static class EndpointAnalyzer
                 OwaspApi.SecurityMisconfiguration, Snip($"Access-Control-Allow-Origin: {acao}")));
         }
 
-        string? acah = response.Header("Access-Control-Allow-Headers");
+        string? acah = WholeHeader(response, "Access-Control-Allow-Headers");
         if (acah is not null)
         {
             var headers = SplitList(acah);
@@ -476,7 +494,7 @@ public static class EndpointAnalyzer
                     OwaspApi.SecurityMisconfiguration, Snip(acah)));
         }
 
-        string? acam = response.Header("Access-Control-Allow-Methods");
+        string? acam = WholeHeader(response, "Access-Control-Allow-Methods");
         if (acam is not null)
         {
             var methods = SplitList(acam);
@@ -592,7 +610,9 @@ public static class EndpointAnalyzer
         bool tracedFound = false;
         foreach (var (marker, label) in StackTraceMarkers)
         {
-            int at = body.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            int at = marker == "ORA-"
+                ? SafeMatch(OracleError, body) is { Success: true } ora ? ora.Index : -1
+                : body.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
             if (at < 0) continue;
             f.Add(New("body-stack-trace", "Response body contains a stack trace or framework error page", FindingSeverity.Medium,
                 $"The body carries {label} output. Traces leak source paths, package versions, SQL fragments and internal class names, which is the map an attacker would otherwise have to guess at.",
@@ -955,7 +975,7 @@ public static class EndpointAnalyzer
         ("at java.", "Java stack trace"),
         ("java.lang.", "Java exception"),
         ("Traceback (most recent call last)", "Python traceback"),
-        ("ORA-0", "Oracle database error"),
+        ("ORA-", "Oracle database error"),
         ("SQLSTATE", "SQL error"),
         ("Server Error in '", "ASP.NET error page"),
         ("Microsoft.AspNetCore.Diagnostics", "ASP.NET Core developer exception page")
@@ -1084,11 +1104,17 @@ public static class EndpointAnalyzer
 
     private static readonly string[] SessionCookieMarkers =
     {
-        "sess", "sid", "auth", "token", "jwt", "login", "remember", "identity"
+        "sess", "auth", "token", "jwt", "login", "remember", "identity"
     };
 
+    /// <summary>The words of a cookie name, split at punctuation and at capitals.</summary>
+    private static readonly Regex NameWord = Rx("[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+");
+
+    // "sid" counts only as a word of its own (or ending one in capitals, as in SSID): "sidebar_state" is not a session.
     private static bool LooksLikeSessionCookie(string name) =>
-        SessionCookieMarkers.Any(m => name.Contains(m, StringComparison.OrdinalIgnoreCase));
+        SessionCookieMarkers.Any(m => name.Contains(m, StringComparison.OrdinalIgnoreCase)) ||
+        SafeMatches(NameWord, name, 16).Any(w => w.Value.ToLowerInvariant() is "sid" or "ssid" or "hsid" or "apisid" or "sapisid" or "phpsid" ||
+                                                 w.Value.EndsWith("SID", StringComparison.Ordinal));
 
     // ------------------------------------------------------------------ origin model
 

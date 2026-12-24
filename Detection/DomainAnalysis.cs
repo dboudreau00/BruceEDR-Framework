@@ -301,8 +301,12 @@ public static class DomainAnalysis
         int nameIndex = Math.Max(0, labels.Length - suffixLabels - 1);
 
         // Default subject: the registrable name label, the part the registrant chose.
-        string scored = labels[nameIndex];
-        double best = ScoreLabel(scored);
+        string scored = Readable(labels[nameIndex]);
+        // The name Windows gives a computer that nobody named, on a network of its own. Only there: the same letters under a
+        // suffix somebody can register, or any other random name, are scored as ever.
+        bool defaultComputer = IsDefaultComputerName(labels[0]) &&
+                               (labels.Length == 1 || Monitoring.MonitorSupport.IsLocalSuffix(string.Join('.', labels, 1, labels.Length - 1)));
+        double best = defaultComputer ? 0 : ScoreLabel(scored);
 
         bool managedInfra = IsManagedCloudOrCdn(norm);
         bool freeSubdomain = IsDynamicDnsProvider(norm);
@@ -322,8 +326,9 @@ public static class DomainAnalysis
             for (int i = 0; i < nameIndex; i++)
             {
                 if (labels[i].Length < MinScannedLabelLength) continue;
-                double s = ScoreLabel(labels[i]);
-                if (s > best) { best = s; scored = labels[i]; }
+                string label = Readable(labels[i]);
+                double s = ScoreLabel(label);
+                if (s > best) { best = s; scored = label; }
             }
         }
 
@@ -434,6 +439,86 @@ public static class DomainAnalysis
         // leaving it on would silently create an empty final label.
         while (s.Length > 0 && s[^1] == '.') s = s[..^1];
         return s.ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// The names Windows setup makes up: WIN- and 11 characters on a server, DESKTOP- and 7 or LAPTOP- and 8 on a PC. The
+    /// characters are random, so one in seven servers looked like a generated domain.
+    /// </summary>
+    private static bool IsDefaultComputerName(string label)
+    {
+        int random = label.StartsWith("win-", StringComparison.Ordinal) && label.Length == 15 ? 11
+                   : label.StartsWith("desktop-", StringComparison.Ordinal) && label.Length == 15 ? 7
+                   : label.StartsWith("laptop-", StringComparison.Ordinal) && label.Length == 15 ? 8 : 0;
+        return random > 0 && label[^random..].All(static c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9'));
+    }
+
+    private static readonly IdnMapping Idn = new();
+
+    /// <summary>
+    /// The label as a person reads it. An xn-- label is the encoding of a name in another alphabet, and its letters are as random
+    /// as any generated name: every third ordinary word in Russian or German was called one. The decoded name is scored instead,
+    /// with accents taken off, so Latin letters among the others still count. A label that does not decode, or decodes to letters
+    /// of alphabets no word mixes, is nobody's name and is scored as it is written.
+    ///
+    /// Limit: the letter-pair table is English, so random letters of one other alphabet are not recognised as generated.
+    /// </summary>
+    private static string Readable(string label)
+    {
+        if (!label.StartsWith("xn--", StringComparison.Ordinal)) return label;
+        string name;
+        try { name = Idn.GetUnicode(label).ToLowerInvariant(); }
+        catch (ArgumentException) { return label; }
+        if (name.StartsWith("xn--", StringComparison.Ordinal)) return label;
+
+        var plain = new System.Text.StringBuilder(name.Length);
+        int alphabet = 0;
+        foreach (char c in name)
+        {
+            int of = AlphabetOf(c);
+            if (of < 0) return label;
+            if (of > 0)
+            {
+                if (alphabet != 0 && alphabet != of) return label;
+                alphabet = of;
+            }
+            plain.Append(WithoutAccent(c));
+        }
+        return plain.ToString();
+    }
+
+    /// <summary>
+    /// Which alphabet a character belongs to, by its Unicode block: 0 for Latin letters, digits and the hyphen, which go with all of
+    /// them, and -1 for a character no domain name in ordinary use has. Chinese characters and the Japanese syllables are written together.
+    /// </summary>
+    private static int AlphabetOf(char c) => c switch
+    {
+        < '\u0080' or '\u00B7' or (>= '\u00C0' and < '\u0250') or (>= '\u1E00' and <= '\u1EFF') => 0,
+        (>= '\u0370' and <= '\u03FF') or (>= '\u1F00' and <= '\u1FFF') => 1,            // Greek
+        >= '\u0400' and <= '\u052F' => 2,                                               // Cyrillic
+        >= '\u0531' and <= '\u058F' => 3,                                               // Armenian
+        >= '\u0591' and <= '\u05F4' => 4,                                               // Hebrew
+        (>= '\u0600' and <= '\u06FF') or (>= '\u0750' and <= '\u077F') => 5,            // Arabic
+        >= '\u0900' and <= '\u0DFF' => 0x100 + (c >> 7),                                // the scripts of India and Sri Lanka, 128 characters each
+        >= '\u0E00' and <= '\u0E7F' => 6,                                               // Thai
+        >= '\u0E80' and <= '\u0EFF' => 7,                                               // Lao
+        (>= '\u10A0' and <= '\u10FF') => 8,                                             // Georgian
+        >= '\u1780' and <= '\u17FF' => 9,                                               // Khmer
+        (>= '\u3005' and <= '\u3007') or (>= '\u3040' and <= '\u30FF') or (>= '\u3400' and <= '\u4DBF') or
+            (>= '\u4E00' and <= '\u9FFF') => 10,                                          // Chinese, Japanese
+        >= '\uAC00' and <= '\uD7A3' => 11,                                              // Korean
+        _ => -1
+    };
+
+    // Written out, because the agent runs without the culture data that string.Normalize needs to take a letter apart.
+    private const string Accented = "àáâãäåāăąçćĉċčďđèéêëēĕėęěĝğġģĥħìíîïĩīĭįıĵķĺļľŀłñńņňòóôõöøōŏőŕŗřśŝşšșţťŧțùúûüũūŭůűųŵýÿŷźżž";
+    private const string Unaccented = "aaaaaaaaacccccddeeeeeeeeegggghhiiiiiiiiijklllllnnnnooooooooorrrsssssttttuuuuuuuuuuwyyyzzz";
+
+    private static char WithoutAccent(char c)
+    {
+        if (c < 128) return c;
+        int at = Accented.IndexOf(c);
+        return at < 0 ? c : Unaccented[at];
     }
 
     private static int CountLabels(string s)

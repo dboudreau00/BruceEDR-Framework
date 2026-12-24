@@ -283,6 +283,164 @@ public class GuiServiceFollowTests
         Assert.Equal("Flagged", VerdictDisplay.State(rows.Single(r => r.IncidentId == "inc-2"), monitorOnly: true));
     }
 
+    // -------------------------------------------------------------- what became of the process
+    private static BruceEvent Asked(string message, string incident = "inc-1", string trigger = BruceHost.AnalystActionTrigger) => new()
+    {
+        Level = "ACTION", Category = "response", Pid = 5120, IncidentId = incident, TimeUtc = T0.AddMinutes(5), Trigger = trigger, Message = message,
+    };
+
+    private static ServiceIncidentBook Frozen()
+    {
+        var book = new ServiceIncidentBook();
+        book.Observe(Verdict("QUARANTINE", 5120, "inc-1", 85, "[+85] x"));
+        book.Observe(Asked("pid 5120 tool.exe: frozen (suspended); awaiting an analyst", trigger: ResponseManager.ContainedTrigger));
+        return book;
+    }
+
+    private static string StateOf(ServiceIncidentBook book) => VerdictDisplay.State(book.Snapshots().Single(), monitorOnly: false);
+
+    [Fact]
+    public void A_Release_A_Suspend_And_An_End_Asked_Of_The_Service_Change_The_Row()
+    {
+        var book = Frozen();
+        Assert.Equal("Suspended", StateOf(book));
+        Assert.False(book.Observe(Asked("analyst release of pid 5120 (tool.exe) FAILED: access denied", trigger: BruceHost.AnalystActionFailedTrigger)));
+        Assert.Equal("Suspended", StateOf(book));
+        Assert.False(book.Observe(Asked("analyst release of pid 5120 (tool.exe): pid 5120 resumed", incident: "")));    // a pid alone is not enough
+        Assert.Equal("Suspended", StateOf(book));
+        Assert.True(book.Observe(Asked("analyst release of pid 5120 (tool.exe) only partly done: pid 5120 resumed; it was suspended again since",
+            trigger: BruceHost.AnalystActionIncompleteTrigger)));
+        Assert.Equal("Suspended", StateOf(book));
+
+        Assert.True(book.Observe(Asked("analyst release of pid 5120 (tool.exe): pid 5120 resumed")));
+        Assert.Equal("Released", StateOf(book));
+        Assert.True(book.Observe(Asked("analyst suspend of pid 5120 (tool.exe): pid 5120 suspended")));
+        Assert.Equal("Suspended", StateOf(book));
+        Assert.True(book.Observe(Asked("pid 5120 tool.exe: BruceEDR had suspended it and another program resumed it; it is running now. " +
+            "Suspend or end it if it should not.", trigger: BruceHost.NotHeldTrigger)));
+        Assert.NotEqual("Suspended", StateOf(book));
+        Assert.True(book.Observe(Asked("Scout suspend of pid 5120 (tool.exe): pid 5120 suspended", incident: "", trigger: BruceHost.ScoutActionTrigger)
+            with { ProcessStartUtc = T0.AddMinutes(-1) }));                                                              // by pid and start
+        Assert.Equal("Suspended", StateOf(book));
+        Assert.True(book.Observe(Asked("analyst end of pid 5120 (tool.exe): pid 5120 terminated")));
+        Assert.Equal("Terminated", StateOf(book));
+    }
+
+    [Fact]
+    public void The_Messages_The_Rows_Read_Are_The_Ones_The_Host_Writes()
+    {
+        string host = File.ReadAllText(TeachingFixtures.RepoFile("Core", "BruceHost.cs"));
+        foreach (var words in new[] { "$\"analyst {verb} of {who}: {r.Message}\"", "ActionKind.Resume => \"release\", ActionKind.Suspend => \"suspend\", _ => \"end\"",
+                                      "$\"Scout {verb} of {who}: {r.Message}\"", " again since\"", "it was suspended again. Release" })
+            Assert.Contains(words, host);
+        Assert.Contains("$\"pid {pid} terminated\"", File.ReadAllText(TeachingFixtures.RepoFile("Response", "ResponseManager.cs")));
+    }
+
+    [Fact]
+    public void A_Process_That_Ended_Is_Told_By_Pid_And_Start_And_Its_Row_Goes_After_Ten_Minutes()
+    {
+        var book = new ServiceIncidentBook();
+        void Add(int pid, string id, DateTime? start) => book.Observe(Verdict("WARN", pid, id, 45, "[+45] x") with { ProcessStartUtc = start });
+        DateTime start = T0.AddMinutes(-1);
+        Add(100, "gone", start); Add(200, "same", start); Add(300, "reused", start); Add(400, "closed to us", start);
+        Add(500, "no start, there before", null); Add(600, "no start, clock set back", null);
+        var asked = new List<int>();
+        ProcessLook Look(int pid)
+        {
+            asked.Add(pid);
+            return pid switch
+            {
+                100 => new(true, null), 200 => new(false, start.AddSeconds(1)), 300 => new(false, T0.AddMinutes(3)), 400 => default,
+                500 => new(false, T0.AddHours(-5)), _ => new(false, T0.AddMinutes(3)),
+            };
+        }
+        string[] Ended() => book.Snapshots().Where(s => VerdictDisplay.State(s, true) == "Ended").Select(s => s.IncidentId).ToArray();
+
+        var now = T0.AddMinutes(4);
+        Assert.Equal(2, book.LookForEnded(Look, now));
+        Assert.Equal(new[] { "gone", "reused" }, Ended().OrderBy(s => s, StringComparer.Ordinal));
+        Assert.Equal(6, asked.Count);
+
+        asked.Clear();
+        Assert.Equal(0, book.LookForEnded(Look, now.AddSeconds(1)));                    // the poll comes every second, the look does not
+        Assert.Empty(asked);
+        Assert.Equal(0, book.LookForEnded(Look, now + ServiceIncidentBook.LookEvery));
+        Assert.Equal(new[] { 200, 500, 600 }, asked.Order());                                // not the ended ones, nor the one Windows will not open
+
+        Assert.Equal(6, book.Count);
+        book.LookForEnded(Look, now + ServiceIncidentBook.KeepEnded);
+        Assert.Equal(new[] { "closed to us", "no start, clock set back", "no start, there before", "same" }, book.Snapshots().Select(s => s.IncidentId).Order(StringComparer.Ordinal));
+        Assert.Contains("feed.Book.LookForEnded(ProcessProbe.Look, DateTime.UtcNow);",
+            File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "MainViewModel.Service.cs")));
+    }
+
+    [Fact]
+    public void Without_A_Recorded_Start_Only_Another_Creation_Time_Or_An_Unused_Pid_Ends_The_Row()
+    {
+        var book = new ServiceIncidentBook();
+        book.Observe(Verdict("WARN", 5120, "inc-1", 45, "[+45] x") with { ProcessStartUtc = null });
+        DateTime ahead = T0.AddHours(1), now = T0;                                      // the clock was set back after it started
+        for (int i = 0; i < 3; i++) Assert.Equal(0, book.LookForEnded(_ => new ProcessLook(false, ahead), now += ServiceIncidentBook.LookEvery));
+        Assert.Equal("Flagged", StateOf(book));
+        Assert.Equal(1, book.LookForEnded(_ => new ProcessLook(false, T0.AddMinutes(2)), now += ServiceIncidentBook.LookEvery));
+        Assert.Equal("Ended", StateOf(book));                                          // the pid went to the next process
+
+        book.Observe(Verdict("WARN", 7000, "inc-2", 45, "[+45] x") with { ProcessStartUtc = null });
+        Assert.Equal(1, book.LookForEnded(_ => new ProcessLook(true, null), now + ServiceIncidentBook.LookEvery));
+    }
+
+    [Fact]
+    public void Warnings_Never_Push_The_Row_Of_A_Frozen_Process_Off_The_Page()
+    {
+        var book = Frozen();
+        int max = ServiceIncidentBook.MaxIncidents;
+        for (int i = 0; i < max + 50; i++)
+            book.Observe(Verdict("WARN", 10000 + i, "warn-" + i, 45, "[+45] x") with { TimeUtc = T0.AddMinutes(1 + i) });
+        Assert.Equal(max, book.Count);
+        Assert.Equal("Suspended", VerdictDisplay.State(book.Snapshots().Single(s => s.IncidentId == "inc-1"), monitorOnly: false));
+        Assert.DoesNotContain(book.Snapshots(), s => s.IncidentId == "warn-0");         // the oldest warnings went
+
+        // Every row held: none goes, and a new verdict still gets the row that the line about its freeze needs.
+        for (int i = 0; i < max + 5; i++)
+        {
+            book.Observe(Verdict("QUARANTINE", 20000 + i, "held-" + i, 90, "[+90] x") with { TimeUtc = T0.AddDays(1) });
+            book.Observe(Asked($"pid {20000 + i} tool.exe: frozen (suspended); awaiting an analyst", "held-" + i, ResponseManager.ContainedTrigger));
+        }
+        Assert.Equal(max + 6, book.Snapshots().Count(s => s.SuspendedByAnalyst));
+        Assert.Equal(max + 6, book.Count);
+        book.Observe(Verdict("WARN", 30000, "late", 45, "[+45] x") with { TimeUtc = T0.AddDays(2) });
+        Assert.Contains(book.Snapshots(), s => s.IncidentId == "late");
+    }
+
+    [Fact]
+    public void A_Suspended_Or_Really_Contained_Process_Is_Never_Dropped_From_The_Rows()
+    {
+        var book = Frozen();
+        book.LookForEnded(_ => new ProcessLook(false, T0.AddMinutes(-1)), T0.AddMinutes(1));
+        book.LookForEnded(_ => new ProcessLook(false, T0.AddMinutes(-1)), T0.AddDays(3));
+        Assert.Equal("Suspended", StateOf(book));
+        book.LookForEnded(_ => new ProcessLook(true, null), T0.AddDays(3).AddMinutes(1));
+        book.LookForEnded(_ => new ProcessLook(true, null), T0.AddDays(4));
+        Assert.Equal("Ended", StateOf(book));                                          // what BruceEDR froze stays on the page
+    }
+
+    [Fact]
+    public void Windows_Says_Whether_A_Pid_Is_In_Use_And_Since_When()
+    {
+        using var ping = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 60 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+        try
+        {
+            var seen = ProcessProbe.Look(ping.Id);
+            Assert.False(seen.Gone);
+            Assert.Equal(ping.StartTime.ToUniversalTime(), seen.CreatedUtc!.Value);
+        }
+        finally { ping.Kill(); }
+        ping.WaitForExit();
+        Assert.True(ProcessProbe.Look(ping.Id).Gone);                                  // this test still holds a handle to it
+        Assert.Equal(default, ProcessProbe.Look(4));
+    }
+
     [Fact]
     public void Lines_That_Are_Not_The_Engines_Verdicts_Make_No_Row()
     {

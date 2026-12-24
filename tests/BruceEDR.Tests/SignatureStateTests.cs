@@ -29,6 +29,16 @@ public sealed class SignatureStateTests : IDisposable
     }
 
     [Fact]
+    public void A_file_that_is_not_there_could_not_be_verified_and_is_not_called_unsigned()
+    {
+        string gone = Path.Combine(_dir, "gone.exe");
+        Assert.Equal((SignatureState.Unverified, (string?)null), AuthenticodeVerifier.Inspect(gone));
+        var standing = ImageStanding.Of(0, gone);
+        Assert.False(standing.Signed);
+        Assert.Equal("signature could not be verified", standing.Describe());
+    }
+
+    [Fact]
     public void A_file_nobody_signed_is_unsigned()
     {
         string text = Path.Combine(_dir, "notes.txt");

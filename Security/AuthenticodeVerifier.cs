@@ -82,7 +82,7 @@ public sealed class AuthenticodeVerifier
     {
         if (Response.ContainmentGuard.RunningImage(pid) is not { ImagePath: { Length: > 0 } path, CreatedUtc: var created }) return null;
         if (!BoundedRead.IsLocal(path)) return false;
-        if (!BoundedRead.Try($"trust|{path}|{AllowlistVersion}|{pid}@{created.Ticks}", () => IsTrustedFile(path), out bool trusted))
+        if (!BoundedRead.Try($"trust|{path}|{AllowlistVersion}|{pid}@{created.Ticks}", () => IsTrustedFile(path, new RunningImageFile(pid, created)), out bool trusted))
             throw new TimeoutException($"{path} could not be read in time");
         if (!trusted) return false;
         // Renamed while its file was read: what was read may be another file, put in its place.
@@ -90,7 +90,10 @@ public sealed class AuthenticodeVerifier
         return now is null || string.Equals(now, path, StringComparison.OrdinalIgnoreCase);
     }
 
-    public bool IsTrustedFile(string path)
+    public bool IsTrustedFile(string path) => IsTrustedFile(path, null);
+
+    /// <summary>With <paramref name="image"/> the signature counts only when it was read from the file that process was started from.</summary>
+    private bool IsTrustedFile(string path, RunningImageFile? image)
     {
         var allow = _allow;
         try
@@ -104,7 +107,7 @@ public sealed class AuthenticodeVerifier
             // this: the old requireValidChain flag never actually did (both matchers below
             // gate on chainOk regardless), so it was removed rather than left as a knob that
             // appeared to do something.
-            var (chainOk, cert, _) = VerifyAndLoadSigner(path, allow.CheckRevocation);
+            var (chainOk, cert, _) = VerifyAndLoadSigner(path, allow.CheckRevocation, image);
             if (!chainOk || cert is null) { cert?.Dispose(); return false; }
 
             using (cert)
@@ -144,11 +147,14 @@ public sealed class AuthenticodeVerifier
     /// and a file that could not be read, are <see cref="SignatureState.Unverified"/>. The two are different things
     /// to tell a user: the antivirus on the owner's PC was listed as "unsigned" because its check failed.
     /// </summary>
-    public static (SignatureState State, string? Publisher) Inspect(string path)
+    public static (SignatureState State, string? Publisher) Inspect(string path) => Inspect(path, null);
+
+    /// <summary>With <paramref name="image"/>, a file that is not the one that process was started from is never verified.</summary>
+    internal static (SignatureState State, string? Publisher) Inspect(string path, RunningImageFile? image)
     {
         try
         {
-            var (ok, cert, present) = VerifyAndLoadSigner(path, checkRevocation: false);
+            var (ok, cert, present) = VerifyAndLoadSigner(path, checkRevocation: false, image);
             if (!ok || cert is null)
             {
                 cert?.Dispose();
@@ -169,18 +175,19 @@ public sealed class AuthenticodeVerifier
     /// and returns the leaf signer certificate when valid. <c>Present</c> says whether there was a
     /// signature to check at all (or the file could not be read), when it did not verify.
     /// </summary>
-    private static (bool Valid, X509Certificate2? Signer, bool Present) VerifyAndLoadSigner(string path, bool checkRevocation)
+    private static (bool Valid, X509Certificate2? Signer, bool Present) VerifyAndLoadSigner(string path, bool checkRevocation, RunningImageFile? image)
     {
         // What would be read here is the signature of another file than the one the path names.
         if (SafePaths.OpensAnotherFile(path)) return (false, null, true);
-        if (!File.Exists(path)) return (false, null, false);
+        // Gone, or on a drive that has gone away: nobody could look, which is not "unsigned".
+        if (!File.Exists(path)) return (false, null, true);
 
-        var (embedded, embeddedSigner) = VerifyEmbedded(path, checkRevocation);
+        var (embedded, embeddedSigner) = VerifyEmbedded(path, checkRevocation, image);
         if (embedded == 0 && embeddedSigner is not null)
             return (true, embeddedSigner, true);
         embeddedSigner?.Dispose();
 
-        var (valid, signer, catalogFound) = VerifyCatalogSigner(path, checkRevocation);
+        var (valid, signer, catalogFound) = VerifyCatalogSigner(path, checkRevocation, image);
         if (valid) return (true, signer, true);
         signer?.Dispose();
         return (false, null, catalogFound || !NoSignature(embedded));
@@ -214,13 +221,14 @@ public sealed class AuthenticodeVerifier
     /// leaf signer directly from <c>hWVTStateData</c> before closing it, avoiding TOCTOU signer
     /// swaps and dual-signature mismatches.
     /// </summary>
-    private static (int Result, X509Certificate2? Signer) VerifyEmbedded(string path, bool checkRevocation)
+    private static (int Result, X509Certificate2? Signer) VerifyEmbedded(string path, bool checkRevocation, RunningImageFile? image)
     {
         FileStream? fs = null;
         IntPtr pFile = IntPtr.Zero;
         try
         {
             fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (image?.Allows(fs.SafeFileHandle, path) == false) return (E_FAIL, null);
             var fileInfo = new WINTRUST_FILE_INFO
             {
                 cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(),
@@ -299,13 +307,13 @@ public sealed class AuthenticodeVerifier
     private const int E_FAIL = unchecked((int)0x80004005);
 
     /// <summary>The catalog signature, if any: <c>Found</c> when a catalog lists the file (or the file could not be read).</summary>
-    private static (bool Valid, X509Certificate2? Signer, bool Found) VerifyCatalogSigner(string path, bool checkRevocation)
+    private static (bool Valid, X509Certificate2? Signer, bool Found) VerifyCatalogSigner(string path, bool checkRevocation, RunningImageFile? image)
     {
         bool foundAny = false;
         // Prefer SHA-256 catalogs first, then fall back to legacy SHA-1 catalogs.
         foreach (string? algorithm in new string?[] { "SHA256", null })
         {
-            var (valid, signer, found) = VerifyCatalogWithAlgorithm(path, algorithm, checkRevocation);
+            var (valid, signer, found) = VerifyCatalogWithAlgorithm(path, algorithm, checkRevocation, image);
             if (valid) return (true, signer, true);
             signer?.Dispose();
             foundAny |= found;
@@ -313,7 +321,8 @@ public sealed class AuthenticodeVerifier
         return (false, null, foundAny);
     }
 
-    private static (bool Valid, X509Certificate2? Signer, bool Found) VerifyCatalogWithAlgorithm(string path, string? algorithm, bool checkRevocation)
+    private static (bool Valid, X509Certificate2? Signer, bool Found) VerifyCatalogWithAlgorithm(string path, string? algorithm, bool checkRevocation,
+        RunningImageFile? image)
     {
         IntPtr hCatAdmin = IntPtr.Zero;
         IntPtr hCatInfo = IntPtr.Zero;
@@ -321,6 +330,7 @@ public sealed class AuthenticodeVerifier
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (image?.Allows(fs.SafeFileHandle, path) == false) return (false, null, true);
             IntPtr hFile = fs.SafeFileHandle.DangerousGetHandle();
 
             bool acquired = algorithm is not null

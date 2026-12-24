@@ -196,6 +196,8 @@ public sealed class RunModeViewModel : ScoutObservable
     public Func<string?>? SaveChoices { get; set; }
     /// <summary>Stops this app's engine and waits until it has let go; false when it still runs (its suspended-process check was cancelled).</summary>
     public Func<Task<bool>>? StopEngine { get; set; }
+    /// <summary>Starts this app's engine again after an install that failed; false when it does not run then.</summary>
+    public Func<Task<bool>>? StartEngine { get; set; }
     /// <summary>Reads the service's state again, so the window follows the service once it runs.</summary>
     public Func<Task>? ServiceChanged { get; set; }
     /// <summary>Whether the service runs now, and whether this app's own engine does.</summary>
@@ -254,12 +256,21 @@ public sealed class RunModeViewModel : ScoutObservable
 
     /// <summary>
     /// Asks, saves what the set-up page shows, stops this app's engine if it runs, runs --install off the calling thread, and says what
-    /// came of it.
+    /// came of it. Whatever can refuse the install is looked at first, while this app still monitors; an install that fails later
+    /// starts this app's engine again, so a failure never leaves the PC unwatched without a word.
     /// </summary>
     public async Task InstallAsync()
     {
         if (!CanInstall) return;
+        var (agent, refusal) = _installer.FindAgent(_appDirectory);
+        if (agent is null)
+        {
+            Failed = true;
+            Message = "Nothing was installed. " + refusal;
+            return;
+        }
         bool live = EngineLiveHere();
+        bool stopped = false;
         bool yes;
         try { yes = Confirm is { } confirm && await confirm(live); }
         catch (Exception) { yes = false; }
@@ -282,6 +293,7 @@ public sealed class RunModeViewModel : ScoutObservable
                 Message = "Nothing was installed: monitoring in this app is still running.";
                 return;
             }
+            stopped = live;
             var outcome = await Task.Run(() => _installer.Install(_appDirectory, _configPath));
             Failed = !outcome.Ok;
             Message = outcome.Message;
@@ -293,6 +305,23 @@ public sealed class RunModeViewModel : ScoutObservable
             Failed = true;
             Message = "The service could not be installed: " + ex.Message;
         }
-        finally { IsInstalling = false; }
+        finally
+        {
+            if (stopped && Failed) await MonitorAgainAsync();
+            IsInstalling = false;
+        }
+    }
+
+    /// <summary>After a failed install: this app's engine runs again, or the message says that nothing monitors now.</summary>
+    private async Task MonitorAgainAsync()
+    {
+        try
+        {
+            if (ServiceRunning()) return;   // installed after all: the service monitors, and one engine per PC is the rule
+            Message += StartEngine is { } start && await start()
+                ? " Monitoring in this app has started again."
+                : " Monitoring in this app has stopped; press Start to go on.";
+        }
+        catch (Exception) { Message += " Monitoring in this app has stopped; press Start to go on."; }
     }
 }
