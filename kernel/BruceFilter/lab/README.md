@@ -178,7 +178,7 @@ The IRP paths, in the order the I/O manager issues them:
 | 11 | through 8.3 short names | refused | open | pre-create: `~1` triggers the normalized name query, which expands it |
 | 12 | open by file id | refused | open | pre-create: the filter manager resolves the name of an open by id itself; the recheck is not involved (see row 29) |
 | 13 | copies the file out | refused | open | pre-create of the source open; the destination is never created |
-| 14 | deletes the file | refused | open | pre-create of the `DELETE` open (a delete does not reach the set-information hook) |
+| 14 | deletes a guarded file (`sub\deep.txt`) | refused | open | pre-create of the `DELETE` open (a delete does not reach the set-information hook) |
 | 15 | hard links the file out | refused | open | pre-create of the source open; the link hook is not reached |
 | 16 | renames a file into the store | refused | open | the I/O manager's open of the target folder (named for the store); the rename hook is not reached |
 | 17 | hard links a file into the store | refused | open | the same, for a link |

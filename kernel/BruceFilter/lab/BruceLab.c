@@ -1121,7 +1121,10 @@ static int Scenarios(_In_ const LAB_TREE* t, _Out_writes_(max) LAB_SCENARIO* lis
 
     swprintf_s(b, LAB_PATH, L"%ls\\copied.txt", t->Outside);
     n = AddScenario(list, n, max, L"copies the guarded file out", FALSE, ExpectRefused, BruceOpOpen, L"copy", t->Secret, b);
-    n = AddScenario(list, n, max, L"deletes the guarded file", FALSE, ExpectRefused, BruceOpOpen, L"delete", t->Secret, NULL);
+    // Not secret.txt: a dry run really deletes it, and the file written in its place has another id than
+    // the one the rows below open.
+    swprintf_s(a, LAB_PATH, L"%ls\\sub\\deep.txt", t->Store);
+    n = AddScenario(list, n, max, L"deletes a guarded file", FALSE, ExpectRefused, BruceOpOpen, L"delete", a, NULL);
     swprintf_s(a, LAB_PATH, L"%ls\\stolen.txt", t->Outside);
     n = AddScenario(list, n, max, L"hard links the guarded file out", FALSE, ExpectRefused, BruceOpOpen, L"link", a, t->Secret);
     // Into the store: the I/O manager first opens the target's parent folder (SL_OPEN_TARGET_
