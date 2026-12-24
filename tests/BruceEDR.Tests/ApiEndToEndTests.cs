@@ -22,9 +22,9 @@ public sealed class ApiEndToEndTests
     // ------------------------------------------------------------- test server
 
     /// <summary>One canned reply, returned for every request the server receives.</summary>
-    private sealed record Reply(int Status, string ReasonPhrase, string Body, params string[] Headers);
+    internal sealed record Reply(int Status, string ReasonPhrase, string Body, params string[] Headers);
 
-    private sealed class LoopbackServer : IDisposable
+    internal sealed class LoopbackServer : IDisposable
     {
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _cts = new();

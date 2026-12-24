@@ -84,8 +84,20 @@
             <HeaderedContentControl Style="{StaticResource Empty.State}" Header="Nothing to chart yet" Tag="&#xE9D2;"
                                     Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
                 <StackPanel>
-                    <TextBlock Text="Charts build as the machine is monitored. Start monitoring, replay a recorded attack from the set-up screen, or open an earlier session."
-                               MaxWidth="460" TextWrapping="Wrap" TextAlignment="Center"/>
+                    <TextBlock MaxWidth="460" TextWrapping="Wrap" TextAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.Mist}"/>
+                                        <Setter Property="TextWrapping" Value="Wrap"/>
+                                        <Setter Property="Text" Value="{Binding DataContext.ActivityNote, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DataContext.ActivityNote, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
+                                                <Setter Property="Text" Value="Charts build as the machine is monitored. Start monitoring, replay a recorded attack from the set-up screen, or open an earlier session."/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                    </TextBlock>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
                         <Button Content="Open an earlier session..." Style="{StaticResource Btn.Primary}" Command="{Binding Hub.OpenFileCommand}" Margin="0,0,8,0"/>
                         <Button Content="Go to set-up" Style="{StaticResource Btn.Secondary}" Command="{Binding DataContext.OpenSetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"

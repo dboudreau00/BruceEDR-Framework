@@ -515,6 +515,8 @@ public sealed class DetectionExceptionConfig
     public string Sha256 { get; set; } = "";
     /// <summary>Optional: the full image path of the program that must have started it.</summary>
     public string Parent { get; set; } = "";
+    /// <summary>The publisher whose valid signature the parent must carry. Required with a parent in a folder a standard user can write.</summary>
+    public string ParentSigner { get; set; } = "";
     /// <summary>Optional: text its command line must contain (case is ignored).</summary>
     public string CommandLineContains { get; set; } = "";
     /// <summary>Why the exception exists. Shown on the Watchlist page and in the reason the engine records.</summary>
@@ -820,6 +822,9 @@ public static class ConfigLoader
         return writeRisk(full) is { } risk ? $"config '{full}' is not admin-only: {risk}" : null;
     }
 
+    /// <summary>How long a start, and a reload, waits for a config another program holds open.</summary>
+    internal static readonly TimeSpan StartPatience = TimeSpan.FromSeconds(5);
+
     /// <summary>
     /// Start-up loader. A MISSING file is a first run and yields defaults with a warning.
     /// A file that exists but cannot be parsed is refused when <paramref name="strict"/>
@@ -830,15 +835,16 @@ public static class ConfigLoader
     /// Whatever the loader had to work around in a file it did load is returned in
     /// <see cref="BruceConfig.Issues"/>, and each finding is also passed to <paramref name="warn"/>.
     /// </summary>
-    public static BruceConfig Load(string path, Action<string>? warn = null, bool strict = true)
+    /// <param name="patience">How long to wait for a file another program holds open: a start waits a few seconds rather than fail on it.</param>
+    public static BruceConfig Load(string path, Action<string>? warn = null, bool strict = true, TimeSpan patience = default)
     {
         if (!File.Exists(path))
-            return Defaults($"config '{path}' not found; using defaults", ConfigSeverity.Warning, warn);
+            return Defaults($"config '{path}' not found; using defaults", ConfigSeverity.Warning, warn, firstRun: true);
 
         BruceConfig cfg;
         try
         {
-            var json = File.ReadAllText(path);
+            var json = new BruceEDR.Security.HeldFiles(patience).ReadAllText(path);
             cfg = JsonSerializer.Deserialize<BruceConfig>(json, Options)
                   ?? throw new JsonException("document is empty or null");
             Settle(cfg, json);
@@ -859,9 +865,20 @@ public static class ConfigLoader
     }
 
     /// <summary>A config of defaults that carries the one reason it is not the operator's own.</summary>
-    private static BruceConfig Defaults(string message, ConfigSeverity severity, Action<string>? warn)
+    /// <param name="firstRun">
+    /// There is no file, so there is no earlier behaviour to keep: it is the posture a new install ships, as the shipped config has it.
+    /// A file that is there and names no profile, or cannot be read, keeps the property defaults.
+    /// </param>
+    private static BruceConfig Defaults(string message, ConfigSeverity severity, Action<string>? warn, bool firstRun = false)
     {
         var def = new BruceConfig();
+        if (firstRun)
+        {
+            var preset = MonitoringProfiles.NewInstall;
+            def.Detection.Profile = preset.Id;
+            def.Detection.WarnThreshold = preset.WarnAt;
+            def.Detection.QuarantineThreshold = preset.ContainAt;
+        }
         def.ClampAndValidate();
         def.Issues = new[] { new ConfigIssue(severity, message) };
         Report(def, warn);
@@ -904,7 +921,7 @@ public static class ConfigLoader
                 config = new BruceConfig();
                 return false;
             }
-            var json = File.ReadAllText(path);
+            var json = new BruceEDR.Security.HeldFiles(StartPatience).ReadAllText(path);
             var cfg = JsonSerializer.Deserialize<BruceConfig>(json, Options);
             if (cfg is null)
             {
@@ -939,14 +956,54 @@ public static class ConfigLoader
         catch { /* best effort */ }
     }
 
-    /// <summary>Persist a config to disk (used by the GUI settings editor). Throws on failure.</summary>
+    /// <summary>
+    /// Persist a config to disk (used by the GUI settings editor). Throws on failure. The text goes into a new file beside the config,
+    /// is flushed to the disk and then takes the config's place in one step, keeping its permissions. Writing into the file itself
+    /// emptied it first: a crash or power cut during a save lost the operator's policy, and a program reading it then saw nothing.
+    /// </summary>
     public static void Save(BruceConfig config, string path)
     {
         config.ClampAndValidate();
-        File.WriteAllText(path, JsonSerializer.Serialize(config, Options));
+        byte[] content = new System.Text.UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(config, Options));
+        string full = Path.GetFullPath(path);
+        string temp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(content, 0, content.Length);
+                stream.Flush(flushToDisk: true);
+            }
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(full)) File.Replace(temp, full, destinationBackupFileName: null);
+                    else File.Move(temp, full);
+                    return;
+                }
+                // Somebody is reading the config at this moment (the engine, the app, a scanner): that passes.
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 40) { Thread.Sleep(50); }
+            }
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch { /* left beside the config; nothing reads it */ }
+        }
     }
 
-    /// <summary>Debounced hot-reload watcher. Returns the watcher so the caller can dispose it.</summary>
+    /// <summary>What tells one version of the config file from the next: when it was written and how long it is. Zeroes for no file.</summary>
+    private static (DateTime WrittenUtc, long Length) StampOf(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? (info.LastWriteTimeUtc, info.Length) : default;
+        }
+        catch { return default; }
+    }
+
+    /// <summary>Hot-reload watcher: one reload per version of the file. Returns the watcher so the caller can dispose it.</summary>
     public static FileSystemWatcher? Watch(string path, Action<BruceConfig> onReload, Action<string>? warn = null)
     {
         try
@@ -963,17 +1020,27 @@ public static class ConfigLoader
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
                 EnableRaisingEvents = true
             };
-            DateTime last = DateTime.MinValue;
+            // One save raises several events, so an event is ignored while the file is still the one last read. It used to be
+            // ignored for half a second instead, and a second save inside that half second was never read: the agent ran on the
+            // older settings and nothing said so.
+            var gate = new object();
+            (DateTime WrittenUtc, long Length)? read = null;
             void Handler(object _, FileSystemEventArgs __)
             {
-                var now = DateTime.UtcNow;
-                if (now - last < TimeSpan.FromMilliseconds(500)) return;   // debounce
-                last = now;
-                System.Threading.Thread.Sleep(150);                       // let the writer finish
-                // Only push a successfully-parsed config; a malformed/partial edit keeps
-                // the current posture instead of silently reverting to defaults.
-                try { if (TryLoad(path, out var cfg, warn)) onReload(cfg); }
-                catch (Exception ex) { warn?.Invoke($"config reload failed: {ex.Message}"); }
+                lock (gate)
+                {
+                    // Bounded, so a file that is rewritten without end cannot keep this thread: the next event carries on.
+                    for (int i = 0; i < 20 && StampOf(path) is var now && (read is null || now != read); i++)
+                    {
+                        System.Threading.Thread.Sleep(150);               // let the writer finish
+                        // Taken before the read: a write that lands during it leaves another stamp, and the file is read again.
+                        read = StampOf(path);
+                        // Only push a successfully-parsed config; a malformed/partial edit keeps
+                        // the current posture instead of silently reverting to defaults.
+                        try { if (TryLoad(path, out var cfg, warn)) onReload(cfg); }
+                        catch (Exception ex) { warn?.Invoke($"config reload failed: {ex.Message}"); }
+                    }
+                }
             }
             w.Changed += Handler;
             w.Created += Handler;

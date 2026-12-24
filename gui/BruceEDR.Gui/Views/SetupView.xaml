@@ -281,13 +281,14 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
                         <StackPanel Grid.Column="1">
-                            <TextBlock Text="The BruceEDR service is already monitoring this PC" Style="{StaticResource Notice.Title}"/>
-                            <TextBlock Text="Only one engine can run at a time, so Start here is refused while it runs. Replaying a recorded attack needs no engine and works now."
-                                       Style="{StaticResource Notice.Text}"/>
+                            <TextBlock Text="{Binding Setup.ServiceNoticeTitle}" Style="{StaticResource Notice.Title}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Setup.ServiceNoticeText}" Style="{StaticResource Notice.Text}"/>
+                            <Button Content="Open the Dashboard" Style="{StaticResource Btn.Primary}" Margin="0,10,0,0" HorizontalAlignment="Left"
+                                    Command="{Binding ShowDashboardCommand}" AutomationProperties.Name="Open the Dashboard"/>
                             <Expander Header="How to monitor from this app instead" Margin="0,8,0,0" Foreground="{StaticResource Brush.Mist}"
                                       FontSize="{StaticResource Size.Control}" AutomationProperties.Name="How to monitor from this app instead">
                                 <TextBlock Text="{Binding Setup.ServiceNotice}" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
-                                           AutomationProperties.Name="The BruceEDR service is running"/>
+                                           AutomationProperties.Name="Who is monitoring this PC"/>
                             </Expander>
                         </StackPanel>
                     </Grid>

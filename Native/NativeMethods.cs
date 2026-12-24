@@ -100,6 +100,26 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetProcessInformation(IntPtr hProcess, int processInformationClass, out uint processInformation, uint processInformationSize);
 
+    public const uint THREAD_TERMINATE = 0x0001;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenThread(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwThreadId);
+
+    public const uint THREAD_QUERY_LIMITED_INFORMATION = 0x0800;
+    public const int ThreadSuspendCount = 35;
+
+    [DllImport("ntdll.dll")]
+    public static extern int NtQueryInformationThread(IntPtr threadHandle, int threadInformationClass, out uint threadInformation,
+        int threadInformationLength, out int returnLength);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    /// <summary>Ends what the thread waits for in a synchronous file operation. Needs a THREAD_TERMINATE handle; false when it waits for none.</summary>
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CancelSynchronousIo(IntPtr hThread);
+
     public const uint TOKEN_QUERY = 0x0008;
     public const int TokenUser = 1;
 

@@ -149,7 +149,7 @@ public sealed class CompanionHubTests
         Assert.Equal("welcome", (await a.ReadAsync())!.Value.Type);
         Assert.Equal("welcome", (await b.ReadAsync())!.Value.Type);
 
-        using var third = await RawClient.HelloAsync(hub.PipeName, "avbridge");
+        using var third = await RawClient.ConnectAsync(hub.PipeName);   // no greeting: the hub answers, and hangs up, without one
         var m = await third.ReadAsync();
         Assert.Equal("bye", m!.Value.Type);
         Assert.Contains("too many", m.Value.Root.GetProperty("reason").GetString());
@@ -168,6 +168,42 @@ public sealed class CompanionHubTests
 
         Assert.True(await first.ClosedAsync());
         Assert.Single(hub.Status().Clients);
+    }
+
+    [Fact]
+    public async Task A_command_beside_the_service_leaves_it_connected_and_both_are_heard()
+    {
+        var backend = new FakeBackend();
+        using var hub = NewHub(backend);
+        using var service = await RawClient.HelloAsync(hub.PipeName, "avbridge");
+        await service.ReadUntilAsync("welcome");
+        using var command = await RawClient.HelloAsync(hub.PipeName, "avbridge", command: true);
+        await command.ReadUntilAsync("welcome");
+
+        // The request goes to the service, though the command connected last.
+        Assert.True(hub.Dispatch("avbridge", new RequestMessage { Id = "q1", Kind = "scan", Pid = 77 }));
+        Assert.Equal("q1", (await service.ReadUntilAsync("request"))!.Value.GetProperty("id").GetString());
+        await command.SendAsync(new IngestEventMessage { Event = JsonDocument.Parse("{\"Message\":\"the file was uploaded\"}").RootElement });
+        Assert.True(await WaitAsync(() => backend.Events.Count == 1));
+        Assert.Single(hub.Status().Clients);                    // the status lists the companion, not the command
+
+        // A second command takes the first one's place, not the service's.
+        using var another = await RawClient.HelloAsync(hub.PipeName, "avbridge", command: true);
+        await another.ReadUntilAsync("welcome");
+        Assert.True(await command.ClosedAsync());
+        Assert.True(hub.IsConnected("avbridge"));
+        Assert.True(hub.Dispatch("avbridge", new RequestMessage { Id = "q2", Kind = "scan", Pid = 78 }));
+        Assert.Equal("q2", (await service.ReadUntilAsync("request"))!.Value.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task A_command_alone_is_not_the_companion()
+    {
+        using var hub = NewHub();
+        using var command = await RawClient.HelloAsync(hub.PipeName, "avbridge", command: true);
+        await command.ReadUntilAsync("welcome");
+        Assert.False(hub.IsConnected("avbridge"));
+        Assert.False(hub.Dispatch("avbridge", new RequestMessage { Id = "q1", Kind = "scan", Pid = 77 }));
     }
 
     // ------------------------------------------------------------------ the event stream

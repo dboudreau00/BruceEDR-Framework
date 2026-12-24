@@ -472,7 +472,8 @@ public sealed class ProgressStore : IChallengeProgress
             if (problem.Length > 0) return null;
             return new EducationProgress(lessons, incidents, modules, challenges);
         }
-        catch (JsonException ex)
+        // A damaged byte or half an emoji in a text value parses, and throws when the value is read.
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             problem = "it is not valid JSON (" + ex.Message + ")";
             return null;

@@ -460,7 +460,7 @@ public sealed class ReviewRegressionTests : IDisposable
         engine.Ingest(new Signal { Kind = SignalKind.FileCreate, Pid = 0, FilePath = @"C:\ProgramData\BruceEDRx\loot.zip",
             TimestampUtc = new DateTime(2026, 1, 1, 0, 0, 3, DateTimeKind.Utc) });
         // (It is charged to the most recently active flagged process, which is the dropper by now.)
-        Assert.Contains(new[] { 21, 22 }, pid => engine.SnapshotOne(pid)!.StagedArchives.Any(f => f.Contains(@"\bruceedrx\")));
+        Assert.Contains(new[] { 21, 22 }, pid => engine.SnapshotOne(pid)!.ReasonLog.Any(r => r.RuleId == "builtin-archive-correlation"));
     }
 
     [Fact]

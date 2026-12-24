@@ -89,6 +89,8 @@ public sealed class AvBridgeCompanion : ICompanion
         _probe = _o.Probe ?? new WindowsProcessProbe();
         context.Hub.OnEvent = (_, e) => OnEvent(e);
         context.Hub.OnGap = OnGap;
+        context.Hub.OnCoreRestarted = (from, to) => context.Log($"The core was restarted. The antivirus bridge had been handed every event before that, " +
+            $"up to number {from - 1}, and none is missing: the core's numbers start again at {to + 1}.");
         context.Hub.OnRequest = OnRequest;
         context.Hub.OnRefused = OnRefused;
 
@@ -190,18 +192,7 @@ public sealed class AvBridgeCompanion : ICompanion
     }
 
     /// <summary>The config the way the core loads it, refused when a standard user could have changed it (the service runs as SYSTEM and the config names programs it may start).</summary>
-    private BruceConfig? LoadConfig(out string? problem)
-    {
-        var ctx = _ctx!;
-        if (_o.ConfigWriteRisk is null) return ctx.LoadConfig(out problem);
-        problem = null;
-        try
-        {
-            if (ConfigLoader.TrustProblem(ctx.ConfigPath, _o.ConfigWriteRisk) is { } trust) { problem = trust; return null; }
-            return ConfigLoader.Load(ctx.ConfigPath, m => ctx.Log("config: " + m));
-        }
-        catch (Exception ex) { problem = $"{ex.GetType().Name}: {ex.Message}"; return null; }
-    }
+    private BruceConfig? LoadConfig(out string? problem) => _ctx!.LoadConfig(out problem, reload: _config is not null, _o.ConfigWriteRisk);
 
     private void Reload(bool first)
     {
@@ -398,6 +389,9 @@ public sealed class AvBridgeCompanion : ICompanion
         }
     }
 
+    /// <summary>The one reason under which a program that only opened detected files is reported (see <see cref="OnDefenderDetection"/>).</summary>
+    internal const string OpenedReason = "defender:opened";
+
     /// <summary>
     /// A Defender detection reached the monitor: find the running processes it is about and give each to the core as one detection. The
     /// core scores a process it follows once, and refuses one whose pid now belongs to another process.
@@ -406,17 +400,22 @@ public sealed class AvBridgeCompanion : ICompanion
     {
         var ctx = _ctx;
         if (ctx is null) return;
-        IReadOnlyList<RunningProcess> targets;
+        IReadOnlyList<(RunningProcess Process, bool Opened)> targets;
         try { targets = DefenderScoring.Resolve(d, _probe, Environment.ProcessId); }
         catch (Exception ex) { ctx.Warn($"a Defender detection could not be tied to a process: {ex.GetType().Name}"); return; }
         if (targets.Count == 0) { ctx.Count("defenderNoProcess"); return; }
         string id = d.Id.Length > 0 ? d.Id : d.Threat + "|" + string.Join("|", d.Files);
-        foreach (var p in targets)
+        string threat = d.Threat.Length > 0 ? d.Threat : "a threat";
+        foreach (var (p, opened) in targets)
         {
+            // One reason for all the files a program only opened or fetched: a file server that received two infected uploads, or an
+            // archive program looking at a folder of samples, is not twice as suspicious, and used to reach contain on that alone.
+            // The core takes a reason once per process.
             var message = new IngestDetectionMessage
             {
                 Pid = p.Pid, ProcessStartUtc = p.CreatedUtc, Points = Math.Clamp(d.Points, 1, 100), Source = CompanionDetectionSources.Defender,
-                ReasonId = "defender:" + id, Summary = ScanResult.Tidy("Microsoft Defender detected " + (d.Threat.Length > 0 ? d.Threat : "a threat"), 200)
+                ReasonId = opened ? OpenedReason : "defender:" + id,
+                Summary = ScanResult.Tidy("Microsoft Defender detected " + threat + (opened ? " in a file this program opened" : ""), 200)
             };
             if (ctx.Hub.SendDetection(message)) ctx.Count("detectionsSent"); else ctx.Count("detectionsDropped");
         }

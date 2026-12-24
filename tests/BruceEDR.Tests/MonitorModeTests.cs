@@ -227,6 +227,27 @@ public sealed class MonitorModeTests : IDisposable
     }
 
     [Fact]
+    public void A_release_in_enforce_mode_is_recorded_for_a_containment_that_was_only_logged()
+    {
+        var engine = new DetectionEngine(new EngineOptions(), _ => false, new EngineDependencies
+        {
+            Clock = new ManualClock(), ResolveProcessName = null,
+            Watchlist = Watchlist.Compile(new[] { new WatchlistEntryConfig { Value = "evil.exe", Match = "name", Action = "quarantine" } }),
+        });
+        engine.Ingest(Sig(9, "evil.exe"));
+        Assert.True(engine.MarkContainmentSkipped(9));
+        long generation = engine.SnapshotOne(9)!.Generation;
+
+        engine.MarkReleased(9);                                  // monitor mode: nothing was held
+        engine.MarkReleased(9, true, generation + 1);            // another process under this pid
+        Assert.False(engine.SnapshotOne(9)!.ReleasedByAnalyst);
+
+        engine.MarkReleased(9, true, generation);
+        Assert.True(engine.SnapshotOne(9)!.ReleasedByAnalyst);
+        Assert.False(engine.SnapshotOne(9)!.Contained);
+    }
+
+    [Fact]
     public void Release_clears_the_live_containment_count_but_keeps_the_verdict_latched()
     {
         var engine = new DetectionEngine(new EngineOptions(), _ => false, new EngineDependencies

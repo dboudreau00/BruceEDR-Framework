@@ -130,6 +130,8 @@ public sealed class CompanionServiceInstaller
 
     private const int ErrorServiceExists = 1073;
     private const int ErrorServiceDoesNotExist = 1060;
+    private const int ErrorServiceMarkedForDelete = 1072;
+    private static readonly TimeSpan DeleteWait = TimeSpan.FromSeconds(60);
     private const int ErrorServiceAlreadyRunning = 1056;
     private const int StateStopped = 1;
     private const int StateRunning = 4;
@@ -203,14 +205,22 @@ public sealed class CompanionServiceInstaller
             return 1;
         }
 
-        bool exists = QueryState(d.ServiceName) is not null;
-        int rc = 0;
-        foreach (var args in CreateCommands(d, exe, fullConfig, exists))
+        int rc = SetUp(d, exe, fullConfig);
+        // An upgrade deletes the old service just before this, and Windows removes it only once every program that has it open (the
+        // Services window, a monitoring tool) lets go. Until then it can be neither changed nor created.
+        var waited = Stopwatch.StartNew();
+        if (rc == ErrorServiceMarkedForDelete)
+            _out.WriteLine($"Service '{d.ServiceName}' is still being removed because another program has it open. Waiting up to {DeleteWait.TotalSeconds:0} seconds...");
+        while (rc == ErrorServiceMarkedForDelete && waited.Elapsed < DeleteWait && _waitCheck(waited.Elapsed))
         {
-            var (code, output) = _run("sc", args);
-            if (!string.IsNullOrWhiteSpace(output)) _out.WriteLine(output.Trim());
-            if (code != 0 && args[0] is "create" or "config") { rc = code; break; }
-            if (code != 0) rc |= code;
+            Thread.Sleep(500);
+            rc = SetUp(d, exe, fullConfig);
+        }
+        if (rc == ErrorServiceMarkedForDelete)
+        {
+            _err.WriteLine($"Service '{d.ServiceName}' could not be installed: another program keeps the old one open. Close the Services window and any tool that " +
+                           $"watches services, then run from an administrator prompt: \"{exe}\" --install");
+            return rc;
         }
         if (rc != 0)
         {
@@ -232,6 +242,20 @@ public sealed class CompanionServiceInstaller
             ? $"Service '{d.ServiceName}' installed and running. It starts a little after the core at every boot, and Windows restarts it if it stops."
             : $"Service '{d.ServiceName}' installed but NOT running (sc start exit {start}). The reason is in {d.Name}'s log and in Event Viewer > Windows Logs > Application. Fix it, then run: sc start {d.ServiceName}");
         return running ? 0 : start != 0 ? start : 1;
+    }
+
+    private int SetUp(CompanionDescriptor d, string exe, string fullConfig)
+    {
+        bool exists = QueryState(d.ServiceName) is not null;
+        int rc = 0;
+        foreach (var args in CreateCommands(d, exe, fullConfig, exists))
+        {
+            var (code, output) = _run("sc", args);
+            if (!string.IsNullOrWhiteSpace(output) && code != ErrorServiceMarkedForDelete) _out.WriteLine(output.Trim());
+            if (code != 0 && args[0] is "create" or "config") return code;
+            if (code != 0) rc |= code;
+        }
+        return rc;
     }
 
     // Repair replaces the binaries, but the existing service registration stays.

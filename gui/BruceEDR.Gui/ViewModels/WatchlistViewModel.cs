@@ -43,7 +43,16 @@ public sealed class WatchRow : ViewModelBase
         get => _action;
         set { if (Set(ref _action, value)) { OnPropertyChanged(nameof(IsScoreAction)); Revalidate(); } }
     }
-    public int Score { get => _score; set => Set(ref _score, Math.Clamp(value, 0, 100)); }
+    public int Score
+    {
+        get => _score;
+        set { _pointsTyped.Forget(); Set(ref _score, Math.Clamp(value, 0, 100)); OnPropertyChanged(nameof(PointsText)); }
+    }
+    private readonly TypedNumber _pointsTyped = new();
+    /// <summary>The points box.</summary>
+    public string PointsText { get => _pointsTyped.Text(_score); set { if (_pointsTyped.Take(value, out int n)) Score = n; } }
+    /// <summary>Why the points box cannot be saved, or null.</summary>
+    public string? PointsProblem => _pointsTyped.Problem($"Points for {Value}");
     public string Note { get => _note; set => Set(ref _note, value); }
     public bool Enabled { get => _enabled; set => Set(ref _enabled, value); }
 
@@ -119,7 +128,8 @@ public sealed class WatchRow : ViewModelBase
         if (IsScoreAction && Score == 0)
             Warning = "Zero points does nothing on its own; the hit is still reported.";
         else if (string.Equals(Action, "quarantine", StringComparison.OrdinalIgnoreCase)
-                 && Watchlist.IsProtected(Value))
+                 && Watchlist.IsProtected(Value)
+                 && !(string.Equals(Match, "path", StringComparison.OrdinalIgnoreCase) && Watchlist.IsLookAlike(Value.Trim())))
             Warning = "Protected Windows process. BruceEDR will report it but refuse to contain it.";
         else if (string.Equals(Action, "allow", StringComparison.OrdinalIgnoreCase)
                  && string.Equals(Match, "path", StringComparison.OrdinalIgnoreCase)
@@ -241,6 +251,12 @@ public sealed class WatchlistViewModel : ViewModelBase
                 return;
             }
 
+            if (Rows.Select(r => r.PointsProblem).FirstOrDefault(p => p is not null) is { } typed)
+            {
+                Message = "Not saved. " + typed;
+                return;
+            }
+
             // Containment on sight is destructive and easy to mistype, so name the count
             // and make the operator confirm rather than burying it behind a Save button.
             var containing = Rows.Where(r => r.Enabled &&
@@ -309,7 +325,13 @@ public sealed class WatchlistViewModel : ViewModelBase
             if (added is not null && saved is not null)
             {
                 _config = saved;
-                Rows.Add(new WatchRow(added));
+                // At the front, as in the file: a later Save writes the rows in this order, and the first matching entry wins.
+                foreach (var same in Rows.Where(r => string.Equals(r.Action, "allow", StringComparison.OrdinalIgnoreCase)
+                                                     && string.Equals(r.Match, added.Match, StringComparison.OrdinalIgnoreCase)
+                                                     && string.Equals(r.Value.Trim(), added.Value, StringComparison.OrdinalIgnoreCase)
+                                                     && string.Equals(r.Signer.Trim(), added.Signer, StringComparison.OrdinalIgnoreCase)).ToList())
+                    Rows.Remove(same);
+                Rows.Insert(0, new WatchRow(added));
                 ArmedCount = saved.Watchlist.Enabled ? saved.Watchlist.Entries.Count(e => e.Enabled) : 0;
                 OnPropertyChanged(nameof(IsEmpty));
             }

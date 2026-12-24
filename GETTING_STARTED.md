@@ -18,7 +18,7 @@ Windows event tracing (ETW) reports. Where you run it decides how much it can hu
 | Where | What it does | Safe to run on |
 | --- | --- | --- |
 | **Replay** (the set-up screen's "Replay a recorded attack", or `BruceEDR.exe --selftest`) | Plays a recorded attack through the real engine. No monitor starts, nothing on this machine is read or touched, and the process ids are made up. | **Any Windows PC.** The desktop app still asks for administrator rights because its manifest requires them; replay does not use them. `--selftest` needs none. |
-| **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A PC you own and can restart**, after you have tried replay. |
+| **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A test VM, or a spare PC you own and can restart**, after you have tried replay. Not the PC you work on. |
 | **Enforce mode** and the **kernel driver** | Enforce suspends, firewall-blocks, vaults files and can end processes by itself, and a wrong guess can freeze software you need. The driver refuses file access inside Windows and is signed with a lab certificate only. | **A disposable VM with a snapshot**, never a machine you care about. |
 
 New to EDR and SOC work? Start with [`docs/FIRST_HOUR.md`](docs/FIRST_HOUR.md), a guided hour of
@@ -84,9 +84,9 @@ opt-in (sections 7 and 9).
    NuGet Packages**. (First restore needs internet: it pulls TraceEvent,
    System.Management, and Microsoft.Extensions.Hosting[.WindowsServices].)
 3. In the top toolbar set the two dropdowns to **`Release`** and **`x64`**.
-   (Both projects are x64-only; `x64` is the only platform offered.)
+   (The projects are x64-only; `x64` is the only platform offered.)
 4. **Build -> Build Solution** (`Ctrl+Shift+B`). You should get
-   **`Build: 3 succeeded, 0 failed`** (the agent, the desktop app and the test project).
+   **`Build: 6 succeeded, 0 failed`** (the agent, the desktop app, the three companions and the test project).
 
 **Output:** `bin\x64\Release\net8.0-windows\BruceEDR.exe` (plus its DLLs), and the desktop app
 under `gui\BruceEDR.Gui\bin\x64\Release\net8.0-windows\`.
@@ -117,7 +117,7 @@ and picks one of four actions:
 
 | Action | What happens |
 |---|---|
-| `quarantine` | Contained on sight: suspended and network-blocked the moment it appears |
+| `quarantine` | Contained on sight: suspended and network-blocked the moment it appears, in enforce mode; in monitor mode, the default, it is only reported as *would contain* |
 | `warn` | Alert only, no containment |
 | `score` | Adds points and lets the normal thresholds decide |
 | `allow` | Never scored and kept off the list: for software you installed and trust |
@@ -133,8 +133,11 @@ Two things make this more than a blocklist:
 An `allow` entry has to name one exact file: a full **path** with no wildcards, or a
 **SHA-256**. A name or a command line is refused, because any program can call itself
 `chrome.exe`. The Dashboard's **Allow** button writes one for the selected process: by path
-when only administrators can write to its folder, so it survives the program's updates, and
-otherwise by the SHA-256 of the file as it is now, so allow it again after an update. The
+when only administrators can write to its folder; by its path and its publisher when it is
+signed and in a folder you can write; and otherwise by the SHA-256 of the file as it is now, so
+allow it again after an update. The first two survive the program's updates, unless a folder in
+the path carries a version number, such as `app-1.0.9271`. An unsigned file over 64 MB in a
+folder you can write is not allowed at all, because BruceEDR does not hash files that large. The
 Watchlist tab warns about an allow path a standard user could write to. Remove the entry to
 have the program scored again.
 
@@ -228,7 +231,7 @@ reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the das
   links to each MITRE page.
 - **Status bar** - monitor health, signals/sec, processed count, p95 detection
   latency, rules/IOCs loaded, uptime, and a dropped-signal warning when the
-  pipeline sheds telemetry.
+  app's own engine sheds telemetry (the service writes that warning to its log).
 - **Tray icon** - minimizing keeps monitoring from the notification area, and closing the window
   while it monitors asks first (keeping monitoring in the tray is the default). A new detection
   raises one notification per program at
@@ -238,7 +241,8 @@ reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the das
   refreshes, `Ctrl+1…0` switch views and `Ctrl+,` opens Settings.
 
 The app opens on a **set-up screen** and monitors nothing until you press **Start
-monitoring**. **Stop monitoring** in the status bar returns to set-up, and offers to resume
+monitoring** (while the BruceEDR service already monitors the PC, it opens on the **Dashboard**, which shows what
+the service finds). **Stop monitoring** in the status bar returns to set-up, and offers to resume
 any process BruceEDR suspended (stopping never resumes them by itself).
 
 The set-up screen's **Sensitivity** section is the **monitoring profile**: **Aggressive** (warn at 40, contain at
@@ -269,7 +273,7 @@ detection walkthrough below works with either front-end.
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 6,580 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 7,238 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -292,9 +296,9 @@ use when writing rules:
 BruceEDR.exe --selftest
 ```
 
-It runs four checks, numbered 1 to 4 in its output: the configuration (`bruce.config.json`
+It runs six checks, marked [1], [Scout], [2], [2b], [3] and [4] in its output: the configuration (`bruce.config.json`
 beside the exe, or the one `--config` names: any setting it had to change or ignore counts as
-a problem), every JSON rule pack (reporting rule count and ATT&CK coverage), the safe-process
+a problem), Scout's rules, every JSON rule pack (reporting rule count and ATT&CK coverage), the Sigma rules, the safe-process
 lists, and every scenario in `Replay\scenarios\` replayed through a real detection engine on a
 simulated clock. A scenario that feeds the engine no signal fails. It prints `self-test PASSED`
 and exits 0, or `self-test FAILED with N problem(s)` and exits 1; a check whose folder or file
@@ -312,7 +316,8 @@ Where `--selftest` checks the detection content, `--doctor` checks the PC: admin
 the Windows version, the config and who can change it, the folders BruceEDR uses, the service and
 its watchdog task, who is monitoring right now, room for the event tracing sessions, the optional
 kernel driver, the antivirus Windows reports, the security vendor list, Microsoft Defender's event
-log, the file scanners behind the antivirus second opinion, where events go and whether the
+log, whether the antivirus bridge runs and what it says it cannot do (`BruceEDR.AvBridge.exe --doctor`
+checks each file scanner and the VirusTotal key), where events go and whether the
 webhook's secret can be read, whether the control API is exposed, Scout, and disk space. It is
 read-only: it starts no monitor, no event tracing session and no service, and changes nothing, so
 it is safe on any PC and while BruceEDR is running. Each line is `[ OK ]`, `[INFO]`, `[WARN]` or
@@ -395,7 +400,7 @@ For the cleanest experience, run it from an elevated terminal. Pick one:
 administrator**, reopen the solution, make `BruceEDR` the startup project, put
 `--console` in **Project -> Properties -> Debug -> Command line arguments**,
 then **Debug -> Start Without Debugging** (`Ctrl+F5`). If VS is *not* elevated the
-app prints `Run as Administrator` and exits by design - use Option A.
+app asks for administrator rights and goes on in a new window that the debugger is not attached to; use Option A.
 
 You should see it start the ETW monitor and print the prompt:
 ```
@@ -487,7 +492,9 @@ itself (not `dotnet.exe`).
    ```
    This registers and starts the `BruceEDR` service (with auto-restart
    recovery) plus a SYSTEM **watchdog** scheduled task. It runs in whatever
-   `response.mode` the config says (monitor by default).
+   `response.mode` the config says (monitor by default). Add `--config <path>` to use a
+   config of your own (in a folder only administrators can write). Running `--install`
+   again, and an MSI upgrade or repair, keep it.
 3. Verify:
    ```
    sc query BruceEDR
@@ -577,8 +584,8 @@ Key settings:
   `intel/feeds/README.md`).
 - `response.useEncryptedVault` - quarantine files into an AES-256-GCM vault instead of
   moving them somewhere they are still runnable.
-- `response.isolationAllowlist` - **set this before ever using `isolate`**, or you will
-  cut off your own remote session.
+- `response.isolationAllowlist` - **set this before you need `isolate`**: it is refused while
+  the list is empty. Leave your own address out and you cut off your own remote session.
 - `telemetry.format` - `native`, `ecs`, `ocsf` or `cef`. Pick the one your SIEM parses.
 - `telemetry.syslog` / `webhook` - set `enabled` + endpoint to forward to a SIEM.
 - `telemetry.saveSessions` (default `true`), `telemetry.sessionsPath` (default
@@ -590,7 +597,8 @@ Key settings:
 
 Editing the file **hot-reloads** the detection posture, the trusted-publisher list, **detection rules and
 indicator feeds** live (the console prints one line, such as `config reloaded: watchlist.entries changed; watchlist: 1 entry armed`).
-Scan-engine, telemetry-format and control-API changes take effect on restart.
+Control API changes apply at once. A setting that is only read at the start, such as the scan engine or the telemetry format, is
+named in that line as taking effect after a restart.
 
 ### 10b. Writing your own detections
 
@@ -611,11 +619,15 @@ bruce> api help             # everything else
 It refuses to send anywhere until you allowlist a host in `api.studio.allowedHosts`, and
 refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deliberate.
 
+Requests go through the proxy Windows is set to use. A target that resolves on this PC only to internal, link-local or
+metadata addresses is refused there too; a name this PC cannot look up is left to the proxy.
+
 ---
 
 ## 11. Telemetry & audit
 
-- `incidents.jsonl` - one JSON line per WARN/QUARANTINE/ACTION event. A run ends with a
+- `incidents.jsonl` - one JSON line per WARN/QUARANTINE/ACTION event. Only SYSTEM and administrators can
+  read this file and `audit.log`. A run ends with a
   `shutdown complete.` line; work BruceEDR stopped before it finished or confirmed (containment
   still waiting, an action still queued, events the Forwarder had not been handed) gets one WARN
   line each just before it, with the trigger `unconfirmed at shutdown`.
@@ -624,8 +636,8 @@ refuses POST/PUT/PATCH/DELETE until you set `allowMutatingMethods`. That is deli
   (or `AuditLogSink.Verify`) to detect alteration, reordering, interior deletion, tail
   truncation, and emptying.
   - **Honest scope:** the key lives on disk next to the log. This defeats an attacker who
-    has only a copy of the log, or who cannot read the key, so **protect the audit
-    directory with an admin-only ACL**. It does *not* defeat a same-privilege attacker who
+    has only a copy of the log, or who cannot read the key; BruceEDR makes the log and the key
+    readable for SYSTEM and administrators only. It does *not* defeat a same-privilege attacker who
     can read the key (BruceEDR runs elevated, so a same-integrity RAT can re-forge the
     chain). For proof against an equal-privilege adversary, forward every event off-box to
     an append-only SIEM (enable the `syslog`/`webhook` sinks) and reconcile against that
@@ -674,7 +686,7 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-The verification script checks that the solution builds and runs 6,580 tests.
+The verification script checks that the solution builds and runs 7,238 tests.
 The release check loaded 80 pack rules and three Sigma rules. All 32 replay scenarios met their
 expectations, including the benign one that must produce no verdicts at all.
 

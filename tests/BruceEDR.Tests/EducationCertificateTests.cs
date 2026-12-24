@@ -112,6 +112,44 @@ public sealed class EducationCertificateTests : IDisposable
     }
 
     [Fact]
+    public void Anything_added_to_the_file_is_caught_even_when_the_original_text_is_still_in_it()
+    {
+        string genuine = Encoding.Latin1.GetString(CertificatePdf.Write(Sample()));
+        const string drawn = "BT /F2 18 Tf 1 0 0 1 60 500 Tm [(Grade: A \\(99%\\))] TJ ET\n";
+        // What a PDF editor does on Save: new objects and a new table after the old end of file, the old bytes left in place.
+        string appended = genuine + "6 0 obj\n<< /Length " + drawn.Length + " >>\nstream\n" + drawn + "endstream\nendobj\n%%EOF\n";
+        // And a line drawn over the old one by hand, in a text editor.
+        int at = genuine.IndexOf("endstream", StringComparison.Ordinal);
+        string drawnOver = genuine[..at] + drawn + genuine[at..];
+
+        foreach (var edited in new[] { appended, drawnOver, genuine + "\n" })
+        {
+            var (result, message, _) = CertificatePdf.Verify(Encoding.Latin1.GetBytes(edited));
+            Assert.Equal(CertificateCheck.Tampered, result);
+            Assert.Contains("changed or saved again", message);
+        }
+    }
+
+    [Fact]
+    public void A_large_file_is_refused_at_once()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        byte[] crafted = Encoding.ASCII.GetBytes("%PDF-1.4\n" + new string('(', 1024 * 1024));
+        Assert.Equal(CertificateCheck.Unreadable, CertificatePdf.Verify(crafted).Result);
+        // Under the size limit too: every '(' was once tried to the end of the file.
+        Assert.Equal(CertificateCheck.Unreadable, CertificatePdf.Verify(crafted[..(64 * 1024)]).Result);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(30), $"took {sw.Elapsed}");
+    }
+
+    /// <summary>
+    /// The check writes the certificate again and compares every byte, so a change to what <see cref="CertificatePdf.Write"/>
+    /// writes would call every certificate issued before it edited. This is the file 3.8.0 wrote for the same fields.
+    /// </summary>
+    [Fact]
+    public void The_bytes_of_a_certificate_stay_what_earlier_versions_wrote()
+        => Assert.Equal("DE0C73E0FC919780F38C1886B0C55055F8F1044579C52D6C24F4E20BCF56F439", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(CertificatePdf.Write(Sample()))));
+
+    [Fact]
     public void The_machine_id_is_a_stable_salted_hash_that_does_not_show_the_machine_guid()
     {
         const string guid = "6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b";

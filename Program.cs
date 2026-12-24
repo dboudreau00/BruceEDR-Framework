@@ -69,6 +69,11 @@ if (mode == LaunchMode.RuleChallenge)
 if (mode == LaunchMode.VerifyCertificate)
     return ExerciseCommandLine.Verify(LaunchModes.Value(args, "--verify-certificate") ?? "", Console.Out);
 
+// An --install that names no config keeps the one the service is registered with, or was until the installer's upgrade or repair removed it
+// a moment ago: the config beside the program would drop the operator's settings without a word.
+if (mode == LaunchMode.Install && OptionValue(args, "--config") is null && IsElevated())
+    configPath = ServiceControl.ConfigToKeep(configPath, afterUpgrade: args.Contains("--after-upgrade", StringComparer.OrdinalIgnoreCase)) ?? configPath;
+
 // A config that does not parse: say which line and why, in every mode that cannot work without it. (The modes that
 // must run anyway, such as --uninstall, --watchdog and --cleanup, load it leniently; --selftest and --doctor report it
 // themselves; the service writes the reason to the event log.)
@@ -98,7 +103,8 @@ if (mode == LaunchMode.Uninstall)
     if (!RequireElevation()) { WaitForKeyIfOwnConsole(); return 1; }
     // Not strict: a broken config must not leave a service and a SYSTEM task registered
     // against an exe the uninstaller is about to delete.
-    int rc = ServiceControl.Uninstall(ConfigLoader.Load(configPath, strict: false));
+    int rc = ServiceControl.Uninstall(ConfigLoader.Load(configPath, strict: false),
+        rememberForUpgrade: args.Contains("--remember-for-upgrade", StringComparer.OrdinalIgnoreCase));
     WaitForKeyIfOwnConsole();
     return rc;
 }
@@ -213,7 +219,7 @@ if (mode == LaunchMode.Service)
     // process crashed, and the SCM reported only a 30 s "did not respond in a timely fashion".
     // Say why in the event log and exit at once with a failing code.
     BruceConfig svcCfg;
-    try { svcCfg = ConfigLoader.Load(configPath); }
+    try { svcCfg = ConfigLoader.Load(configPath, patience: ConfigLoader.StartPatience); }
     catch (Exception ex)
     {
         ReportServiceStartFailure($"BruceEDR did not start: {ex.Message}");

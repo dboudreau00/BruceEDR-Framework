@@ -31,6 +31,24 @@ public static class ForwarderNotice
                $"so nothing is being sent there. {Fix}";
     }
 
+    /// <summary>
+    /// What keeps events from syslog or the webhook now, as the Forwarder's status file says, or null when they are being sent or no such
+    /// output is on. The core sends nothing itself, so a status that lists only the core's own logs said all is well over a dead output.
+    /// </summary>
+    public static string? Problem(TelemetryConfig t)
+    {
+        if (!OutputsWanted(t)) return null;
+        CompanionStatusReading reading;
+        try { reading = (StatusReader ?? (() => CompanionStatusFile.Read(CompanionNames.Forwarder)))(); }
+        catch (Exception ex) { return $"the Forwarder's status could not be read ({ex.GetType().Name}), so nobody knows whether events reach syslog or the webhook"; }
+        if (reading.Freshness == CompanionFreshness.Unreadable)
+            return $"the Forwarder's status could not be read ({reading.Problem}), so nobody knows whether events reach syslog or the webhook";
+        if (Message(t, reading) is { } notRunning) return notRunning;
+        if (reading.Status is { } s && !string.IsNullOrWhiteSpace(s.LastProblem)) return "the Forwarder reports: " + s.LastProblem;
+        if (reading.Status is { State: CompanionStates.Degraded }) return "the Forwarder reports that something it should do is not working";
+        return reading.Status is { Hub: not "connected" } ? "the Forwarder is running but not connected to the core, so nothing is being sent" : null;
+    }
+
     /// <summary>Test seam: how the Forwarder's status file is read. Null reads this PC's.</summary>
     internal static Func<CompanionStatusReading>? StatusReader { get; set; }
 

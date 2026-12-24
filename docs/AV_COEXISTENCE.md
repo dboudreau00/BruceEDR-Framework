@@ -191,7 +191,9 @@ process BruceEDR is following when:
   program. A browser runs twenty processes from one program and the event does not say which one
   it was, so in that case nobody is charged and the event alone carries the information.
 
-Each detection scores a process once, however many events Defender writes for it. A detection that
+Each detection scores a process once, however many events Defender writes for it. A program that only
+opened or downloaded the detected files is scored once in all, however many files there were, so a file
+server or an archive program is not contained for what it was handed. A detection that
 matches no followed process scores nothing; it is still reported. Set `score` to `0` to report
 without scoring, or `enabled` to `false` to leave the log unread.
 
@@ -214,7 +216,7 @@ looking, so add the smallest one that fixes a real problem.
 | Folder (default install) | What is in it | Why an antivirus might react |
 | --- | --- | --- |
 | `C:\Program Files\BruceEDR\quarantine` | the quarantine vault | Files are stored encrypted, so there is normally nothing for a scanner to match. An exclusion only matters if your antivirus locks files in it while BruceEDR writes. |
-| `C:\Program Files\BruceEDR\triage` | triage packages (zip files of evidence collected for an incident) | A package can hold a copy of the suspicious file. An antivirus that deletes it destroys your evidence. |
+| `C:\Program Files\BruceEDR\triage` | triage packages (zip files of evidence about an incident) | A package holds no copy of the program and no memory: its hash, modules, command line and connections, as text. An antivirus that matches on those command lines and deletes a package destroys your evidence. |
 | `C:\ProgramData\BruceEDR` | saved sessions, the heartbeat, Scout's state | Frequent small writes; no executables. |
 
 The paths follow `response.quarantineVaultPath`, `response.triageOutputPath` and the install folder
@@ -249,7 +251,10 @@ nothing there needs it.
 Nothing to do for the products on the shipped vendor list, and nothing for any antivirus engine
 that runs as a protected process. For a product that is not on the list, add its publisher as
 described under "Adding a vendor". If one of its helpers is unsigned, add that program's full path
-to a file in `safe-processes/` instead.
+to a file in `safe-processes/` instead. Such an entry counts only for a program Windows runs under a
+service account (SYSTEM, LOCAL SERVICE or NETWORK SERVICE). A tray icon or a scanner you start runs
+as you, so an entry does not protect it: if it is signed, add its publisher to the vendor list,
+otherwise stay in monitor mode.
 
 If BruceEDR keeps scoring your antivirus for doing its job (opening other processes, reading
 browser files to scan them), that is noise, not harm: nothing is done to it. You can quiet a
@@ -302,4 +307,4 @@ against that documentation.
 | `security products: no antivirus product was found` | Windows lists none, and Defender does not answer | turn an antivirus on in Windows Security; BruceEDR is not a substitute |
 | `Microsoft Defender detections: not available, ...` | there is no Defender event log to read on this PC | nothing; it is information |
 | `Microsoft Defender event log stopped and was not reopened ...` | the subscription to the log ended (the event log service was restarted, or the log was disabled) | restart BruceEDR; check that the log is enabled in Event Viewer |
-| your antivirus flags `BruceEDR.exe` or a triage package | a behaviour monitor looks like what it monitors | check the file's signature and hash against the release, then add the exclusion above |
+| your antivirus flags `BruceEDR.exe` or a triage package | a behaviour monitor looks like what it monitors | the programs are not code-signed, so make sure the file came from this project's release page, then add the exclusion above |

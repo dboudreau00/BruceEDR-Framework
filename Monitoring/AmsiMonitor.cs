@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Session;
@@ -25,12 +26,12 @@ namespace BruceEDR.Monitoring;
 /// before ETW ever sees it. Content that never reaches AMSI cannot be observed
 /// here.</description></item>
 /// <item><description>Content is TRUNCATED by the provider itself: large buffers are
-/// clipped before they are written to the trace, so <c>ScriptText</c> is a prefix, not
-/// the whole script. It is truncated a second time by
-/// <see cref="MonitorSupport.TruncateScript"/> to bound our own memory.</description></item>
-/// <item><description>The buffer may be UTF-16 or UTF-8 depending on the caller, and on
-/// some builds it arrives as raw bytes rather than a decoded string. Both cases are
-/// handled, but a mis-detected encoding produces mojibake rather than an
+/// clipped to 32,768 bytes before they are written to the trace, so <c>ScriptText</c> is
+/// a prefix (16,384 characters of a PowerShell script), not the whole script.
+/// <see cref="MonitorSupport.TruncateScript"/> holds the same limit for 8-bit text, to
+/// bound our own memory.</description></item>
+/// <item><description>The buffer may be UTF-16 or UTF-8 depending on the caller, and the
+/// event does not say which. A mis-detected encoding produces mojibake rather than an
 /// error.</description></item>
 /// <item><description>PID is the SCANNING process. For an Office macro that is
 /// <c>winword.exe</c>, not the child the macro later spawns.</description></item>
@@ -46,9 +47,13 @@ public sealed class AmsiMonitor : IDisposable, IMonitorHealth
     /// <summary>
     /// Upper bound on the script body carried on a signal. AMSI can present multi-
     /// megabyte buffers and the agent keeps signals alive per process, so an unbounded
-    /// copy is a memory-pressure denial of service against the agent itself.
+    /// copy is a memory-pressure denial of service against the agent itself. It is what the
+    /// provider's own limit of 32,768 bytes holds in UTF-16, so nothing PowerShell sends is lost here.
     /// </summary>
-    private const int MaxScriptChars = 8192;
+    internal const int MaxScriptChars = 16 * 1024;
+
+    /// <summary>The one event of this provider, AmsiScanBuffer, and the only one whose layout is read by hand.</summary>
+    private const int ScanEventId = 1101;
 
     /// <summary>
     /// The same script is often scanned several times in a row (once per AMSI stage,
@@ -109,22 +114,34 @@ public sealed class AmsiMonitor : IDisposable, IMonitorHealth
         }
     }
 
-    private void OnEvent(TraceEvent data)
+    internal void OnEvent(TraceEvent data)
     {
         if (data.ProviderGuid != AmsiProvider) return;
 
-        string? script = DecodeContent(EtwSessionSupport.Payload(data, "content", "Content", "buffer", "Buffer"))
-                         ?? DecodeContent(EtwSessionSupport.PayloadLike(data, "content"));
-
-        string appName = EtwSessionSupport.GetString(data, "appname", "AppName", "app") ?? "";
-        string contentName = EtwSessionSupport.GetString(data, "contentname", "ContentName") ?? "";
+        string appName, contentName;
+        string? script;
+        if ((int)data.ID == ScanEventId)
+        {
+            if (!TryReadScan(data.EventData(), data.PointerSize, out appName, out contentName, out byte[] content)) return;
+            script = DecodeContent(content, appName);
+        }
+        else
+        {
+            // Never a field whose name merely contains "content": that one is the script's file name.
+            appName = EtwSessionSupport.GetString(data, "appname", "AppName", "app") ?? "";
+            contentName = EtwSessionSupport.GetString(data, "contentname", "ContentName") ?? "";
+            object? value = EtwSessionSupport.Payload(data, "content", "Content", "buffer", "Buffer");
+            script = value as string ?? DecodeContent(value as byte[], appName);
+        }
 
         // Without a body there is nothing to score. The event still tells us a scan
         // happened, but a bodyless ScriptContent signal would only add noise.
         if (string.IsNullOrWhiteSpace(script)) return;
 
+        if (appName.StartsWith("PowerShell", StringComparison.OrdinalIgnoreCase) && MonitorSupport.IsLiteralTable(script)) return;
+
         string body = MonitorSupport.TruncateScript(script, MaxScriptChars);
-        bool obfuscated = MonitorSupport.LooksObfuscatedScript(body);
+        bool obfuscated = MonitorSupport.LooksObfuscatedOpening(body);
 
         // Keyed on the body, not the whole event: the same script re-scanned under a
         // different content name is still the same script.
@@ -147,45 +164,62 @@ public sealed class AmsiMonitor : IDisposable, IMonitorHealth
     }
 
     /// <summary>
-    /// AMSI content arrives either already decoded as a string or as the raw scan
-    /// buffer. For raw bytes the encoding is not declared anywhere in the event, so it
-    /// is inferred: a WCHAR buffer of mostly-ASCII text has a zero in every second
-    /// byte, which UTF-8 text essentially never does. A wrong guess yields unreadable
-    /// text, never an exception -- both decoders are configured to substitute rather
-    /// than throw.
+    /// Reads the scan event from its raw bytes. The event library stops at the content, because the field right in front of it is
+    /// the original size and not the content's own length, so by name neither the content nor anything after it exists. Versions 0
+    /// and 1 of the event are the same up to there: session (a pointer), scan status (a byte), scan result, application name and
+    /// content name (both UTF-16 with a closing zero), content size, original size, content. Any process can write events for this
+    /// provider, so no length in the record is believed: a record that does not hold what it says is refused.
     /// </summary>
-    private static string? DecodeContent(object? value)
+    internal static bool TryReadScan(ReadOnlySpan<byte> record, int pointerSize, out string appName, out string contentName, out byte[] content)
     {
-        switch (value)
-        {
-            case null:
-                return null;
-            case string s:
-                return s.Length == 0 ? null : s;
-            case byte[] bytes when bytes.Length > 0:
-                return LooksUtf16(bytes)
-                    ? Encoding.Unicode.GetString(bytes)
-                    : Encoding.UTF8.GetString(bytes);
-            default:
-                return null;
-        }
+        appName = contentName = "";
+        content = Array.Empty<byte>();
+
+        int at = pointerSize + 1 + 4;
+        if (!TryReadText(record, ref at, out appName) || !TryReadText(record, ref at, out contentName)) return false;
+        if (record.Length - at < 8) return false;
+        uint size = BinaryPrimitives.ReadUInt32LittleEndian(record[at..]);
+        at += 8;
+        if (size > (uint)(record.Length - at)) return false;
+        content = record.Slice(at, (int)size).ToArray();
+        return true;
     }
 
-    private static bool LooksUtf16(byte[] bytes)
+    private static bool TryReadText(ReadOnlySpan<byte> record, ref int at, out string text)
     {
-        if (bytes.Length < 4) return false;
+        for (int i = at; i + 1 < record.Length; i += 2)
+        {
+            if (record[i] != 0 || record[i + 1] != 0) continue;
+            text = Encoding.Unicode.GetString(record[at..i]);
+            at = i + 2;
+            return true;
+        }
+        text = "";
+        return false;
+    }
 
-        // Sample at most the first 512 bytes; that is more than enough to decide and
-        // keeps the check off the critical path for large buffers.
-        int limit = Math.Min(bytes.Length & ~1, 512);
-        int oddZeros = 0, oddTotal = 0;
+    /// <summary>
+    /// The text of a scan buffer, or null when it holds none. The event does not say how the text is encoded. PowerShell always
+    /// hands over UTF-16. For any other program one zero in an odd place decides: UTF-16 text of any alphabet has one at its first
+    /// space, digit or line end, and UTF-8 text never does. A program file is no script: .NET scans every assembly loaded from
+    /// memory and other products scan files, and read as text those look obfuscated. A wrong guess yields unreadable text, never
+    /// an exception.
+    /// </summary>
+    internal static string? DecodeContent(byte[]? bytes, string appName)
+    {
+        if (bytes is null || bytes.Length == 0) return null;
+
+        // Asked first, so that a script cannot pass for a program file by starting with the one character that reads "MZ" in UTF-16.
+        if (appName.StartsWith("PowerShell", StringComparison.OrdinalIgnoreCase)) return Utf16(bytes);
+        if (bytes.Length >= 2 && bytes[0] == (byte)'M' && bytes[1] == (byte)'Z') return null;
+
+        int limit = Math.Min(bytes.Length, 512);
         for (int i = 1; i < limit; i += 2)
-        {
-            oddTotal++;
-            if (bytes[i] == 0) oddZeros++;
-        }
-        return oddTotal > 0 && oddZeros > oddTotal * 0.7;
+            if (bytes[i] == 0) return Utf16(bytes);
+        return Encoding.UTF8.GetString(bytes);
     }
+
+    private static string Utf16(byte[] bytes) => Encoding.Unicode.GetString(bytes, 0, bytes.Length & ~1);
 
     // A pump that returns while the monitor is live was stopped from outside: restart it (EtwPump).
     private void PumpEvents()
@@ -200,9 +234,15 @@ public sealed class AmsiMonitor : IDisposable, IMonitorHealth
         if (_disposed) Dispose();
     }
 
+    private readonly EventClock _eventClock = new();
+
     private void Guard(Action action)
     {
-        try { action(); }
+        try
+        {
+            EtwSessionSupport.KeepInStep(_eventClock, _session);
+            action();
+        }
         catch (Exception ex) { _log.Error("AMSI ETW event handler", ex); }
     }
 

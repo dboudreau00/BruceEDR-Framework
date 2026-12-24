@@ -97,6 +97,18 @@ public class WindowsEventReplayVerdictTests
     }
 
     [Fact]
+    public void A_Recording_Made_While_Word_Was_Open_Is_Judged_Like_One_That_Shows_Word_Starting()
+    {
+        // The self-test replays both the recording and the scenario converted from it: the parent has to be in each.
+        var (exit, output) = ConvertAndSelfTest(new[]
+        {
+            Start(0, 4816, 3120, Shell, @"powershell.exe -File C:\Users\student\report.ps1", 3, parentImage: Word, parentGuid: 2)
+        }, "word-was-open", "warn:pid=4816", "rule:lolbin-office-parent:pid=4816", "no-quarantine:pid=4816");
+        Assert.True(exit == 0, output);
+        Assert.Contains("1 parent process(es) that ran before the recording began", output);
+    }
+
+    [Fact]
     public void A_Benign_Sysmon_Recording_Stays_Quiet_Through_The_Real_Engine()
     {
         var (exit, output) = ConvertAndSelfTest(BenignChain(), "benign-chain",

@@ -21,11 +21,13 @@ public sealed class ExceptionSubject
     public Func<string?> Sha256 { get; init; } = static () => null;
     /// <summary>Whether a valid signature covers the file, and the publisher it names.</summary>
     public Func<(bool Signed, string Publisher)> Signature { get; init; } = static () => (false, "");
+    /// <summary>The same for the program that started it; no signature when that program can no longer be asked.</summary>
+    public Func<(bool Signed, string Publisher)> ParentSignature { get; init; } = static () => (false, "");
 }
 
 /// <summary>One compiled exception. <see cref="Matches"/> holds only when every field it names holds.</summary>
 public sealed record DetectionException(string RuleId, string ImagePath, string Signer, string Sha256, string Parent,
-                                        string CommandLineContains, string Note)
+                                        string CommandLineContains, string Note, string ParentSigner = "")
 {
     /// <summary>Narrowed past the program itself: a parent or a part of the command line is named.</summary>
     public bool Narrowed => Parent.Length > 0 || CommandLineContains.Length > 0;
@@ -39,13 +41,12 @@ public sealed record DetectionException(string RuleId, string ImagePath, string 
         if (CommandLineContains.Length > 0 &&
             !(s.CommandLine ?? "").Contains(CommandLineContains, StringComparison.OrdinalIgnoreCase)) return false;
         if (Sha256.Length > 0 && !string.Equals(Sha256, s.Sha256() ?? "", StringComparison.OrdinalIgnoreCase)) return false;
-        if (Signer.Length > 0)
-        {
-            var (signed, publisher) = s.Signature();
-            if (!signed || !string.Equals(Signer, (publisher ?? "").Trim(), StringComparison.OrdinalIgnoreCase)) return false;
-        }
-        return true;
+        if (Signer.Length > 0 && !SignedBy(Signer, s.Signature())) return false;
+        return ParentSigner.Length == 0 || SignedBy(ParentSigner, s.ParentSignature());
     }
+
+    private static bool SignedBy(string signer, (bool Signed, string Publisher) file)
+        => file.Signed && string.Equals(signer, (file.Publisher ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>One line for a reason or a list: which rule, for which program, narrowed how.</summary>
     public string Describe()
@@ -54,14 +55,14 @@ public sealed record DetectionException(string RuleId, string ImagePath, string 
         var parts = new List<string> { $"{RuleId} for {who}" };
         if (Signer.Length > 0) parts.Add("signed by " + Signer);
         if (ImagePath.Length > 0 && Sha256.Length > 0) parts.Add("this build only");
-        if (Parent.Length > 0) parts.Add("started by " + Parent);
+        if (Parent.Length > 0) parts.Add("started by " + Parent + (ParentSigner.Length > 0 ? " signed by " + ParentSigner : ""));
         if (CommandLineContains.Length > 0) parts.Add($"command line containing \"{CommandLineContains}\"");
         return string.Join(", ", parts);
     }
 
     private static bool SamePath(string expected, string actual)
     {
-        if (string.IsNullOrEmpty(actual) || !System.IO.Path.IsPathFullyQualified(actual)) return false;
+        if (string.IsNullOrEmpty(actual) || !System.IO.Path.IsPathFullyQualified(actual) || Security.SafePaths.OpensAnotherFile(actual)) return false;
         try { return string.Equals(System.IO.Path.GetFullPath(expected), System.IO.Path.GetFullPath(actual), StringComparison.OrdinalIgnoreCase); }
         catch { return false; }
     }
@@ -76,7 +77,8 @@ public sealed record DetectionException(string RuleId, string ImagePath, string 
 /// <item>the program by full path or SHA-256, never by a name, which any program can copy;</item>
 /// <item>with a path a standard user can write, also the signer or the SHA-256, so a file dropped at that path does not match;</item>
 /// <item>for a script host or interpreter (<see cref="ProgramHosts"/>), also its parent program or a part of its command line,
-/// because the host itself runs every script on the PC.</item>
+/// because the host itself runs every script on the PC;</item>
+/// <item>with a parent a standard user can write, also the parent's signer, for the same reason as the program's own.</item>
 /// </list>
 /// An entry that names too little is skipped and the reason is reported, never widened or guessed.
 /// </summary>
@@ -123,6 +125,12 @@ public sealed class DetectionExceptionList
     public const int MinCommandLinePart = 6;
 
     /// <summary>
+    /// The largest program file the engine hashes (the hash is made on the detection thread). An entry or exception that names a
+    /// larger file by its SHA-256 can never match, so the app must not write one and say it works.
+    /// </summary>
+    public const long MaxHashedBytes = 64L * 1024 * 1024;
+
+    /// <summary>
     /// Why <paramref name="c"/> cannot be used, in words for the person who wrote it, or null when it can. The desktop app asks
     /// before saving an entry; <see cref="Compile"/> asks for each entry in the file. <paramref name="isAdminOnlyPath"/> says
     /// whether only SYSTEM, Administrators or TrustedInstaller can change the file at a path (a missing file is judged by the
@@ -146,18 +154,20 @@ public sealed class DetectionExceptionList
         if (sha.Length > 0 && !Sha256Shape.IsMatch(sha)) return $"'{sha}' is not a SHA-256 (64 hexadecimal characters)";
         if (parent.Length > 0 && (!System.IO.Path.IsPathFullyQualified(parent) || parent.IndexOfAny(new[] { '*', '?' }) >= 0))
             return $"the parent '{c.Parent}' is not the full path of one file";
+        if (parent.Length > 0 && (c.ParentSigner ?? "").Trim().Length == 0 && !IsAdminOnly(parent, isAdminOnlyPath))
+            return $"the parent {parent} is in a folder a standard user can write, so the exception also needs the parent's signer: otherwise any file put there could start the program unseen. If the parent is not signed, leave it out and name a part of the command line";
         if (cmd.Length > 0 && cmd.Length < MinCommandLinePart)
             return $"the command-line part '{cmd}' is shorter than {MinCommandLinePart} characters and would match almost any command line";
-        if (path.Length > 0 && sha.Length == 0 && signer.Length == 0)
-        {
-            bool adminOnly;
-            try { adminOnly = isAdminOnlyPath(path); } catch { adminOnly = false; }
-            if (!adminOnly)
-                return $"{path} is in a folder a standard user can write, so the exception also needs the program's signer or its SHA-256: otherwise any file put there would match";
-        }
+        if (path.Length > 0 && sha.Length == 0 && signer.Length == 0 && !IsAdminOnly(path, isAdminOnlyPath))
+            return $"{path} is in a folder a standard user can write, so the exception also needs the program's signer or its SHA-256: otherwise any file put there would match";
         if (ProgramHosts.IsHost(path) && parent.Length == 0 && cmd.Length == 0)
             return $"{System.IO.Path.GetFileName(path)} runs whatever script it is given, so an exception for it must also name the program that starts it or a part of its command line: otherwise it would cover every script on the PC";
         return null;
+    }
+
+    private static bool IsAdminOnly(string path, Func<string, bool> ask)
+    {
+        try { return ask(path); } catch { return false; }
     }
 
     /// <summary>
@@ -178,7 +188,7 @@ public sealed class DetectionExceptionList
             }
             list.Add(new DetectionException(
                 (c.Rule ?? "").Trim(), Expand(c.Path), (c.Signer ?? "").Trim(), (c.Sha256 ?? "").Trim().ToLowerInvariant(),
-                Expand(c.Parent), (c.CommandLineContains ?? "").Trim(), (c.Note ?? "").Trim()));
+                Expand(c.Parent), (c.CommandLineContains ?? "").Trim(), (c.Note ?? "").Trim(), (c.ParentSigner ?? "").Trim()));
         }
         return list.Count == 0 ? Empty : new DetectionExceptionList(list);
     }

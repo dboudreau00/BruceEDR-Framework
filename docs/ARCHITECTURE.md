@@ -40,12 +40,17 @@ into a control queue, and everything else into the signal queue. The owner threa
 drains the control queue first, then every pending start and stop, and only then takes one signal.
 The ordering matters: the start of a process is what tells the engine that a pid has a new owner,
 so it must not be lost behind a flood of file events. When a queue is full the signal is dropped
-and counted, and the status bar says so.
+and counted. The log says how many were lost, once a minute at most, and so does the status bar while
+the app runs the engine itself.
 
 **3. One owner thread.** Exactly one thread reads and changes detection state, so nothing needs a
 lock. `BruceHost.Dispatch` hands the signal to `DetectionEngine.Ingest`
-(`Detection/DetectionEngine.cs`). Slow work (a memory scan, reading a program file from disk)
-runs on the response worker and posts its result back to the owner thread as another command.
+(`Detection/DetectionEngine.cs`). Slow work (a memory scan, taking a program file apart)
+runs on a scan thread of its own and posts its result back to the owner thread as another command.
+What the engine has to know at once (who signed the file, its hash) is read with a time limit of a few
+seconds (`Security/BoundedRead.cs`), because a program can hold a lock on its own file. A file that
+cannot be read in time is not verified, and not verified is not trusted; it is asked for again. A
+program on a network share is not opened at all and counts as not verified.
 
 **4. The engine turns a signal into reasons.** `Ingest` first settles identity: a `ProcessStart`
 for a pid that already has a record starts a new record, because Windows has given the number to a
@@ -81,9 +86,9 @@ verdict, the trigger and an immutable `ProfileSnapshot` that any thread may read
 - In **enforce mode** the suspend runs immediately on the owner thread, because freezing the
   process first is what makes every later step safe against its pid being reused. The slower
   actions (firewall block, moving staged archives into the vault, collecting a forensic package,
-  ending the process) are queued to the response worker, which always finishes its containment
-  queue before it looks at best-effort scans. A suspend that fails is retried no sooner than a
-  minute later.
+  ending the process) are queued to the response worker, a thread that does nothing else. A suspend
+  that fails is retried no sooner than a minute later. A contained process that another program
+  resumes is suspended again at its next event.
 
 **7. The screens and the sinks read snapshots.** The dashboard, the process map, incident triage
 and the console read `ProfileSnapshot`s; the log writes `incidents.jsonl` and the tamper-evident
@@ -96,7 +101,9 @@ A process id is a number Windows hands to a running process and takes back when 
 after, it can give the same number to a different program. Everything above is built around that:
 the engine starts a fresh record at every process start, a late event from a dead process is
 matched to the dead process and not to its successor, and the host checks that the pid still
-belongs to a process of the expected name before it suspends one. When you read a log, a pid
+belongs to a process created at the expected time and started under the expected name before it
+suspends one. A program can rename its own running file, so its trust, signature and hash are read
+from the file the kernel says it runs now, not from the path it was started from. When you read a log, a pid
 without a time beside it does not identify anything. The pids in a replay are made up, and the app
 refuses every analyst action during one for that reason.
 
@@ -109,8 +116,8 @@ criterion it sets holds:
 | # | Rule | Matches when | Orders |
 | --- | --- | --- | --- |
 | 1 | `credential-theft-critical` | score 90 or more, the program is not from a trusted publisher, and a technique starting `T1003` was seen | Suspend, CollectTriage, FirewallBlock, QuarantineFiles, NotifyWebhook, Kill; then stop |
-| 2 | `high-score-untrusted` | score 70 or more and not from a trusted publisher | Log, Suspend, CollectTriage, FirewallBlock, QuarantineFiles, NotifyWebhook |
-| 3 | `script-host-credential-theft` | score 70 or more, the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...), and a technique starting `T1555` (stored credentials) was seen, whoever signed the script host; then stop | Log, Suspend, CollectTriage, NotifyWebhook |
+| 2 | `high-score-untrusted` | score 70 or more (or the contain score, when you set that lower) and not from a trusted publisher | Log, Suspend, CollectTriage, FirewallBlock, QuarantineFiles, NotifyWebhook |
+| 3 | `script-host-credential-theft` | score 70 or more (or the contain score, when you set that lower), the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...), and a technique starting `T1555` (stored credentials) was seen, whoever signed the script host; then stop | Log, Suspend, CollectTriage, NotifyWebhook |
 | 4 | `scripting-host-suspicious` | score 40 or more and the name is a script host (`powershell.exe`, `cmd.exe`, `wscript.exe`, ...) | Log |
 | 5 | `observe` | score 1 or more | Log |
 
@@ -119,16 +126,26 @@ trusted publisher" never holds for it. It suspends that one process and does not
 a firewall block is on the program's path, which would cut every PowerShell on the machine off.
 Rule 4 only logs for the same reason. Up to 3.6.0 it also ordered FirewallBlock, so one script host at
 score 40 in enforce mode took the network away from every PowerShell and cmd on the PC. If you want a
-block for a script host, write it in your own playbook file and know that it is machine-wide.
+block for a script host, write it in your own playbook file, in a rule without `Suspend`, and know that
+it is machine-wide.
+
+The same holds for any installed program (signed, in a folder only administrators can write): any user
+can start one with words on its command line that earn a contain verdict. When the process could be
+frozen, `FirewallBlock` is left out for such a program and the closing line of the containment says so. A
+program that could not be frozen, one a user dropped somewhere, and one your watchlist quarantines are
+blocked.
 
 `QuarantineFiles` moves staged archives into the encrypted vault; it is the only thing in the
 project that is a quarantine. `IsolateHost` is never in the default ladder and needs a second
-opt-in. `Kill` ends the process tree, which destroys what is only in memory, so the ladder
-collects a forensic package first. `autoKill` in the configuration adds an end, once the process
+opt-in. `Kill` ends the process and what it had started, except the programs the containment guard
+refuses (Windows programs, the safe-process lists, security products), which the log then names. It destroys what is only in memory, so the ladder
+collects a forensic package first. The package holds the file's hash, the modules, the command line and
+the connections, not the program's memory: Scout's `MemoryDump` step is what keeps that. `autoKill` in the configuration adds an end, once the process
 has been suspended, to every contain verdict that enforce mode acts on, whatever the playbook says.
 
 To use your own, point `response.playbookPath` in `bruce.config.json` at a file like this one. Rule
-names must be unique; an invalid rule is skipped with an error and the rest load, and a file that
+names must be unique; an invalid rule is skipped with an error and the rest load (a limit that cannot be
+read, such as a name pattern written without the brackets of a list, makes a rule invalid), and a file that
 cannot be read at all falls back to the built-in ladder, because an empty playbook would turn every
 response off while the agent still looked healthy.
 
@@ -166,6 +183,8 @@ the process is ended.
 ## Where it is thin
 
 - **One host.** There is no fleet view and no central policy.
+- **Programs on network shares are not verified.** The service would have to sign in to that server to
+  read the file. A signed tool started from a share is scored like an unsigned one.
 - **Telemetry limits.** It sees what ETW reports, plus a driver that is lab-only. From ETW a rename
   arrives with the old name only, so a rule cannot see what a file was renamed to; there is no live
   pipe monitor; file contents are not inspected. The built-in mass-rename check

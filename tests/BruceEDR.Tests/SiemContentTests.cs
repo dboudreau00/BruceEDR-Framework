@@ -371,6 +371,10 @@ public class SiemContentTests
         string parser = Read("sentinel", "BruceEDR-parser.kql");
         string contained = Read("sentinel", "analytic-rule-contained.kql");
         string notContained = Read("sentinel", "analytic-rule-not-contained.kql");
+        // The verdict is written before the mode is looked at, so the alert cannot say that anything was stopped.
+        Assert.DoesNotContain("BruceEDR contained", contained);
+        Assert.Contains("BruceEDR decided to contain {{Process}}", contained);
+        Assert.Contains("monitor mode", contained);
         var header = new Regex(@"^CEF:0\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|(\d+)\|");
 
         foreach (var (line, e) in CefLines.Zip(SiemSamplesTests.Events()))

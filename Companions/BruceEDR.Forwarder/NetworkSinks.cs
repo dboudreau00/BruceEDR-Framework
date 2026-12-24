@@ -39,7 +39,7 @@ public sealed class SyslogSink : AsyncSinkBase
     private readonly Func<BruceEvent, string> _render;
     private readonly SyslogTlsOptions _tls;
     private TcpClient? _tcpClient;
-    private System.Net.Security.SslStream? _tlsStream;
+    private Stream? _stream;             // the connection's: the socket's own, or TLS over it
     private string? _certificateProblem;   // why the last handshake's certificate was refused
 
     /// <param name="render">
@@ -125,65 +125,97 @@ public sealed class SyslogSink : AsyncSinkBase
     {
         byte[] bytes = Encoding.UTF8.GetBytes(Frame(e, Environment.MachineName, _appName, _render));
 
-        if (_protocol == "tls") SendTls(bytes);
-        else if (_protocol == "tcp") SendTcp(bytes);
+        if (_protocol == "tls") SendOnConnection(OctetCounted(bytes), ConnectTls);
+        else if (_protocol == "tcp") SendOnConnection(bytes.Append((byte)'\n').ToArray(), ConnectTcp);
         else SendUdp(bytes);
     }
 
     private void SendUdp(byte[] bytes)
     {
         using var udp = new UdpClient();
-        udp.Send(bytes, bytes.Length, _host, _port);
+        try { udp.Send(bytes, bytes.Length, _host, _port); }
+        // Too large for one datagram is about this event, and would be so again.
+        catch (SocketException ex) when (ex.SocketErrorCode != SocketError.MessageSize)
+        {
+            throw new DestinationNotReachedException($"could not send to {_host}:{_port}: {ex.Message}");
+        }
     }
 
-    private void SendTcp(byte[] bytes)
+    /// <summary>
+    /// Writes one message on the connection that is open, or on a new one. A server that closed the connection in a quiet time is noticed
+    /// before the write, because the write itself succeeds and the message is gone; a connection that breaks under the write gets the
+    /// message sent once more on a new one.
+    /// </summary>
+    private void SendOnConnection(byte[] message, Action connect)
     {
-        try
+        for (bool again = true; ; again = false)
         {
-            if (_tcpClient is null || !_tcpClient.Connected)
+            bool used = _stream is not null;
+            if (used && ServerClosed()) { CloseConnection(); used = false; }
+            try
             {
-                CloseConnection();
-                var client = new TcpClient
+                if (_stream is null)
                 {
-                    SendTimeout = (int)ConnectTimeout.TotalMilliseconds,
-                    ReceiveTimeout = (int)ConnectTimeout.TotalMilliseconds
-                };
-                try
-                {
-                    Connect(client);
-                    _tcpClient = client;
+                    CloseConnection();
+                    connect();
+                    ReadAhead();
                 }
-                catch
-                {
-                    client.Dispose();
-                    throw;
-                }
+                _stream!.Write(message, 0, message.Length);
+                _stream.Flush();
+                return;
             }
-            var stream = _tcpClient.GetStream();
-            stream.Write(bytes, 0, bytes.Length);
-            stream.WriteByte((byte)'\n');
-            stream.Flush();
-        }
-        catch
-        {
-            CloseConnection();
-            throw;
+            catch (Exception ex)
+            {
+                // Whatever went wrong, the next message starts on a new connection and a new handshake.
+                CloseConnection();
+                if (used && again) continue;
+                if (ex is IOException or SocketException) throw new DestinationNotReachedException($"the connection to {_host}:{_port} broke: {ex.Message}");
+                throw;
+            }
         }
     }
 
-    private void SendTls(byte[] bytes)
+    // A syslog server sends nothing, so a read that ends means it closed the connection. One read is always waiting.
+    private readonly byte[] _answer = new byte[256];
+    private Task<int>? _reading;
+
+    /// <summary>For tests: true while a connection is open and the server has not closed it.</summary>
+    internal bool ConnectionOpen => _reading is { IsCompleted: false };
+
+    private void ReadAhead() => _reading = _stream!.ReadAsync(_answer, 0, _answer.Length);
+
+    private bool ServerClosed()
     {
+        while (_reading is { IsCompleted: true } done)
+        {
+            if (!done.IsCompletedSuccessfully || done.Result == 0) return true;
+            try { ReadAhead(); } catch { return true; }
+        }
+        return false;
+    }
+
+    private static TcpClient NewClient()
+    {
+        var client = new TcpClient { SendTimeout = (int)ConnectTimeout.TotalMilliseconds, ReceiveTimeout = (int)ConnectTimeout.TotalMilliseconds };
+        // For a link that dies without a word: Windows asks after a minute of quiet, and the waiting read then ends.
+        client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+        client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 60);
+        client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 10);
+        return client;
+    }
+
+    private void ConnectTcp()
+    {
+        var client = NewClient();
         try
         {
-            if (_tlsStream is null || _tcpClient is null || !_tcpClient.Connected) ConnectTls();
-            byte[] framed = OctetCounted(bytes);
-            _tlsStream!.Write(framed, 0, framed.Length);
-            _tlsStream.Flush();
+            Connect(client);
+            _stream = client.GetStream();
+            _tcpClient = client;
         }
         catch
         {
-            // Whatever went wrong, the next event starts on a new connection and a new handshake.
-            CloseConnection();
+            client.Dispose();
             throw;
         }
     }
@@ -194,18 +226,17 @@ public sealed class SyslogSink : AsyncSinkBase
         try
         {
             if (!client.ConnectAsync(_host, _port).Wait(ConnectTimeout))
-                throw new InvalidOperationException($"no answer from {_host}:{_port} within {ConnectTimeout.TotalSeconds:0} seconds");
+                throw new DestinationNotReachedException($"no answer from {_host}:{_port} within {ConnectTimeout.TotalSeconds:0} seconds");
         }
         catch (AggregateException ex) when (ex.InnerException is SocketException socket)
         {
-            throw new InvalidOperationException($"could not connect to {_host}:{_port}: {socket.Message}");
+            throw new DestinationNotReachedException($"could not connect to {_host}:{_port}: {socket.Message}");
         }
     }
 
     private void ConnectTls()
     {
-        CloseConnection();
-        var client = new TcpClient { SendTimeout = (int)ConnectTimeout.TotalMilliseconds, ReceiveTimeout = (int)ConnectTimeout.TotalMilliseconds };
+        var client = NewClient();
         try
         {
             Connect(client);
@@ -225,12 +256,13 @@ public sealed class SyslogSink : AsyncSinkBase
             catch (Exception ex) when (ex is System.Security.Authentication.AuthenticationException or IOException)
             {
                 ssl.Dispose();
-                throw new InvalidOperationException(_certificateProblem is { } why
+                // No connection was made and the event was not sent, so it waits: a certificate can be put right.
+                throw new DestinationNotReachedException(_certificateProblem is { } why
                     ? $"the TLS connection to {_host}:{_port} was refused by BruceEDR: {why}"
                     : $"the TLS handshake with {_host}:{_port} failed: {ex.Message}");
             }
             _tcpClient = client;
-            _tlsStream = ssl;
+            _stream = ssl;
         }
         catch
         {
@@ -274,10 +306,13 @@ public sealed class SyslogSink : AsyncSinkBase
 
     private void CloseConnection()
     {
-        try { _tlsStream?.Dispose(); } catch { }
+        try { _stream?.Dispose(); } catch { }
         try { _tcpClient?.Dispose(); } catch { }
-        _tlsStream = null;
+        // The read that waited ends with an error nobody needs.
+        _reading?.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+        _stream = null;
         _tcpClient = null;
+        _reading = null;
     }
 
     public override void Dispose()
@@ -427,7 +462,7 @@ public sealed class WebhookSink : AsyncSinkBase
         if (r.Error.Length > 0)
         {
             _pinnedUntilUtc = DateTime.MinValue;   // look the host up again before the next send
-            throw new InvalidOperationException(Scrub(r.Error));
+            throw r.NoAnswer ? new DestinationNotReachedException(Scrub(r.Error)) : new InvalidOperationException(Scrub(r.Error));
         }
         LastStatusCode = r.StatusCode;
         if (r.StatusCode is < 200 or > 299)

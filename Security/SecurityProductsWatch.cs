@@ -9,19 +9,29 @@ namespace BruceEDR.Security;
 public sealed class SecurityProductWatch : IDisposable
 {
     internal static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// How long after the start "nothing protects this PC" is held back while the look is repeated: at boot the antivirus reports to the
+    /// Windows Security Center some seconds after services start, and every restart of the PC logged a warning that was not true.
+    /// </summary>
+    internal static readonly TimeSpan FirstAnswerWait = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan FirstAnswerRetry = TimeSpan.FromSeconds(5);
 
     private readonly ISecurityProductProbe _probe;
     private readonly Action<string> _info;
     private readonly Action<string> _warn;
     private readonly TimeSpan _interval;
     private readonly object _gate = new();
+    private readonly Func<DateTime> _utcNow;
+    private DateTime? _startedUtc;
     private Timer? _timer;
     private volatile SecurityProductReport _latest = SecurityProductReport.NotChecked;
     private string _lastSaid = "";
     private bool _disposed;
 
-    public SecurityProductWatch(ISecurityProductProbe probe, Action<string> info, Action<string> warn, TimeSpan? interval = null)
+    public SecurityProductWatch(ISecurityProductProbe probe, Action<string> info, Action<string> warn, TimeSpan? interval = null,
+        Func<DateTime>? utcNow = null)
     {
+        _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _probe = probe;
         _info = info;
         _warn = warn;
@@ -37,6 +47,7 @@ public sealed class SecurityProductWatch : IDisposable
         lock (_gate)
         {
             if (_disposed || _timer is not null) return;
+            _startedUtc = _utcNow();
             _timer = new Timer(_ => Refresh(), null, TimeSpan.Zero, _interval);
         }
     }
@@ -56,6 +67,12 @@ public sealed class SecurityProductWatch : IDisposable
         {
             if (_disposed) return;
             _latest = report;
+            // Nothing said yet, nothing protecting, and only just started: look again shortly before saying so.
+            if (_lastSaid.Length == 0 && !report.AnyEnabled && _startedUtc is { } started && _utcNow() - started < FirstAnswerWait)
+            {
+                _timer?.Change(FirstAnswerRetry, _interval);
+                return;
+            }
             string said = string.Join("\n", Describe(report));
             if (said == _lastSaid) return;
             bool first = _lastSaid.Length == 0;

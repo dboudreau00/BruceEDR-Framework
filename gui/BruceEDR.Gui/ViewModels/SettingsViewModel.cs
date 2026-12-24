@@ -226,7 +226,15 @@ public sealed class SettingsViewModel : ViewModelBase
         _ui = ui;
         _minimizeToTray = ui.MinimizeToTray;
         OnPropertyChanged(nameof(MinimizeToTray));
-        _showDetectionNotifications = ui.ShowDetectionNotifications;
+    }
+
+    private ReviewStore? _review;
+
+    /// <summary>Wires the switch for detection notifications to the file only administrators can write.</summary>
+    public void AttachReview(ReviewStore review)
+    {
+        _review = review;
+        _showDetectionNotifications = review.ShowDetectionNotifications;
         OnPropertyChanged(nameof(ShowDetectionNotifications));
     }
 
@@ -238,9 +246,10 @@ public sealed class SettingsViewModel : ViewModelBase
         set
         {
             if (!Set(ref _showDetectionNotifications, value)) return;
-            if (_ui is null) return;
-            _ui.ShowDetectionNotifications = value;
-            _ui.Save();
+            if (_review?.SaveShowDetectionNotifications(value) is not { } problem) return;
+            AppLog.Info("the notification switch was not saved: " + problem);
+            SaveFailed = true;
+            SaveMessage = "The notification switch holds until the app closes. It could not be saved: " + problem;
         }
     }
 
@@ -346,6 +355,9 @@ public sealed class SettingsViewModel : ViewModelBase
     /// <summary>The config would silently clamp these, so say what is wrong before saving.</summary>
     private string? ValidateThresholds()
     {
+        if ((_warnTyped.Problem("Warn at score") ?? _quarTyped.Problem("Contain at score")
+             ?? _trustTyped.Problem("Trusted-signer discount") ?? _windowTyped.Problem("Correlation window")) is { } typed)
+            return typed;
         if (WarnThreshold < 1 || WarnThreshold > 99) return "Warn at score must be between 1 and 99.";
         if (QuarantineThreshold <= WarnThreshold) return "Contain at score must be higher than warn at score.";
         if (QuarantineThreshold > 100) return "Contain at score cannot be above 100.";
@@ -379,8 +391,11 @@ public sealed class SettingsViewModel : ViewModelBase
             int leftReported = 0;
             if (Enforce && !onDisk.Response.IsEnforcing)
             {
-                var running = WouldContainNow?.Invoke() ?? Array.Empty<string>();
-                switch (SetupViewModel.ConfirmEnforceMode("Turn on enforce mode", running))
+                var targets = WouldContainNow?.Invoke() ?? EnforceTargets.None;
+                var running = targets.WouldContain;
+                // The service cannot be told to leave what it reported alone, so its question has two answers only.
+                switch (targets.ByService ? SetupViewModel.ConfirmEnforceByService("Turn on enforce mode", running)
+                                          : SetupViewModel.ConfirmEnforceMode("Turn on enforce mode", running))
                 {
                     case EnforceChoice.AllowFirst:
                         SaveMessage = EnforcePrompt.NothingSaved;
@@ -430,10 +445,10 @@ public sealed class SettingsViewModel : ViewModelBase
                 ? "Saved, still in monitor mode: enforce mode was not turned on."
                 : leftReported > 0 ? EnforcePrompt.LeftReported(leftReported)
                 : KernelBlocking && !kernelLive
-                    ? "Saved. Response mode, thresholds and allowlist apply live; scan engine and telemetry take effect on restart. " +
+                    ? "Saved. Response mode, thresholds and allowlist apply live; alert forwarding applies within a few seconds; the scan engine takes effect on restart. " +
                       "Kernel blocking is NOT active here: the BruceFilter driver is not connected to this engine (it only " +
                       "talks to the BruceEDR service, and must be loaded)."
-                    : "Saved. Response mode, thresholds, kernel blocking and allowlist apply live; scan engine and telemetry take effect on restart.";
+                    : "Saved. Response mode, thresholds, kernel blocking and allowlist apply live; alert forwarding applies within a few seconds; the scan engine takes effect on restart.";
         }
         catch (Exception ex)
         {
@@ -446,10 +461,38 @@ public sealed class SettingsViewModel : ViewModelBase
         => s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     // -------- bound fields --------
-    private int _warn; public int WarnThreshold { get => _warn; set => Set(ref _warn, value); }
-    private int _quar; public int QuarantineThreshold { get => _quar; set => Set(ref _quar, value); }
-    private int _trust; public int TrustDiscount { get => _trust; set => Set(ref _trust, value); }
-    private int _window; public int CorrelationWindowSeconds { get => _window; set => Set(ref _window, value); }
+    private int _warn;
+    private readonly TypedNumber _warnTyped = new();
+    public int WarnThreshold
+    {
+        get => _warn;
+        set { _warnTyped.Forget(); Set(ref _warn, value); OnPropertyChanged(nameof(WarnThresholdText)); }
+    }
+    public string WarnThresholdText { get => _warnTyped.Text(_warn); set { if (_warnTyped.Take(value, out int n)) WarnThreshold = n; } }
+    private int _quar;
+    private readonly TypedNumber _quarTyped = new();
+    public int QuarantineThreshold
+    {
+        get => _quar;
+        set { _quarTyped.Forget(); Set(ref _quar, value); OnPropertyChanged(nameof(QuarantineThresholdText)); }
+    }
+    public string QuarantineThresholdText { get => _quarTyped.Text(_quar); set { if (_quarTyped.Take(value, out int n)) QuarantineThreshold = n; } }
+    private int _trust;
+    private readonly TypedNumber _trustTyped = new();
+    public int TrustDiscount
+    {
+        get => _trust;
+        set { _trustTyped.Forget(); Set(ref _trust, value); OnPropertyChanged(nameof(TrustDiscountText)); }
+    }
+    public string TrustDiscountText { get => _trustTyped.Text(_trust); set { if (_trustTyped.Take(value, out int n)) TrustDiscount = n; } }
+    private int _window;
+    private readonly TypedNumber _windowTyped = new();
+    public int CorrelationWindowSeconds
+    {
+        get => _window;
+        set { _windowTyped.Forget(); Set(ref _window, value); OnPropertyChanged(nameof(CorrelationWindowSecondsText)); }
+    }
+    public string CorrelationWindowSecondsText { get => _windowTyped.Text(_window); set { if (_windowTyped.Take(value, out int n)) CorrelationWindowSeconds = n; } }
     private bool _enforce; public bool Enforce { get => _enforce; set => Set(ref _enforce, value); }
     private bool _autoKill; public bool AutoKill { get => _autoKill; set => Set(ref _autoKill, value); }
     private bool _useYara; public bool UseYara { get => _useYara; set => Set(ref _useYara, value); }
@@ -459,7 +502,7 @@ public sealed class SettingsViewModel : ViewModelBase
     public Func<bool>? KernelConnected { get; set; }
 
     /// <summary>The running processes the Dashboard lists as "Would contain" ("name (pid N)"); empty while nothing runs. Set by the main view model.</summary>
-    public Func<IReadOnlyList<string>>? WouldContainNow { get; set; }
+    public Func<EnforceTargets>? WouldContainNow { get; set; }
 
     /// <summary>Tells the running engine to leave the reported processes alone at the next switch to enforce (false withdraws it).</summary>
     public Action<bool>? KeepReportedOnEnforce { get; set; }

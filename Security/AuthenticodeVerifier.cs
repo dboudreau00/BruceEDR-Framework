@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using BruceEDR.Configuration;
@@ -65,23 +64,30 @@ public sealed class AuthenticodeVerifier
     }
 
     /// <summary>Resolve the image for a PID and evaluate it against the policy.</summary>
-    public bool IsTrusted(int pid) => TrustOfProcess(pid) == true;
+    public bool IsTrusted(int pid)
+    {
+        try { return TrustOfProcess(pid) == true; }
+        catch (TimeoutException) { return false; }
+    }
 
     /// <summary>
     /// Whether the image of the process running as <paramref name="pid"/> is trusted, or null when that process cannot be
     /// read: it has exited, or access to it is denied. Null says nothing about the file; the detection engine then judges
     /// the file the process's own events named instead (only where no standard user could have put it).
+    /// The file is the one the kernel names, never the one the process names: that is a line in its own memory, which it can overwrite.
+    /// One on another computer is not opened and not trusted. Throws <see cref="TimeoutException"/> while the file could not be read in
+    /// time (<see cref="BoundedRead"/>): the caller treats the process as not trusted and asks again later.
     /// </summary>
     public bool? TrustOfProcess(int pid)
     {
-        string? path;
-        try
-        {
-            using var p = Process.GetProcessById(pid);
-            path = p.MainModule?.FileName;
-        }
-        catch { return null; }
-        return string.IsNullOrEmpty(path) ? null : IsTrustedFile(path);
+        if (Response.ContainmentGuard.RunningImage(pid) is not { ImagePath: { Length: > 0 } path, CreatedUtc: var created }) return null;
+        if (!BoundedRead.IsLocal(path)) return false;
+        if (!BoundedRead.Try($"trust|{path}|{AllowlistVersion}|{pid}@{created.Ticks}", () => IsTrustedFile(path), out bool trusted))
+            throw new TimeoutException($"{path} could not be read in time");
+        if (!trusted) return false;
+        // Renamed while its file was read: what was read may be another file, put in its place.
+        string? now = Response.ContainmentGuard.RunningImage(pid)?.ImagePath;
+        return now is null || string.Equals(now, path, StringComparison.OrdinalIgnoreCase);
     }
 
     public bool IsTrustedFile(string path)
@@ -165,6 +171,8 @@ public sealed class AuthenticodeVerifier
     /// </summary>
     private static (bool Valid, X509Certificate2? Signer, bool Present) VerifyAndLoadSigner(string path, bool checkRevocation)
     {
+        // What would be read here is the signature of another file than the one the path names.
+        if (SafePaths.OpensAnotherFile(path)) return (false, null, true);
         if (!File.Exists(path)) return (false, null, false);
 
         var (embedded, embeddedSigner) = VerifyEmbedded(path, checkRevocation);

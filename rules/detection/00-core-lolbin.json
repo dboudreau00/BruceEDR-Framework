@@ -92,7 +92,7 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:^|\\s)[-/\\u2013\\u2014]e[ncodema]*(?:\\s+|:)[A-Za-z0-9+/=]{16,}" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:^|\\s)[\"']?(?:[-\\u2013\\u2014\\u2015]{1,2}|/)e(?:c|n|nc|nco[a-z]*)?(?:[\"']?\\s+|:)[\"']?[A-Za-z0-9+/=]{16,}" }
           ]
         }
       ],
@@ -118,13 +118,13 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)[-/\\u2013\\u2014]w(?:indowstyle)?(?:\\s+|:)(?:hidden|1)\\b" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)[-/\\u2013\\u2014\\u2015]w(?:i|in|ind|indo|indow|indows|indowst|indowsty|indowstyl|indowstyle)?(?:\\s+|:)[\"']?(?:h|hi|hid|hidd|hidde|hidden|1)\\b" }
           ]
         },
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)[-/\\u2013\\u2014]e(?:p|x|xec|xecutionpolicy)?(?:\\s+|:)(?:bypass|unrestricted)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)[-/\\u2013\\u2014\\u2015]e(?:p|x|xe|xec|xecu|xecut|xecuti|xecutio|xecution|xecutionp[olicy]*)?(?:\\s+|:)[\"']?(?:bypass|unrestricted)" }
           ]
         }
       ],
@@ -153,8 +153,8 @@
       "detection": [
         {
           "all": [
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:net\\.webclient|downloadstring|downloadfile|downloaddata|invoke-webrequest|\\biwr\\b|invoke-restmethod|\\birm\\b|start-bitstransfer)" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:invoke-expression|\\biex\\b|\\.invoke\\(|start-process|add-type)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:net\\.webclient|downloadstring|downloadfile|downloaddata|invoke-webrequest|\\biwr\\b|invoke-restmethod|\\birm\\b|\\b(?:curl|wget)\\s|start-bitstransfer)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:invoke-expression|\\biex\\b|\\.invoke\\(|start-process|\\bsaps\\s|add-type)" }
           ]
         },
         {
@@ -162,10 +162,16 @@
             { "field": "scriptText", "op": "regex", "value": "(?i)(?:net\\.webclient|downloadstring|downloadfile|downloaddata|invoke-webrequest|invoke-restmethod)" },
             { "field": "scriptText", "op": "regex", "value": "(?i)(?:invoke-expression|\\biex\\b|\\.invoke\\()" }
           ]
+        },
+        {
+          "all": [
+            { "field": "scriptText", "op": "regex", "value": "(?i)(?:\\b(?:iwr|irm|curl|wget)[\\s(][^\\r\\n]{0,400}?\\b(?:iex|invoke-expression)\\b|\\b(?:iex|invoke-expression)\\b[^\\r\\n]{0,100}?\\b(?:iwr|irm|curl|wget)[\\s(])" }
+          ]
         }
       ],
       "falsePositives": [
         "Several well-known one-line bootstrap installers (Chocolatey, Scoop, and a number of vendor agents) are literally download-and-IEX cradles. Allowlist the exact URL rather than switching the rule off.",
+        "In a script or at a prompt the short names (irm, iwr, curl, wget) count only when iex or Invoke-Expression stands on the same line, so a pasted bootstrap line (Scoop, Chocolatey) warns there as it does on a command line, and a profile that uses the two apart does not.",
         "Internal deployment scripts that pull from an intranet file server look identical to this from the command line alone."
       ]
     },
@@ -315,7 +321,7 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "rundll32.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:javascript:|vbscript:|mshtml\\s*,|\\.dll\\s*,\\s*#\\d+)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:javascript:|vbscript:|mshtml\\s*,|\\.dll[\"']?\\s*,\\s*#\\d+|rundll32(?:\\.exe)?\"?\\s+(?:\"[^\"]+\"|[^\\s,\"]+)\\s*,\\s*#\\d+)" }
           ]
         },
         {
@@ -417,7 +423,7 @@
       "techniques": ["T1027.010", "T1059.001", "T1140"],
       "references": ["https://attack.mitre.org/techniques/T1027/010/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["ScriptContent"],
       "detection": [
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)frombase64string\\s*\\(" }] },
@@ -447,7 +453,7 @@
       "kinds": ["ScriptContent"],
       "detection": [
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)amsi(?:initfailed|utils|scanbuffer|context|session|opensession)" }] },
-        { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)\\[ref\\]\\.assembly\\.gettype\\(" }] }
+        { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)\\[ref\\]\\.assembly\\.gettypes?\\(" }] }
       ],
       "falsePositives": [
         "Security researchers, detection-engineering test suites and authorised red-team exercises run AMSI-bypass code deliberately. Those are true positives for the rule and false positives for the incident queue; scope by host, not by disabling the rule."
@@ -618,8 +624,17 @@
       "detection": [
         {
           "all": [
-            { "field": "processName", "op": "in", "values": ["reg.exe", "powershell.exe", "pwsh.exe", "cmd.exe"] },
+            { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe"] },
             { "field": "commandLine", "op": "regex", "value": "(?i)\\\\software\\\\classes\\\\(?:ms-settings|mscfile|folder)\\\\shell\\\\open\\\\command" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "processName", "op": "equals", "value": "reg.exe" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\\\software\\\\classes\\\\(?:ms-settings|mscfile|folder)\\\\shell\\\\open\\\\command" }
+          ],
+          "none": [
+            { "field": "commandLine", "op": "regex", "value": "(?i)^\\s*(?:\"(?:[^\"]*\\\\)?reg(?:\\.exe)?\"|(?:[^\"\\s]*\\\\)?reg(?:\\.exe)?)\\s+(?:query|delete|export)\\b" }
           ]
         },
         {

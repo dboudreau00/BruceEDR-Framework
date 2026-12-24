@@ -55,7 +55,7 @@ public static class ContainmentGuard
         int self = Environment.ProcessId;
         try
         {
-            return Refusal(pid, self, pid <= 4 || pid == self ? null : Describe(pid), KernelPolicy.WriteRisk, safe);
+            return Refusal(pid, self, pid <= 4 || pid == self ? null : Describe(pid), RiskInTime, safe);
         }
         catch (Exception ex)
         {
@@ -72,13 +72,33 @@ public static class ContainmentGuard
         int self = Environment.ProcessId;
         try
         {
-            return Refusal(pid, self, pid <= 4 || pid == self ? null : Describe(pid), KernelPolicy.WriteRisk, safe, vendors);
+            return Refusal(pid, self, pid <= 4 || pid == self ? null : Describe(pid), RiskInTime, safe, vendors, SignatureInTime);
         }
         catch (Exception ex)
         {
             return $"pid {pid} could not be identified ({ex.GetType().Name})";
         }
     }
+
+    // The guard is asked on the detection and the response thread, about a program that may hold a lock on its own file.
+    private static readonly TimeSpan Moment = TimeSpan.FromMilliseconds(250), LongEnough = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// <see cref="KernelPolicy.WriteRisk"/>, for a file that may be locked. When it is, who can put a file into its folder still tells a
+    /// Windows program from a look-alike, and nobody can lock a folder that way. So the folder is asked right here, without a reader of
+    /// its own: the guard has to know a Windows program also while a program's locked files keep every reader busy.
+    /// </summary>
+    internal static string? RiskInTime(string path)
+    {
+        if (!BoundedRead.IsLocal(path)) return $"{path} is on another computer";
+        if (BoundedRead.Try("risk|" + path, () => KernelPolicy.WriteRisk(path), out string? risk, atLeast: Moment)) return risk;
+        return KernelPolicy.WriteRiskOfFolder(Path.GetDirectoryName(path) ?? path);
+    }
+
+    /// <summary>Asked only about a file administrators installed, so no standard user's lock is behind it when it takes long.</summary>
+    private static (SignatureState State, string? Publisher) SignatureInTime(string path)
+        => BoundedRead.Try("signature|" + path, () => AuthenticodeVerifier.Inspect(path), out var answer, atLeast: LongEnough)
+            ? answer : (SignatureState.Unverified, null);
 
     internal static string? Refusal(int pid, int selfPid, LiveProcess? live, Func<string, string?> writeRisk,
         SafeProcesses? safe = null, SecurityVendors? vendors = null,
@@ -167,6 +187,25 @@ public static class ContainmentGuard
             }
             return new LiveProcess(name, imagePath, IsProtected(handle), IsServiceAccount(handle),
                 IsStartedByServices(handle), Created(handle));
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    /// <summary>
+    /// The file the process running as <paramref name="pid"/> runs, as the kernel names it now, and when that process was created. Null
+    /// when nothing runs under that pid any more or it cannot be opened; a null path when it runs and its file cannot be named. Never
+    /// read from the process itself: Process.MainModule is, and a program can write another path over its own.
+    /// </summary>
+    internal static (string? ImagePath, DateTime CreatedUtc)? RunningImage(int pid)
+    {
+        if (pid <= 4) return null;
+        IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            // Ended, and still there only because something holds a handle to it: the exit time is set.
+            if (!GetProcessTimes(handle, out long created, out long exited, out _, out _) || created <= 0 || exited != 0) return null;
+            return (ImagePath(handle), DateTime.FromFileTimeUtc(created));
         }
         finally { CloseHandle(handle); }
     }

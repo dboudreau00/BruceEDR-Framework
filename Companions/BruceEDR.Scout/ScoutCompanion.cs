@@ -28,6 +28,8 @@ public sealed class ScoutCompanionParts
     public Func<string, string?>? ConfigTrust { get; init; }
     /// <summary>The machine-wide name that lets one Scout run at a time.</summary>
     public string GuardName { get; init; } = @"Global\BruceEDR-Scout";
+    /// <summary>How long to wait before asking for <see cref="GuardName"/> again while another Scout holds it.</summary>
+    public TimeSpan GuardRetry { get; init; } = TimeSpan.FromSeconds(30);
     public bool WatchConfig { get; init; } = true;
     /// <summary>False keeps the engine from starting its timers and writing the machine's status file (tests).</summary>
     public bool Background { get; init; } = true;
@@ -51,6 +53,7 @@ public sealed class ScoutCompanion : ICompanion
     private EngineGuard? _guard;
     private FileSystemWatcher? _watcher;
     private Timer? _health;
+    private Timer? _guardRetry;
     private Logger? _logger;
     private string _installDirectory = "";
     private readonly object _gate = new();
@@ -83,15 +86,51 @@ public sealed class ScoutCompanion : ICompanion
         _installDirectory = _parts.InstallDirectory ?? ScoutShared.InstallDirectory();
         _logger = new Logger(new CompanionLogSink(context));
 
-        // One Scout at a time: two would act twice on the same match, and a --console run would stop the service's kernel session.
-        _guard = EngineGuard.TryAcquire(IsSystem() ? EngineHolder.Service : EngineHolder.Console, out _, _parts.GuardName);
-        if (_guard is null)
+        if (!TakeGuard())
         {
             _problem = "another BruceEDR Scout is already running on this PC (the BruceEDRScout service, or BruceEDR.Scout.exe --console). Only one can run at a time: two would act twice on the same program. Stop the other one first.";
             context.Degrade(_problem);
+            // The other one may end (a --console run does), and then nothing would start the service's Scout until the next restart.
+            lock (_gate)
+                if (!_disposed) _guardRetry = new Timer(_ => RetryGuard(), null, _parts.GuardRetry, Timeout.InfiniteTimeSpan);
             return Task.CompletedTask;
         }
+        Begin();
+        return Task.CompletedTask;
+    }
 
+    /// <summary>One Scout at a time: two would act twice on the same match, and a --console run would stop the service's kernel session.</summary>
+    private bool TakeGuard()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            return (_guard = EngineGuard.TryAcquire(IsSystem() ? EngineHolder.Service : EngineHolder.Console, out _, _parts.GuardName)) is not null;
+        }
+    }
+
+    private void RetryGuard()
+    {
+        try
+        {
+            if (TakeGuard())
+            {
+                _problem = "";
+                _ctx!.Log("the other Scout has ended; this one starts now");
+                _ctx.Recover();
+                Begin();
+                return;
+            }
+        }
+        catch (Exception ex) { _ctx?.Warn($"Scout could not start after the other one ended: {ex.GetType().Name}: {ex.Message}"); }
+        lock (_gate)
+            if (!_disposed && _guard is null) _guardRetry?.Change(_parts.GuardRetry, Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>Reads the config, builds the engine and keeps both under watch. Called once, when the guard was taken.</summary>
+    private void Begin()
+    {
+        var context = _ctx!;
         var loaded = (_parts.LoadConfig ?? (c => (c.LoadConfig(out string? p), p)))(context);
         if (loaded.Config is null)
         {
@@ -100,9 +139,12 @@ public sealed class ScoutCompanion : ICompanion
         }
         else Build(loaded.Config);
 
-        if (_parts.WatchConfig) _watcher = ConfigLoader.Watch(context.ConfigPath, OnConfigChanged, m => context.Log("config: " + m));
-        _health = new Timer(_ => CheckHealth(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10));
-        return Task.CompletedTask;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            if (_parts.WatchConfig) _watcher = ConfigLoader.Watch(context.ConfigPath, OnConfigChanged, m => context.Log("config: " + m));
+            _health = new Timer(_ => CheckHealth(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10));
+        }
     }
 
     /// <summary>Builds the engine and starts watching. Called once, with the first config that can be read.</summary>
@@ -257,6 +299,7 @@ public sealed class ScoutCompanion : ICompanion
         lock (_gate)
         {
             _disposed = true;
+            try { _guardRetry?.Dispose(); } catch { }
             try { _health?.Dispose(); } catch { }
             try { _watcher?.Dispose(); } catch { }
             try { _source?.Dispose(); } catch { }

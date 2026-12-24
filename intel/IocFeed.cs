@@ -97,6 +97,9 @@ public sealed class IocFeed
     /// <summary>Creates an empty feed. Useful as the "no intel configured" default.</summary>
     public IocFeed() { }
 
+    /// <summary>True when some indicator is an MD5, so a caller computes one only then.</summary>
+    public bool HasMd5 => _md5.Count > 0;
+
     /// <summary>Total distinct indicators held across every family.</summary>
     public int Count => _all.Count;
 
@@ -114,7 +117,12 @@ public sealed class IocFeed
     /// duplicate indicators is reproducible across machines.
     /// </summary>
     public static IocFeed LoadDirectory(string dir, Action<string>? warn = null, Func<string, string?>? writeRisk = null)
+        => LoadDirectory(dir, warn, writeRisk, null);
+
+    /// <param name="held">Reads the files, and knows afterwards which ones another program held. Null does not wait for any.</param>
+    internal static IocFeed LoadDirectory(string dir, Action<string>? warn, Func<string, string?>? writeRisk, BruceEDR.Security.HeldFiles? held)
     {
+        held ??= new BruceEDR.Security.HeldFiles(TimeSpan.Zero);
         var feed = new IocFeed();
         try
         {
@@ -127,8 +135,8 @@ public sealed class IocFeed
             // Enumerate once and filter on the real extension. A Windows search pattern
             // of "*.txt" also matches "notes.txtx" through legacy 8.3 name matching, and
             // silently ingesting an unintended file as intel would be a nasty surprise.
-            var files = Directory
-                .EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+            var files = held
+                .GetFiles(dir, "*", SearchOption.AllDirectories)
                 .Where(f => FeedExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
                 .ToList();
             files.Sort(StringComparer.OrdinalIgnoreCase);
@@ -157,7 +165,7 @@ public sealed class IocFeed
                 try { source = Path.GetRelativePath(dir, f); }
                 catch { source = Path.GetFileName(f); }
 
-                try { feed.ParseInto(File.ReadLines(f), source, warn); }
+                try { feed.ParseInto(held.ReadAllLines(f), source, warn); }
                 catch (Exception ex) { warn?.Invoke($"ioc feed unreadable: {f}: {ex.Message}"); }
             }
         }

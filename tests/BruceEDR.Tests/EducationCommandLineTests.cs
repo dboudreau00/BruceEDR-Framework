@@ -148,6 +148,30 @@ public sealed class EducationCommandLineTests : IDisposable
     }
 
     [Fact]
+    public void A_report_that_cannot_be_written_still_gives_the_grade_and_saves_the_progress()
+    {
+        string outDir = Path.Combine(_dir, "out"), progress = Path.Combine(_dir, "progress");
+        // A folder where the report's file should go stands in for any reason the write is refused at the end.
+        Directory.CreateDirectory(Path.Combine(outDir, "exercise-report-20261213-093000.md"));
+        var env = new ExerciseEnvironment
+        {
+            IncidentsDirectory = Dir(), RulesDirectory = TeachingFixtures.RepoFile("rules", "detection"),
+            Machine = () => new MachineIdentity("0123-4567-89AB-CDEF", false),
+            Clock = new ManualClock(new DateTime(2026, 12, 13, 9, 30, 0, DateTimeKind.Utc)), ProgressFolder = progress,
+        };
+        var w = new StringWriter();
+
+        int exit = ExerciseCommandLine.Run(new[] { "--exercise", "--module", "beginner", "--learner", "model-answer", "--out", outDir }, TextReader.Null, w, env);
+
+        Assert.Equal(2, exit);
+        Assert.Contains("Grade:", w.ToString());
+        Assert.Contains("could not be written", w.ToString());
+        Assert.Contains("--out", w.ToString());
+        Assert.NotEmpty(Directory.GetFiles(progress));
+        Assert.Single(Directory.GetFiles(outDir, "*.pdf"));   // the certificate is another file, and it could be written
+    }
+
+    [Fact]
     public void The_verify_command_reports_genuine_edited_and_unreadable_files_with_distinct_exit_codes()
     {
         Directory.CreateDirectory(_dir);

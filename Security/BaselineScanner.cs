@@ -353,7 +353,9 @@ public static class BaselineScanner
                 };
             }
 
-            if (!File.Exists(entry.ImagePath)) return null;
+            var file = new FileInfo(entry.ImagePath);
+            // A larger file is never hashed by the engine, so an entry by its hash would never match.
+            if (!file.Exists || file.Length > Detection.DetectionExceptionList.MaxHashedBytes) return null;
             string sha = ComputeSha256Hex(entry.ImagePath);
             if (sha.Length != 64) return null;
 
@@ -384,9 +386,15 @@ public static class BaselineScanner
 
     /// <summary>
     /// Reads existing <see cref="WatchlistEntryConfig"/> rules to infer which discovered entries
-    /// are already marked Trusted (<c>allow</c>) or Untrusted (<c>quarantine</c>/<c>warn</c>).
+    /// are already marked Trusted (<c>allow</c>) or Untrusted (<c>quarantine</c>). A <c>warn</c> or <c>score</c>
+    /// rule is the operator's own and no mark of the set-up page: read as Untrusted, a warn rule was
+    /// written back as contain on sight.
     /// </summary>
     public static BaselineTrustChoice InferExistingChoice(BaselineEntry entry, IReadOnlyList<WatchlistEntryConfig>? existing)
+        => InferExistingChoice(entry, existing, ComputeSha256Hex);
+
+    /// <summary>Test seam: <paramref name="sha256"/> stands in for reading a file's hash.</summary>
+    internal static BaselineTrustChoice InferExistingChoice(BaselineEntry entry, IReadOnlyList<WatchlistEntryConfig>? existing, Func<string, string> sha256)
     {
         if (existing is null || existing.Count == 0) return BaselineTrustChoice.Default;
 
@@ -409,9 +417,11 @@ public static class BaselineScanner
                 string normName = val.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? val : val + ".exe";
                 matchesEntry = string.Equals(normName, entry.ProcessName, StringComparison.OrdinalIgnoreCase);
             }
-            else if (match.Equals("hash", StringComparison.OrdinalIgnoreCase) && File.Exists(entry.ImagePath))
+            else if (match.Equals("hash", StringComparison.OrdinalIgnoreCase) && NamesFile(e, entry.ImagePath) && File.Exists(entry.ImagePath))
             {
-                lazyHash ??= ComputeSha256Hex(entry.ImagePath);
+                // The set-up page asks this for every program on the PC, on the window's thread, and hashing them all took seconds.
+                // Whoever writes a hash entry puts the file's path in its note (set-up, the Dashboard's Allow), so only that file is read.
+                lazyHash ??= sha256(entry.ImagePath);
                 matchesEntry = lazyHash.Length == 64 && string.Equals(val, lazyHash, StringComparison.OrdinalIgnoreCase);
             }
             else if (e.Note?.Contains(entry.ImagePath, StringComparison.OrdinalIgnoreCase) == true &&
@@ -424,8 +434,7 @@ public static class BaselineScanner
 
             if (act.Equals("allow", StringComparison.OrdinalIgnoreCase))
                 return BaselineTrustChoice.Trusted;
-            if (act.Equals("quarantine", StringComparison.OrdinalIgnoreCase) ||
-                act.Equals("warn", StringComparison.OrdinalIgnoreCase))
+            if (act.Equals("quarantine", StringComparison.OrdinalIgnoreCase))
                 return BaselineTrustChoice.Untrusted;
         }
         return BaselineTrustChoice.Default;
@@ -434,25 +443,31 @@ public static class BaselineScanner
     /// <summary>
     /// Merges operator baseline choices into <paramref name="existing"/> watchlist entries while
     /// preserving all hand-authored rules (such as the default disabled <c>mimikatz</c> / <c>-enc</c> templates).
+    /// <paramref name="decisions"/> holds only the programs whose mark was changed: a program that is merely on the
+    /// page keeps whatever rule the operator wrote for it.
     /// </summary>
     public static WatchlistEntryConfig[] MergeWatchlistEntries(
         IEnumerable<WatchlistEntryConfig>? existing,
         IEnumerable<(BaselineEntry Entry, BaselineTrustChoice Choice)> decisions)
     {
         var decisionList = decisions.ToList();
-        var touchedPaths = new HashSet<string>(decisionList.Select(d => d.Entry.ImagePath), StringComparer.OrdinalIgnoreCase);
 
-        var result = new List<WatchlistEntryConfig>();
+        var kept = new List<WatchlistEntryConfig>();
         foreach (var old in existing ?? Array.Empty<WatchlistEntryConfig>())
         {
             if (old is null) continue;
-            if (TouchesAnyBaselinePath(old, touchedPaths)) continue;
-            result.Add(old);
+            if (decisionList.Any(d => MakesWay(old, d.Entry.ImagePath, d.Choice))) continue;
+            kept.Add(old);
         }
 
-        var seenKeys = new HashSet<string>(
-            result.Where(r => r.Enabled).Select(r => $"{(r.Match ?? "").ToLowerInvariant()}|{(r.Value ?? "").Trim().ToLowerInvariant()}"),
-            StringComparer.OrdinalIgnoreCase);
+        static string Key(WatchlistEntryConfig c) => $"{(c.Match ?? "").ToLowerInvariant()}|{(c.Value ?? "").Trim().ToLowerInvariant()}";
+
+        // The first matching entry wins, so what the person marked Trusted goes before the older rules: added at the end, an older
+        // rule for the same name or hash went on deciding, and the program marked as trusted was still warned about or contained.
+        var trusted = new List<WatchlistEntryConfig>();
+        var others = new List<WatchlistEntryConfig>();
+        var trustedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var otherKeys = new HashSet<string>(kept.Where(r => r.Enabled).Select(Key), StringComparer.OrdinalIgnoreCase);
 
         foreach (var (entry, choice) in decisionList)
         {
@@ -462,31 +477,43 @@ public static class BaselineScanner
             // Validate against the real Watchlist compiler so an invalid entry can never reach disk.
             if (Watchlist.Compile(new[] { built }).Count == 0) continue;
 
-            string key = $"{built.Match.ToLowerInvariant()}|{built.Value.Trim().ToLowerInvariant()}";
-            if (seenKeys.Add(key))
-                result.Add(built);
+            if (choice == BaselineTrustChoice.Trusted)
+            {
+                if (!trustedKeys.Add(Key(built))) continue;
+                kept.RemoveAll(r => r.Enabled && Key(r) == Key(built) && (r.Action ?? "").Equals("allow", StringComparison.OrdinalIgnoreCase));
+                trusted.Add(built);
+            }
+            else if (otherKeys.Add(Key(built)))
+            {
+                others.Add(built);
+            }
         }
 
-        return result.ToArray();
+        return trusted.Concat(kept).Concat(others).ToArray();
     }
 
-    private static bool TouchesAnyBaselinePath(WatchlistEntryConfig cfg, HashSet<string> touchedPaths)
+    private static bool NamesFile(WatchlistEntryConfig cfg, string path)
+        => cfg.Note?.Contains(path, StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// Whether an entry makes way for the mark just made for the program at <paramref name="path"/>. What the set-up page wrote for it
+    /// always does. Of the other entries for that file, an allow or a contain rule is the mark that was changed; the operator's warn or
+    /// score rule makes way only for a new mark, because the first entry that matches decides. A
+    /// rule that is switched off decides nothing, so it is kept.
+    /// </summary>
+    private static bool MakesWay(WatchlistEntryConfig cfg, string path, BaselineTrustChoice choice)
     {
-        if (touchedPaths.Count == 0) return false;
         string match = (cfg.Match ?? "").Trim();
         string val = (cfg.Value ?? "").Trim();
-        string note = cfg.Note ?? "";
-
-        if (match.Equals("path", StringComparison.OrdinalIgnoreCase) && val.Length > 0 && touchedPaths.Contains(NormalizePath(val)))
-            return true;
-
-        if (note.Contains(BaselineNoteTag, StringComparison.OrdinalIgnoreCase))
-        {
-            foreach (var p in touchedPaths)
-                if (note.Contains(p, StringComparison.OrdinalIgnoreCase))
-                    return true;
-        }
-        return false;
+        string act = (cfg.Action ?? "").Trim();
+        bool samePath = match.Equals("path", StringComparison.OrdinalIgnoreCase) && val.Length > 0 &&
+                        string.Equals(NormalizePath(val), path, StringComparison.OrdinalIgnoreCase);
+        if ((samePath || NamesFile(cfg, path)) && cfg.Note?.Contains(BaselineNoteTag, StringComparison.OrdinalIgnoreCase) == true) return true;
+        if (!cfg.Enabled) return false;
+        bool allows = act.Equals("allow", StringComparison.OrdinalIgnoreCase);
+        // The Dashboard's Allow of an unsigned program: a SHA-256 whose note names the file.
+        if (match.Equals("hash", StringComparison.OrdinalIgnoreCase)) return allows && NamesFile(cfg, path);
+        return samePath && (choice != BaselineTrustChoice.Default || allows || act.Equals("quarantine", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string ComputeSha256Hex(string path)

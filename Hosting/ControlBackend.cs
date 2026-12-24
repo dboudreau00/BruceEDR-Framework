@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using BruceEDR.Activity;
 using BruceEDR.Api;
 using BruceEDR.Core;
 using BruceEDR.Detection;
@@ -28,7 +30,7 @@ internal sealed class ControlBackend : IControlBackend
 
     public string ScoutTest(string processName)
     {
-        var cfg = _composition.Config.Scout;
+        var cfg = BruceEDR.Scout.ScoutShared.WithStarterRules(_composition.Config.Scout, BruceEDR.Scout.ScoutShared.InstallDirectory());
         var plans = cfg.Rules.Where(r => r.Names.Any(n => string.Equals(n, processName, StringComparison.OrdinalIgnoreCase)))
             .Select(r => new { rule = r.Id, plan = _composition.Scout.Test(r, cfg, processName) })
             .Select(x => new
@@ -73,6 +75,8 @@ internal sealed class ControlBackend : IControlBackend
     {
         var host = _composition.Host;
         var m = host.Metrics.Snapshot();
+        // Asked once: an engine that is stuck costs the caller one wait of 10 s, and its numbers are null, not 0.
+        bool answering = host.TryCounts(out int tracked, out int endpoints);
         return JsonSerializer.Serialize(new
         {
             product = "BruceEDR",
@@ -81,22 +85,22 @@ internal sealed class ControlBackend : IControlBackend
             uptimeSeconds = (int)(DateTime.UtcNow - _startedUtc).TotalSeconds,
             machine = Environment.MachineName,
             monitors = host.ActiveMonitors,
+            // "monitor" reports and never touches a process; "enforce" contains. A contain verdict means nothing without it.
+            mode = host.MonitorOnly ? "monitor" : "enforce",
             // What the agent is NOT seeing, so a dashboard reading this never shows healthy over a blind agent.
             engineAlive = host.EngineAlive,
+            engineAnswering = answering,
             notMonitoring = host.NotMonitoringReason(),
             monitorProblems = host.GetMonitorHealth().Where(h => !h.Alive).Select(h => h.Problem).ToArray(),
             coverageGaps = host.CoverageGaps,
             sinkProblems = _composition.SinkProblems(),
-            trackedProcesses = host.TrackedProcesses(),
+            trackedProcesses = answering ? tracked : (int?)null,
             detectionRules = _composition.Rules.Rules.Count,
             ruleErrors = _composition.Rules.Errors.Count(e => e.IsBlocking),
             indicators = _composition.Intel.Count,
-            // ApiSurfaceInventory is owner-thread-only; read its size through the same
-            // owner-thread query the /surface route uses rather than touching the field
-            // from this HTTP handler thread.
-            surfaceEndpoints = host.SurfaceEndpoints().Count,
+            surfaceEndpoints = answering ? endpoints : (int?)null,
             vaultEnabled = _composition.Vault is not null,
-            isolationActive = _composition.Isolation.State.Active,
+            isolationActive = _composition.Isolation.HostIsolated,
             signals = m.Signals,
             dropped = m.Dropped,
             warns = m.Warns,
@@ -109,22 +113,42 @@ internal sealed class ControlBackend : IControlBackend
         }, Json);
     }
 
+    /// <summary>"Nothing is contained" and "no answer" must not look the same, so no answer is the documented 500 (the server's, on an exception).</summary>
+    private static TimeoutException NoAnswer() => new("the engine did not answer");
+
+    private IReadOnlyList<ProfileSnapshot> ProfilesOrThrow(bool onlyContained)
+        => _composition.Host.TryListProfiles(onlyContained, out var profiles) ? profiles : throw NoAnswer();
+
     public string Profiles(bool onlyContained)
-        => JsonSerializer.Serialize(_composition.Host.ListProfiles(onlyContained), Json);
+        => ProfilesJson(ProfilesOrThrow(onlyContained), _composition.Host.MonitorOnly);
+
+    internal static string ProfilesJson(IEnumerable<ProfileSnapshot> profiles, bool monitorOnly)
+        => JsonSerializer.Serialize(profiles.Select(p => WithContainmentWord(p, monitorOnly)).ToArray(), Json);
+
+    /// <summary>
+    /// A profile as the engine keeps it, plus the word every screen shows for it. <c>Contained</c> alone is set by a monitor-mode
+    /// verdict too, so a client that reads nothing else takes a program that still runs for one that was stopped.
+    /// </summary>
+    private static JsonObject WithContainmentWord(ProfileSnapshot profile, bool monitorOnly)
+    {
+        var json = JsonSerializer.SerializeToNode(profile, Json)!.AsObject();
+        json["Containment"] = ContainmentWord.Of(profile, monitorOnly);
+        return json;
+    }
 
     public string Profile(int pid)
     {
-        var match = _composition.Host.ListProfiles(onlyContained: false).FirstOrDefault(p => p.Pid == pid);
+        var match = ProfilesOrThrow(onlyContained: false).FirstOrDefault(p => p.Pid == pid);
         if (match is null) return JsonSerializer.Serialize(new { error = "no tracked process", pid }, Json);
         return JsonSerializer.Serialize(new
         {
-            profile = match,
+            profile = WithContainmentWord(match, _composition.Host.MonitorOnly),
             lineage = _composition.Host.Lineage(pid)
         }, Json);
     }
 
     public string Surface()
-        => JsonSerializer.Serialize(_composition.Host.SurfaceEndpoints(), Json);
+        => _composition.Host.TrySurfaceEndpoints(out var endpoints) ? JsonSerializer.Serialize(endpoints, Json) : throw NoAnswer();
 
     /// <summary>
     /// Prometheus exposition for the /metrics route. When telemetry.enableMetrics is off the
@@ -157,7 +181,7 @@ internal sealed class ControlBackend : IControlBackend
     public string AttackCoverage()
     {
         var fromRules = new RuleEngine(_composition.Rules).TechniqueCoverage();
-        var observed = _composition.Host.ObservedTechniques();
+        if (!_composition.Host.TryObservedTechniques(out var observed)) throw NoAnswer();
 
         // Union of what the rules can detect and what has actually been seen, so a
         // dashboard can render coverage and activity in one matrix.

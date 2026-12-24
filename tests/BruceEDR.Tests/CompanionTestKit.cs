@@ -68,10 +68,10 @@ internal static class CompanionTestKit
             return new RawClient(s);
         }
 
-        public static async Task<RawClient> HelloAsync(string pipe, string name, int proto = 1)
+        public static async Task<RawClient> HelloAsync(string pipe, string name, int proto = 1, bool command = false)
         {
             var c = await ConnectAsync(pipe);
-            await c.SendAsync(new HelloMessage { Name = name, Version = "9.9.9", Pid = Environment.ProcessId, Proto = proto });
+            await c.SendAsync(new HelloMessage { Name = name, Version = "9.9.9", Pid = Environment.ProcessId, Proto = proto, Command = command });
             return c;
         }
 

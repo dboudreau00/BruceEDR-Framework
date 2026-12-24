@@ -164,6 +164,7 @@ public sealed class GeoIpDatabase
     {
         try
         {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();   // ::ffff:8.8.8.8 is 8.8.8.8 written the other way
             if (IsPrivate(ip)) return GeoLocation.Local;
             if (ip.AddressFamily != AddressFamily.InterNetwork) return GeoLocation.Unknown;
 

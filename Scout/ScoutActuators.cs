@@ -33,6 +33,9 @@ public sealed record ScoutMatch
 /// <summary>What one actuator call did. <see cref="Ok"/> is true only when the change really happened.</summary>
 public readonly record struct ScoutActResult(bool Ok, string Message)
 {
+    /// <summary>True for a failure that is only a missing answer: the request was sent, or the tool was ended, and the change may still be made.</summary>
+    public bool MayStillRun { get; init; }
+
     public static ScoutActResult Done(string message) => new(true, message);
     public static ScoutActResult Failed(string message) => new(false, message);
     public static ScoutActResult From(ActionResult r) => new(r.Ok && !r.Incomplete, r.Message);

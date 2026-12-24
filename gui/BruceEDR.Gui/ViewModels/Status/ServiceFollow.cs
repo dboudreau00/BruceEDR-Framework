@@ -148,13 +148,21 @@ public sealed class ServiceEventFollower : IDisposable
         var span = new ReadOnlySpan<byte>(buffer, offset, count);
         while (span.Length > 0 && (span[^1] == (byte)'\r' || span[^1] == (byte)' ')) span = span[..^1];
         if (span.IsEmpty || span.IndexOfAnyExcept((byte)' ', (byte)'\t') < 0) return;
+        // A line of another telemetry.format (ecs, ocsf) is JSON too, and read as an event of defaults: a blank line in the app.
+        if (span.IndexOf("\"Level\""u8) < 0) { Skipped++; return; }
         try
         {
-            if (JsonSerializer.Deserialize<BruceEvent>(span) is { } e) batch.Add(e);
-            else Skipped++;
+            // The audit log, followed when the incident log is in a SIEM's format, wraps each event in the record of its chain.
+            bool record = span.StartsWith("{\"Seq\":"u8);
+            var e = record ? JsonSerializer.Deserialize<AuditLine>(span)?.Event : JsonSerializer.Deserialize<BruceEvent>(span);
+            if (e is null) Skipped++;
+            // A new audit file opens with a record that is about the file, not something the service found.
+            else if (!record || e.Trigger != AuditLogSink.ContinuedTrigger) batch.Add(e);
         }
         catch (JsonException) { Skipped++; }
     }
+
+    private sealed record AuditLine(BruceEvent? Event);
 
     /// <summary>True when the first line seen in this file is not what the file starts with now.</summary>
     private bool Rewritten(FileStream file, long length)

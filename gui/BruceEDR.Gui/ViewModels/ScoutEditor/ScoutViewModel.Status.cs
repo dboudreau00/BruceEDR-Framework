@@ -55,7 +55,8 @@ public sealed partial class ScoutViewModel
     private ScoutStatus _status = new();
     private readonly ObservableCollection<ScoutRunRow> _history = new();
     private readonly ObservableCollection<ScoutHoldRow> _held = new();
-    private string _lastRunId = "";
+    private string _lastRunKey = "";      // the last run and how far its steps are, as last read
+    private string _historyKey = "";
     private bool _historyLoaded;
     private int _statusRefreshing;
     private bool _diskArmedHost;
@@ -70,7 +71,7 @@ public sealed partial class ScoutViewModel
 
     private sealed record Snapshot(ScoutStatus Status, IReadOnlyList<ScoutRun>? History, IReadOnlyList<string> Held);
 
-    private Snapshot Read(IScoutService svc, string lastRunId, bool historyLoaded)
+    private Snapshot Read(IScoutService svc, string lastRunKey, bool historyLoaded)
     {
         ScoutStatus st;
         try { st = svc.Status(); }
@@ -82,7 +83,7 @@ public sealed partial class ScoutViewModel
         }
 
         IReadOnlyList<ScoutRun>? runs = null;
-        if (!historyLoaded || (st.LastRun?.RunId ?? "") != lastRunId)
+        if (!historyLoaded || Key(st.LastRun) != lastRunKey)
         {
             try { runs = svc.History(50); }
             catch (Exception ex) { Fail("scout history", ex); }
@@ -91,12 +92,23 @@ public sealed partial class ScoutViewModel
         return new Snapshot(st, runs, st.PowerOffHeldBack ?? Array.Empty<string>());
     }
 
+    /// <summary>
+    /// A run and the outcome of each of its steps. The engine writes the same run again after every step, so the run's id alone does not
+    /// say whether the list is up to date.
+    /// </summary>
+    private static string Key(ScoutRun? run) => run is null ? "" : run.RunId + "|" + string.Join(",", (run.Steps ?? Array.Empty<ScoutStepResult>()).Select(s => s.Outcome));
+
+    /// <summary>True while a run in the list still has a step to come: an older one goes on behind a newer one, so the list is read again.</summary>
+    private bool RunsUnfinished
+        => _history.Any(h => (h.Run.Steps ?? Array.Empty<ScoutStepResult>()).Any(s => s.Outcome is ScoutStepOutcome.Pending or ScoutStepOutcome.Running));
+
     /// <summary>Asks the engine what it is doing now and shows it. Cheap enough to call every couple of seconds.</summary>
     public void RefreshStatus()
     {
+        FollowFile();
         var svc = _service;
         if (svc is null) return;
-        ApplySnapshot(Read(svc, _lastRunId, _historyLoaded));
+        ApplySnapshot(Read(svc, _lastRunKey, _historyLoaded && !RunsUnfinished));
     }
 
     /// <summary>The same, with the reads off the UI thread. The result is shown where the call was awaited, and dropped if the service was swapped meanwhile.</summary>
@@ -105,10 +117,11 @@ public sealed partial class ScoutViewModel
         if (Interlocked.Exchange(ref _statusRefreshing, 1) != 0) return;
         try
         {
+            FollowFile();
             var svc = _service;
             if (svc is null) return;
-            string last = _lastRunId;
-            bool loaded = _historyLoaded;
+            string last = _lastRunKey;
+            bool loaded = _historyLoaded && !RunsUnfinished;
             var snap = await Task.Run(() => Read(svc, last, loaded));
             if (!ReferenceEquals(svc, _service)) return;
             ApplySnapshot(snap);
@@ -122,12 +135,14 @@ public sealed partial class ScoutViewModel
     private void ApplySnapshot(Snapshot snap)
     {
         _status = snap.Status;
-        if (snap.History is not null)
+        string key = snap.History is null ? _historyKey : string.Join("\n", snap.History.Select(Key));
+        if (snap.History is not null) { _lastRunKey = Key(snap.Status.LastRun); }
+        if (snap.History is not null && (!_historyLoaded || key != _historyKey))
         {
+            _historyKey = key;
             var open = new HashSet<string>(_history.Where(h => h.IsExpanded).Select(h => h.Run.RunId));
             _history.Clear();
             foreach (var run in snap.History) _history.Add(new ScoutRunRow(run) { IsExpanded = open.Contains(run.RunId) });
-            _lastRunId = snap.Status.LastRun?.RunId ?? snap.History.FirstOrDefault()?.RunId ?? "";
             _historyLoaded = true;
             OnPropertyChanged(nameof(HasHistory));
         }
@@ -143,8 +158,8 @@ public sealed partial class ScoutViewModel
     private void CaptureDiskFlags()
     {
         var rules = (_disk.Rules ?? Array.Empty<ScoutRuleConfig>()).Where(r => r is not null).ToList();
-        _diskArmedHost = rules.Any(r => r.Mode == ScoutModes.Armed
-                                        && (r.Steps ?? Array.Empty<ScoutStepConfig>()).Any(s => s is not null && ScoutActions.IsHostLevel(s.Action)));
+        _diskArmedHost = rules.Any(r => ScoutValidation.CanonicalMode(r.Mode, "") == ScoutModes.Armed
+                                        && (r.Steps ?? Array.Empty<ScoutStepConfig>()).Any(s => s is not null && ScoutActions.IsHostLevel(ScoutValidation.CanonicalAction(s.Action))));
         // The saved rules the engine's own check counts as a power-off override: powerOffOnRunningMatch or an immediate PowerOff step.
         _diskPowerOffRules = ScoutValidation.OverrideRules(_disk);
     }

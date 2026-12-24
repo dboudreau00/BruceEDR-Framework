@@ -12,7 +12,7 @@
       "techniques": ["T1568", "T1071.004", "T1090"],
       "references": ["https://attack.mitre.org/techniques/T1568/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["DnsQuery"],
       "detection": [
         {
@@ -105,13 +105,13 @@
       "techniques": ["T1571", "T1095", "T1071"],
       "references": ["https://attack.mitre.org/techniques/T1571/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["NetworkConnect"],
       "detection": [
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "installutil.exe", "msbuild.exe", "wmic.exe"] },
-            { "field": "remotePort", "op": "notIn", "values": ["80", "443", "53", "8080", "8443", "123", "88", "389", "445", "636", "3268", "5985", "5986"] }
+            { "field": "remotePort", "op": "notIn", "values": ["80", "443", "53", "8080", "8443", "123", "88", "389", "445", "636", "3268", "5985", "5986", "21", "990", "25", "465", "587", "2525"] }
           ],
           "none": [
             { "field": "remoteAddress", "op": "cidrIn", "values": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"] }
@@ -119,7 +119,8 @@
         }
       ],
       "falsePositives": [
-        "PowerShell talking to an internal database, message broker or REST API on a custom port is ordinary in shops that automate with it. The RFC1918 exclusion removes most of that, but a cloud-hosted internal service on a public address will still fire."
+        "PowerShell talking to an internal database, message broker or REST API on a custom port is ordinary in shops that automate with it. The RFC1918 exclusion removes most of that, but a cloud-hosted internal service on a public address will still fire.",
+        "The mail and FTP ports are left to exfil-over-smtp-from-script-host and exfil-over-ftp-from-script-host, which name the same programs, so one connection is not counted twice."
       ]
     },
 
@@ -215,7 +216,7 @@
       "techniques": ["T1102", "T1567", "T1071.001"],
       "references": ["https://attack.mitre.org/techniques/T1102/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["ProcessStart", "ScriptContent", "DnsQuery"],
       "detection": [
         { "all": [{ "field": "kind", "op": "equals", "value": "ProcessStart" }, { "field": "commandLine", "op": "regex", "value": "(?i)(?:api\\.telegram\\.org/bot|discord(?:app)?\\.com/api/webhooks|hooks\\.slack\\.com/services)" }] },
@@ -323,12 +324,12 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "curl.exe", "wget.exe", "certutil.exe", "bitsadmin.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "wscript.exe", "cscript.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)https?://(?:\\d{1,3}\\.){3}\\d{1,3}" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)https?://(?!(?:(?:10|127)(?:\\.\\d{1,3}){3}|(?:192\\.168|172\\.(?:1[6-9]|2\\d|3[01]))(?:\\.\\d{1,3}){2})(?::\\d{1,5})?(?:[/?#\\s\"'`;,|)]|$))(?:\\d{1,3}\\.){3}\\d{1,3}" }
           ]
         }
       ],
       "falsePositives": [
-        "Internal tooling, health checks and container workflows frequently address services by IP. The rule does not distinguish a private address from a public one, because the command-line string is all it has."
+        "Internal tooling, health checks and container workflows frequently address services by IP. A private or loopback address (10., 127., 192.168., 172.16. to 172.31.) that is the whole host of the URL is left out."
       ]
     },
 
@@ -348,7 +349,7 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["curl.exe", "wget.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:-o|--output|-oo?|--remote-name)\\b" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:(?-i:(?:^|[\\s\"'])-[aBfgGiIjJkLlMnNOpqRsSvVZ0-6#]*[oO])|--(?:output|remote-name)\\b)" },
             { "field": "commandLine", "op": "regex", "value": "(?i)\\\\(?:temp|appdata|programdata|users\\\\public|windows\\\\tasks)\\\\" }
           ]
         }

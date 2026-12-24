@@ -342,6 +342,15 @@ public class GuiIntegrationsTests
     }
 
     [Fact]
+    public async Task The_Switches_Follow_The_File_While_An_Engine_Still_Has_The_Old_Copy()
+    {
+        var facts = Typical(engine: true) with { ScanInFile = new BruceEDR.Configuration.ScanConfig { UseDefender = false } };
+        var (vm, _) = await Loaded(facts);
+        Assert.True(facts.Integrations.Scan.UseDefender);
+        Assert.False(vm.UseDefender);
+    }
+
+    [Fact]
     public async Task A_Look_That_Comes_Back_While_A_Switch_Is_Being_Changed_Does_Not_Undo_The_Change()
     {
         var (vm, source) = await Loaded();
@@ -606,7 +615,7 @@ public class GuiIntegrationsTests
         {
             "ReadLine", "ConfigProblem", "RefreshCommand",
             "ProductsHeadline", "Products", "RealTime", "UpToDate", "ProductsNote", "DefenderEvents", "Vendors", "VendorProblems", "Never",
-            "Scanners", "OnVerdict", "UseAmsi", "UseDefender", "DetectedScore", "SaveScanCommand", "ScanSaveMessage",
+            "Scanners", "OnVerdict", "UseAmsi", "UseDefender", "DetectedScoreText", "SaveScanCommand", "ScanSaveMessage",
             "CanScanFile", "ScanFileHint", "ScanFile", "ScanAnswers", "ScanSummary",
             "Outputs", "Format", "SendTestEventCommand", "TestResults", "Advice", "TestSummary", "TestMarker",
         })

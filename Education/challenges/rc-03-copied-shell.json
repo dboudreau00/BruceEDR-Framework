@@ -10,7 +10,7 @@
   "hints": [
     "Look at where the file of each shell lives on disk (the image path in the events, --events). The real ones come from a Windows folder that only administrators can write to. Look at where the odd one is, and which program started it.",
     "A rule on the name flags all four shells. You need the name and a condition that is not the name: where the file is. The real PowerShell exists in more than one Windows folder, so be careful what you leave out. Exclusions go in the 'none' list of a clause.",
-    "Match processName in [powershell.exe, cmd.exe], and put in 'none' an imagePath that starts with C:\\Windows\\System32\\ and one that starts with C:\\Windows\\SysWOW64\\ (double the backslashes in JSON). Score it about 45."
+    "Match processName in [powershell.exe, cmd.exe], and put in 'none' an imagePath that starts with C:\\Windows\\System32\\ and one that starts with C:\\Windows\\SysWOW64\\ (double the backslashes in JSON). Also require a full path (imagePath, op regex, a drive letter and a backslash): a shell that has already ended has no folder to read. Score it about 45."
   ],
   "solution": {
     "id": "shell-outside-windows-folders",
@@ -24,7 +24,8 @@
     "detection": [
       {
         "all": [
-          { "field": "processName", "op": "in", "values": ["powershell.exe", "cmd.exe"] }
+          { "field": "processName", "op": "in", "values": ["powershell.exe", "cmd.exe"] },
+          { "field": "imagePath", "op": "regex", "value": "^[a-zA-Z]:\\\\" }
         ],
         "none": [
           { "field": "imagePath", "op": "startsWith", "value": "C:\\Windows\\System32\\" },
@@ -37,5 +38,5 @@
       "A Windows servicing or setup image that runs a shell from a work folder."
     ]
   },
-  "solutionNote": "The name is the bait, so the rule keeps the name and removes everything that proves a real shell: the two folders Windows keeps it in. Leaving out only System32 would flag the 32 bit PowerShell in SysWOW64, which is real. What it misses: a copy with another name (the list of names is the weakness), a copy dropped into a folder the rule trusts, PowerShell 7 and other shells that live elsewhere on purpose (pwsh.exe is not in the list), and Windows on another drive. Writing to the Windows folders needs administrator rights, which is why those folders can be trusted and a folder in a user profile cannot. A stronger rule also compares the file's signature or hash, which a rule on one event cannot see."
+  "solutionNote": "The name is the bait, so the rule keeps the name and removes everything that proves a real shell: the two folders Windows keeps it in. It asks for a full path first, because on a live PC a shell that has already ended has only its name, and a bare name must not read as a wrong folder. Leaving out only System32 would flag the 32 bit PowerShell in SysWOW64, which is real. What it misses: a copy with another name (the list of names is the weakness), a copy dropped into a folder the rule trusts, PowerShell 7 and other shells that live elsewhere on purpose (pwsh.exe is not in the list), and Windows on another drive. Writing to the Windows folders needs administrator rights, which is why those folders can be trusted and a folder in a user profile cannot. A stronger rule also compares the file's signature or hash, which a rule on one event cannot see."
 }

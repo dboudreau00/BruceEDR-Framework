@@ -1,5 +1,4 @@
-using System.Collections.Concurrent;
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -91,6 +90,7 @@ public sealed class SinkHealth
     private string _lastError = "";
     private DateTime? _failingSinceUtc;
     private long _failures;
+    private (int Waiting, long Lost)? _backlog;
 
     public SinkHealth(string name) => Name = name;
 
@@ -111,9 +111,14 @@ public sealed class SinkHealth
         {
             lock (_gate)
                 return !_failing ? null
-                    : $"{Name} is failing since {_failingSinceUtc?.ToLocalTime():HH:mm} ({Failures} event(s) lost): {_lastError}";
+                    : $"{Name} is failing since {_failingSinceUtc?.ToLocalTime():HH:mm} ({Count()}): {_lastError}";
         }
     }
+
+    // A log keeps what it could not write and tries again, so it says how many wait and how many were given up.
+    private string Count() => _backlog is { } b
+        ? (b.Waiting > 0 ? $"{b.Waiting} event(s) waiting, " : "") + $"{Math.Max(b.Lost, b.Waiting > 0 ? 0 : Failures)} event(s) lost"
+        : $"{Failures} event(s) lost";
 
     public void Ok()
     {
@@ -127,12 +132,20 @@ public sealed class SinkHealth
         Notify(null);
     }
 
-    public void Fail(string error)
+    public void Fail(string error) => Fail(error, null, counts: true);
+
+    /// <param name="waiting">Events kept to be tried again.</param>
+    /// <param name="lost">Events given up so far.</param>
+    /// <param name="counts">False for a repeated try, which is not another event that failed.</param>
+    internal void Fail(string error, int waiting, long lost, bool counts) => Fail(error, (waiting, lost), counts);
+
+    private void Fail(string error, (int, long)? backlog, bool counts)
     {
-        Interlocked.Increment(ref _failures);
+        if (counts) Interlocked.Increment(ref _failures);
         bool started;
         lock (_gate)
         {
+            _backlog = backlog;
             started = !_failing;
             _failing = true;
             _lastError = error;
@@ -161,6 +174,10 @@ public sealed class CompositeSink : IEventSink
 
     public IReadOnlyList<string> ShutdownWarnings => _sinks.OfType<AsyncSinkBase>()
         .Select(s => s.ShutdownWarning).OfType<string>().ToArray();
+
+    /// <summary>The first sink of this kind, also one that was opened late; null when there is none.</summary>
+    internal T? Find<T>() where T : class, IEventSink
+        => _sinks.Select(s => s is LogNotOpen late ? late.Log : s).OfType<T>().FirstOrDefault();
 
     /// <summary>The health of every sink that reports one.</summary>
     public IReadOnlyList<SinkHealth> Health => _sinks.OfType<IHasSinkHealth>().Select(s => s.Health).ToArray();
@@ -241,13 +258,7 @@ public sealed class RingBufferSink : IEventSink
 /// <summary>Appends each event as one JSON line, and rolls the file over at the size <see cref="LogRotation"/> says.</summary>
 public sealed class JsonlSink : IEventSink, IHasSinkHealth
 {
-    private readonly object _gate = new();
-    private readonly string _path;
-    private readonly LogRoller _roller;
-
-    // True when the file ends in the middle of a line, which a crash leaves behind: the next event starts on a
-    // new line, or a reader sees one unparsable line and loses that event along with the torn one.
-    private bool _startOnNewLine;
+    private readonly LogFile _file;
 
     /// <exception cref="IOException">The file cannot be written to; see <see cref="CheckWritable"/>.</exception>
     public JsonlSink(string path) : this(path, null) { }
@@ -256,23 +267,21 @@ public sealed class JsonlSink : IEventSink, IHasSinkHealth
     /// <exception cref="IOException">The file cannot be written to; see <see cref="CheckWritable"/>.</exception>
     public JsonlSink(string path, LogRotation? rotation)
     {
-        _path = path;
-        _roller = new LogRoller(rotation ?? LogRotation.Off);
         CheckWritable(path);
-        _startOnNewLine = EndsMidLine(path);
         Health = new SinkHealth("event log " + path);
+        _file = new LogFile(path, rotation, Health);
     }
 
     public SinkHealth Health { get; }
 
     /// <summary>Why the file could not be rolled over the last time it was due, or null.</summary>
-    public string? RotationProblem => _roller.Problem;
+    public string? RotationProblem => _file.RotationProblem;
 
     /// <summary>
     /// Throws when events written to <paramref name="path"/> would be dropped: it is a folder (what an empty
     /// <c>telemetry.jsonlPath</c> resolves to), its folder does not exist, or another program holds it. The sink swallows
     /// write errors so a full disk cannot stop detection, which also made a wrong path look like a working one.
-    /// Opening for append creates the file when it is missing and writes nothing.
+    /// Creates the file when it is missing, readable for SYSTEM and Administrators only, and writes nothing.
     /// </summary>
     public static void CheckWritable(string path)
     {
@@ -284,6 +293,7 @@ public sealed class JsonlSink : IEventSink, IHasSinkHealth
         }
         if (Directory.Exists(full))
             throw new IOException($"incident log '{full}' is a folder, not a file (is telemetry.jsonlPath empty?)");
+        PrivateLog.CreateMissing(full);
         try
         {
             using var probe = new FileStream(full, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
@@ -294,7 +304,7 @@ public sealed class JsonlSink : IEventSink, IHasSinkHealth
         }
     }
 
-    private static bool EndsMidLine(string path)
+    internal static bool EndsMidLine(string path)
     {
         try
         {
@@ -306,46 +316,50 @@ public sealed class JsonlSink : IEventSink, IHasSinkHealth
         catch { return false; }
     }
 
-    public void Emit(BruceEvent e)
-    {
-        var line = Json.Event(e) + Environment.NewLine;
-        lock (_gate)
-        {
-            try
-            {
-                // Rolled over first, on this thread and under this lock, so the line goes whole into the new file: none is lost or split.
-                if (_roller.Rotation.Enabled &&
-                    _roller.RollIfDue(_path, LogRoller.LengthOf(_path), Encoding.UTF8.GetByteCount(line)))
-                    _startOnNewLine = false;
-                File.AppendAllText(_path, (_startOnNewLine ? Environment.NewLine : "") + line);
-                _startOnNewLine = false;
-                Health.Ok();
-            }
-            catch (Exception ex) { Health.Fail($"{ex.GetType().Name}: {ex.Message}"); }
-        }
-    }
+    public void Emit(BruceEvent e) => _file.Append(Json.Event(e));
 
-    public void Dispose() { }
+    public void Dispose() => _file.Dispose();
 }
 
-/// <summary>Base for network sinks: never blocks Emit; a worker drains a bounded queue.</summary>
+/// <summary>
+/// The destination of an event could not be reached: no connection, no answer in time, a name that does not resolve. Nothing says the
+/// event is unwelcome, so <see cref="AsyncSinkBase"/> keeps it and tries again; every other failure is an answer and is final.
+/// </summary>
+public sealed class DestinationNotReachedException : InvalidOperationException
+{
+    public DestinationNotReachedException(string message) : base(message) { }
+}
+
+/// <summary>
+/// Base for network sinks: never blocks Emit; a worker sends what waits in a bounded queue, in order. An event whose destination was not
+/// reached stays at the head and is tried again with a growing wait; when the queue is full the oldest event is dropped and counted.
+/// </summary>
 public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
 {
-    private readonly BlockingCollection<BruceEvent> _queue = new(boundedCapacity: 4096);
+    /// <summary>Most events that wait, the one being sent included.</summary>
+    internal const int Capacity = 4096;
+    private const string QueueFull = "the send queue is full, so the oldest events are being dropped (the destination is too slow or unreachable)";
+
+    private readonly object _gate = new();
+    private readonly LinkedList<BruceEvent> _queue = new();   // the head stays in it until it is sent or given up
     private readonly Thread _worker;
+    private bool _sending, _closing, _overflowed;
     private long _errors;
 
     public long Errors => Interlocked.Read(ref _errors);
-    private int _outstanding;
     private long _sent, _dropped;
 
     /// <summary>Events the destination took.</summary>
     public long Sent => Interlocked.Read(ref _sent);
-    /// <summary>Events refused because the queue was full (they are also counted in <see cref="Errors"/>).</summary>
+    /// <summary>Events dropped because the queue was full (they are also counted in <see cref="Errors"/>).</summary>
     public long Dropped => Interlocked.Read(ref _dropped);
     /// <summary>Events accepted and not yet sent or failed: the depth of the queue, one being sent included.</summary>
-    public int Pending => Volatile.Read(ref _outstanding);
+    public int Pending { get { lock (_gate) return _queue.Count; } }
     public string? ShutdownWarning { get; private set; }
+
+    /// <summary>The wait before a destination that was not reached is tried again: the first, and the longest it doubles to.</summary>
+    internal TimeSpan RetryFirst { get; set; } = TimeSpan.FromSeconds(1);
+    internal TimeSpan RetryMax { get; set; } = TimeSpan.FromMinutes(1);
 
     /// <summary>Whether events reach the destination; set by the derived sink's name.</summary>
     public SinkHealth Health { get; }
@@ -357,38 +371,106 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
         _worker.Start();
     }
 
-    public void Emit(BruceEvent e)
+    public void Emit(BruceEvent e) => Emit(e, TimeSpan.Zero);
+
+    /// <summary>
+    /// As <see cref="Emit(BruceEvent)"/>, for a caller that can wait: while the queue is full and the destination works, it waits for room
+    /// for at most <paramref name="forRoom"/> before the oldest event is dropped.
+    /// </summary>
+    internal void Emit(BruceEvent e, TimeSpan forRoom)
     {
-        Interlocked.Increment(ref _outstanding);
-        bool accepted = false;
-        try
+        bool full;
+        lock (_gate)
         {
-            accepted = _queue.TryAdd(e);
-            if (accepted) return;
-            Interlocked.Increment(ref _errors);
-            Interlocked.Increment(ref _dropped);
-            Health.Fail("the send queue is full, so events are being dropped (the destination is too slow or unreachable)");
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (_queue.Count >= Capacity && !_closing && !Health.Failing && forRoom - waited.Elapsed is var left && left > TimeSpan.Zero)
+                Monitor.Wait(_gate, left);
+            if (_closing) return;
+            full = _queue.Count >= Capacity;
+            if (full)
+            {
+                _queue.Remove(_sending ? _queue.First!.Next! : _queue.First!);
+                _overflowed = true;
+                Interlocked.Increment(ref _errors);
+                Interlocked.Increment(ref _dropped);
+            }
+            _queue.AddLast(e);
+            Monitor.PulseAll(_gate);
         }
-        catch (InvalidOperationException) { /* shutting down */ }
-        finally { if (!accepted) Interlocked.Decrement(ref _outstanding); }
+        if (full) Health.Fail(QueueFull);
     }
 
     private void Loop()
     {
         try
         {
-            foreach (var e in _queue.GetConsumingEnumerable())
+            var wait = RetryFirst;
+            while (Next() is { } e)
             {
-                try { Send(e); Interlocked.Increment(ref _sent); Health.Ok(); }
-                catch (Exception ex)
+                Exception? error = null;
+                try { Send(e); } catch (Exception ex) { error = ex; }
+
+                if (error is DestinationNotReachedException)
+                {
+                    bool overflowed;
+                    lock (_gate) { _sending = false; overflowed = _overflowed; }
+                    Health.Fail(overflowed ? $"{QueueFull}: {error.Message}" : error.Message, Pending, Errors, counts: false);
+                    if (!WaitToRetry(wait)) return;     // stopping: what waits is reported as unconfirmed
+                    wait = wait + wait < RetryMax ? wait + wait : RetryMax;
+                    continue;
+                }
+
+                wait = RetryFirst;
+                bool full;
+                lock (_gate)
+                {
+                    _queue.RemoveFirst();
+                    _sending = false;
+                    // Well again only once half the queue is free, or a destination that is just too slow is said to fail and to work in turns.
+                    if (_overflowed && _queue.Count <= Capacity / 2) _overflowed = false;
+                    full = _overflowed;
+                    Monitor.PulseAll(_gate);
+                }
+                if (error is null)
+                {
+                    Interlocked.Increment(ref _sent);
+                    if (!full) Health.Ok();
+                }
+                else
                 {
                     Interlocked.Increment(ref _errors);
-                    Health.Fail(Describe(ex));
+                    Health.Fail(full ? $"{QueueFull}: {Describe(error)}" : Describe(error));
                 }
-                finally { Interlocked.Decrement(ref _outstanding); }
             }
         }
         catch { /* ignore */ }
+    }
+
+    /// <summary>The event at the head, which stays there while it is sent; null when the sink is closing and nothing waits.</summary>
+    private BruceEvent? Next()
+    {
+        lock (_gate)
+        {
+            while (_queue.Count == 0)
+            {
+                if (_closing) return null;
+                Monitor.Wait(_gate);
+            }
+            _sending = true;
+            return _queue.First!.Value;
+        }
+    }
+
+    /// <summary>False when the sink is closing already; a close during the wait gets the head one more try.</summary>
+    private bool WaitToRetry(TimeSpan wait)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        lock (_gate)
+        {
+            if (_closing) return false;
+            while (!_closing && _queue.Count > 0 && wait - waited.Elapsed is var left && left > TimeSpan.Zero) Monitor.Wait(_gate, left);
+            return true;
+        }
     }
 
     private static string Describe(Exception ex)
@@ -407,13 +489,27 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
         catch (Exception ex) { return Describe(ex); }
     }
 
+    /// <summary>Gives what still waits, but the event being sent, to the sink that takes this one's place (a changed setting).</summary>
+    internal void HandOver(AsyncSinkBase successor)
+    {
+        var waiting = new List<BruceEvent>();
+        lock (_gate)
+            while (_queue.Count > (_sending ? 1 : 0))
+            {
+                waiting.Add(_queue.Last!.Value);
+                _queue.RemoveLast();
+                Monitor.PulseAll(_gate);
+            }
+        for (int i = waiting.Count - 1; i >= 0; i--) successor.Emit(waiting[i]);
+    }
+
     public virtual void Dispose() => Drain(TimeSpan.FromSeconds(3));
 
     internal void Drain(TimeSpan timeout)
     {
-        try { _queue.CompleteAdding(); } catch { }
-        try { if (_worker.Join(timeout)) return; } catch { return; }
-        int pending = Volatile.Read(ref _outstanding);
+        lock (_gate) { _closing = true; Monitor.PulseAll(_gate); }
+        try { _worker.Join(timeout); } catch { return; }
+        int pending = Pending;
         if (pending > 0)
         {
             // A send may still finish. Don't mark these as lost or emit into the queue being drained.
@@ -444,7 +540,7 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
 ///    copy of the events, is what survives.
 ///  - The key lives in a sibling "&lt;path&gt;.key" file. Anyone who can READ that key can
 ///    re-forge the entire chain. BruceEDR runs elevated, so a SAME-PRIVILEGE
-///    attacker still defeats this; protect the audit directory with an admin-only ACL.
+///    attacker still defeats this. The log, the anchor and the key are private to SYSTEM and Administrators.
 ///  - TRUE tamper-resistance against an equal-privilege adversary requires shipping each
 ///    event off-box to an append-only store (see SyslogSink / WebhookSink) and
 ///    reconciling the local chain against that remote head. The local chain is evidence,
@@ -465,6 +561,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     // for good; the tail is cut back to this length before anything else is written.
     private long _validLength;
     private bool _tornTail;
+    private volatile bool _closed;
     private readonly string _anchorPath;
     private readonly byte[] _key;
     private string _prevHash;
@@ -505,6 +602,9 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
 
     private readonly LogRoller _roller;
 
+    // Events that could not be committed yet (the file was in use, the disk full), written in order before the next one.
+    private readonly LogBacklog<(BruceEvent Event, string Canonical)> _waiting;
+
     /// <param name="integrityAlert">
     /// Optional callback invoked once, during construction, if the chain fails its
     /// start-up integrity check. Kept as a parameter rather than a Logger dependency so
@@ -518,6 +618,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         _path = path;
         _anchorPath = path + ".anchor";
         _roller = new LogRoller(rotation ?? LogRotation.Off);
+        _waiting = new(Retry);
         Health = new SinkHealth("audit log " + path);
         _key = LoadOrCreateKey(path + ".key");
 
@@ -607,11 +708,30 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
 
     public void Emit(BruceEvent e)
     {
+        string canonical = Json.Event(e);
         lock (_gate)
         {
-            string canonical = Json.Event(e);
-            try
+            // A containment step the stop did not wait for writes its line when it is done. By then the next run may be writing this
+            // file with a sequence of its own, and a record of the old one between them breaks the chain for good.
+            if (_closed) return;
+            _waiting.Add((e, canonical), canonical.Length);
+            WriteWaiting(counts: true);
+        }
+    }
+
+    private void Retry()
+    {
+        lock (_gate) if (!_closed && _waiting.Count > 0) WriteWaiting(counts: false);
+    }
+
+    /// <summary>Commits what waits, oldest first. Caller holds <c>_gate</c>.</summary>
+    private void WriteWaiting(bool counts)
+    {
+        try
+        {
+            while (_waiting.TryPeek(out var next))
             {
+                var (e, canonical) = next;
                 if (_tornTail) CutTornTail();
                 // Rolled over on this thread, under this lock, between two whole records. The size is the file's whole records and
                 // this one (its frame adds the sequence, the time and two hashes to the event).
@@ -625,16 +745,18 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
                         Message = $"the audit log rolled over: this file carries the chain on from record {_seq - 1}, the last one of the file before it"
                     }, null);
                 Commit(e, canonical);
-                Health.Ok();
+                _waiting.Remove();
             }
-            catch (Exception ex)
-            {
-                // The record is not committed (seq and hash stay put, so the chain continues
-                // from the last good one), and whatever part of it reached the disk goes.
-                _tornTail = true;
-                try { CutTornTail(); } catch { /* retried before the next append */ }
-                Health.Fail($"{ex.GetType().Name}: {ex.Message}");
-            }
+            Health.Ok();
+        }
+        catch (Exception ex)
+        {
+            // The record is not committed (seq and hash stay put, so the chain continues
+            // from the last good one), and whatever part of it reached the disk goes.
+            _tornTail = true;
+            try { CutTornTail(); } catch { /* retried before the next append */ }
+            Health.Fail($"{ex.GetType().Name}: {ex.Message}", _waiting.Count, _waiting.Dropped, counts);
+            if (!_closed) _waiting.RetryLater();
         }
     }
 
@@ -653,6 +775,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             Event = e
         };
         string text = JsonSerializer.Serialize(record, Json.Compact) + Environment.NewLine;
+        PrivateLog.CreateMissing(_path);
         File.AppendAllText(_path, text);
         _validLength += Encoding.UTF8.GetByteCount(text);
         _prevHash = mac;
@@ -677,7 +800,24 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         _tornTail = false;
     }
 
-    public void Dispose() { }
+    /// <summary>
+    /// Closes the log: nothing is written through this object any more, whoever still holds it. What waits, and a record on its way to
+    /// the file, is let finish, so that the next run finds it whole, but only for a moment: a log on a share that stopped answering
+    /// must not hang the stop.
+    /// </summary>
+    public void Dispose()
+    {
+        bool entered = Monitor.TryEnter(_gate, TimeSpan.FromSeconds(2));
+        try
+        {
+            if (_closed) return;
+            _closed = true;
+            if (!entered) return;
+            if (_waiting.Count > 0) WriteWaiting(counts: false);
+            _waiting.Dispose();
+        }
+        finally { if (entered) Monitor.Exit(_gate); }
+    }
 
     /// <summary>Recomputes the chain and returns true only if every link is intact AND the
     /// on-disk chain reaches (or exceeds) the keyed head anchor. Loads the key + anchor from
@@ -713,7 +853,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             for (int f = 0; f < files.Count; f++)
             {
                 bool opening = true;
-                foreach (var line in File.ReadLines(files[f]))
+                foreach (var line in Lines(files[f]))
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     if (tornAt is { } torn) { error = $"unparsable record at seq {torn}"; return false; }
@@ -788,6 +928,16 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         catch (Exception ex) { error = ex.Message; return false; }
     }
 
+    /// <summary>
+    /// The lines of a log that may be written to meanwhile. File.ReadLines lets nobody write while it reads, so checking the chain
+    /// kept every event of that time out of it.
+    /// </summary>
+    private static IEnumerable<string> Lines(string path)
+    {
+        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        while (reader.ReadLine() is { } line) yield return line;
+    }
+
     // Bytes covered by the per-record MAC. TimeUtc is included so a logged timestamp
     // cannot be altered without breaking the MAC; Seq binds position defence-in-depth.
     private static string ChainInput(string prevHash, long seq, DateTime timeUtc, string canonical)
@@ -809,6 +959,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     {
         lock (_gate)
         {
+            if (_closed) return;
             _anchorLocked = false;
             _anchorSeq = -1;   // allow the write even though the old anchor may have been higher
             if (_seq > 0) WriteAnchor(_seq - 1, _prevHash);
@@ -823,7 +974,14 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         {
             var a = new AnchorRecord { Seq = seq, Hash = hash, Mac = MacHex(_key, AnchorInput(seq, hash)) };
             string tmp = _anchorPath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(a, Json.Compact));
+            string text = JsonSerializer.Serialize(a, Json.Compact);
+            // Private like the log: an account that can open the anchor can keep it from being replaced.
+            try
+            {
+                File.Delete(tmp);
+                BruceEDR.Security.SecretFiles.CreateProtected(tmp, Encoding.UTF8.GetBytes(text));
+            }
+            catch { File.WriteAllText(tmp, text); }
             File.Move(tmp, _anchorPath, overwrite: true);   // atomic replace
             _anchorSeq = seq;
             _anchorHash = hash;
@@ -862,7 +1020,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         {
             if (!File.Exists(path)) return null;
             AuditRecord? last = null;
-            foreach (var line in File.ReadLines(path))
+            foreach (var line in Lines(path))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 AuditRecord? rec = null;
@@ -926,7 +1084,8 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
                 for (int n = 2; File.Exists(aside); n++) aside = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMdd'T'HHmmss'Z'}-{n}";
                 try
                 {
-                    File.WriteAllBytes(aside, all[(int)keep..]);
+                    try { BruceEDR.Security.SecretFiles.CreateProtected(aside, all[(int)keep..]); }
+                    catch when (!File.Exists(aside)) { File.WriteAllBytes(aside, all[(int)keep..]); }
                     asidePath = aside;
                     asideBytes = all.Length - keep;
                     asideLines = dropped.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;

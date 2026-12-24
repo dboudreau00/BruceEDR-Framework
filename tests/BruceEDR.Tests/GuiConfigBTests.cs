@@ -105,7 +105,7 @@ public class GuiConfigBTests
         // row of the secondary menu now). A Settings that dropped one would have dropped a field or a message.
         string[] kept =
         {
-            "AllowSubjectMatch", "Assistant", "AutoKill", "CheckRevocation", "ConfigProblem", "CorrelationWindowSeconds", "AssistantMessage",
+            "AllowSubjectMatch", "Assistant", "AutoKill", "CheckRevocation", "ConfigProblem", "CorrelationWindowSecondsText", "AssistantMessage",
             "AssistantMessageIsError", "AssistantStatus", "Outputs.RemoveHeaderCommand", "Outputs.UsePrefixCommand", "RemoveAssistantKeyCommand",
             "SaveAssistantKeyCommand", "TestAssistantCommand", "Enforce", "FirewallFailed", "FirewallMessage", "HasConfigProblem", "Hint",
             "KernelBlocking", "Label", "Level", "MinimizeToTray", "Model", "Name", "OpenConfigCommand", "OpenLogCommand",
@@ -114,11 +114,12 @@ public class GuiConfigBTests
             "Outputs.IsSecretEnv", "Outputs.IsSecretFile", "Outputs.Issues", "Outputs.PrefixPresets", "Outputs.SecretEnv", "Outputs.SecretFile",
             "Outputs.SecretHeader", "Outputs.SecretMessage", "Outputs.SecretMessageIsError", "Outputs.SecretPrefix", "Outputs.SecretSource",
             "Outputs.SecretSourceNote", "Outputs.SecretSources", "Outputs.SyslogAppName", "Outputs.SyslogEnabled", "Outputs.SyslogHost",
-            "Outputs.SyslogPort", "Outputs.SyslogProtocol", "Outputs.SyslogProtocolNote", "Outputs.SyslogProtocols", "Outputs.TlsCertificateSha256",
+            "Outputs.SyslogPortText", "Outputs.SyslogProtocol", "Outputs.SyslogProtocolNote", "Outputs.SyslogProtocols", "Outputs.TlsCertificateSha256",
             "Outputs.TlsServerName", "Outputs.TlsValidateCertificate", "Outputs.TlsValidateWarning", "Outputs.WebhookEnabled", "Outputs.WebhookUrl",
-            "Provider", "Providers", "Publishers", "QuarantineThreshold", "Redact", "ReloadCommand", "RemoveFirewallRulesCommand", "SaveCommand",
-            "SaveFailed", "SaveMessage", "SetWebhookSecretCommand", "Text", "Thumbprints", "TrustDiscount", "UseYara", "Value", "WarnThreshold", "Word",
+            "Provider", "Providers", "Publishers", "QuarantineThresholdText", "Redact", "ReloadCommand", "RemoveFirewallRulesCommand", "SaveCommand",
+            "SaveFailed", "SaveMessage", "SetWebhookSecretCommand", "Text", "Thumbprints", "TrustDiscountText", "UseYara", "Value", "WarnThresholdText", "Word",
         };
+        // The number boxes bind the "...Text" of their field, so that Save can refuse text that is not a number.
         var now = BindingPaths(Gui("Views", "SettingsView.xaml"));
         var lost = kept.Where(p => !now.Contains(p)).ToList();
         Assert.True(lost.Count == 0, "Settings no longer binds: " + string.Join(", ", lost));

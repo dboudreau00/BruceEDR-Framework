@@ -279,8 +279,17 @@
                                 <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="26" Foreground="{StaticResource Brush.Ember}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock Text="No file activity yet" Style="{StaticResource Text.Title}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,18,0,6"/>
-                            <TextBlock Style="{StaticResource Text.Muted}" TextAlignment="Center" HorizontalAlignment="Center">
-                                This fills in as programs make, rename and delete files. A program that runs and then deletes itself shows up here, dripping. You can also open the files of an earlier run.
+                            <TextBlock TextAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Muted}">
+                                        <Setter Property="Text" Value="{Binding DataContext.ActivityNote, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DataContext.ActivityNote, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
+                                                <Setter Property="Text" Value="This fills in as programs make, rename and delete files. A program that runs and then deletes itself shows up here, dripping. You can also open the files of an earlier run."/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
                             </TextBlock>
                             <WrapPanel HorizontalAlignment="Center" Margin="0,18,0,0">
                                 <Button Content="Open an earlier session..." Style="{StaticResource Btn.Primary}" Command="{Binding Hub.OpenFileCommand}" Margin="0,0,8,0"/>

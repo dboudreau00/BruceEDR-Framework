@@ -31,11 +31,15 @@ public static class ScoutCommandLine
     /// </summary>
     public static int Test(string configPath, string value, TextWriter output, string program = "BruceEDR.exe")
     {
-        var cfg = ConfigLoader.Load(configPath, strict: false);
-        var rules = cfg.Scout.Rules.ToList();
-        if (cfg.Scout.LoadStarterRules)
-            foreach (var s in ScoutShared.LoadStarterRules(Path.Combine(ScoutShared.InstallDirectory(), "scout", "starter-rules.json"), out _))
-                if (!rules.Any(r => string.Equals(r.Id?.Trim(), s.Id?.Trim(), StringComparison.OrdinalIgnoreCase))) rules.Add(s);
+        // Strict: a config that does not parse has no rules to show, and "Rules: (none)" sent the reader to look at the id.
+        BruceConfig cfg;
+        try { cfg = ConfigLoader.Load(configPath); }
+        catch (Exception ex)
+        {
+            output.WriteLine(ConfigPreflight.Describe(configPath, ex));
+            return 2;
+        }
+        var rules = ScoutShared.WithStarterRules(cfg.Scout, ScoutShared.InstallDirectory()).Rules.ToList();
         var service = ScoutService.Offline(configPath, program + " --scout-test");
         var byId = rules.FirstOrDefault(r => string.Equals(r.Id?.Trim(), value.Trim(), StringComparison.OrdinalIgnoreCase));
         var targets = byId is not null

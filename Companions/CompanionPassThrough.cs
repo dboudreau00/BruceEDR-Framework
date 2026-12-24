@@ -14,8 +14,9 @@ public sealed class CompanionPassThroughOptions
 
 /// <summary>
 /// Keeps the old command names working after a feature moved into a companion. <c>BruceEDR.exe --scan file</c> finds
-/// <c>BruceEDR.AvBridge.exe</c> beside itself, runs it with the same arguments on the same console and returns its exit code. When the
-/// companion is not installed it says which installer feature to add and returns 2. A program a standard user could replace is never run.
+/// <c>BruceEDR.AvBridge.exe</c> beside itself, runs it with the same arguments (file names as full paths) on the same console and returns
+/// its exit code. When the companion is not installed it says which installer feature to add and returns 2. A program a standard user
+/// could replace is never run.
 /// </summary>
 public static class CompanionPassThrough
 {
@@ -28,6 +29,9 @@ public static class CompanionPassThrough
         [CompanionNames.Forwarder] = ("BruceEDR.Forwarder.exe", "Forwarder"),
         [CompanionNames.AvBridge] = ("BruceEDR.AvBridge.exe", "AvBridge")
     };
+
+    /// <summary>The options of the companions' commands whose value names a file. <c>--lookup</c> also takes a SHA-256.</summary>
+    private static readonly string[] FileOptions = { "--config", "--scan", "--submit", "--lookup" };
 
     /// <summary>The companion's program name, or null for a name that is not one.</summary>
     public static string? ExeName(string name) => Known.TryGetValue(name, out var k) ? k.Exe : null;
@@ -78,7 +82,7 @@ public static class CompanionPassThrough
         }
 
         bool shareConsole = ReferenceEquals(stdout, Console.Out) && ReferenceEquals(stdin, Console.In);
-        var psi = StartInfo(exe, args, shareConsole);
+        var psi = StartInfo(exe, WithFullPaths(args), shareConsole);
 
         try
         {
@@ -104,6 +108,27 @@ public static class CompanionPassThrough
         }
     }
 
+    /// <summary>
+    /// The arguments with every file name as a full path, seen from the folder the person is in (<paramref name="here"/>; null is this
+    /// process's current folder). The companion works in its own folder, where <c>--scan setup.exe</c> or <c>--config my.json</c> names
+    /// another file, or none. What is not a file name, or cannot be a path, is passed on as typed and the companion says what is wrong with it.
+    /// </summary>
+    internal static string[] WithFullPaths(string[] args, string? here = null)
+    {
+        var full = (string[])args.Clone();
+        for (int i = 0; i + 1 < full.Length; i++)
+        {
+            string value = full[i + 1];
+            if (!FileOptions.Contains(full[i], StringComparer.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(value) || value.StartsWith("--", StringComparison.Ordinal)) continue;
+            bool sha256 = value.Trim() is { Length: 64 } v && v.All(Uri.IsHexDigit);
+            if (sha256 && string.Equals(full[i], "--lookup", StringComparison.OrdinalIgnoreCase)) continue;
+            try { full[i + 1] = here is null ? Path.GetFullPath(value) : Path.GetFullPath(value, here); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { /* not a path: as typed */ }
+        }
+        return full;
+    }
+
     /// <summary>How the companion is started. On the caller's console it shares it; otherwise its input and output are taken, and it gets no window of its own.</summary>
     internal static ProcessStartInfo StartInfo(string exe, string[] args, bool shareConsole)
     {
@@ -115,7 +140,10 @@ public static class CompanionPassThrough
             WorkingDirectory = Path.GetDirectoryName(exe)!,
             RedirectStandardOutput = !shareConsole,
             RedirectStandardError = !shareConsole,
-            RedirectStandardInput = !shareConsole
+            RedirectStandardInput = !shareConsole,
+            // An unlock password goes in here. Without a name for the encoding this program writes in one code page and the companion
+            // reads in another, so every letter outside ASCII arrives changed. Both ends say UTF-8 (ScoutUnlockCommand.ReadPasswordLine).
+            StandardInputEncoding = shareConsole ? null : new System.Text.UTF8Encoding(false)
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
         return psi;

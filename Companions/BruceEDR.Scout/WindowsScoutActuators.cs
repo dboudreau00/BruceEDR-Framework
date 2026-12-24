@@ -236,7 +236,34 @@ public sealed class WindowsScoutActuators : IScoutActuators
         return direct.Ok ? ScoutActResult.Done(direct.Message + " (released here: " + viaCore.Message + ")") : direct;
     }
 
-    public bool? IsIsolated() { try { return NetworkIsolation.WasAppliedByBruceEdr(); } catch { return null; } }
+    public bool? IsIsolated()
+    {
+        try { return IsolationInForce(NetworkIsolation.WasAppliedByBruceEdr, OutboundBlocked); }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// BruceEDR's own mark says that it isolated this PC, not that the PC still is: Windows' own tools can put the firewall back and
+    /// leave the mark. So the firewall is asked as well; null when it does not answer.
+    /// </summary>
+    internal static bool? IsolationInForce(Func<bool> marked, Func<bool?> outboundBlocked) => marked() ? outboundBlocked() : false;
+
+    /// <summary>True when the firewall is on and blocks outbound traffic by default in all three profiles, which is what isolation sets. Read-only.</summary>
+    private static bool? OutboundBlocked()
+    {
+        const int block = 0;   // NET_FW_ACTION_BLOCK
+        var type = Type.GetTypeFromProgID("HNetCfg.FwPolicy2", throwOnError: false);
+        if (type is null || Activator.CreateInstance(type) is not { } policy) return null;
+        try
+        {
+            object? Get(string name, int profile)
+                => type.InvokeMember(name, System.Reflection.BindingFlags.GetProperty, null, policy, new object[] { profile });
+            foreach (int profile in new[] { 1, 2, 4 })   // domain, private, public
+                if (!Convert.ToBoolean(Get("FirewallEnabled", profile)) || Convert.ToInt32(Get("DefaultOutboundAction", profile)) != block) return false;
+            return true;
+        }
+        finally { Marshal.FinalReleaseComObject(policy); }
+    }
 
     // ------------------------------------------------------------------ adapters
 
@@ -267,7 +294,7 @@ public sealed class WindowsScoutActuators : IScoutActuators
         if (string.IsNullOrEmpty(alias)) return ScoutActResult.Failed(cim);
         var n = RunSystemTool("netsh.exe", new[] { "interface", "set", "interface", "name=" + alias, "admin=" + netshState }, 15_000);
         return n.ExitCode == 0 ? ScoutActResult.Done($"adapter '{alias}' {netshState} (netsh; {cim})")
-            : ScoutActResult.Failed($"{cim}; netsh: {n.Output}");
+            : ScoutActResult.Failed($"{cim}; netsh: {n.Output}") with { MayStillRun = n.TimedOut };
     }
 
     public ScoutActResult DisableAdapter(ScoutAdapter a) => AdapterMethod(a.InterfaceGuid, a.Alias, "Disable", "disabled");
@@ -386,6 +413,7 @@ public sealed class WindowsScoutActuators : IScoutActuators
     {
         if (CM_Locate_DevNodeW(out uint dev, instanceId, 0) != CR_SUCCESS) return null;
         if (CM_Get_DevNode_Status(out uint status, out uint problem, dev, 0) != CR_SUCCESS) return null;
+        if ((status & DN_HAS_PROBLEM) != 0 && problem == CM_PROB_NEED_RESTART) return null;   // it is on until the restart that switches it off
         return (status & DN_HAS_PROBLEM) != 0 && problem == CM_PROB_DISABLED;
     }
 
@@ -459,7 +487,7 @@ public sealed class WindowsScoutActuators : IScoutActuators
 
     // ------------------------------------------------------------------ system tools
 
-    internal readonly record struct ToolResult(int ExitCode, string Output);
+    internal readonly record struct ToolResult(int ExitCode, string Output, bool TimedOut = false);
 
     /// <summary>Runs a System32 tool by full path, ArgumentList only, with a timeout and both pipes drained.</summary>
     internal static ToolResult RunSystemTool(string exe, IReadOnlyList<string> args, int timeoutMs)
@@ -475,7 +503,7 @@ public sealed class WindowsScoutActuators : IScoutActuators
             if (p is null) return new ToolResult(-1, "it could not be started");
             var o = p.StandardOutput.ReadToEndAsync();
             var e = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(timeoutMs)) { try { p.Kill(true); } catch { } return new ToolResult(-1, $"timed out after {timeoutMs / 1000} s"); }
+            if (!p.WaitForExit(timeoutMs)) { try { p.Kill(true); } catch { } return new ToolResult(-1, $"timed out after {timeoutMs / 1000} s", TimedOut: true); }
             string output = (o.Wait(1000) ? o.Result : "") + " " + (e.Wait(1000) ? e.Result : "");
             return new ToolResult(p.ExitCode, NetworkIsolation.Collapse(output));
         }

@@ -120,8 +120,11 @@ public sealed class Playbook
     /// opt-in through configuration only — a default that can lock someone out of a
     /// production box is not a safe default. Triage is always collected before Kill so
     /// the volatile evidence survives the response.
+    ///
+    /// <paramref name="containAt"/> is the configured contain score. The rules that suspend start at 70, or at that score when it is
+    /// lower: a verdict between the two used to say "contain" and was only logged.
     /// </summary>
-    public static Playbook Default() => new(new[]
+    public static Playbook Default(int containAt = 70) => new(new[]
     {
         new PlaybookRule
         {
@@ -139,7 +142,7 @@ public sealed class Playbook
         new PlaybookRule
         {
             Name = "high-score-untrusted",
-            MinScore = 70,
+            MinScore = Math.Min(70, containAt),
             RequireUntrusted = true,
             Actions = new[]
             {
@@ -155,7 +158,7 @@ public sealed class Playbook
         new PlaybookRule
         {
             Name = "script-host-credential-theft",
-            MinScore = 70,
+            MinScore = Math.Min(70, containAt),
             RequiredTechniques = new[] { "T1555" },
             ProcessNameGlobs = new[]
             {
@@ -190,7 +193,12 @@ public sealed class Playbook
             MinScore = 1,
             Actions = new[] { PlaybookAction.Log }
         }
-    });
+    }) { _builtIn = true };
+
+    private bool _builtIn;
+
+    /// <summary>The built-in ladder for this contain score; a playbook from a file is what its file says and stays as it is.</summary>
+    public Playbook At(int containAt) => _builtIn ? Default(containAt) : this;
 
     /// <summary>
     /// Parses a playbook document. Accepts either a bare array of rules or an object
@@ -238,8 +246,8 @@ public sealed class Playbook
                 array = doc.RootElement;
             }
             else if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                     doc.RootElement.TryGetProperty("rules", out var rulesProp) &&
-                     rulesProp.ValueKind == JsonValueKind.Array)
+                     doc.RootElement.EnumerateObject().LastOrDefault(p => p.Name.Equals("rules", StringComparison.OrdinalIgnoreCase)).Value
+                         is { ValueKind: JsonValueKind.Array } rulesProp)
             {
                 array = rulesProp;
             }
@@ -435,7 +443,19 @@ public sealed class Playbook
             return null;
         }
 
-        string name = GetString(element, "name");
+        // Every field is read through this one lookup, which takes a name in any case, as the config does. The check for unknown fields
+        // knew "MinScore" while the lines that read the values looked for "minScore" only, so a rule lost its limits without a word
+        // and matched every program.
+        string[] known = { "name", "minScore", "requiredTechniques", "processNameGlobs", "requireUntrusted", "actions", "stop" };
+        var fields = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        string? twice = null;
+        foreach (var field in element.EnumerateObject())
+        {
+            if (!fields.TryAdd(field.Name, field.Value) && Array.Exists(known, k => k.Equals(field.Name, StringComparison.OrdinalIgnoreCase)))
+                twice ??= field.Name;
+        }
+
+        string name = fields.TryGetValue("name", out var nameProp) && nameProp.ValueKind == JsonValueKind.String ? nameProp.GetString() ?? "" : "";
         if (string.IsNullOrWhiteSpace(name))
         {
             errs.Add($"{label}: 'name' is required; rule skipped");
@@ -446,12 +466,16 @@ public sealed class Playbook
 
         // A key nothing reads is a rule that does less than it says. "action" for "actions" used to load as a rule
         // with nothing to do and no message.
-        string[] known = { "name", "minScore", "requiredTechniques", "processNameGlobs", "requireUntrusted", "actions", "stop" };
-        foreach (var field in element.EnumerateObject())
+        foreach (string field in fields.Keys)
         {
-            if (Array.Exists(known, k => string.Equals(k, field.Name, StringComparison.OrdinalIgnoreCase))) continue;
-            string? near = BruceEDR.Configuration.ConfigKeyCheck.Nearest(field.Name, known);
-            errs.Add($"{label}: unknown field '{field.Name}' is ignored" + (near is null ? "" : $" (did you mean '{near}'?)"));
+            if (Array.Exists(known, k => string.Equals(k, field, StringComparison.OrdinalIgnoreCase))) continue;
+            string? near = BruceEDR.Configuration.ConfigKeyCheck.Nearest(field, known);
+            errs.Add($"{label}: unknown field '{field}' is ignored" + (near is null ? "" : $" (did you mean '{near}'?)"));
+        }
+        if (twice is not null)
+        {
+            errs.Add($"{label}: '{twice}' is given twice, and which one is meant cannot be told; rule skipped");
+            return null;
         }
 
         if (seenNames.Contains(name))
@@ -463,7 +487,7 @@ public sealed class Playbook
         }
 
         int minScore = 0;
-        if (element.TryGetProperty("minScore", out var scoreProp))
+        if (fields.TryGetValue("minScore", out var scoreProp))
         {
             if (scoreProp.ValueKind != JsonValueKind.Number || !scoreProp.TryGetInt32(out minScore))
             {
@@ -477,11 +501,12 @@ public sealed class Playbook
             }
         }
 
-        var techniques = GetStringArray(element, "requiredTechniques", label, errs);
-        var globs = GetStringArray(element, "processNameGlobs", label, errs);
+        if (!TryGetStringArray(fields, "requiredTechniques", label, errs, out var techniques) ||
+            !TryGetStringArray(fields, "processNameGlobs", label, errs, out var globs))
+            return null;
 
         bool requireUntrusted = false;
-        if (element.TryGetProperty("requireUntrusted", out var untrustedProp))
+        if (fields.TryGetValue("requireUntrusted", out var untrustedProp))
         {
             if (untrustedProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             {
@@ -492,7 +517,7 @@ public sealed class Playbook
         }
 
         bool stop = false;
-        if (element.TryGetProperty("stop", out var stopProp))
+        if (fields.TryGetValue("stop", out var stopProp))
         {
             if (stopProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             {
@@ -503,7 +528,7 @@ public sealed class Playbook
         }
 
         var actions = new List<PlaybookAction>();
-        if (element.TryGetProperty("actions", out var actionsProp))
+        if (fields.TryGetValue("actions", out var actionsProp))
         {
             if (actionsProp.ValueKind != JsonValueKind.Array)
             {
@@ -518,12 +543,10 @@ public sealed class Playbook
                     return null;
                 }
                 string raw = (a.GetString() ?? "").Trim();
-                // Enum.TryParse also accepts the underlying number ("4"), which would let a
-                // typo silently select an unrelated action, so require a name.
-                bool named = raw.Length > 0 && char.IsLetter(raw[0]);
-                if (!named ||
-                    !Enum.TryParse<PlaybookAction>(raw, ignoreCase: true, out var parsed) ||
-                    !Enum.IsDefined(parsed))
+                // Exactly one action's name. Enum.TryParse also takes the underlying number ("4") and a list in one string, whose
+                // numbers it combines: "Suspend, Kill" was read as IsolateHost.
+                string? named = Array.Find(Enum.GetNames<PlaybookAction>(), n => n.Equals(raw, StringComparison.OrdinalIgnoreCase));
+                if (named is null)
                 {
                     // The whole rule is dropped rather than the single bad action: running
                     // a partial response the operator never wrote (Suspend without Kill,
@@ -532,6 +555,7 @@ public sealed class Playbook
                     errs.Add($"{label}: unknown action '{raw}'; rule skipped");
                     return null;
                 }
+                var parsed = Enum.Parse<PlaybookAction>(named);
                 if (!actions.Contains(parsed)) actions.Add(parsed);
             }
         }
@@ -556,32 +580,30 @@ public sealed class Playbook
         };
     }
 
-    private static string GetString(JsonElement element, string property)
-        => element.TryGetProperty(property, out var p) && p.ValueKind == JsonValueKind.String
-            ? p.GetString() ?? ""
-            : "";
-
     /// <summary>
-    /// Reads a string array, dropping blank entries with a recorded error. A blank glob
-    /// or technique is a no-op typo, so unlike an unknown action it does not invalidate
-    /// the whole rule — dropping it changes nothing about what the rule orders.
+    /// Reads a list that limits what the rule matches. False, with the error recorded, when the rule must be skipped: an empty list is
+    /// no limit, so one that was written but cannot be read ("backup-agent.exe" without the brackets, a list of blanks) would make the
+    /// rule match every program. A blank entry beside a usable one is a no-op typo and is only noted. Left out, or written as [], the
+    /// list is no limit on purpose.
     /// </summary>
-    private static string[] GetStringArray(JsonElement element, string property, string label, List<string> errs)
+    private static bool TryGetStringArray(Dictionary<string, JsonElement> fields, string property, string label, List<string> errs,
+                                          out string[] values)
     {
-        if (!element.TryGetProperty(property, out var prop)) return Array.Empty<string>();
+        values = Array.Empty<string>();
+        if (!fields.TryGetValue(property, out var prop)) return true;
         if (prop.ValueKind != JsonValueKind.Array)
         {
-            errs.Add($"{label}: '{property}' must be an array; treated as empty");
-            return Array.Empty<string>();
+            errs.Add($"{label}: '{property}' must be an array; rule skipped");
+            return false;
         }
 
-        var values = new List<string>();
+        var usable = new List<string>();
         foreach (var item in prop.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.String)
             {
-                errs.Add($"{label}: '{property}' entries must be strings; entry ignored");
-                continue;
+                errs.Add($"{label}: '{property}' entries must be strings; rule skipped");
+                return false;
             }
             string v = (item.GetString() ?? "").Trim();
             if (v.Length == 0)
@@ -589,9 +611,15 @@ public sealed class Playbook
                 errs.Add($"{label}: '{property}' contains a blank entry; entry ignored");
                 continue;
             }
-            values.Add(v);
+            usable.Add(v);
         }
-        return values.ToArray();
+        if (usable.Count == 0 && prop.GetArrayLength() > 0)
+        {
+            errs.Add($"{label}: '{property}' has no usable entry; rule skipped");
+            return false;
+        }
+        values = usable.ToArray();
+        return true;
     }
 
     private static string Describe(string s) => string.IsNullOrEmpty(s) ? "(unknown)" : s;

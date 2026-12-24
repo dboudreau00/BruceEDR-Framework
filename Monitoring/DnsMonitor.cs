@@ -187,9 +187,15 @@ public sealed class DnsMonitor : IDisposable, IMonitorHealth
         if (_disposed) Dispose();
     }
 
+    private readonly EventClock _eventClock = new();
+
     private void Guard(Action action)
     {
-        try { action(); }
+        try
+        {
+            EtwSessionSupport.KeepInStep(_eventClock, _session);
+            action();
+        }
         catch (Exception ex) { _log.Error("DNS ETW event handler", ex); }
     }
 

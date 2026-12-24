@@ -246,16 +246,22 @@ public sealed class SetupViewModel : ViewModelBase
         try
         {
             var c = ConfigLoader.Load(_configPath);
-            Enforce = _loadedEnforce = c.Response.IsEnforcing;
+            // What was chosen here and not saved yet stays on screen (SetupChoices.AfterRead).
+            Enforce = SetupChoices.AfterRead(Enforce, _loadedEnforce, c.Response.IsEnforcing);
+            _loadedEnforce = c.Response.IsEnforcing;
             _loadingPublishers = true;
             try { Publishers = _loadedPublishers = string.Join(Environment.NewLine, c.Allowlist.Publishers); }
             finally { _loadingPublishers = false; }
             // What the scan proposed and the user has not saved yet stays in the box, still unsaved.
             if (!_proposal.IsEmpty) Publishers = _proposal.ApplyTo(Publishers);
             RaisePublisherRow();
-            WarnThreshold = _loadedWarn = c.Detection.WarnThreshold;
-            QuarantineThreshold = _loadedQuarantine = c.Detection.QuarantineThreshold;
-            Profile = _loadedProfile = MonitoringProfiles.Normalize(c.Detection.Profile);
+            WarnThreshold = SetupChoices.AfterRead(WarnThreshold, _loadedWarn, c.Detection.WarnThreshold);
+            _loadedWarn = c.Detection.WarnThreshold;
+            QuarantineThreshold = SetupChoices.AfterRead(QuarantineThreshold, _loadedQuarantine, c.Detection.QuarantineThreshold);
+            _loadedQuarantine = c.Detection.QuarantineThreshold;
+            string profile = MonitoringProfiles.Normalize(c.Detection.Profile);
+            Profile = SetupChoices.AfterRead(Profile, _loadedProfile, profile);
+            _loadedProfile = profile;
             detection = c.Detection;
             watchlistEntries = c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>();
             LoadError = "";
@@ -275,8 +281,11 @@ public sealed class SetupViewModel : ViewModelBase
             foreach (var item in BaselineItems)
             {
                 var inferred = BaselineScanner.InferExistingChoice(item.Entry, watchlistEntries);
+                var shown = item.Choice;
+                bool unsaved = shown != item.LoadedChoice;
                 item.Choice = inferred;
                 item.CommitLoadedChoice();
+                if (unsaved) item.Choice = shown;
             }
             UpdateBaselineSelectionCounts();
         }
@@ -309,7 +318,34 @@ public sealed class SetupViewModel : ViewModelBase
         string name = string.IsNullOrWhiteSpace(serviceName) ? "BruceEDR" : serviceName;
         ServiceNotice = BruceEDR.Activity.ServiceNotice.Describe(running, enforce, name);
         SetupHeadline = BruceEDR.Activity.ServiceNotice.Headline(running, name);
+        ServiceNoticeTitle = $"The {name} service is already monitoring this PC";
+        ServiceNoticeText = "Only one engine can run at a time, so Start here is refused while it runs. " +
+                            "Replaying a recorded attack needs no engine and works now.";
+        if (running || _otherEngine is not { } other) return;
+        ServiceNotice = other.Detail;
+        SetupHeadline = ServiceNoticeTitle = other.Headline;
+        ServiceNoticeText = "Only one engine can run at a time, so Start here is refused while it does.";
     }
+
+    // Another window of this app or the console agent, while it has this PC; null otherwise.
+    private ServiceWatchState? _otherEngine;
+
+    /// <summary>
+    /// Called with every new answer about who monitors this PC: a second window said "Nothing is being monitored yet" while the first
+    /// one monitored from the notification area.
+    /// </summary>
+    public void ShowOtherEngine(ServiceWatchState state)
+    {
+        var other = state.Kind == ServiceWatchKind.OtherEngine ? state : null;
+        if (Equals(other, _otherEngine)) return;
+        _otherEngine = other;
+        RefreshServiceState();
+    }
+
+    private string _serviceNoticeTitle = "";
+    public string ServiceNoticeTitle { get => _serviceNoticeTitle; private set => Set(ref _serviceNoticeTitle, value); }
+    private string _serviceNoticeText = "";
+    public string ServiceNoticeText { get => _serviceNoticeText; private set => Set(ref _serviceNoticeText, value); }
 
     private string _serviceNameRead = "";
     private bool _serviceEnforceRead;
@@ -503,6 +539,16 @@ public sealed class SetupViewModel : ViewModelBase
     /// <summary>What the file says now, as opposed to what is ticked on screen.</summary>
     public bool EnforceOnDisk => _loadedEnforce;
 
+    /// <summary>What is on screen counts as read, so the next <see cref="Load"/> shows the file: after a save or a reset.</summary>
+    private void CommitShown()
+    {
+        _loadedEnforce = Enforce;
+        _loadedWarn = WarnThreshold;
+        _loadedQuarantine = QuarantineThreshold;
+        _loadedProfile = Profile;
+        foreach (var item in BaselineItems) item.CommitLoadedChoice();
+    }
+
     private bool HasBaselineChanges => BaselineItems.Any(r => r.Choice != r.LoadedChoice);
 
     private bool IsDirty
@@ -550,18 +596,21 @@ public sealed class SetupViewModel : ViewModelBase
 
             if (HasBaselineChanges && BaselineItems.Count > 0)
             {
-                onDisk.Watchlist.Entries = BaselineScanner.MergeWatchlistEntries(
-                    onDisk.Watchlist.Entries,
-                    BaselineItems.Select(r => (r.Entry, r.Choice)));
+                // Only the programs marked here just now: every other rule in the list is written back as the operator wrote it.
+                var changed = BaselineItems.Where(r => r.Choice != r.LoadedChoice).Select(r => (r.Entry, r.Choice)).ToList();
+                onDisk.Watchlist.Entries = BaselineScanner.MergeWatchlistEntries(onDisk.Watchlist.Entries, changed);
 
-                if (BaselineItems.Any(r => r.Choice != BaselineTrustChoice.Default))
+                // A new mark needs the list to be on. Taking one back must not switch on a list the operator turned off.
+                if (changed.Any(c => c.Choice != BaselineTrustChoice.Default))
                     onDisk.Watchlist.Enabled = true;
             }
 
             ConfigLoader.Save(onDisk, _configPath);
             // The scan's publishers are in the config now, as the user saw them: the first start is over.
             if (_proposal.Saved(onDisk.Allowlist.Publishers)) MarkBaselineInitialized();
+            CommitShown();
             Load();   // show any clamping the save applied
+            Saved?.Invoke();
             return LoadError.Length == 0;
         }
         catch (Exception ex)
@@ -598,7 +647,9 @@ public sealed class SetupViewModel : ViewModelBase
             var result = SetupReset.Run(_configPath, clearTrustMarks: answer == MessageBoxResult.No);
             if (_ui is not null) { _ui.BaselineInitialized = false; _ui.Save(); }
             BaselineItems.Clear();
+            CommitShown();   // the reset threw the choices away: show the file's
             Load();
+            Saved?.Invoke();
             _ = ScanBaselineAsync(autoPrepopulatePublishers: true);
             Message = result.TrustEntriesRemoved > 0
                 ? $"Set up again, and {result.TrustEntriesRemoved} trust mark{(result.TrustEntriesRemoved == 1 ? "" : "s")} cleared. The old config is saved as {Path.GetFileName(result.BackupPath)}."
@@ -723,6 +774,15 @@ public sealed class SetupViewModel : ViewModelBase
             _ => PromptAnswer.Cancel,
         });
     }
+
+    /// <summary>The confirmation while the BruceEDR service is the engine (EnforcePrompt.ByService). No, the default, saves nothing.</summary>
+    internal static EnforceChoice ConfirmEnforceByService(string title, IReadOnlyList<string> wouldContain)
+        => EnforcePrompt.MapByService(
+            MessageBox.Show(EnforcePrompt.ByService(wouldContain), title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                == MessageBoxResult.Yes ? PromptAnswer.Yes : PromptAnswer.No);
+
+    /// <summary>Raised after this screen wrote the config file, so the pages that hold their own copy read it again.</summary>
+    public event Action? Saved;
 
     private static string[] SplitLines(string s)
         => s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

@@ -471,12 +471,16 @@ public static class FileMapBuilder
     public static MapNode LeafFor(FileTrail f, Dictionary<int, ProcessInfo> procs)
     {
         var fate = FateOf(f);
+        // Deleted and then made again: it stays in its group (writing the name again hides no delete), but is not drawn as gone.
+        bool back = f.Deleted && fate != FileFate.Melted
+                    && f.Events.LastOrDefault(e => e.Op is FileOp.Created or FileOp.RenamedFrom or FileOp.Deleted or FileOp.DeletedOnClose)
+                        is { Op: FileOp.Created or FileOp.RenamedFrom };
+        bool gone = f.Deleted && fate != FileFate.Melted && !back;
         return new MapNode
         {
-            Key = KeyOf(f), Kind = MapKind.File, Label = f.Name, Sub = ShortStory(f, fate, procs),
+            Key = KeyOf(f), Kind = MapKind.File, Label = f.Name, Sub = ShortStory(f, fate, procs) + (back ? ", then made again" : ""),
             Mark = f.Ext.Length > 1 ? f.Ext[1..Math.Min(f.Ext.Length, 4)].ToUpperInvariant() : "·",
-            Level = LevelOf(fate), Ghost = f.Deleted && fate != FileFate.Melted, Melt = fate == FileFate.Melted,
-            Strike = f.Deleted && fate != FileFate.Melted, Tag = f
+            Level = LevelOf(fate), Ghost = gone, Melt = fate == FileFate.Melted, Strike = gone, Tag = f
         };
     }
 

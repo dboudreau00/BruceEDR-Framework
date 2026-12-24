@@ -114,7 +114,14 @@ public sealed record ProcessInfo
     public IReadOnlyList<int> Counts { get; init; } = Array.Empty<int>();
 
     public bool Exited => ExitUtc.HasValue;
-    public bool Flagged => Score > 0 || Level == "threat" || Level == "watch";
+    public bool Flagged => IsFlagged(Score, Trusted, Level, State);
+
+    /// <summary>
+    /// A score or a warning colour, except a signed program the signature calmed: counted points, a safe colour and no verdict.
+    /// The Dashboard lists no such program, so the maps, Insights and the saved runs do not count it either.
+    /// </summary>
+    public static bool IsFlagged(int score, bool trusted, string level, string state)
+        => level is "threat" or "watch" || (score > 0 && !(trusted && level == "safe" && state == "Flagged"));
     public int Count(ActivityKind k) => (int)k < Counts.Count ? Counts[(int)k] : 0;
 }
 

@@ -186,17 +186,17 @@ public static class ApiImporters
     // that is not one of these patterns is reported as skipped rather than guessed at.
     private static readonly Regex PmStatusCall = new(
         @"pm\s*\.\s*response\s*\.\s*to\s*\.\s*have\s*\.\s*status\s*\(\s*(\d{3})\s*\)",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly Regex PmTestName = new(
         "pm\\s*\\.\\s*test\\s*\\(\\s*[\"']([^\"']*)[\"']",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // Braces, the pm.test(...) wrapper and comments carry no assertion, so they are
     // structural noise rather than "logic we failed to import".
     private static readonly Regex PmStructural = new(
         @"^(\}\s*\)?\s*;?|\)\s*;?|\{|function\s*\(\s*\)\s*\{)$",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>
     /// Reads a Postman Collection v2.1 document. v2.0 quirks are tolerated: a request
@@ -294,7 +294,8 @@ public static class ApiImporters
             string itemName = Jx.Str(item, "name");
 
             if (Jx.Prop(item, "item", out var sub) && sub.ValueKind == JsonValueKind.Array)
-                folders.Add(PostmanFolder(itemName, Jx.Description(item), sub, depth + 1, warnings));
+                folders.Add(WithFolderAuth(PostmanFolder(itemName, Jx.Description(item), sub, depth + 1, warnings),
+                                           PostmanAuth(item, $"folder '{itemName}'", warnings)));
             else if (Jx.Prop(item, "request", out var req))
             {
                 var parsed = PostmanRequest(itemName, item, req, warnings);
@@ -522,6 +523,18 @@ public static class ApiImporters
         catch (JsonException) { return false; }
     }
 
+    /// <summary>
+    /// Hands a folder's auth (No Auth included) to the requests in it that have none of their own. Inner folders were read first,
+    /// so the nearest one wins.
+    /// </summary>
+    private static ApiFolder WithFolderAuth(ApiFolder folder, ApiAuth auth) => auth == ApiAuth.None
+        ? folder
+        : folder with
+        {
+            Requests = folder.Requests.Select(r => r.Auth == ApiAuth.None ? r with { Auth = auth } : r).ToList(),
+            Folders = folder.Folders.Select(f => WithFolderAuth(f, auth)).ToList()
+        };
+
     private static ApiAuth PostmanAuth(JsonElement owner, string label, List<string> warnings)
     {
         if (!Jx.Prop(owner, "auth", out var a) || a.ValueKind != JsonValueKind.Object) return ApiAuth.None;
@@ -531,9 +544,11 @@ public static class ApiImporters
         switch (type)
         {
             case "":
-            case "noauth":
             case "inherit":
                 return ApiAuth.None;
+
+            case "noauth":
+                return ApiAuth.None with { NoneOnPurpose = true };
 
             case "basic":
                 return new ApiAuth
@@ -560,7 +575,7 @@ public static class ApiImporters
 
             default:
                 warnings.Add($"auth type '{type}' on {label} is not supported and was dropped; the request will send no credentials");
-                return ApiAuth.None;
+                return ApiAuth.None with { NoneOnPurpose = true };
         }
     }
 
@@ -739,6 +754,8 @@ public static class ApiImporters
 
     // --------------------------------------------------------------- openapi
 
+    private static readonly Regex Placeholder = new(@"\{\{([^{}]+)\}\}", RegexOptions.CultureInvariant);
+
     private static readonly Regex BracedParam = new(@"\{([^{}/]+)\}",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -814,6 +831,14 @@ public static class ApiImporters
 
                 if (groups.Count == 0)
                     warnings.Add("the document declares no operations; the imported collection is empty");
+
+                var unfilled = groups.SelectMany(g => g.Items)
+                    .SelectMany(r => Placeholder.Matches(r.Url).Select(m => m.Groups[1].Value))
+                    .Where(n => !vars.ContainsKey(n))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (unfilled.Count > 0)
+                    warnings.Add($"no example for path parameter(s) {string.Join(", ", unfilled)}: set with 'api env set' before sending");
 
                 var collection = new ApiCollection
                 {
@@ -942,7 +967,8 @@ public static class ApiImporters
                     headers.Add(new ApiKeyValue { Name = pname, Value = value, Enabled = required, Description = pdesc });
                     break;
                 case "path":
-                    SetVar(vars, pname, value);
+                    // Without an example the variable stays unknown, so {{name}} stays in the address instead of vanishing from it.
+                    if (value.Length > 0) SetVar(vars, pname, value);
                     break;
                 case "formdata":
                     formData.Add(new ApiKeyValue { Name = pname, Value = value, Enabled = required, Description = pdesc });
@@ -1217,9 +1243,22 @@ public static class ApiImporters
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
+    /// <summary>How many references one example may follow inside each other; more would run out of stack.</summary>
+    private const int MaxExampleRefs = 24;
+
+    /// <summary>Where an example body stops growing: a few shared schemas multiply into gigabytes.</summary>
+    private const int MaxExampleBytes = 64 * 1024;
+
     private static void WriteExample(JsonElement root, JsonElement schema, Utf8JsonWriter w,
                                      int depth, HashSet<string> seen, List<string> warnings)
     {
+        if (seen.Count >= MaxExampleRefs || w.BytesCommitted + w.BytesPending > MaxExampleBytes)
+        {
+            const string cut = "an example body was cut short: its schema nests or repeats too far";
+            if (!warnings.Contains(cut)) warnings.Add(cut);
+            w.WriteStringValue("");
+            return;
+        }
         if (schema.ValueKind != JsonValueKind.Object) { w.WriteStartObject(); w.WriteEndObject(); return; }
 
         // Cycle guard: a schema that references itself (Node.children -> Node) would

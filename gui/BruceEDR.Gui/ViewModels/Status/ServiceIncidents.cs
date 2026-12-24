@@ -144,13 +144,18 @@ public sealed class ServiceIncidentBook
         return actions.Length > 0 ? "the playbook would only run " + actions + ", which does not suspend it" : "enforce mode would not suspend it";
     }
 
-    /// <summary>Takes every incident about this program off the rows (it was allowed). Returns how many went.</summary>
+    /// <summary>
+    /// Takes every incident about this program off the rows (it was allowed). Returns how many went. A frozen process stays, as the
+    /// engine's own list keeps it: its row is where Release is, and the service writes no further line that would bring it back.
+    /// </summary>
     public int Forget(string imagePath)
     {
         if (string.IsNullOrWhiteSpace(imagePath)) return 0;
         lock (_gate)
         {
-            var gone = _byId.Where(kv => string.Equals(kv.Value.Latest.Image, imagePath, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).ToList();
+            var gone = _byId.Where(kv => !(kv.Value.Suspended && !kv.Value.Terminated && !kv.Value.Exited)
+                                         && string.Equals(kv.Value.Latest.Image, imagePath, StringComparison.OrdinalIgnoreCase))
+                            .Select(kv => kv.Key).ToList();
             foreach (var key in gone) _byId.Remove(key);
             return gone.Count;
         }
@@ -229,12 +234,34 @@ public sealed class ServiceIncidentBook
             var techniques = m.Groups["tech"].Success ? m.Groups["tech"].Value.Split(',') : Array.Empty<string>();
             log.Add(new ReasonEntry { Points = points, Text = text, RuleId = RuleOf(text, e.RuleIds, titleOf), Techniques = techniques, TimeUtc = e.TimeUtc });
         }
-        return log;
+        return NameTheRest(log, e.RuleIds);
     }
+
+    /// <summary>
+    /// The built-in checks have no title in a rule pack. When the line names exactly one rule that no reason has been given to, the
+    /// unnamed reasons with points are that rule's. With more than one left nothing says which wrote which, and they stay unnamed.
+    /// </summary>
+    private static IReadOnlyList<ReasonEntry> NameTheRest(List<ReasonEntry> log, IReadOnlyList<string> ruleIds)
+    {
+        var left = ruleIds.Where(id => !string.IsNullOrWhiteSpace(id) && !string.Equals(id, TrustDiscountRuleId, StringComparison.Ordinal)
+                                       && !log.Any(r => string.Equals(r.RuleId, id, StringComparison.OrdinalIgnoreCase)))
+                          .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToList();
+        if (left.Count != 1) return log;
+        return log.Select(r => r.RuleId.Length > 0 || r.Points <= 0 || r.Text.StartsWith(VerdictDisplay.TrustReason, StringComparison.Ordinal)
+                ? r
+                : new ReasonEntry { Points = r.Points, Text = r.Text, RuleId = left[0], Techniques = r.Techniques, TimeUtc = r.TimeUtc })
+            .ToList();
+    }
+
+    private const string TakenBack = "Taken back: your exception for ";
 
     private static string RuleOf(string text, IReadOnlyList<string> ruleIds, Func<string, string?>? titleOf)
     {
         if (text.StartsWith(VerdictDisplay.TrustReason, StringComparison.Ordinal) && ruleIds.Contains(TrustDiscountRuleId, StringComparer.Ordinal)) return TrustDiscountRuleId;
+        // The line of an exception names its rule in words; without the id the dialog offered a rule that is already stopped.
+        if (text.StartsWith(TakenBack, StringComparison.Ordinal) && text.IndexOf(" on this program", StringComparison.Ordinal) is var at
+            && at > TakenBack.Length)
+            return text[TakenBack.Length..at];
         if (titleOf is null) return "";
         string? found = null;
         foreach (var id in ruleIds)

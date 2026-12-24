@@ -1,3 +1,4 @@
+using BruceEDR.AvBridgeExe;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
 using BruceEDR.Detection;
@@ -588,6 +589,49 @@ public sealed class DefenderEventTests : IDisposable
         // Two processes run the browser and the report does not say which one it was.
         Assert.Equal(0, engine.SnapshotOne(7002)!.Score);
         Assert.Equal(0, engine.SnapshotOne(7003)!.Score);
+    }
+
+    [Fact]
+    public void A_program_that_only_opened_or_fetched_detected_files_is_scored_once_and_a_detected_one_every_time()
+    {
+        var engine = NewEngine();
+        Start(engine, 7101, Downloader);
+        Start(engine, 7102, @"C:\Program Files\Browser\browser.exe");
+        Start(engine, 7103, Dropped);
+        for (int i = 1; i <= 3; i++)
+        {
+            engine.ApplyExternalDetection(Detection(files: new[] { $@"D:\uploads\{i}.exe" }, acting: Downloader, id: "opened-" + i));
+            engine.ApplyExternalDetection(Detection(files: new[] { $@"D:\uploads\{i}.exe" }, processes: new (int, DateTime?)[] { (7102, null) }, id: "fetched-" + i)
+                with { Openers = new[] { 7102 } });
+            engine.ApplyExternalDetection(Detection(files: new[] { Dropped }, acting: Dropped, id: "itself-" + i));
+        }
+        Assert.Equal(40, engine.SnapshotOne(7101)!.Score);
+        Assert.Equal(40, engine.SnapshotOne(7102)!.Score);
+        Assert.Equal(120, engine.SnapshotOne(7103)!.Score);
+    }
+
+    [Fact]
+    public void The_bridge_tells_a_program_that_opened_a_detected_file_from_the_detected_one()
+    {
+        var running = new[]
+        {
+            new RunningProcess(7201, T0, Downloader), new RunningProcess(7202, T0, Dropped), new RunningProcess(7203, T0, @"C:\Program Files\Browser\browser.exe"),
+        };
+        var (files, processes) = DefenderEventParser.ParseResources($"file:_{Dropped};webfile:_D:\\x.exe|https://files.example/x.exe|pid:7203;process:_pid:7204", out var openers);
+        Assert.Equal(new[] { 7203 }, openers);
+        var hits = DefenderScoring.Resolve(Detection(files: files.ToArray(), acting: Downloader, processes: processes.ToArray()) with { Openers = openers },
+            new Probe(running), ownPid: 1);
+
+        Assert.Equal(new[] { (7201, true), (7202, false), (7203, true) }, hits.Select(h => (h.Process.Pid, h.Opened)).OrderBy(h => h.Pid));
+        // A process the detection names for itself counts as detected, whatever else names it.
+        DefenderEventParser.ParseResources(@"webfile:_D:\x.exe|https://files.example/x.exe|pid:9;process:_pid:9", out var none);
+        Assert.Empty(none);
+    }
+
+    private sealed class Probe(RunningProcess[] all) : IProcessProbe
+    {
+        public RunningProcess? Find(int pid) => all.FirstOrDefault(p => p.Pid == pid);
+        public IReadOnlyList<RunningProcess> Running() => all;
     }
 
     [Fact]

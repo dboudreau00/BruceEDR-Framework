@@ -5,7 +5,7 @@
     {
       "id": "run-key-write",
       "title": "Autostart Run key written",
-      "description": "A value was written under a CurrentVersion\\Run, RunOnce or RunServices key. This is the single most common persistence mechanism, used by malware and by half the software on a normal machine, so the score is deliberately modest and the value data is what matters.",
+      "description": "A value was written under a CurrentVersion\\Run, RunOnce or RunServices key, or under the policy key that does the same (Policies\\Explorer\\Run). This is the single most common persistence mechanism, used by malware and by half the software on a normal machine, so the score is deliberately modest and the value data is what matters.",
       "author": "BruceEDR",
       "severity": "medium",
       "score": 25,
@@ -23,10 +23,20 @@
             { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] },
             { "field": "platform", "op": "in", "values": ["tiworker.exe", "trustedinstaller.exe"] }
           ]
+        },
+        {
+          "all": [
+            { "field": "registryKey", "op": "regex", "value": "(?i)\\\\currentversion\\\\policies\\\\explorer\\\\run(?:\\\\|$)" }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] },
+            { "field": "platform", "op": "in", "values": ["svchost.exe", "tiworker.exe", "trustedinstaller.exe"] }
+          ]
         }
       ],
       "falsePositives": [
         "Installers, updaters, sync clients and OEM utilities write Run keys as a matter of course. On a freshly imaged machine this rule fires dozens of times before the user logs in for the first time.",
+        "Group Policy writes Policies\\Explorer\\Run on managed PCs, through the services host: the genuine svchost.exe is left out there as a verified component, and a program with its name is not.",
         "Only a value written into the key matches. The registry monitor also reports create-key, which is how RegCreateKeyEx opens a key that already exists, and sihost, Explorer and the driver installer do that to the Run keys all day.",
         "Windows servicing (TrustedInstaller and its worker TiWorker) registers the autostart entries of the Windows components it installs. A verified instance of either, the genuine file at its own place under a service account, is left out by the platform field and not by name: a copy of either anywhere else is scored."
       ]
@@ -47,7 +57,7 @@
       "detection": [
         {
           "all": [
-            { "field": "registryKey", "op": "regex", "value": "(?i)\\\\currentversion\\\\run(?:once|services|servicesonce)?(?:ex)?(?:\\\\|$)" },
+            { "field": "registryKey", "op": "regex", "value": "(?i)\\\\currentversion\\\\(?:run(?:once|services|servicesonce)?(?:ex)?|policies\\\\explorer\\\\run)(?:\\\\|$)" },
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "reg.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "wmic.exe"] }
           ],
           "none": [
@@ -122,8 +132,8 @@
 
     {
       "id": "service-create-from-command-line",
-      "title": "Service created from the command line",
-      "description": "sc create, New-Service and their remote forms install a service that runs as SYSTEM at boot. This is both a persistence and a privilege-escalation primitive, and the remote form (sc \\\\host create) is a well-worn lateral-movement technique.",
+      "title": "Service created or repointed from the command line",
+      "description": "sc create, New-Service and their remote forms install a service that runs as SYSTEM at boot; sc config binPath= and sc failure command= make a service that is already there run another program. This is both a persistence and a privilege-escalation primitive, and the remote form (sc \\\\host create) is a well-worn lateral-movement technique.",
       "author": "BruceEDR",
       "severity": "high",
       "score": 45,
@@ -131,17 +141,31 @@
       "references": ["https://attack.mitre.org/techniques/T1543/003/"],
       "enabled": true,
       "oncePerProcess": true,
-      "kinds": ["ProcessStart"],
+      "kinds": ["ProcessStart", "ScriptContent"],
       "detection": [
         {
           "all": [
+            { "field": "kind", "op": "equals", "value": "ProcessStart" },
             { "field": "processName", "op": "in", "values": ["sc.exe", "powershell.exe", "pwsh.exe"] },
             { "field": "commandLine", "op": "regex", "value": "(?i)(?:\\bsc(?:\\.exe)?\\b[^\\r\\n]{0,80}\\bcreate\\b|\\bnew-service\\b)" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "kind", "op": "equals", "value": "ProcessStart" },
+            { "field": "processName", "op": "equals", "value": "sc.exe" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)\\b(?:config\\b[^\\r\\n]*\\bbinpath\\s*=|failure\\b[^\\r\\n]*\\bcommand\\s*=)" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "scriptText", "op": "regex", "value": "(?i)\\bnew-service\\b(?:`\\r?\\n|[^\\r\\n]){0,300}?\\s-(?:bi[a-z]*|path)\\b" }
           ]
         }
       ],
       "falsePositives": [
-        "Software installers, monitoring-agent deployments and configuration-management runs create services from scripts routinely."
+        "Software installers, monitoring-agent deployments and configuration-management runs create services from scripts routinely.",
+        "A program that calls the Windows service API itself, without sc.exe or PowerShell, is not seen by this rule: the registry write that follows is made by the genuine services.exe."
       ]
     },
 
@@ -163,11 +187,17 @@
           "all": [
             { "field": "registryKey", "op": "regex", "value": "(?i)\\\\image file execution options\\\\" },
             { "field": "registryValue", "op": "in", "values": ["Debugger", "GlobalFlag", "MonitorProcess", "ReportingMode", "VerifierDlls"] }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
           ]
         },
         {
           "all": [
             { "field": "registryKey", "op": "regex", "value": "(?i)\\\\silentprocessexit\\\\" }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["delete-key", "delete-value"] }
           ]
         }
       ],
@@ -179,7 +209,7 @@
 
     {
       "id": "scheduled-task-create-from-lolbin",
-      "title": "Scheduled task created by a script host or shell",
+      "title": "Scheduled task created or repointed by a script host or shell",
       "description": "A scheduled task is persistence that survives reboots and can run as SYSTEM or at logon. Created by an installer it is unremarkable; created by PowerShell, cmd or a script host, usually right after a download, it is a foothold. Read the /TR argument.",
       "author": "BruceEDR",
       "severity": "high",
@@ -188,19 +218,26 @@
       "references": ["https://attack.mitre.org/techniques/T1053/005/"],
       "enabled": true,
       "oncePerProcess": true,
-      "kinds": ["ProcessStart"],
+      "kinds": ["ProcessStart", "ScriptContent"],
       "detection": [
         {
           "all": [
+            { "field": "kind", "op": "equals", "value": "ProcessStart" },
             { "field": "processName", "op": "equals", "value": "schtasks.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)/create\\b" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)[-/](?:create\\b|change\\b[^\\r\\n]*[-/]tr\\b)" },
             { "field": "parentName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "winword.exe", "excel.exe", "outlook.exe"] }
           ]
         },
         {
           "all": [
+            { "field": "kind", "op": "equals", "value": "ProcessStart" },
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe"] },
             { "field": "commandLine", "op": "regex", "value": "(?i)register-scheduledtask|new-scheduledtask" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "scriptText", "op": "regex", "value": "(?i)\\bregister-scheduledtask\\b(?:`\\r?\\n|[^\\r\\n]){0,300}?\\s-(?:ac[a-z]*|xml|inputobject)\\b" }
           ]
         }
       ],
@@ -257,6 +294,9 @@
           "all": [
             { "field": "registryKey", "op": "regex", "value": "(?i)\\\\windows nt\\\\currentversion\\\\winlogon" },
             { "field": "registryValue", "op": "in", "values": ["Shell", "Userinit", "Taskman", "AppSetup", "GinaDLL"] }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
           ]
         }
       ],
@@ -268,7 +308,7 @@
     {
       "id": "appinit-dll-write",
       "title": "AppInit_DLLs or AppCertDLLs value written",
-      "description": "AppInit_DLLs loads a DLL into essentially every user-mode process that links user32.dll. It is disabled on systems with Secure Boot, which is worth checking before escalating, but on estates without it this is a whole-machine injection primitive.",
+      "description": "AppInit_DLLs loads a DLL into essentially every user-mode process that links user32.dll. It is disabled on systems with Secure Boot, which is worth checking before escalating, but on estates without it this is a whole-machine injection primitive. AppCertDlls is a key: every value under it, whatever its name, is a DLL loaded into programs that start other programs.",
       "author": "BruceEDR",
       "severity": "critical",
       "score": 60,
@@ -280,7 +320,18 @@
       "detection": [
         {
           "all": [
-            { "field": "registryValue", "op": "in", "values": ["AppInit_DLLs", "LoadAppInit_DLLs", "AppCertDLLs", "RequireSignedAppInit_DLLs"] }
+            { "field": "registryValue", "op": "in", "values": ["AppInit_DLLs", "LoadAppInit_DLLs", "RequireSignedAppInit_DLLs"] }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
+          ]
+        },
+        {
+          "all": [
+            { "field": "registryKey", "op": "regex", "value": "(?i)\\\\session manager\\\\appcertdlls(?:\\\\|$)" }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
           ]
         }
       ],
@@ -413,11 +464,11 @@
       "oncePerProcess": true,
       "kinds": ["ProcessStart", "RegistryWrite", "ScriptContent"],
       "detection": [
-        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)add-mppreference[^\\r\\n]{0,120}exclusion" }] },
+        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)(?:add-mppreference[^\\r\\n]{0,120}exclusion|set-mppreference[^\\r\\n]{0,120}[^a-z]exclusion|\\bmsft_mppreference\\b[^\\r\\n]{0,200}(?:\\bcall\\s+|-methodname\\s+)[\"']?(?:add|set)\\b[^\\r\\n]{0,200}\\bexclusion(?:path|process|extension))" }] },
         { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)set-mppreference[^\\r\\n]{0,120}(?:disablerealtimemonitoring|disablescriptscanning|disableioavprotection)(?:\\s+|:)(?:\\$?true|1)\\b" }] },
-        { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)add-mppreference[^\\r\\n]{0,120}exclusion" }] },
+        { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)(?:add-mppreference[^\\r\\n]{0,120}exclusion|set-mppreference[^\\r\\n]{0,120}[^a-z]exclusion|\\bmsft_mppreference\\b[^\\r\\n]{0,200}(?:\\bcall\\s+|-methodname\\s+)[\"']?(?:add|set)\\b[^\\r\\n]{0,200}\\bexclusion(?:path|process|extension))" }] },
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)set-mppreference[^\\r\\n]{0,120}(?:disablerealtimemonitoring|disablescriptscanning|disableioavprotection)(?:\\s+|:)(?:\\$?true|1)\\b" }] },
-        { "all": [{ "field": "registryKey", "op": "regex", "value": "(?i)\\\\microsoft\\\\windows defender\\\\exclusions\\\\" }] }
+        { "all": [{ "field": "registryKey", "op": "regex", "value": "(?i)\\\\microsoft\\\\windows defender\\\\exclusions\\\\" }], "none": [{ "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }] }
       ],
       "falsePositives": [
         "Line-of-business applications with poor antivirus interaction are routinely excluded by IT, and some vendor installers add their own exclusion during setup. Verify who ran it, not just that it happened."
