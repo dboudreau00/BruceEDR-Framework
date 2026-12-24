@@ -3,11 +3,15 @@ using BruceEDR.Core;
 
 namespace BruceEDR.Response;
 
-/// <summary>The few firewall operations cleanup needs, so the logic can be tested without a firewall.</summary>
+/// <summary>The few firewall operations cleanup and containment need, so the logic can be tested without a firewall.</summary>
 internal interface IFirewallRuleStore
 {
     IReadOnlyList<string> RuleNames();
     void Remove(string name);
+    /// <summary>BruceEDR's own block rules, each with the program it is on.</summary>
+    IReadOnlyList<(string Name, string Program)> BlockRules() => Array.Empty<(string, string)>();
+    /// <summary>Adds a rule that blocks the outbound traffic of <paramref name="program"/>, on every network.</summary>
+    void AddOutboundBlock(string name, string program) => throw new NotSupportedException();
 }
 
 /// <summary>
@@ -136,4 +140,44 @@ internal sealed class ComFirewallRuleStore : IFirewallRuleStore
     }
 
     public void Remove(string name) => _policy.Rules.Remove(name);
+
+    public IReadOnlyList<(string Name, string Program)> BlockRules()
+    {
+        var found = new List<(string, string)>();
+        foreach (dynamic rule in _policy.Rules)
+        {
+            string? name = rule.Name;
+            if (!FirewallCleanup.IsBlockRule(name)) continue;
+            string? program = rule.ApplicationName;
+            found.Add((name!, Environment.ExpandEnvironmentVariables(program ?? "")));
+        }
+        return found;
+    }
+
+    public void AddOutboundBlock(string name, string program)
+    {
+        dynamic rule = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule", throwOnError: true)!)!;
+        rule.Name = name;
+        rule.ApplicationName = program;
+        rule.Direction = 2;            // NET_FW_RULE_DIR_OUT
+        rule.Action = 0;               // NET_FW_ACTION_BLOCK
+        rule.Profiles = 0x7FFFFFFF;    // NET_FW_PROFILE2_ALL
+        rule.Enabled = true;
+        _policy.Rules.Add(rule);
+    }
+
+    /// <summary>
+    /// Why a rule made on this PC would not count, or null. Group Policy can have Windows ignore local rules ("Apply local firewall
+    /// rules: No"): the command that adds one succeeds and the rule does nothing. Null as well when Windows does not say.
+    /// </summary>
+    public static string? LocalRulesIgnored()
+    {
+        try
+        {
+            dynamic policy = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", throwOnError: true)!)!;
+            return (int)policy.LocalPolicyModifyState == 1   // NET_FW_MODIFY_STATE_GP_OVERRIDE
+                ? "Group Policy controls the firewall of this PC and ignores the rules made on it" : null;
+        }
+        catch { return null; }
+    }
 }

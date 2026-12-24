@@ -688,7 +688,7 @@ public sealed class OcsfFormatter : IEventFormatter
         w.WriteString("type_name", "Detection Finding: Create");
 
         int severityId = SeverityId(level);
-        int statusId = StatusId(level, category);
+        int statusId = StatusId(level, category, SchemaUtil.S(e.Trigger), SchemaUtil.MessageOf(e));
         w.WriteNumber("severity_id", severityId);
         w.WriteString("severity", SeverityName(severityId));
         w.WriteNumber("status_id", statusId);
@@ -891,9 +891,13 @@ public sealed class OcsfFormatter : IEventFormatter
     /// Finding status: 1 New, 2 In Progress, 3 Suppressed, 4 Resolved, 99 Other. A
     /// response event is Resolved because the agent already acted; a detection is New;
     /// anything else is Other rather than being dressed up as a finding state it is not in.
+    /// An action that failed leaves the finding open, and monitor mode's line says that nothing was done:
+    /// neither is Resolved, or a view of open findings never shows a program that still runs.
     /// </summary>
-    private static int StatusId(string level, string category)
+    private static int StatusId(string level, string category, string trigger, string message)
     {
+        if (trigger is Response.ResponseManager.NotContainedTrigger or Core.BruceHost.AnalystActionFailedTrigger or Core.BruceHost.AnalystActionIncompleteTrigger) return 1;
+        if ((category == "response" || level == "ACTION") && message.Contains(": monitor mode, ", StringComparison.Ordinal)) return 99;
         if (category == "response" || level == "ACTION") return 4;
         if (level is "WARN" or "QUARANTINE") return 1;
         return 99;
@@ -1218,10 +1222,9 @@ public static class EventFormatters
 /// </summary>
 public sealed class FormattingSink : IEventSink, IHasSinkHealth
 {
-    private readonly object _gate = new();
     private readonly string _path;
     private readonly IEventFormatter _formatter;
-    private readonly LogRoller _roller;
+    private readonly LogFile _file;
     private long _errors;
 
     /// <summary>Whether lines reach the file; a counter nobody read used to be the only trace.</summary>
@@ -1232,8 +1235,8 @@ public sealed class FormattingSink : IEventSink, IHasSinkHealth
     {
         _path = path ?? throw new ArgumentNullException(nameof(path));
         _formatter = formatter ?? throw new ArgumentNullException(nameof(formatter));
-        _roller = new LogRoller(rotation ?? LogRotation.Off);
         Health = new SinkHealth("event log " + path);
+        _file = new LogFile(path, rotation, Health);
         try
         {
             string? dir = Path.GetDirectoryName(_path);
@@ -1252,7 +1255,7 @@ public sealed class FormattingSink : IEventSink, IHasSinkHealth
     /// <summary>Path being appended to.</summary>
     public string FilePath => _path;
 
-    /// <summary>Count of events that could not be formatted or written.</summary>
+    /// <summary>Count of events that could not be formatted, or not be written at the first try (those are kept and tried again).</summary>
     public long Errors => Interlocked.Read(ref _errors);
 
     public void Emit(BruceEvent e)
@@ -1268,24 +1271,8 @@ public sealed class FormattingSink : IEventSink, IHasSinkHealth
         if (line.IndexOf('\n') >= 0 || line.IndexOf('\r') >= 0)
             line = line.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
 
-        lock (_gate)
-        {
-            try
-            {
-                // Rolled over on this thread, under this lock, before the line is written: the line goes whole into the new file.
-                string text = line + Environment.NewLine;
-                if (_roller.Rotation.Enabled)
-                    _roller.RollIfDue(_path, LogRoller.LengthOf(_path), System.Text.Encoding.UTF8.GetByteCount(text));
-                File.AppendAllText(_path, text);
-                Health.Ok();
-            }
-            catch (Exception ex)
-            {
-                Interlocked.Increment(ref _errors);
-                Health.Fail($"{ex.GetType().Name}: {ex.Message}");
-            }
-        }
+        if (!_file.Append(line)) Interlocked.Increment(ref _errors);
     }
 
-    public void Dispose() { }
+    public void Dispose() => _file.Dispose();
 }

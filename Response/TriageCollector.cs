@@ -8,6 +8,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using BruceEDR.Core;
+using BruceEDR.Security;
 
 namespace BruceEDR.Response;
 
@@ -204,7 +205,7 @@ public sealed class TriageCollector
         // they are probed one at a time instead of in one try block that would lose the
         // fields after the first failure.
         Field(sb, "start_time_utc", () => p.StartTime.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-        Field(sb, "image_path", () => p.MainModule?.FileName ?? "(none)");
+        Field(sb, "image_path", () => ContainmentGuard.RunningImage(pid)?.ImagePath ?? "(none)");
         Field(sb, "has_exited", () => p.HasExited.ToString());
         Field(sb, "threads", () => p.Threads.Count.ToString(CultureInfo.InvariantCulture));
         Field(sb, "handles", () => p.HandleCount.ToString(CultureInfo.InvariantCulture));
@@ -314,20 +315,20 @@ public sealed class TriageCollector
 
     internal static string RenderImageHash(int pid, ProfileSnapshot? snapshot)
     {
-        string path = "";
-        try
-        {
-            using var p = Process.GetProcessById(pid);
-            path = p.MainModule?.FileName ?? "";
-        }
-        catch { /* fall back to the snapshot below */ }
-
+        // The kernel's word for the file it runs: the process can overwrite the path in its own memory.
+        string path = ContainmentGuard.RunningImage(pid)?.ImagePath ?? "";
         if (string.IsNullOrEmpty(path) && snapshot is not null) path = snapshot.ImagePath;
         if (string.IsNullOrEmpty(path)) return "";
 
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete);
-        string hex = Convert.ToHexString(SHA256.HashData(fs));
+        // The process this is about may hold a lock on its own file, and its block and its end wait for this step.
+        if (!BoundedRead.IsLocal(path)) return $"path: {path}{Environment.NewLine}sha256: not read, the file is on a network share{Environment.NewLine}";
+        if (!BoundedRead.Try("sha256|" + path, () =>
+            {
+                using var fs = new FileStream(SafePaths.Literal(path), FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                return Convert.ToHexString(SHA256.HashData(fs));
+            }, out string? hex, atLeast: TimeSpan.FromSeconds(5)))
+            return $"path: {path}{Environment.NewLine}sha256: the file could not be read in time{Environment.NewLine}";
         return $"path: {path}{Environment.NewLine}sha256: {hex}{Environment.NewLine}";
     }
 

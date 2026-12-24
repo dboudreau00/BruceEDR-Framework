@@ -8,11 +8,11 @@
   "sections": [
     {
       "heading": "Preparation first, encryption second",
-      "text": "Ransomware encrypts a person's files and demands payment to restore them. Before encrypting, operators usually remove whatever could stop them or undo the damage. In incident 10 an unknown program, svcupd.exe, starts a hidden PowerShell that asks Defender to stop scanning its own folder, and then runs vssadmin delete shadows, which removes the shadow copies that Windows keeps for undoing changes. Other ways of preventing recovery, deleting the backup catalogue or switching off boot repair, are scored by the shipped rules as well.\n\nThat preparation is the warning. The Defender exclusion scores 65 points on the PowerShell and the shadow copy deletion scores 50 on vssadmin.exe, so both are warnings. The engine also remembers that svcupd.exe started vssadmin."
+      "text": "Ransomware encrypts a person's files and demands payment to restore them. Before encrypting, operators usually remove whatever could stop them or undo the damage. In incident 10 an unknown program, svcupd.exe, starts a hidden PowerShell that asks Defender to stop scanning its own folder, and then runs vssadmin delete shadows, which removes the shadow copies that Windows keeps for undoing changes. Other ways of preventing recovery, deleting the backup catalogue or switching off boot repair, are scored by the shipped rules as well.\n\nThat preparation is the warning. With the Defender exclusion the PowerShell reaches 80 points, a contain verdict, and the shadow copy deletion scores 50 on vssadmin.exe, a warning. The engine also remembers that svcupd.exe started vssadmin."
     },
     {
       "heading": "The minute that decides how much is lost",
-      "text": "In incident 10 about a minute passes between the shadow copy deletion and the first rename. Then documents are renamed to .locked, two a second. The mass-rename check fires when the tenth document in five seconds gets the new extension, and with the shadow copies that its child deleted, svcupd.exe reaches the contain verdict. That is a real detection, and ten documents are already lost.\n\nSo the alert that you can act on in time is the one on the preparation, and the target is the parent, not the PowerShell child that has already finished. Isolate the host, or end svcupd.exe, before the renames start."
+      "text": "In incident 10 about a minute passes between the shadow copy deletion and the first rename. Then documents are renamed to .locked, two a second. The mass-rename check fires when the tenth document in five seconds gets the new extension, and with the shadow copies that its child deleted, svcupd.exe reaches the contain verdict. That is a real detection, and ten documents are already lost.\n\nSo the alert that you can act on in time is the one on the preparation, and the target is the parent, not the PowerShell child that has already finished. End or freeze svcupd.exe before the renames start, then isolate the host. Isolating alone would not stop the renames: they happen on the local disk."
     },
     {
       "heading": "RTO and RPO",
@@ -43,7 +43,7 @@
       "options": [
         "The contain verdict from the mass-rename check, because it is the most certain.",
         "The ransom note that lands in the Startup folder, because it names the attacker.",
-        "The warning on the Defender exclusion, which is the preparation before the damage."
+        "The contain verdict on the PowerShell that adds the Defender exclusion, which is the preparation before the damage."
       ],
       "answer": 2,
       "why": "The rename verdict is accurate, but ten documents are already lost when it fires. The note comes later still. The Defender exclusion and the shadow copy deletion arrive about a minute before the first rename, and that is your window."

@@ -30,6 +30,13 @@ internal sealed class SigmaConditionParser
     private readonly IReadOnlyList<string> _identifiers;
     private readonly Func<string, SigmaExpr> _resolve;
     private int _pos;
+    private int _depth;
+
+    /// <summary>
+    /// How many parentheses and 'not' may stand inside each other. Each one is a level of recursion here and in
+    /// <see cref="SigmaNormalForm"/>, and a stack overflow ends the process: no catch can turn it into a rule left out.
+    /// </summary>
+    private const int MaxDepth = 64;
 
     private SigmaConditionParser(List<string> tokens, IReadOnlyList<string> identifiers, Func<string, SigmaExpr> resolve)
     {
@@ -81,8 +88,17 @@ internal sealed class SigmaConditionParser
 
     private SigmaExpr ParseNot()
     {
-        if (PeekIs("not")) { _pos++; return new SigmaNot(ParseNot()); }
-        return ParsePrimary();
+        if (!PeekIs("not")) return ParsePrimary();
+        _pos++;
+        Deeper();
+        var inner = ParseNot();
+        _depth--;
+        return new SigmaNot(inner);
+    }
+
+    private void Deeper()
+    {
+        if (++_depth > MaxDepth) throw new SigmaRefusal($"the condition nests deeper than {MaxDepth} levels; no Sigma rule does");
     }
 
     private SigmaExpr ParsePrimary()
@@ -92,7 +108,9 @@ internal sealed class SigmaConditionParser
         if (t == "(")
         {
             _pos++;
+            Deeper();
             var inner = ParseOr();
+            _depth--;
             if (Peek != ")") throw new SigmaRefusal("the condition has a '(' that is never closed");
             _pos++;
             return inner;

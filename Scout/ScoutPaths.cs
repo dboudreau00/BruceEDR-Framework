@@ -42,8 +42,11 @@ public sealed class ScoutPaths
     /// <summary>Test seam: which owners the state lock object may have. Null uses <see cref="ScoutStateLock.DefaultOwnerAllowed"/>.</summary>
     internal Func<SecurityIdentifier?, bool>? MutexOwnerAllowed { get; init; }
 
+    /// <summary>Test seam: the namespace a machine-wide state lock sits in, and the group that may enter it (tests do not run elevated).</summary>
+    internal ScoutStateLock.Scope? LockScope { get; init; }
+
     /// <summary>Null when the machine-wide state lock can be taken; otherwise why not (a squatted lock).</summary>
-    public string? LockProblem() => ScoutStateLock.Problem(MutexName, MutexOwnerAllowed);
+    public string? LockProblem() => ScoutStateLock.Problem(MutexName, MutexOwnerAllowed, LockScope);
     public string State => Path.Combine(Root, "state.json");
     public string Key => Path.Combine(Root, "unlock.key");
     public string Attempts => Path.Combine(Root, "unlock.attempts");
@@ -125,11 +128,12 @@ public sealed class ScoutLockSquattedException : IOException
 
 /// <summary>
 /// The machine-wide lock held for every read-modify-write of Scout's state and for a whole unlock, so the engine, the
-/// desktop app and <c>--scout-unlock</c> never interleave. Like <see cref="Core.EngineGuard"/> it is created with a
+/// desktop app and <c>--scout-unlock</c> never interleave. Like <see cref="Core.EngineGuard"/> the machine-wide one sits in
+/// a namespace that only SYSTEM and administrators can enter (<see cref="Core.PrivateNames"/>): any program may create a mutex
+/// in "Global\", and one that took the name first stopped every lockdown step and the owner's unlock. It is also created with a
 /// security descriptor that grants only SYSTEM and Administrators, so a standard user cannot open or hold it; one that
 /// already exists with any other owner was planted (squatted) and is refused. One handle per name is kept for the life
-/// of the process: every thread waits on it (re-entrant on the same thread), and while it is open nobody else can create
-/// the object first. A mutex abandoned by a crashed holder is taken over: the state file is replaced atomically, so the
+/// of the process: every thread waits on it (re-entrant on the same thread). A mutex abandoned by a crashed holder is taken over: the state file is replaced atomically, so the
 /// holder can only have left the old content or the new.
 /// </summary>
 internal sealed class ScoutStateLock : IDisposable
@@ -138,6 +142,14 @@ internal sealed class ScoutStateLock : IDisposable
     private const string Sddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)";
     private const int ErrorAccessDenied = 5;
     private const int ErrorAlreadyExists = 183;
+
+    private const string GlobalPrefix = @"Global\";
+
+    /// <summary>Where a machine-wide lock sits. A null group is Administrators; tests name their own account.</summary>
+    internal sealed record Scope(string Namespace, SecurityIdentifier? Group);
+
+    // The namespace the engine lock uses too (EngineGuard).
+    private static readonly Scope Machine = new("BruceEDR-Locks", null);
 
     private static readonly Dictionary<string, MutexHandle> Handles = new(StringComparer.OrdinalIgnoreCase);
     private readonly MutexHandle _handle;
@@ -154,8 +166,16 @@ internal sealed class ScoutStateLock : IDisposable
     /// Takes the lock. Throws <see cref="ScoutLockSquattedException"/> when the object belongs to another account, and
     /// <see cref="TimeoutException"/> when a holder keeps it longer than <paramref name="timeout"/>.
     /// </summary>
-    public static ScoutStateLock Acquire(string name, TimeSpan timeout, Func<SecurityIdentifier?, bool>? ownerAllowed = null)
+    public static ScoutStateLock Acquire(string name, TimeSpan timeout, Func<SecurityIdentifier?, bool>? ownerAllowed = null, Scope? scope = null)
     {
+        if (name.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+        {
+            scope ??= Machine;
+            if (Core.PrivateNames.TryEnter(scope.Namespace, create: true, out int error, scope.Group)) name = Inside(scope, name);
+            else if (error == ErrorAccessDenied)
+                throw new UnauthorizedAccessException("the Scout state lock can only be taken by an administrator; run this as administrator");
+            // Any other error: no namespace on this Windows, so the plain name is what there is.
+        }
         var handle = Get(name, ownerAllowed);
         bool got;
         try { got = handle.WaitOne(timeout); }
@@ -168,8 +188,16 @@ internal sealed class ScoutStateLock : IDisposable
     /// Null when the lock is this process's own, does not exist yet, or belongs to SYSTEM or Administrators; otherwise why
     /// not (for the status). It never creates the object, so reading the status leaves nothing behind.
     /// </summary>
-    public static string? Problem(string name, Func<SecurityIdentifier?, bool>? ownerAllowed = null)
+    public static string? Problem(string name, Func<SecurityIdentifier?, bool>? ownerAllowed = null, Scope? scope = null)
     {
+        if (name.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+        {
+            // A namespace that does not exist yet, or that this process may not enter, holds nothing it could report. An object with the
+            // plain name is of no interest: nothing waits on it any more.
+            scope ??= Machine;
+            if (!Core.PrivateNames.TryEnter(scope.Namespace, create: false, out _, scope.Group)) return null;
+            name = Inside(scope, name);
+        }
         lock (Handles) if (Handles.ContainsKey(name)) return null;
         using var handle = OpenMutexW(ReadControl | Synchronize, false, name);
         if (handle.IsInvalid)
@@ -197,6 +225,8 @@ internal sealed class ScoutStateLock : IDisposable
         try { using var id = WindowsIdentity.GetCurrent(); return id.User is { } me && owner.Equals(me); }
         catch { return false; }
     }
+
+    private static string Inside(Scope scope, string name) => scope.Namespace + "\\" + name[GlobalPrefix.Length..];
 
     private static MutexHandle Get(string name, Func<SecurityIdentifier?, bool>? ownerAllowed)
     {

@@ -422,12 +422,12 @@ public sealed class LiveRegistryRulesTests
         Assert.True(PlatformImages.Writes("SVCHOST.EXE", RegistryAreas.Settings));
     }
 
-    private static string[] PlatformNone(string ruleId)
+    private static string[] PlatformNone(string ruleId, int clause = 0)
     {
         var rule = ShippedRules().Rules.Single(r => r.Id == ruleId);
         var none = rule.Detection.SelectMany(c => c.None).ToArray();
         Assert.DoesNotContain(none, c => c.Field.Equals("processName", StringComparison.OrdinalIgnoreCase));   // never a name
-        return Sorted(none.Where(c => c.Field.Equals("platform", StringComparison.OrdinalIgnoreCase)).SelectMany(c => c.Values));
+        return Sorted(rule.Detection[clause].None.Where(c => c.Field.Equals("platform", StringComparison.OrdinalIgnoreCase)).SelectMany(c => c.Values));
     }
 
     [Fact]
@@ -435,6 +435,10 @@ public sealed class LiveRegistryRulesTests
     {
         Assert.Equal(Sorted(PlatformImages.WritersOf(RegistryAreas.Services)), PlatformNone("service-imagepath-write"));
         Assert.Equal(Sorted(PlatformImages.WritersOf(RegistryAreas.Autostart)), PlatformNone("run-key-write"));
+        // The policy key (Policies\Explorer\Run) is Group Policy's to write, through the services host; the Run key itself is not.
+        Assert.Equal(Sorted(PlatformImages.WritersOf(RegistryAreas.Autostart).Append("svchost.exe")), PlatformNone("run-key-write", clause: 1));
+        Assert.Equal(2, ShippedRules().Rules.Single(r => r.Id == "run-key-write").Detection.Count);
+        Assert.Single(ShippedRules().Rules.Single(r => r.Id == "service-imagepath-write").Detection);
         Assert.DoesNotContain("msiexec.exe", PlatformNone("service-imagepath-write"), StringComparer.OrdinalIgnoreCase);
     }
 

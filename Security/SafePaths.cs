@@ -45,6 +45,33 @@ public static class SafePaths
     }
 
     /// <summary>
+    /// True when a folder or file name in <paramref name="path"/> ends in a dot or a space. Windows drops those when it opens a path the
+    /// usual way, so a program in "C:\Program Files.\Vendor", a folder any user can make, was judged by the signature, the permissions
+    /// and the hash of the genuine file in "C:\Program Files\Vendor". No installer makes such a name: a program there counts as not
+    /// signed, not installed and not on any safe list. Decided from the text alone; nothing is opened.
+    /// </summary>
+    public static bool OpensAnotherFile(string? path)
+    {
+        var rest = path.AsSpan();
+        if (rest.StartsWith(@"\\?\", StringComparison.Ordinal)) rest = rest[4..];
+        while (rest.Length > 0)
+        {
+            int end = rest.IndexOfAny('\\', '/');
+            var name = end < 0 ? rest : rest[..end];
+            if (name.Length > 0 && name[^1] is '.' or ' ' && !name.SequenceEqual(".") && !name.SequenceEqual("..")) return true;
+            rest = end < 0 ? default : rest[(end + 1)..];
+        }
+        return false;
+    }
+
+    /// <summary>The path to open for exactly the file <paramref name="path"/> names: in the \\?\ form when Windows would open another one.</summary>
+    public static string Literal(string path)
+        => path.Length > 2 && path[1] == ':' && OpensAnotherFile(path) ? @"\\?\" + path.Replace('/', '\\') : path;
+
+    /// <summary>What a check of the file's permissions says about such a path.</summary>
+    internal static string AnotherFileProblem(string path) => $"{path} has a name that ends in a dot or a space, so Windows opens another file for it";
+
+    /// <summary>
     /// The first component of <paramref name="path"/> (the path itself or any folder above it)
     /// that is a symbolic link or a junction, or null when there is none. Cloud-file and
     /// other non-link reparse points are not links and are not reported.
@@ -315,6 +342,10 @@ public static class SafePaths
     public static void DeleteByHandle(SafeFileHandle handle)
     {
         if (!OperatingSystem.IsWindows()) return;
+        // A file with the read-only attribute cannot be deleted the plain way: a program that set it kept its archive in place. Tried
+        // first, and only on Windows 10 1809 and later; anywhere else the plain way below answers.
+        uint flags = FILE_DISPOSITION_DELETE | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE;
+        if (SetFileInformationByHandle(handle, FileDispositionInfoEx, ref flags, sizeof(uint))) return;
         byte delete = 1;   // FILE_DISPOSITION_INFO.DeleteFile
         if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 1))
             throw new IOException($"delete failed (Win32 error {Marshal.GetLastWin32Error()})");
@@ -552,7 +583,8 @@ public static class SafePaths
     private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
     private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
     private const int ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3;
-    private const int FileDispositionInfo = 4;
+    private const int FileDispositionInfo = 4, FileDispositionInfoEx = 21;
+    private const uint FILE_DISPOSITION_DELETE = 0x1, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE = 0x10;
     private const int SE_FILE_OBJECT = 1;
     private const uint OWNER_SECURITY_INFORMATION = 0x1;
     private const uint DACL_SECURITY_INFORMATION = 0x4;
@@ -580,6 +612,9 @@ public static class SafePaths
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, ref byte info, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, ref uint info, uint size);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool SetKernelObjectSecurity(SafeFileHandle handle, uint securityInformation, byte[] descriptor);

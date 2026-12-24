@@ -141,6 +141,21 @@ public class SiemSamplesTests
 
     internal static string[] SampleLines(string name) => ReadSample(name).Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
+    [Theory]
+    [InlineData("Process not contained", "pid 4: NOT frozen, still running; suspend failed", "New")]
+    [InlineData("Analyst action failed", "pid 4: suspend failed", "New")]
+    [InlineData("", "pid 4: monitor mode, nothing done; enforce would run 'x' -> Suspend", "Other")]
+    [InlineData("Process contained", "pid 4: frozen", "Resolved")]
+    public void A_finding_is_Resolved_in_OCSF_only_when_something_was_done(string trigger, string message, string status)
+    {
+        var line = new OcsfFormatter(Host, "1.0").Format(new BruceEDR.Telemetry.BruceEvent
+        {
+            Level = "ACTION", Category = "response", Trigger = trigger, Message = message, TimeUtc = DateTime.UnixEpoch,
+        });
+        using var doc = JsonDocument.Parse(line);
+        Assert.Equal(status, doc.RootElement.GetProperty("status").GetString());
+    }
+
     [Fact]
     public void The_Committed_Samples_Are_What_The_Code_Emits()
     {

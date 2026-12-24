@@ -127,7 +127,8 @@ public sealed class ScoutStepRow : ScoutObservable
     public ScoutStepRow(ScoutStepConfig c)
     {
         _id = c.Id ?? "";
-        _action = c.Action ?? "";
+        // The engine takes any capitals ("poweroff"), so the screen must know the action too; a word it does not know stays as typed.
+        _action = ScoutValidation.CanonicalAction(c.Action) is { Length: > 0 } known ? known : c.Action ?? "";
         _after = c.AfterSeconds;
         _offsetText = ScoutTime.Format(c.AfterSeconds);
         _stopOnFailure = c.StopOnFailure;
@@ -138,7 +139,7 @@ public sealed class ScoutStepRow : ScoutObservable
         _allowPhysical = c.AllowOnPhysicalHost;
         _recordCache = c.RecordCache;
         _maxMegabytes = c.MaxMegabytes;
-        _sessions = c.Sessions;
+        _sessions = ScoutSessions.Values.FirstOrDefault(v => string.Equals(v, c.Sessions?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? c.Sessions;
         _command = c.Command;
         _arguments = c.Arguments;
         _timeoutSeconds = c.TimeoutSeconds;
@@ -718,7 +719,7 @@ public sealed class ScoutRuleRow : ScoutObservable
     {
         _id = c.Id ?? "";
         _note = c.Note ?? "";
-        _mode = c.Mode ?? ScoutModes.DryRun;
+        _mode = ScoutValidation.CanonicalMode(c.Mode, c.Mode ?? ScoutModes.DryRun);   // the engine takes any capitals
         _powerOffOnRunning = c.PowerOffOnRunningMatch;
         _bootLoopLimit = c.BootLoopLimit;
         if (!InBootLoopRange(_bootLoopLimit))
@@ -887,13 +888,14 @@ public sealed class ScoutRuleRow : ScoutObservable
     public bool HasImmediatePowerOff => Steps.Any(s => s.IsImmediatePowerOff);
 
     /// <summary>
-    /// Everything that decides what an armed rule would do: its names and its steps in run order. A rule already armed on disk
-    /// with the same content needs no new confirmation; any other change to an armed rule does.
+    /// Everything that decides what an armed rule would do: its id, its names and its steps in run order. A rule already armed on disk
+    /// with the same content needs no new confirmation; any other change to an armed rule does. The id counts because the engine
+    /// knows a rule by it: under a new one it acts at once on programs already running, and a held-back power-off no longer applies.
     /// </summary>
     public string ArmSignature()
     {
         var c = ToConfig();
-        c.Id = "";
+        c.Id = (c.Id ?? "").Trim().ToLowerInvariant();
         c.Note = "";
         c.Mode = ScoutModes.Armed;
         c.Names = c.Names.Select(n => n.ToLowerInvariant()).OrderBy(n => n, StringComparer.Ordinal).ToArray();

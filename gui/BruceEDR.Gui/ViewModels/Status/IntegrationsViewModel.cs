@@ -21,6 +21,12 @@ public sealed record IntegrationsFacts
     /// <summary>An engine is running in this app; its live state is in the facts.</summary>
     public bool EngineRunning { get; init; }
     public IntegrationsConfig Integrations { get; init; } = new();
+    /// <summary>
+    /// <c>integrations.scan</c> as the file has it, which is what the switches edit; null when it is the same object as
+    /// <see cref="Integrations"/>. A running engine takes a saved file over only at the end of its reload, so showing the
+    /// engine's copy right after a save put the old switches back.
+    /// </summary>
+    public ScanConfig? ScanInFile { get; init; }
     public TelemetryConfig Telemetry { get; init; } = new();
     /// <summary>The installed security products; null when detection is switched off in the config.</summary>
     public SecurityProductReport? Products { get; init; }
@@ -440,7 +446,23 @@ public sealed class IntegrationsViewModel : ScoutObservable
     public bool UseDefender { get => _useDefender; set { if (Set(ref _useDefender, value)) SwitchEdited(); } }
 
     private int _detectedScore;
-    public int DetectedScore { get => _detectedScore; set { if (Set(ref _detectedScore, value)) SwitchEdited(); } }
+    public int DetectedScore
+    {
+        get => _detectedScore;
+        set
+        {
+            _scoreTyped.Forget();
+            if (Set(ref _detectedScore, value)) SwitchEdited();
+            OnPropertyChanged(nameof(DetectedScoreText));
+        }
+    }
+    private readonly TypedNumber _scoreTyped = new();
+    /// <summary>The points box.</summary>
+    public string DetectedScoreText
+    {
+        get => _scoreTyped.Text(_detectedScore);
+        set { if (_scoreTyped.Take(value, out int points)) DetectedScore = points; else SwitchEdited(); }
+    }
 
     private void SwitchEdited()
     {
@@ -471,7 +493,7 @@ public sealed class IntegrationsViewModel : ScoutObservable
         _applying = true;
         try
         {
-            var scan = f.Integrations.Scan;
+            var scan = f.ScanInFile ?? f.Integrations.Scan;
             OnVerdict = scan.ScansOnVerdict;
             UseAmsi = scan.UseAmsi;
             UseDefender = scan.UseDefender;
@@ -484,6 +506,12 @@ public sealed class IntegrationsViewModel : ScoutObservable
     public async Task SaveScanAsync()
     {
         if (!CanSaveScan) return;
+        if (_scoreTyped.Problem("Points for a detection") is { } typed)
+        {
+            ScanSaveFailed = true;
+            ScanSaveMessage = "Not saved. " + typed;
+            return;
+        }
         if (DetectedScore < ConfigLimits.Score.Min || DetectedScore > ConfigLimits.Score.Max)
         {
             ScanSaveFailed = true;

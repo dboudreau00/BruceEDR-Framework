@@ -64,6 +64,7 @@ public sealed class ProcessDetail
 public sealed class ProcessMapViewModel : ViewModelBase
 {
     private readonly ActivityHub _hub;
+    private readonly SourceWatch _source = new(0);
     private readonly HashSet<string> _collapsed = new();
     private readonly HashSet<string> _expanded = new();
     private readonly DispatcherTimer _debounce;
@@ -246,8 +247,9 @@ public sealed class ProcessMapViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(HasData));
         OnPropertyChanged(nameof(CanScrub));
-        if (!CanScrub && !AtNow) { StopPlay(); _scrub = ScrubMax; OnPropertyChanged(nameof(ScrubValue)); OnPropertyChanged(nameof(AtNow)); OnPropertyChanged(nameof(ScrubLabel)); }
-        if (_hub.IsViewing) { _collapsed.Clear(); _expanded.Clear(); }
+        bool otherRun = _source.Changed(_hub.SourceId);
+        if (otherRun) { _collapsed.Clear(); _expanded.Clear(); SelectedKey = null; }
+        if ((otherRun || !CanScrub) && !AtNow) { StopPlay(); _scrub = ScrubMax; OnPropertyChanged(nameof(ScrubValue)); OnPropertyChanged(nameof(AtNow)); OnPropertyChanged(nameof(ScrubLabel)); }
         if (!_viewActive) { _dirty = true; return; }
         Rebuild();
     }

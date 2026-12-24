@@ -1,3 +1,4 @@
+using System.Text;
 using BruceEDR.Configuration;
 using BruceEDR.Hosting;
 
@@ -32,7 +33,16 @@ public static class ScoutUnlockCommand
         }
         var service = ScoutService.Offline(configPath, paths ?? ScoutPaths.Machine, Handler(actuators ?? WindowsScoutActuators.ForOfflineUse()), factor, via);
         string secret;
-        if (passwordFromInput) secret = input.ReadLine() ?? "";
+        if (passwordFromInput)
+        {
+            // The console's own reader decodes with the console's code page; the desktop app sends UTF-8 (CompanionPassThrough.StartInfo).
+            if (ReferenceEquals(input, Console.In))
+            {
+                using var raw = Console.OpenStandardInput();
+                secret = ReadPasswordLine(raw, Console.InputEncoding);
+            }
+            else secret = input.ReadLine() ?? "";
+        }
         else
         {
             var status = service.Status();
@@ -55,5 +65,20 @@ public static class ScoutUnlockCommand
         var r = service.Unlock(secret);
         output.WriteLine(r.Message);
         return r.Ok ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The first line of <paramref name="input"/>, read as UTF-8, which is what the desktop app and the core's console send. A line that is
+    /// not valid UTF-8 was piped in by hand from a prompt, so it is read in <paramref name="consoleEncoding"/> as before.
+    /// </summary>
+    internal static string ReadPasswordLine(Stream input, Encoding consoleEncoding)
+    {
+        var line = new List<byte>();
+        for (int b; line.Count < 64 * 1024 && (b = input.ReadByte()) >= 0 && b != '\n';) line.Add((byte)b);
+        if (line.Count > 0 && line[^1] == '\r') line.RemoveAt(line.Count - 1);
+        var bytes = line.ToArray();
+        int start = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+        try { return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes, start, bytes.Length - start); }
+        catch (DecoderFallbackException) { return consoleEncoding.GetString(bytes); }
     }
 }

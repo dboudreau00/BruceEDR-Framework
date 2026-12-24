@@ -564,7 +564,7 @@
 
                     <Border Style="{StaticResource Metric.Sep}"/>
                     <TextBlock Text="IOCS" Style="{StaticResource Metric.Label}"/>
-                    <TextBlock Text="{Binding IndicatorCount}" Style="{StaticResource Metric.Value}"/>
+                    <TextBlock Text="{Binding IndicatorText}" Style="{StaticResource Metric.Value}"/>
 
                     <!-- Dropped telemetry is a detection gap, not a performance note -->
                     <StackPanel Orientation="Horizontal"
@@ -593,7 +593,7 @@
                             VerticalAlignment="Center" Command="{Binding StopCommand}"
                             ToolTip="Stop and return to set-up"
                             Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}"/>
-                    <Button Content="Set up and start" Style="{StaticResource Btn.Primary}" Padding="10,2" FontSize="11"
+                    <Button Content="{Binding Idle.SetUpLabel}" AutomationProperties.Name="{Binding Idle.SetUpLabel}" Style="{StaticResource Btn.SetUp}" Padding="10,2" FontSize="11"
                             VerticalAlignment="Center" Command="{Binding OpenSetupCommand}"
                             Visibility="{Binding ShowStartPrompt, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>

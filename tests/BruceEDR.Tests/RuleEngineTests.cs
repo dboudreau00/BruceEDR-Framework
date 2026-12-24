@@ -586,6 +586,67 @@ public class RuleEngineTests
             "with a justification:\n  " + string.Join("\n  ", overreaching));
     }
 
+    /// <summary>
+    /// Rules that count again for a second file, name or script and so can reach the contain line (80) on that one kind of
+    /// evidence. Each is here because a repeat of it is more evidence; one that is only ever weak evidence sets oncePerProcess.
+    /// </summary>
+    private static readonly HashSet<string> MayContainByRepeating = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "amsi-bypass-attempt",
+        "amsi-inmemory-execution-apis",
+        "anonymous-file-drop-service",
+        "appinit-dll-write",
+        "cloud-storage-upload-from-script",
+        "dns-hex-chunk-exfiltration",
+        "ifeo-debugger-write",
+        "keylogging-api-in-script",
+        "named-pipe-c2-default",
+        "named-pipe-remote-exec-service",
+        "paste-service-contact",
+        "run-key-write-from-lolbin",
+        "scheduled-task-xml-drop",
+        "service-imagepath-write",
+        "startup-folder-drop",
+        "tor-onion-resolution",
+        "winlogon-hook-write"
+    };
+
+    [Fact]
+    public void Only_Explicitly_Sanctioned_Rules_Can_Contain_By_Repeating()
+    {
+        var dir = ShippedRulesDirectory();
+        if (dir is null) return;
+
+        var repeating = RuleEngine.LoadDirectory(dir).Rules
+            .Where(r => r.Enabled && !r.OncePerProcess && r.Score * 3 >= 80 && r.Score < 80).Select(r => r.Id).ToArray();
+        Assert.Equal(MayContainByRepeating.OrderBy(i => i, StringComparer.Ordinal), repeating.OrderBy(i => i, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void The_Readme_States_The_Default_Of_OncePerProcess_That_The_Loader_Uses()
+    {
+        var rule = Assert.Single(RuleEngine.ParseJson(
+            "{ \"id\": \"x\", \"title\": \"t\", \"score\": 10, \"kinds\": [\"FileCreate\"], \"detection\": [{ \"all\": [{ \"field\": \"fileName\", \"op\": \"equals\", \"value\": \"a\" }] }] }", "x.json").Rules);
+        string line = File.ReadLines(TeachingFixtures.RepoFile("rules", "detection", "README.md")).Single(l => l.StartsWith("| `oncePerProcess`", StringComparison.Ordinal));
+        Assert.Contains($"Defaults to `{(rule.OncePerProcess ? "true" : "false")}`", line);
+    }
+
+    [Fact]
+    public void The_trusted_field_is_false_until_the_warn_line_as_the_readme_says()
+    {
+        var set = RuleEngine.ParseJson("{ \"id\": \"x\", \"title\": \"t\", \"score\": 30, \"oncePerProcess\": false, \"kinds\": [\"FileCreate\"], \"detection\": [{ " +
+            "\"all\": [{ \"field\": \"fileExtension\", \"op\": \"equals\", \"value\": \".pay\" }], \"none\": [{ \"field\": \"trusted\", \"op\": \"equals\", \"value\": \"true\" }] }] }", "x.json");
+        var engine = new DetectionEngine(new EngineOptions { WarnThreshold = 50, QuarantineThreshold = 80 }, _ => true, new EngineDependencies { Rules = new RuleEngine(set) });
+        var scores = new List<int>();
+        engine.Ingest(new Signal { Kind = SignalKind.ProcessStart, Pid = 7, ParentPid = 1, ProcessName = "report.exe", ImagePath = @"C:\Tools\report.exe" });
+        foreach (string file in new[] { "a", "b", "c" })
+        {
+            engine.Ingest(new Signal { Kind = SignalKind.FileCreate, Pid = 7, FilePath = @"C:\Work\" + file + ".pay", Detail = "create" });
+            scores.Add(engine.SnapshotOne(7)!.Score);
+        }
+        Assert.Equal(new[] { 30, 60, 60 }, scores);
+    }
+
     [Fact]
     public void No_Shipped_Rule_Scores_Absurdly_High()
     {

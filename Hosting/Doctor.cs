@@ -2,6 +2,7 @@ using BruceEDR.Api;
 using BruceEDR.Companions;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
+using BruceEDR.Detection;
 using BruceEDR.Monitoring;
 using BruceEDR.Security;
 using BruceEDR.Telemetry;
@@ -68,6 +69,9 @@ public sealed class DoctorContext
     public string Resolve(string path)
         => string.IsNullOrWhiteSpace(path) ? InstallDirectory
             : Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(InstallDirectory, path));
+
+    /// <summary>True for a relative path that leads out of the install folder. The agent refuses such a folder, found or not.</summary>
+    public bool LeavesInstallFolder(string path) => PolicyRefusals.LeavesFolder(InstallDirectory, path);
 }
 
 /// <summary>The state of a Windows service or driver, as far as the doctor cares.</summary>
@@ -89,6 +93,8 @@ public interface IDoctorSystem
     bool DirectoryExists(string path);
     /// <summary>Who else can change the file, or create files in the folder: null when only SYSTEM and administrators can.</summary>
     string? WriteRisk(string path);
+    /// <summary>The link (junction or symbolic link) the path goes through, or null: the agent refuses a config reached through one.</summary>
+    string? FindLink(string path);
     /// <summary>Free bytes on the drive that holds <paramref name="path"/>; null when it cannot be read.</summary>
     long? FreeBytes(string path);
     DoctorServiceState Service(string name);
@@ -357,17 +363,34 @@ internal sealed class ConfigCheck : IDoctorCheck
             yield break;
         }
 
-        var issues = c.Config.Issues;
+        // Errors first: the list is cut, and an unusable value must not hide behind ten unknown keys.
+        var issues = c.Config.Issues.OrderByDescending(i => i.IsError).ToList();
         foreach (var issue in issues.Take(10))
             yield return issue.IsError
                 ? DoctorFinding.Problem("Config: " + issue.Message, "Correct that setting in bruce.config.json, then run BruceEDR.exe --selftest.")
                 : DoctorFinding.Warning("Config: " + issue.Message, "Correct or remove that setting in bruce.config.json.");
         if (issues.Count > 10)
-            yield return DoctorFinding.Warning($"Config: {issues.Count - 10} more finding(s).", "Run BruceEDR.exe --selftest for the full list.");
-        if (issues.Count == 0)
+        {
+            string more = $"Config: {issues.Count - 10} more finding(s).";
+            const string full = "Run BruceEDR.exe --selftest for the full list.";
+            yield return issues[10].IsError ? DoctorFinding.Problem(more, full) : DoctorFinding.Warning(more, full);
+        }
+
+        // What the loader accepts and the engine then throws away: a watchlist entry, an exception, the playbook.
+        var refused = PolicyRefusals.Of(c.Config, c.InstallDirectory, DetectionExceptionList.AdminOnly);
+        foreach (var (text, builtInPlaybook) in refused)
+            yield return builtInPlaybook && c.Config.Response.IsEnforcing
+                ? DoctorFinding.Problem("Config: " + text + ". The built-in playbook, which suspends, blocks and ends processes, would act instead.",
+                    "Correct response.playbookPath or the playbook file.")
+                : DoctorFinding.Warning("Config: " + text, "Correct or remove it in bruce.config.json.");
+        if (issues.Count == 0 && refused.Count == 0)
             yield return DoctorFinding.Ok($"{c.ConfigPath} loads without a finding.");
 
-        if (c.System.WriteRisk(c.ConfigPath) is { } risk)
+        if (c.System.FindLink(c.ConfigPath) is { } link)
+            yield return DoctorFinding.Problem(
+                $"The config file is reached through a link ({link}), so the service, --console and the desktop app's Start all refuse it.",
+                "Use a plain file in a plain folder: copy the config to where the link leads from, or name the real path after --config.");
+        else if (c.System.WriteRisk(c.ConfigPath) is { } risk)
             yield return DoctorFinding.Problem(
                 $"The config file is not admin-only: {risk}. Whoever can change it can switch BruceEDR off, so the service, --console and the desktop app's Start all refuse it.",
                 $"From an administrator prompt: icacls \"{c.ConfigPath}\" /setowner *S-1-5-32-544   then   " +
@@ -431,7 +454,11 @@ internal sealed class FoldersCheck : IDoctorCheck
             yield return DoctorFinding.Ok($"Only administrators can change the install folder {c.InstallDirectory}.");
 
         var d = c.Config.Detection;
-        if (d.EnableRuleEngine)
+        if (d.EnableRuleEngine && c.LeavesInstallFolder(d.RulesPath))
+            yield return DoctorFinding.Problem(
+                $"detection.rulesPath '{d.RulesPath}' resolves outside the agent directory, so BruceEDR refuses it and only the built-in checks run.",
+                "Name the folder by its full path, or set detection.rulesPath back to rules/detection.");
+        else if (d.EnableRuleEngine)
         {
             string rules = c.Resolve(d.RulesPath);
             yield return sys.DirectoryExists(rules)
@@ -449,7 +476,12 @@ internal sealed class FoldersCheck : IDoctorCheck
                         @"Keep the rule packs where only administrators can write: the rules\detection folder of a BruceEDR installed under C:\Program Files (the MSI puts it there), or take the write permission away from that folder for everyone but SYSTEM and Administrators, or set detection.rulesPath back to rules/detection.")
                     : DoctorFinding.Ok($"Only SYSTEM and administrators can change the rule packs folder {rules}.");
         }
-        if (!string.IsNullOrWhiteSpace(c.Config.Response.SafeProcessesPath))
+        if (c.LeavesInstallFolder(c.Config.Response.SafeProcessesPath))
+            yield return DoctorFinding.Warning(
+                $"response.safeProcessesPath '{c.Config.Response.SafeProcessesPath}' resolves outside the agent directory, so BruceEDR refuses it: " +
+                "no program on those lists is kept from containment.",
+                "Name the folder by its full path, or set response.safeProcessesPath back to safe-processes.");
+        else if (!string.IsNullOrWhiteSpace(c.Config.Response.SafeProcessesPath))
         {
             string safe = c.Resolve(c.Config.Response.SafeProcessesPath);
             yield return sys.DirectoryExists(safe)
@@ -515,6 +547,14 @@ internal sealed class SigmaRulesCheck : IDoctorCheck
         {
             yield return DoctorFinding.Info("Sigma rules are turned off: detection.sigmaRulesPath is empty.",
                 "Set it to rules/sigma to run the Sigma rules beside the rule packs (docs/DETECTION_LAB.md).");
+            yield break;
+        }
+
+        if (c.LeavesInstallFolder(d.SigmaRulesPath))
+        {
+            yield return DoctorFinding.Warning(
+                $"detection.sigmaRulesPath '{d.SigmaRulesPath}' resolves outside the agent directory, so BruceEDR refuses it and no Sigma rule runs.",
+                "Name the folder by its full path, or set detection.sigmaRulesPath back to rules/sigma.");
             yield break;
         }
 
@@ -652,6 +692,10 @@ internal sealed class EtwCheck : IDoctorCheck
         "BruceEDR-Kernel", "BruceEDR-Dns", "BruceEDR-Registry", "BruceEDR-ProcAccess", "BruceEDR-Amsi"
     };
 
+    /// <summary>What is not watched without each of <see cref="Sessions"/>, in the same order.</summary>
+    private static readonly string[] Sees =
+        { "file, image-load and network activity", "DNS lookups", "registry changes", "one process opening another", "script content (AMSI)" };
+
     public string Title => "Event tracing (ETW)";
 
     public IEnumerable<DoctorFinding> Run(DoctorContext c)
@@ -674,7 +718,14 @@ internal sealed class EtwCheck : IDoctorCheck
         int needed = (c.Config.Detection.EnableExtendedMonitors ? Sessions.Length : 1) - ours.Count;
         int free = sys.EtwSessionLimit - running.Count;
 
-        if (ours.Count > 0)
+        // An engine goes on without a session that would not start, so a running one is only fine with every session it wants.
+        var missing = Sessions.Take(c.Config.Detection.EnableExtendedMonitors ? Sessions.Length : 1).Except(ours).ToList();
+        if (sys.EngineRunning && missing.Count > 0)
+            yield return DoctorFinding.Warning(
+                $"BruceEDR is monitoring with {ours.Count} of its {Sessions.Length} event tracing sessions running. Not seen: " +
+                string.Join("; ", missing.Select(m => $"{Sees[Array.IndexOf(Sessions, m)]} ({m})")) + ".",
+                "Read the 'limited monitoring' lines in the log, then restart monitoring. If monitoring started a moment ago, run this again.");
+        else if (ours.Count > 0)
             yield return sys.EngineRunning
                 ? DoctorFinding.Ok($"BruceEDR is monitoring with {ours.Count} of its {Sessions.Length} event tracing sessions running ({string.Join(", ", ours)}).")
                 : DoctorFinding.Info($"{ours.Count} BruceEDR event tracing session(s) are left over from an earlier run ({string.Join(", ", ours)}). The next start replaces them.");
@@ -743,7 +794,10 @@ internal sealed class OutputsCheck : IDoctorCheck
         var t = c.Config.Telemetry;
         string log = c.Resolve(t.JsonlPath);
         string? folder = Path.GetDirectoryName(log);
-        yield return !string.IsNullOrEmpty(folder) && !c.System.DirectoryExists(folder)
+        yield return string.IsNullOrWhiteSpace(t.JsonlPath) || c.System.DirectoryExists(log)
+            ? DoctorFinding.Problem("telemetry.jsonlPath names no file, so no incident is written and the app cannot show what the service finds.",
+                "Set telemetry.jsonlPath back to incidents.jsonl.")
+            : !string.IsNullOrEmpty(folder) && !c.System.DirectoryExists(folder)
             ? DoctorFinding.Warning($"The incident log {log} is in a folder that does not exist.", "Create the folder, or correct telemetry.jsonlPath.")
             : DoctorFinding.Ok($"Incidents are written to {log} (format: {t.Format}).");
 
@@ -906,7 +960,7 @@ internal sealed class ScoutCheck : IDoctorCheck
 
     public IEnumerable<DoctorFinding> Run(DoctorContext c)
     {
-        var scout = c.Config.Scout;
+        var scout = BruceEDR.Scout.ScoutShared.WithStarterRules(c.Config.Scout, BruceEDR.Scout.ScoutShared.InstallDirectory());
         string mode = (scout.Mode ?? "").Trim();
         int armed = scout.Rules.Count(r => string.Equals(r.Mode?.Trim(), ScoutModes.Armed, StringComparison.OrdinalIgnoreCase));
 
@@ -1123,6 +1177,11 @@ internal sealed class AvBridgeCheck : IDoctorCheck
             else if (!string.IsNullOrWhiteSpace(s.LastProblem))
                 yield return DoctorFinding.Warning($"The antivirus bridge is running but reports a problem: {s.LastProblem}",
                     "BruceEDR.AvBridge.exe --doctor says what to fix.");
+            // "Running" is about the bridge itself; what it says of each part tells whether what is switched on can be done.
+            else if ((virusTotal && PartSays(s, AvBridgeNotice.SamplesPart, "no usable key")) ||
+                     (i.Scan.ScansOnVerdict && PartSays(s, AvBridgeNotice.ScanPart, ", 0 scanner(s) can answer")))
+                yield return DoctorFinding.Warning($"The antivirus bridge is running, but something that is switched on cannot be done. {Describe(s)}",
+                    "BruceEDR.AvBridge.exe --doctor says why.");
             else
                 yield return DoctorFinding.Ok($"The antivirus bridge (version {s.Version}) is running and connected to the core. {Describe(s)}");
             yield break;
@@ -1150,6 +1209,9 @@ internal sealed class AvBridgeCheck : IDoctorCheck
             // Installed and stopped is started, not installed again.
             yield return DoctorFinding.Warning(text, bridge.Freshness == CompanionFreshness.Stale ? AvBridgeNotice.StartFix : AvBridgeNotice.Fix);
     }
+
+    private static bool PartSays(CompanionStatus s, string part, string words)
+        => AvBridgeNotice.Part(s.Detail, part)?.Contains(words, StringComparison.Ordinal) == true;
 
     private static string Describe(CompanionStatus s)
     {

@@ -8,10 +8,10 @@
 recorded attacks, work incidents against the clock and write your own detections.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-8B7CF6.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-3.11.2-8B7CF6.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.11.3-8B7CF6.svg)](CHANGELOG.md)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-1B1A2E.svg)](#install)
-[![Tests](https://img.shields.io/badge/tests-6580%20passing-3FA9B8.svg)](#verifying-a-build)
+[![Tests](https://img.shields.io/badge/tests-7238%20passing-3FA9B8.svg)](#verifying-a-build)
 [![Build warnings](https://img.shields.io/badge/build%20warnings-0-3FA9B8.svg)](#verifying-a-build)
 [![Rules](https://img.shields.io/badge/rules-80%20%2B%203%20Sigma-3FA9B8.svg)](#writing-detections)
 [![Replays](https://img.shields.io/badge/replay%20scenarios-32-3FA9B8.svg)](#verifying-a-build)
@@ -189,7 +189,7 @@ The core runs monitoring, detection, response and replay. The desktop app works 
 | AvBridge | `BruceEDRAvBridge` | Antivirus scans, Defender events and optional VirusTotal access. |
 
 Companions talk to the core over the local named pipe `\\.\pipe\BruceEDR.Companions`; the control API can stay
-off. The installer defaults to Core on new PCs and selects all three companions on an upgrade from 3.8. See
+off. On a new PC the installer selects Core and the antivirus bridge, and on an upgrade from 3.8 all three companions. See
 [`docs/COMPANIONS.md`](docs/COMPANIONS.md).
 
 ## Quick start
@@ -244,7 +244,8 @@ Every finding comes with its fix. Exit code 0 is ready, 1 is ready with warnings
 <sub><b>Set up BruceEDR</b>: start with observation, choose Monitor only or Enforce, or replay a recorded attack. This shot shows the notice the app gives when the service is already monitoring.</sub>
 </div>
 
-The app opens on the **set-up screen** and only goes live when you press **Start monitoring**.
+The app opens on the **set-up screen** and only goes live when you press **Start monitoring**. While the BruceEDR
+service already monitors the PC, it opens on the **Dashboard** instead.
 
 1. **Replay a recorded attack** on the same screen. It runs a shipped trace through the real engine with no
    monitors and every action off, in about twenty seconds.
@@ -259,8 +260,10 @@ The app opens on the **set-up screen** and only goes live when you press **Start
 - Developer and gaming PCs run plenty of unsigned software, and it can score high. For a program you trust, select
   it on the Dashboard and press **Allow** (also on the row's right-click menu). For a script host such as PowerShell,
   Allow is refused, because it would cover every script; use **Stop one rule for this program**, which turns off one
-  rule for that program, narrowed to what starts it, and keeps every other rule watching. A program in a folder you
-  can write is allowed by its path and publisher, so its updates stay allowed. **Mark reviewed (false positive)**
+  rule for that program, narrowed to what starts it, and keeps every other rule watching. A signed program in a folder you
+  can write is allowed by its path and publisher, so its updates stay allowed; an unsigned one there by the SHA-256 of its file.
+  A program whose folder carries a version number (Discord, Slack) needs allowing again after an update. An unsigned program over
+  64 MB in such a folder cannot be allowed, because BruceEDR does not hash files that large. **Mark reviewed (false positive)**
   takes a row off the list without changing any rule. Everything you allow or except is listed, and can be undone,
   on the **Watchlist and exceptions** page.
 - **Set up again** puts the mode, profile, scores and trusted publishers back to a fresh install's, after copying
@@ -297,8 +300,11 @@ then, as Administrator:
 
 The service runs whatever `response.mode` the config says, so it is monitor-only unless you chose enforce.
 Upgrading or uninstalling with the MSI removes the service first. An upgrade of an install that had the service then puts it
-back, with its watchdog task, from the new files and starts it on your config; the finish page says so. While the
-service runs, the app's own Start is refused (one engine per PC) and the set-up screen says so. The app then follows
+back, with its watchdog task, from the new files and starts it on your config; the finish page says so. A service installed with
+`--install --config <path>` is put back on that file. An older version noted no such path, so after an upgrade from one, run that
+command once more; `--install` without `--config` then keeps the path the service is registered with. While the
+service runs, the app opens on the Dashboard, its own Start is refused (one engine per PC) and the set-up screen says
+so. The app then follows
 the service instead: its detections fill the Dashboard and Live events and raise notifications, and Allow, Stop one
 rule and Mark reviewed work as usual (Suspend, Release and End belong to the service). **Monitor even when this app is
 closed**, on the set-up screen and in Settings, installs the service from the app. To run the engine in the app
@@ -308,8 +314,10 @@ Administrator).
 ### Firewall rules and suspended processes outlive the agent
 
 An enforce-mode containment adds an outbound Windows Firewall block keyed to the process's image path, and it stays
-after BruceEDR exits. So does a suspended process: it stays frozen. **Release** in the app (or `resume` in the
-console) removes its block and lets it run. To remove every rule BruceEDR created, lift host isolation if BruceEDR
+after BruceEDR exits. An installed, signed program gets no block when its process could be frozen, because the block
+would cut it off for every user of the PC. A suspended process stays frozen as well. **Release** in the app (or
+`resume` in the console) removes its block and lets it run, and says so when another contained process of the same
+program still keeps it offline. To remove every rule BruceEDR created, lift host isolation if BruceEDR
 applied it, and resume every process BruceEDR suspended:
 
 ```bash
@@ -358,7 +366,7 @@ Rules describe *behaviour*. When you already know the *identity* of what you are
 
 Match on **name**, **path**, **hash** or **cmdline** (names and paths take `*` and `?` globs); act with
 **quarantine** (the config's name for *contain on sight*: it contains the process, it does not move a file into
-the vault), **warn**, **score** or **allow**.
+the vault; in monitor mode, the default, it is only reported as *would contain*), **warn**, **score** or **allow**.
 
 - **A `quarantine` entry outranks a valid Authenticode signature.** If you named the binary by hand, "but it's
   signed" is not a defence.
@@ -371,7 +379,8 @@ the vault), **warn**, **score** or **allow**.
 - **An exception** (`detection.exceptions`) stops one rule, by the id its reasons show, for one program, and every
   other rule keeps watching it: `{ "rule": "builtin-beacon", "path": "C:\\Program Files\\Vendor\\agent.exe" }`.
   A program in a folder a standard user can write also needs its `signer` or `sha256`, and a script host also needs
-  its `parent` program or a `commandLineContains` part. An entry that names too little is skipped, and the log says why.
+  its `parent` program or a `commandLineContains` part. A parent in a folder a standard user can write also needs its
+  `parentSigner`. An entry that names too little is skipped, and the log says why.
 
 Entries are validated one by one (a pattern matching everything is rejected) and hot-reloaded: saving arms them in
 about a second.
@@ -427,7 +436,7 @@ undo a lockdown.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every detection scenario.
 As of this commit:
 
-- **6,580 tests passing**, 0 skipped
+- **7,238 tests passing**, 0 skipped
 - **0 build warnings**
 - 80 pack rules and 3 example Sigma rules loaded
 - 32/32 replay scenarios passing: 23 education incidents, 5 rule challenge replays and 4 others
@@ -449,9 +458,12 @@ Where a technique is evadable, the code says so in a comment. A security tool th
 one that admits its edges.
 
 - **Audit log integrity.** Records form a keyed HMAC-SHA256 hash chain with a head-anchor, so edits, reordering,
-  interior deletion and tail truncation are detectable. The key lives on disk next to the log, so **protect the
-  audit directory with an admin-only ACL**. It does *not* defeat a same-privilege attacker who can read the key;
+  interior deletion and tail truncation are detectable. The key lives on disk next to the log; BruceEDR makes
+  both readable for SYSTEM and administrators only. It does *not* defeat a same-privilege attacker who can read the key;
   for that, forward every event off the machine to an append-only SIEM and reconcile against that remote head.
+- **An elevated program keeps the environment of the user who started it.** BruceEDR's programs switch .NET startup hooks
+  off, but the .NET profiler variables (`CORECLR_ENABLE_PROFILING`) cannot be switched off by a program: code that already runs
+  as you can set them and wait for you to open the desktop app as administrator. The services are not affected.
 - **The quarantine vault has the same shape of caveat.** AES-256-GCM at rest stops a quarantined payload from
   being run again or detected again as live, and the key sits beside the data: it defeats accident and
   opportunism, not an attacker who already owns the host at your privilege.
@@ -460,8 +472,10 @@ one that admits its edges.
 - **`kernelBlocking: true` refuses guarded stores to everything not trusted for them.** Per-user installs (Discord,
   a per-user Chrome) lose their own stores unless exempted, and helpers such as backup agents need adding. The
   driver has been tested in lab VMs only and is signed with a lab certificate. See the driver README.
-- **Host isolation can lock you out.** `isolate` blocks all traffic except `response.isolationAllowlist`; with an
-  empty list you lose any remote session. Playbooks need a second opt-in (`response.allowPlaybookIsolation`).
+- **Host isolation can lock you out, and it is no seal.** `isolate` blocks the traffic no allow rule covers, except to
+  `response.isolationAllowlist`. Programs with an allow rule of their own and connections already open keep their
+  network. It is refused while the list is empty, and where Group Policy ignores local firewall rules. Playbooks need
+  a second opt-in (`response.allowPlaybookIsolation`).
 - **Beacon detection is evadable** by a widely randomised sleep, and a beacon slower than the observation window is
   invisible. **DGA scoring has real false positives** on CDN and cloud hostnames. Both score; neither convicts.
 - **Ransomware is seen by what it renames, not by what it writes.** The mass-rename check scores a program that
@@ -481,12 +495,15 @@ one that admits its edges.
   scored.
 - **The neutral profile's own-folder exemption is by name.** A stealer that names itself after the folder it reads
   is excused for that folder. A program reading a browser's or another app's folder is still flagged.
-- **Archive quarantine for ETW-detected files.** ETW reports `\Device\HarddiskVolumeN\...` paths that `System.IO`
-  cannot open, so the move-to-vault step does nothing for those (suspend and firewall containment still apply).
+- **Files on a volume without a drive letter.** Windows reports them under `\Device\HarddiskVolumeN\...`, which BruceEDR
+  cannot open, so such a program is not hashed or scanned and its archives are not moved to the vault (behaviour rules,
+  suspend and firewall containment still apply). A USB stick or disc image that gets a letter is followed within seconds.
+- **A false positive can move a file.** In enforce mode the archive a flagged program staged is moved into the vault.
+  `BruceEDR.exe --vault restore <id>` puts it back.
 - **Incident triage sends incident data to the provider you chose**, and only once a key is saved and an answer is
-  asked for. Redaction (on by default) is pattern-based, so a command line can still carry a host name or a share
-  path. The key is DPAPI-encrypted for your Windows account. The explanation can be wrong; the log lines beside it
-  are the record.
+  asked for. Redaction (on by default) is pattern-based, so a command line can still carry a host name, a share
+  path, or a password typed as a bare argument that no switch or program name marks. The key is DPAPI-encrypted for
+  your Windows account. The explanation can be wrong; the log lines beside it are the record.
 - **The extended ETW monitors are best-effort.** Registry names from the kernel provider can be partial and the
   Kernel-Audit-API-Calls schema is undocumented, so each monitor degrades to a no-op rather than failing.
 

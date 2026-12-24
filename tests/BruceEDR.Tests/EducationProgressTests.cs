@@ -197,6 +197,7 @@ public sealed class EducationProgressTests : IDisposable
     [InlineData("{\"version\":1,\"lessons\":[{\"id\":\"..\\\\..\\\\evil\",\"answers\":[],\"right\":0,\"best\":0,\"passed\":false,\"at\":\"2026-12-17T10:30:15Z\"}],\"incidents\":[],\"modules\":[]}")]
     [InlineData("{\"version\":1,\"lessons\":[],\"incidents\":[],\"modules\":[{\"module\":\"wizard\",\"percent\":50,\"grade\":\"C\",\"at\":\"2026-12-17T10:30:15Z\"}]}")]
     [InlineData("{\"version\":1,\"lessons\":[],\"incidents\":[{\"number\":1,\"percent\":50,\"grade\":\"C\",\"at\":\"2026-12-17T10:30:15Z\"},{\"number\":1,\"percent\":60,\"grade\":\"C\",\"at\":\"2026-12-17T10:30:15Z\"}],\"modules\":[]}")]
+    [InlineData("{\"version\":1,\"lessons\":[{\"id\":\"\\ud83d\",\"answers\":[],\"right\":0,\"best\":0,\"passed\":false,\"at\":\"2026-12-17T10:30:15Z\"}],\"incidents\":[],\"modules\":[]}")]
     public void A_corrupt_or_unknown_file_is_kept_aside_the_progress_starts_empty_and_the_log_says_so(string content)
     {
         Directory.CreateDirectory(_folder);

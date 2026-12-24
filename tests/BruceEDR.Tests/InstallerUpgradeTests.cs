@@ -140,7 +140,8 @@ public class InstallerUpgradeTests
         Assert.Equal("ignore", Attr(action, "Return"));     // never fatal: the install command says what it could not do
 
         var set = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "RestoreBruceService");
-        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause", Attr(set, "Value").Replace("&quot;", "\""));
+        // after-upgrade: a service that had a config of its own keeps it (ServiceConfigTests).
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause --after-upgrade", Attr(set, "Value").Replace("&quot;", "\""));
         Assert.Equal("execute", Attr(set, "Sequence"));
 
         var step = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "RestoreBruceService");
@@ -162,7 +163,7 @@ public class InstallerUpgradeTests
         Assert.Equal("no", Attr(action, "Impersonate"));
         Assert.Equal("ignore", Attr(action, "Return"));
         var set = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "StopBruceForRepair");
-        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause", Attr(set, "Value").Replace("&quot;", "\""));
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause --remember-for-upgrade", Attr(set, "Value").Replace("&quot;", "\""));
         var step = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "StopBruceForRepair");
         Assert.Equal("RemoveFiles", Attr(step, "Before"));
         Assert.Equal("BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=\"ALL\"", Attr(step, "Condition").Replace("&quot;", "\""));
@@ -500,10 +501,10 @@ public class InstallerUpgradeTests
         // Repair only (the condition of StopBruceForRepair): an upgrade is a different rollback and is left as it was.
         Assert.Equal(Attr(actions.Single(c => Attr(c, "Action") == "StopBruceForRepair"), "Condition"), Attr(step, "Condition"));
         Assert.Equal(Attr(step, "Condition"), Attr(Set("RollbackRestoreBruceService"), "Condition"));
-        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause", Attr(Set("RollbackRestoreBruceService"), "Value").Replace("&quot;", "\""));
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause --remember-for-upgrade", Attr(Set("RollbackRestoreBruceService"), "Value").Replace("&quot;", "\""));
         // RollbackBruceRepair (create and start it again) is scheduled before StopBruceForRepair, so a rollback runs it after the files are back.
         Assert.Equal("StopBruceForRepair", Attr(actions.Single(c => Attr(c, "Action") == "RollbackBruceRepair"), "Before"));
-        Assert.Equal("--install --no-pause", Attr(Set("RollbackBruceRepair"), "Value").Replace("&quot;", "\"").Split("BruceEDR.exe\" ")[1]);
+        Assert.Equal("--install --no-pause --after-upgrade", Attr(Set("RollbackBruceRepair"), "Value").Replace("&quot;", "\"").Split("BruceEDR.exe\" ")[1]);
     }
 
     [Fact]

@@ -51,6 +51,7 @@ public sealed class FateChip : ViewModelBase
 public sealed class FileMapViewModel : ViewModelBase
 {
     private readonly ActivityHub _hub;
+    private readonly SourceWatch _source = new(0);
     private readonly HashSet<string> _expanded = new();
     private readonly HashSet<string> _folded = new();
     private readonly DispatcherTimer _debounce;
@@ -214,7 +215,11 @@ public sealed class FileMapViewModel : ViewModelBase
     {
         _snap = _hub.Snapshot;
         _snapUnsynced = true;
-        if (_hub.IsViewing) { _expanded.Clear(); _folded.Clear(); _focusId = 0; FocusName = ""; OnPropertyChanged(nameof(FocusId)); OnPropertyChanged(nameof(HasFocus)); }
+        if (_source.Changed(_hub.SourceId))
+        {
+            _expanded.Clear(); _folded.Clear(); _focusId = 0; FocusName = ""; SelectedKey = null;
+            OnPropertyChanged(nameof(FocusId)); OnPropertyChanged(nameof(HasFocus));
+        }
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(HasData));
         if (!_viewActive) { _dirty = true; return; }

@@ -26,6 +26,8 @@ public sealed class ForwarderOptions
     /// </summary>
     public TimeSpan ProblemLogFirst { get; init; } = TimeSpan.FromMinutes(1);
     public TimeSpan ProblemLogMax { get; init; } = TimeSpan.FromHours(1);
+    /// <summary>The first wait before an output that was not reached is tried again; it doubles up to a minute.</summary>
+    public TimeSpan RetryFirst { get; init; } = TimeSpan.FromSeconds(1);
     /// <summary>Test seam: the clock of that wait, in milliseconds. Null is the real one.</summary>
     public Func<long>? Millis { get; init; }
 }
@@ -83,6 +85,13 @@ public sealed class ForwarderCompanion : ICompanion
         _installDir = _o.InstallDirectory ?? ForwarderPaths.InstallDirectory();
         context.Hub.OnEvent = (_, e) => Handle(e);
         context.Hub.OnGap = OnGap;
+        context.Hub.OnCoreRestarted = (from, to) =>
+        {
+            string message = $"The core was restarted. The Forwarder had been handed every event before that, up to number {from - 1}, and none is missing: " +
+                             $"the core's numbers start again at {to + 1}.";
+            context.Log(message);
+            context.Hub.SendEvent(new BruceEvent { Level = "INFO", Category = "system", Process = "BruceEDR.Forwarder.exe", Trigger = "core restarted", Message = message });
+        };
         context.Hub.OnRefused = r => context.Log($"the core did not take something this program sent ({r.For}): {r.Reason}");
 
         Reload(first: true);
@@ -123,9 +132,13 @@ public sealed class ForwarderCompanion : ICompanion
         var outputs = _current;
         ctx?.Count("received");
         if (outputs is null) { ctx?.Count("notSent"); return; }
-        outputs.Syslog?.Emit(e);
-        outputs.Webhook?.Emit(e);
+        // After a time away thousands of events come at once, faster than any server takes them. The core keeps the rest meanwhile, and
+        // disconnects a reader only after 10 seconds, so waiting for room here loses nothing.
+        outputs.Syslog?.Emit(e, WaitForRoom);
+        outputs.Webhook?.Emit(e, WaitForRoom);
     }
+
+    private static readonly TimeSpan WaitForRoom = TimeSpan.FromSeconds(4);
 
     private void OnGap(long from, long to)
     {
@@ -158,18 +171,7 @@ public sealed class ForwarderCompanion : ICompanion
     }
 
     /// <summary>The config the way the core loads it, refused when a standard user could have changed it (the service runs as SYSTEM).</summary>
-    private BruceConfig? LoadConfig(out string? problem)
-    {
-        var ctx = _ctx!;
-        if (_o.ConfigWriteRisk is null) return ctx.LoadConfig(out problem);
-        problem = null;
-        try
-        {
-            if (ConfigLoader.TrustProblem(ctx.ConfigPath, _o.ConfigWriteRisk) is { } trust) { problem = trust; return null; }
-            return ConfigLoader.Load(ctx.ConfigPath, m => ctx.Log("config: " + m));
-        }
-        catch (Exception ex) { problem = $"{ex.GetType().Name}: {ex.Message}"; return null; }
-    }
+    private BruceConfig? LoadConfig(out string? problem) => _ctx!.LoadConfig(out problem, reload: _current is not null, _o.ConfigWriteRisk);
 
     private void Tick()
     {
@@ -214,7 +216,7 @@ public sealed class ForwarderCompanion : ICompanion
         {
             var changed = OutputSinks.RestartRequiredChanges(old.Config, t);
             ctx.Log($"the config changed; outputs rebuilt: {what}" + (changed.Count > 0 ? $" (changed: {string.Join(", ", changed)})" : ""));
-            Retire(old);
+            Retire(old, built);
         }
     }
 
@@ -258,11 +260,16 @@ public sealed class ForwarderCompanion : ICompanion
             : string.Join(", ", parts) + $"; format {o.Format}";
     }
 
-    /// <summary>Drains the sinks (the same three seconds as before) and keeps their counts in the totals that survive a rebuild.</summary>
-    private void Retire(Outputs o)
+    /// <summary>
+    /// Drains the sinks (the same three seconds as before) and keeps their counts in the totals that survive a rebuild. What waits goes to
+    /// the output that takes over: a wrong server name is put right while its events wait.
+    /// </summary>
+    private void Retire(Outputs o, Outputs? next = null)
     {
         foreach (var (kind, sink) in Sinks(o))
         {
+            foreach (var (nextKind, successor) in Sinks(next))
+                if (nextKind == kind) sink.HandOver(successor);
             try { sink.Dispose(); } catch { }
             if (sink.ShutdownWarning is { } warning)
             {
@@ -293,6 +300,7 @@ public sealed class ForwarderCompanion : ICompanion
     private void Watch(AsyncSinkBase sink)
     {
         var ctx = _ctx!;
+        sink.RetryFirst = _o.RetryFirst;
         sink.Health.Changed = (h, error) => ThreadPool.QueueUserWorkItem(_ =>
         {
             if (error is null)

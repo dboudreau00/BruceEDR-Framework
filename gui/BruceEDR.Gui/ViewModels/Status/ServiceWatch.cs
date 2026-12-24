@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.IO;
 using BruceEDR.Configuration;
+using BruceEDR.Core;
 using BruceEDR.Response;
+using BruceEDR.Telemetry;
 
 namespace BruceEDR.Gui.ViewModels;
 
@@ -18,6 +20,8 @@ public enum ServiceWatchKind
     Monitoring,
     /// <summary>The service runs, but its heartbeat is old or cannot be read, so this app cannot say it is monitoring.</summary>
     Unconfirmed,
+    /// <summary>The service does not run, and another engine monitors this PC: another window of this app, or the console agent.</summary>
+    OtherEngine,
 }
 
 /// <summary>Asks Windows whether a service is running. The real one is in Services; the tests use a fake.</summary>
@@ -42,16 +46,32 @@ public sealed record ServiceWatchSettings(string ServiceName, string HeartbeatPa
         string file = heartbeat.Length > 0 ? Path.GetFileName(heartbeat) : "heartbeat";
         string fallback = Path.Combine(baseDirectory, "state", file.Length > 0 ? file : "heartbeat");
         int stale = Math.Max(cfg.Service.WatchdogStaleSeconds, Math.Max(1, cfg.Service.HeartbeatIntervalSeconds) * 3);
-        return new ServiceWatchSettings(name, heartbeat, fallback, stale, Rooted(cfg.Telemetry.JsonlPath, baseDirectory))
+        // With telemetry.format ecs, ocsf or cef the incident log is written for the SIEM and this app cannot read it back. The audit log
+        // gets the same events and always keeps BruceEDR's own form.
+        bool native = string.Equals(EventFormatters.Resolve(cfg.Telemetry.Format).Name, "native", StringComparison.OrdinalIgnoreCase);
+        string events = native ? cfg.Telemetry.JsonlPath : cfg.Telemetry.AuditPath;
+        return new ServiceWatchSettings(name, heartbeat, fallback, stale, Rooted(events, baseDirectory))
         {
+            // Unreadable only when the audit log, read in its place, is switched off.
+            LogFormat = native || events.Trim().Length > 0 ? "native" : (cfg.Telemetry.Format ?? "").Trim().ToLowerInvariant(),
             ScansOnVerdict = cfg.Integrations.Scan.ScansOnVerdict,
             MonitorOnly = !cfg.Response.IsEnforcing,
             WarnAt = cfg.Detection.WarnThreshold,
             ContainAt = cfg.Detection.QuarantineThreshold,
             TrustDiscount = Math.Max(0, cfg.Detection.TrustDiscount),
             VaultDirectory = cfg.Response.UseEncryptedVault ? Rooted(cfg.Response.QuarantineVaultPath, baseDirectory) : "",
+            // As the service itself resolves it (Composition.ConfiguredSessionDirectory).
+            SessionsDirectory = !cfg.Telemetry.SaveSessions ? "" : string.IsNullOrWhiteSpace(cfg.Telemetry.SessionsPath)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BruceEDR", "sessions")
+                : Rooted(cfg.Telemetry.SessionsPath, baseDirectory),
         };
     }
+
+    /// <summary>telemetry.format of the service's config: the shape it writes its event log in.</summary>
+    public string LogFormat { get; init; } = "native";
+
+    /// <summary>This window reads the log only in BruceEDR's own shape; ecs, ocsf and cef are for a SIEM.</summary>
+    public bool ReadsLog => LogFormat is "" or "native";
 
     /// <summary>Whether the config asks for an antivirus scan on every verdict, for the Dashboard's queue line.</summary>
     public bool ScansOnVerdict { get; init; }
@@ -67,6 +87,9 @@ public sealed record ServiceWatchSettings(string ServiceName, string HeartbeatPa
 
     /// <summary>The service's quarantine vault folder (response.quarantineVaultPath), or "" when the encrypted vault is off.</summary>
     public string VaultDirectory { get; init; } = "";
+
+    /// <summary>Where the service saves each run's process tree and file history when it stops, or "" when telemetry.saveSessions is off.</summary>
+    public string SessionsDirectory { get; init; } = "";
 
     /// <summary>What is used when the config cannot be read: the shipped defaults.</summary>
     public static ServiceWatchSettings Default(string baseDirectory) => From(new BruceConfig(), baseDirectory);
@@ -86,8 +109,14 @@ public sealed record ServiceWatchSettings(string ServiceName, string HeartbeatPa
 public sealed record ServiceWatchState(ServiceWatchKind Kind, string ServiceName, string Headline, string Detail, string Short,
     string IdleSentence, string TrayLine, string EventsPath)
 {
-    public bool ServiceRunning => Kind != ServiceWatchKind.NotRunning;
+    public bool ServiceRunning => Kind is ServiceWatchKind.Monitoring or ServiceWatchKind.Unconfirmed;
+    /// <summary>An engine that is not this window's has this PC, so a start here would be refused and the engine's numbers are not here.</summary>
+    public bool EngineElsewhere => Kind != ServiceWatchKind.NotRunning;
+    /// <summary>Who that engine is, in a few words ("the BruceEDR service"); "" when there is none.</summary>
+    public string Engine { get; init; } = "";
     public bool HasDetail => Detail.Length > 0;
+    /// <summary>The telemetry.format this window cannot read, or "" when the service's log can be followed.</summary>
+    public string UnreadFormat { get; init; } = "";
     /// <summary>The state in a few words for the rail card and the health chip, where the full <see cref="Short"/> does not fit.</summary>
     public string RailShort => Kind == ServiceWatchKind.Unconfirmed ? "Monitoring unconfirmed" : Short;
 
@@ -101,12 +130,23 @@ public sealed record ServiceWatchState(ServiceWatchKind Kind, string ServiceName
     /// its own read as "nothing has happened", which the app cannot know. While the service runs, the window follows its event log:
     /// what it writes from now on reaches the Dashboard and Live events, and the endpoints it sees stay with it.
     /// </summary>
-    public string EmptyListNote => !ServiceRunning
+    public string EmptyListNote => Kind == ServiceWatchKind.OtherEngine
+        ? Headline + " What it finds is shown there, not in this window."
+        : !ServiceRunning
         ? "Nothing is being monitored, so nothing will appear here. Set up and start, or replay a recorded attack."
-        : EventsPath.Length == 0
+        : UnreadFormat.Length > 0
+            ? $"{Headline} It writes its log in the {UnreadFormat} format (telemetry.format), which this window cannot read, and its " +
+              "audit log is switched off, so nothing it finds is shown here. Look in your SIEM."
+            : EventsPath.Length == 0
             ? Headline + " Its config names no events file (telemetry.jsonlPath), so nothing it finds can be shown in this window."
             : Headline + " What it writes from now on appears on the Dashboard and on Live events; the network endpoints it sees are " +
               "not shown in this window. Its earlier events are in " + EventsPath + ".";
+
+    /// <summary>
+    /// Why Insights, the Process map and the File map are empty while an engine that is not this window's monitors the PC, and where its
+    /// runs are. They said "Start monitoring", which is refused then, and never filled. "" while nothing monitors this PC.
+    /// </summary>
+    public string ActivityNote { get; init; } = "";
 
     /// <summary>Nothing runs: the words the window used before it looked at the service.</summary>
     public static readonly ServiceWatchState NotRunning = new(ServiceWatchKind.NotRunning, "BruceEDR",
@@ -125,11 +165,21 @@ public static class ServiceWatch
     {
         if (!serviceRunning) return ServiceWatchState.NotRunning;
         string name = s.ServiceName;
+        string engine = $"the {name} service";
+        string activity = $"The {name} service monitors this PC, and it keeps the process tree and the file history itself, so this page stays " +
+            "empty while it runs. " + (s.SessionsDirectory.Length > 0
+                ? $"It saves them each time it stops, in {s.SessionsDirectory}: open an earlier session to look at one."
+                : "It saves none of them, because telemetry.saveSessions is off in its config.") + " A replay fills this page too.";
         string events = s.EventsPath.Length > 0
             ? $"The service writes what it finds, and its own errors, to {s.EventsPath}."
+            : !s.ReadsLog ? "Its audit log, which this window would read instead, is switched off (telemetry.auditPath)."
             : "The service's config names no events file (telemetry.jsonlPath), so its findings go only to the outputs set up there.";
 
-        string follows = s.EventsPath.Length > 0
+        string follows = !s.ReadsLog
+            ? $"The service writes its log in the {s.LogFormat} format (telemetry.format), which this window cannot read: what the " +
+              "service finds does not appear here, on Live events or as a notification. Look in your SIEM, or set telemetry.format " +
+              "to native and restart the service. "
+            : s.EventsPath.Length > 0
             ? "This window runs no engine of its own while the service does the monitoring: it follows the service's event log, so " +
               "what the service finds from now on appears here, on Live events and as a notification. The service owns those processes, " +
               "so Suspend, Release and End stay with it. "
@@ -141,7 +191,7 @@ public static class ServiceWatch
                 "Service is monitoring",
                 $"The {name} service is monitoring this PC.",
                 "BruceEDR: the service is monitoring",
-                s.EventsPath);
+                s.EventsPath) { Engine = engine, ActivityNote = activity, UnreadFormat = s.ReadsLog ? "" : s.LogFormat };
 
         string why = heartbeatAge is { } old
             ? $"Its last heartbeat is {Span(old)} old. A service that is monitoring writes one every few seconds and stops writing it " +
@@ -154,19 +204,53 @@ public static class ServiceWatch
             "Service running, monitoring not confirmed",
             $"The {name} service is running, but this app cannot confirm that it is monitoring.",
             "BruceEDR: service running, monitoring not confirmed",
-            s.EventsPath);
+            s.EventsPath) { Engine = engine, ActivityNote = activity, UnreadFormat = s.ReadsLog ? "" : s.LogFormat };
+    }
+
+    /// <summary>
+    /// The words while the service does not run and another BruceEDR engine holds this PC's engine lock. A second window, opened from the
+    /// Start menu while the first one monitored from the tray, said "Nothing is being monitored yet", and its refusal of Start named a
+    /// window nobody could see. Any other holder is not named here: a clean-up monitors nothing, and a service that is only
+    /// starting is seen at the next look.
+    /// </summary>
+    public static ServiceWatchState OtherEngine(EngineHolder? holder)
+    {
+        const string one = "Only one engine can run at a time, so this window runs none. ";
+        return holder switch
+        {
+            EngineHolder.DesktopApp => Words("another BruceEDR window", "Another BruceEDR window is monitoring this PC.",
+                one + "What the other window finds is shown there. If you do not see it, it is in the notification area, beside the clock: " +
+                "double-click the BruceEDR icon to open it.", "Another window is monitoring", "BruceEDR: another window is monitoring"),
+            EngineHolder.Console => Words("the console agent", "The BruceEDR console agent is monitoring this PC.",
+                one + "What the console agent finds is shown in its own window. Type quit there to stop it.",
+                "Console agent is monitoring", "BruceEDR: the console agent is monitoring"),
+            _ => ServiceWatchState.NotRunning,
+        };
+
+        static ServiceWatchState Words(string engine, string headline, string detail, string shortly, string tray)
+            => new(ServiceWatchKind.OtherEngine, "BruceEDR", headline, detail, shortly, headline, tray, "")
+            {
+                Engine = engine,
+                ActivityNote = headline + " This page shows what this window monitors or replays, so it stays empty here. You can open an earlier session.",
+            };
     }
 
     /// <summary>
     /// Asks the probe and reads the heartbeat, and while the service runs, the Dashboard's health row through
-    /// <paramref name="health"/> (null leaves it out). Reads only; safe to call from any thread.
+    /// <paramref name="health"/> (null leaves it out). While it does not run, <paramref name="otherEngine"/> says which other engine
+    /// monitors this PC, if any (never this window's own). Reads only; safe to call from any thread.
     /// </summary>
-    public static ServiceWatchState Read(ServiceWatchSettings s, IServiceProbe probe, DateTimeOffset now, Func<DashboardHealth>? health = null)
+    public static ServiceWatchState Read(ServiceWatchSettings s, IServiceProbe probe, DateTimeOffset now, Func<DashboardHealth>? health = null,
+        Func<EngineHolder?>? otherEngine = null)
     {
         bool running;
         try { running = probe.IsRunning(s.ServiceName); }
         catch (Exception) { running = false; }
-        if (!running) return ServiceWatchState.NotRunning;
+        if (!running)
+        {
+            try { return OtherEngine(otherEngine?.Invoke()); }
+            catch (Exception) { return ServiceWatchState.NotRunning; }
+        }
         // The newer of the two: the service uses the fallback only when it refused the configured folder, and an old file may
         // still lie in the one it does not use.
         var ages = new[] { HeartbeatAge(s.HeartbeatPath, now), HeartbeatAge(s.FallbackHeartbeatPath, now) };

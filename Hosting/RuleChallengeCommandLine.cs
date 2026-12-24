@@ -100,7 +100,7 @@ public static class RuleChallengeCommandLine
         say($"  BruceEDR.exe --rule-challenge {c.Id} --reveal           show the reference rule (try first)");
         say("");
         say("Write one rule, or a rules file, in the JSON format of docs/FIRST_RULE.md (the fields are in rules/detection/README.md).");
-        say($"At most {RuleChallengeChecker.MaxRules} rules and {RuleChallengeChecker.MaxBytes / 1024} KB. The pass mark is {RuleChallengeChecker.PassMark} of 100, and the attack must be caught without flagging a harmless look-alike.");
+        say($"At most {RuleChallengeChecker.MaxRules} rules and {RuleChallengeChecker.MaxBytes / 1024} KB. The pass mark is {RuleChallengeChecker.PassMark} of 100, and the attack must be caught without flagging a harmless look-alike or the benign developer day.");
     }
 
     private static int Events(RuleChallenge c, Action<string> say)
@@ -199,6 +199,9 @@ public static class RuleChallengeCommandLine
         var grade = RuleChallengeChecker.Check(c, text, env);
         say($"{c.Id}: {c.Title}");
         say($"Grade: {grade.Total} of 100 (pass mark {grade.PassMark}): {(grade.Passed ? "PASSED" : "NOT YET")}");
+        // The checker has already recorded the result; only the store knows whether it reached the file.
+        if (env.Progress is ProgressStore store)
+            say(store.LastError.Length == 0 ? "Progress saved (--progress shows it)." : "Your progress could not be saved: " + store.LastError);
         say("");
         foreach (var p in grade.Parts)
         {

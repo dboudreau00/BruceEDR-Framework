@@ -236,7 +236,7 @@
                             <StackPanel Margin="0,2,0,0">
                                 <TextBlock Text="POINTS ADDED WHEN A SCANNER DETECTS THE FILE" Style="{StaticResource FieldLabel}"/>
                                 <TextBox Style="{StaticResource NumberInput}" AutomationProperties.Name="Points added when a scanner detects the file"
-                                         Text="{Binding DetectedScore, ValidatesOnExceptions=True}"/>
+                                         Text="{Binding DetectedScoreText}"/>
                             </StackPanel>
 
                             <Grid Margin="0,16,0,0">
@@ -411,10 +411,14 @@
                                           Visibility="{Binding HasVendorProblems, Converter={StaticResource BoolToVis}}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
                                             <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12" Foreground="{StaticResource Brush.Watch}" Margin="0,2,8,0" VerticalAlignment="Top"/>
-                                            <TextBlock Text="{Binding}" Style="{StaticResource Caption}" Margin="0"/>
-                                        </StackPanel>
+                                            <TextBlock Grid.Column="1" Text="{Binding}" Style="{StaticResource Caption}" Margin="0"/>
+                                        </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -503,11 +507,15 @@
                                                 <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,10,0,0"/>
                                                 <TextBlock Text="{Binding Usage}" Style="{StaticResource Caption}"
                                                            Visibility="{Binding HasUsage, Converter={StaticResource BoolToVis}}"/>
-                                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                <Grid Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
                                                     <TextBlock Text="{Binding UploadsLevel, Converter={StaticResource StateGlyph}}" Style="{StaticResource Icon}" FontSize="12"
                                                                Foreground="{Binding UploadsLevel, Converter={StaticResource LevelBrush}}" Margin="0,2,8,0" VerticalAlignment="Top"/>
-                                                    <TextBlock Text="{Binding Uploads}" Style="{StaticResource Caption}" Margin="0"/>
-                                                </StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Uploads}" Style="{StaticResource Caption}" Margin="0"/>
+                                                </Grid>
                                                 <v:FlowPanel Gap="10" RowGap="10" Margin="0,12,0,0">
                                                     <PasswordBox Style="{StaticResource KeyInput}" v:FlowPanel.Basis="220" v:FlowPanel.Grow="1">
                                                         <AutomationProperties.Name><Binding Path="Name" StringFormat="API key for {0}, not shown"/></AutomationProperties.Name>
@@ -632,10 +640,14 @@
                                                         <TextBlock Text="{Binding Output}" Style="{StaticResource RowTitle}"/>
                                                         <TextBlock Text="{Binding Destination}" Style="{StaticResource Text.Data}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                                         <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}"/>
-                                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding Advice, Converter={StaticResource NonEmptyToVis}}">
+                                                        <Grid Margin="0,6,0,0" Visibility="{Binding Advice, Converter={StaticResource NonEmptyToVis}}">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                            </Grid.ColumnDefinitions>
                                                             <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="12" Foreground="{StaticResource Brush.Watch}" Margin="0,2,8,0" VerticalAlignment="Top"/>
-                                                            <TextBlock Text="{Binding Advice}" Style="{StaticResource Caption}" Margin="0"/>
-                                                        </StackPanel>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Advice}" Style="{StaticResource Caption}" Margin="0"/>
+                                                        </Grid>
                                                     </StackPanel>
                                                     <Border Grid.Column="2" Style="{StaticResource StateTag}">
                                                         <TextBlock Text="{Binding Answer}" Style="{StaticResource Tag.Text}"/>

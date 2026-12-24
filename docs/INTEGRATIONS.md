@@ -12,7 +12,8 @@ BruceEDR.exe --doctor
 ```
 
 It is read-only, and it has a section for most of what is on this page: the antivirus Windows
-reports, the security vendor list, Microsoft Defender's event log, each file scanner, the outputs
+reports, the security vendor list, Microsoft Defender's event log, the antivirus bridge (`BruceEDR.AvBridge.exe --doctor`
+checks each file scanner), the outputs
 and the webhook's secret, the control API, and Scout. Every warning comes with its fix.
 
 ## What was tested, plainly
@@ -99,7 +100,7 @@ cannot be taken back. [SAMPLE_SUBMISSION.md](SAMPLE_SUBMISSION.md)
 ### SIEM outputs
 
 **What it is.** Every event is written to `incidents.jsonl` (rolled over at `telemetry.maxFileMegabytes`, 64 MB by
-default, keeping `telemetry.keepFiles` older files), and can also be sent by syslog (UDP, TCP or TLS) or to an
+default, keeping `telemetry.keepFiles` older files; readable by SYSTEM and administrators only), and can also be sent by syslog (UDP, TCP or TLS) or to an
 HTTPS webhook, through the **Forwarder** companion (add it with the installer's Modify), in one of four formats: BruceEDR's own JSON, Elastic Common
 Schema, OCSF or CEF. `BruceEDR.exe --test-outputs` sends one marked test event through every output
 that is on and says what came back.
@@ -137,7 +138,8 @@ monitor mode the log says what it would have done. [ARCHITECTURE.md](ARCHITECTUR
 ### Watchlist
 
 **What it is.** Your own detections without writing a rule: name a program, path, SHA-256 or
-command line fragment and have it contained on sight, warned about, scored, or allowed. Saved
+command line fragment and have it contained on sight (in enforce mode; in monitor mode, the default, it is only reported as
+*would contain*), warned about, scored, or allowed. Saved
 entries are live in about a second.
 **When to use it.** When you know the identity of what you are hunting (an indicator from an
 incident report, a tool that has no business on your machines), or to stop scoring a program you
@@ -174,7 +176,8 @@ edit them. [safe-processes](../safe-processes/README.md), [AV_COEXISTENCE.md](AV
 ### Intel feeds
 
 **What it is.** Plain text files of indicators (file hashes, domains, IP addresses, CIDR ranges,
-URL fragments) dropped into `intel/feeds/`. A match adds `intel.hitScore` points to the process.
+URL fragments) dropped into `intel/feeds/`. A match adds `intel.hitScore` points to the process. URL fragments are
+looked for in command lines and scripts, not in network traffic.
 **When to use it.** When you have indicators from a threat intelligence platform, an ISAC or an
 incident, and can export them one per line. BruceEDR ships no feed of its own and downloads none.
 [intel/feeds](../intel/feeds/README.md)
@@ -234,7 +237,7 @@ What your scanner has to do:
   started directly, never through a shell, and BruceEDR refuses a program a standard user could
   replace, because under the service it runs as SYSTEM.
 
-Check it: `BruceEDR.exe --doctor` lists the scanner as usable or says why not, and
+Check it: `BruceEDR.AvBridge.exe --doctor` lists the scanner as usable or says why not, and
 `BruceEDR.exe --scan <file>` prints its answer for one file. The exit codes above are the ones
 ClamAV documents; this entry was not run against a live ClamAV install.
 Everything else: [AV_SCANNING.md](AV_SCANNING.md).
@@ -270,7 +273,8 @@ What your product has to do:
 The process is still scored and its verdicts are still recorded; only the response is withheld.
 Check it: `BruceEDR.exe --security-products` and `BruceEDR.exe --doctor` both print how many
 publishers loaded and name any file or entry that was refused. A product whose helper is unsigned
-goes on a [safe-process list](../safe-processes/README.md) by full path instead.
+goes on a [safe-process list](../safe-processes/README.md) by full path instead. That entry counts only for a program Windows
+runs under a service account; one that runs as the signed-in user needs a signature and the vendor list, or monitor mode.
 Everything else, the trade-off included: [AV_COEXISTENCE.md](AV_COEXISTENCE.md).
 
 ### 3. Your receiver: a webhook
@@ -303,9 +307,13 @@ What your receiver has to do:
 - Answer with any `2xx` status. Anything else, and no answer within 10 seconds, counts as a failed
   send and is reported by the agent. Redirects are not followed.
 - Present a certificate the PC trusts. There is no switch to skip that check.
-- Not rely on delivery being guaranteed: events wait in memory while your receiver is down, and
-  the newest are dropped when that queue is full. If you cannot lose events, read `incidents.jsonl`
-  with your own agent instead.
+- Not rely on delivery being guaranteed. An event that did not reach the receiver at all (no connection, no answer in time, a name that does not resolve) stays first in
+  line and is tried again, after 1 second and then with a growing wait of up to a minute; the events after it wait behind it. Up to
+  4,096 events wait in memory; when they are full, the oldest are dropped and counted, and the output is reported as failing. An
+  answer that is not a success, such as HTTP 400 or 503, is final: that event is counted as lost and the next one is sent. When the
+  Forwarder stops, it spends at most 3 seconds an output on what still waits, and says in one `WARN` event how many events were
+  left. After a timeout an event can arrive twice. If you cannot lose events, read `incidents.jsonl`
+  with your own agent instead (it has to run as SYSTEM or as an administrator to read the file).
 
 One event in the `native` format, exactly as it arrives (this is a line of
 [the samples](../integrations/siem/samples/native.jsonl)):
@@ -363,16 +371,17 @@ $health = Invoke-RestMethod "$api/health"
 
 # Is it really monitoring? A 200 alone does not say so.
 $status = Invoke-RestMethod "$api/api/v1/status" -Headers $headers
-if (-not $status.engineAlive -or $status.notMonitoring) {
+if (-not $status.engineAlive -or -not $status.engineAnswering -or $status.notMonitoring) {
     Write-Warning "Not monitoring: $($status.notMonitoring)"
 }
 foreach ($problem in @($status.monitorProblems) + @($status.sinkProblems)) {
     Write-Warning $problem
 }
 
-# What has it contained, and what happened most recently?
+# Which programs reached the contain score, was anything done to them, and what happened most recently?
+"Mode: $($status.mode)"      # monitor reports only; enforce contains
 Invoke-RestMethod "$api/api/v1/profiles?contained=true" -Headers $headers |
-    Select-Object Pid, Generation, ProcessName, Score, IncidentId
+    Select-Object Pid, Generation, ProcessName, Score, Containment, IncidentId
 Invoke-RestMethod "$api/api/v1/events?limit=20" -Headers $headers |
     Select-Object TimeUtc, Level, Process, Pid, Score, Trigger
 ```
@@ -383,7 +392,7 @@ What your client has to do:
   loopback only and has no TLS.
 - Send `Authorization: Bearer <token>` on every route except `/health`, and read the token again
   after the agent restarts.
-- Treat `engineAlive`, `notMonitoring`, `monitorProblems`, `coverageGaps` and `sinkProblems` as
+- Treat `engineAlive`, `engineAnswering`, `notMonitoring`, `monitorProblems`, `coverageGaps` and `sinkProblems` as
   the health signal, not the HTTP status.
 - For Prometheus: scrape `/api/v1/metrics` with the token. It answers in the Prometheus text
   format with the matching content type.

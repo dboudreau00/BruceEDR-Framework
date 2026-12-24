@@ -14,13 +14,15 @@ public static class DefenderScoring
     /// <summary>How far a start time may differ and still be the same process (Windows rounds, and Defender writes its own clock).</summary>
     internal static readonly TimeSpan StartSlack = TimeSpan.FromSeconds(2);
 
-    public static IReadOnlyList<RunningProcess> Resolve(ExternalDetection d, IProcessProbe probe, int ownPid)
+    /// <returns>Each process with whether it only opened or fetched the file: such a program is scored once, however many files that is.</returns>
+    public static IReadOnlyList<(RunningProcess Process, bool Opened)> Resolve(ExternalDetection d, IProcessProbe probe, int ownPid)
     {
-        var hits = new List<RunningProcess>();
-        void Add(RunningProcess p)
+        var hits = new List<(RunningProcess Process, bool Opened)>();
+        bool Detected(RunningProcess p) => d.Files.Any(f => string.Equals(f, p.ImagePath, StringComparison.OrdinalIgnoreCase));
+        void Add(RunningProcess p, bool opened)
         {
-            if (p.Pid <= 4 || p.Pid == ownPid || hits.Any(h => h.Pid == p.Pid)) return;
-            hits.Add(p);
+            if (p.Pid <= 4 || p.Pid == ownPid || hits.Any(h => h.Process.Pid == p.Pid)) return;
+            hits.Add((p, opened));
         }
 
         foreach (var (pid, started) in d.Processes)
@@ -29,7 +31,7 @@ public static class DefenderScoring
             var p = probe.Find(pid);
             if (p is null) continue;
             if (started is { } s ? (p.CreatedUtc - s.ToUniversalTime()).Duration() <= StartSlack : p.CreatedUtc <= d.TimeUtc.ToUniversalTime() + StartSlack)
-                Add(p);
+                Add(p, opened: d.Openers.Contains(pid) && !Detected(p));
         }
 
         bool actingKnown = IsFullPath(d.ActingImage);
@@ -37,11 +39,11 @@ public static class DefenderScoring
         if (!needsList) return hits;
         var running = probe.Running();
         foreach (var p in running)
-            if (d.Files.Any(f => string.Equals(f, p.ImagePath, StringComparison.OrdinalIgnoreCase))) Add(p);
+            if (Detected(p)) Add(p, opened: false);
         if (actingKnown)
         {
             var acting = running.Where(p => string.Equals(p.ImagePath, d.ActingImage, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (acting.Count == 1) Add(acting[0]);
+            if (acting.Count == 1) Add(acting[0], opened: true);
         }
         return hits;
     }

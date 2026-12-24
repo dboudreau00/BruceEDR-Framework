@@ -186,18 +186,15 @@ public static class ExerciseCommandLine
 
         // ---- report
         var now = env.Clock.UtcNow;
-        var report = ExerciseReportBuilder.Build(session, DateOnly.FromDateTime(now), Version());
+        var report = ExerciseReportBuilder.Build(session, DateOnly.FromDateTime(now.ToLocalTime()), Version());
         string stamp = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        string reportPath = Path.Combine(outDir, $"exercise-report-{stamp}.md");
-        File.WriteAllText(reportPath, ExerciseReportMarkdown.Render(report));
-
         Say("");
         Say($"Grade: {report.Grade.Letter} ({report.Grade.Percent}%): {report.Grade.Meaning}.");
         foreach (var p in report.Grade.Parts)
             Say($"  {p.Name,-22} {(p.Applicable ? GradeRubric.FormatPoints(p.Points) + " / " + p.MaxPoints : "not scored")}");
         Say($"MTTD {D(report.Metrics.Mttd)}, MTTR {D(report.Metrics.Mttr)}, RTO met {report.Metrics.RtoMet} of {report.Metrics.RtoTotal}, " +
             $"RPO met {report.Metrics.RpoMet} of {report.Metrics.RpoTotal}, misses {report.Metrics.Misses}, false positives contained {report.Metrics.FalsePositivesContained}.");
-        Say("Report: " + reportPath);
+        // The progress is saved before any file goes to the output folder: that folder may refuse them, and the exercise is over.
         if (module is not null || wantsProgress)
         {
             var store = new ProgressStore(env.ProgressFolder ?? ProgressStore.DefaultFolder(), () => env.Clock.UtcNow, m => Say(m));
@@ -205,19 +202,37 @@ public static class ExerciseCommandLine
                 ? "Progress saved (--progress shows it)."
                 : "Your progress could not be saved: " + store.LastError);
         }
+
+        bool unwritten = false;
+        void Write(string label, string path, Action write)
+        {
+            try
+            {
+                write();
+                Say(label + ": " + path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                unwritten = true;
+                Say($"{label} could not be written to '{path}': {ex.Message} Choose another folder with --out <dir>.");
+            }
+        }
+
+        string reportPath = Path.Combine(outDir, $"exercise-report-{stamp}.md");
+        Write("Report", reportPath, () => File.WriteAllText(reportPath, ExerciseReportMarkdown.Render(report)));
         if (report.FullSet)
         {
             var cert = Certificate.From(report, env.Machine());
             string certPath = Path.Combine(outDir, $"exercise-certificate-{stamp}.pdf");
-            File.WriteAllBytes(certPath, CertificatePdf.Write(cert));
-            Say("Certificate: " + certPath + (cert.MachineIdIsRandom ? " (machine ID is random: this PC's own ID could not be read)" : ""));
+            Write("Certificate", certPath, () => File.WriteAllBytes(certPath, CertificatePdf.Write(cert)));
+            if (cert.MachineIdIsRandom) Say("The certificate's machine ID is random: this PC's own ID could not be read.");
         }
         else
         {
             Say("A certificate is for the whole set or a whole module: run --exercise without an incident number, or with --module <name>, to earn one.");
         }
         Say("These are simulated measurements from a lab replay, for practice. Read the report for the walkthrough of each attack.");
-        return 0;
+        return unwritten ? 2 : 0;
     }
 
     private static bool HasOption(IReadOnlyList<string> args, string option)

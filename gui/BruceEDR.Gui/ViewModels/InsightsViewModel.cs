@@ -28,7 +28,7 @@ public sealed class InsightsViewModel : ViewModelBase
     {
         new ChartChoice("Timeline", "Activity", "How much happened, second by second, and of what kind. Hover a bar for the numbers."),
         new ChartChoice("Heatmap", "Heatmap", "Each kind of activity against time: where it was quiet and where it surged."),
-        new ChartChoice("Lifetimes", "Process lifetimes", "Every process as a bar from start to end. Short bars that cluster are things that ran together."),
+        new ChartChoice("Lifetimes", "Process lifetimes", "Up to 45 processes as bars from start to end, flagged ones and new ones first. Short bars that cluster ran together."),
         new ChartChoice("Processes", "Top processes", "Who did the most. Switch the measure to see who touched files, used the network, or scored highest."),
         new ChartChoice("Files", "Files", "What became of the files that were made, moved or removed, and the kinds of file involved."),
         new ChartChoice("Network", "Network", "Where connections went and which names were looked up.")

@@ -15,6 +15,7 @@ public sealed partial class MainViewModel
     private ServiceFeed? _serviceFeed;
     private DispatcherTimer? _serviceFeedTimer;
     private int _pollingService;
+    private DateTime _followedSinceUtc;   // stands for the start of the run in the key of a triage case made from the service's rows
     private RuleSet? _titlesFrom;
     private Dictionary<string, string> _ruleTitles = new(StringComparer.OrdinalIgnoreCase);
 
@@ -31,12 +32,18 @@ public sealed partial class MainViewModel
     public string SuspendTip => FollowsService ? ServiceControls.Suspend(_serviceWatch.ServiceName) : ServiceControls.SuspendLive;
     public string ReleaseTip => FollowsService ? ServiceControls.Release(_serviceWatch.ServiceName) : ServiceControls.ReleaseLive;
     public string EndTip => FollowsService ? ServiceControls.End(_serviceWatch.ServiceName) : ServiceControls.EndLive;
+    /// <summary>What "Show on process map" does, and why it is off while the service owns the rows.</summary>
+    public string MapTip => FollowsService
+        ? $"Off while the {_serviceWatch.ServiceName} service monitors: it keeps the process tree itself, so it is not on the map here"
+        : "Show on map: jump to this process in the Process map";
     /// <summary>The line above the buttons while the rows are the service's.</summary>
     public string ServiceControlsNote => ServiceControls.Note(_serviceWatch.ServiceName);
 
     /// <summary>Follows the service's log while it is the engine and this app runs none, and stops when either changes.</summary>
     private void FollowServiceIfItRuns()
     {
+        if (_isReplay && !_isLive) return;   // a replay is starting: the feed stays paused until it is over, or failed
+        if (!_isLive && !_serviceWatch.ServiceRunning) DropPausedFeed();   // the service stopped during the replay: its rows are old
         string path = _serviceWatch.EventsPath;
         bool want = !_isLive && _serviceWatch.ServiceRunning && path.Length > 0;
         if (_serviceFeed is { } feed && (!want || !string.Equals(feed.Path, path, StringComparison.OrdinalIgnoreCase)))
@@ -61,6 +68,7 @@ public sealed partial class MainViewModel
         {
             Confirm = async live => await Views.ChoiceCard.AskAsync(System.Windows.Application.Current?.MainWindow, RunModeViewModel.Title,
                 RunModeViewModel.ConfirmText(live), RunModeViewModel.ConfirmLabels, defaultIndex: 0, cancelIndex: 1) == 0,
+            SaveChoices = SaveChoicesForService,
             StopEngine = StopEngineForServiceAsync,
             ServiceChanged = RefreshServiceWatchAsync,
             ServiceRunning = () => _serviceWatch.ServiceRunning,
@@ -174,7 +182,19 @@ public sealed partial class MainViewModel
         try
         {
             ApplyServiceSettings(_serviceWatcher.Current());
-            _serviceFeed = new ServiceFeed(path, OnEvent);
+            // The feed a replay paused keeps its place in the log and its rows: what the service found meanwhile arrives now.
+            if (_pausedServiceFeed is { } paused && string.Equals(paused.Path, path, StringComparison.OrdinalIgnoreCase))
+            {
+                _pausedServiceFeed = null;
+                ResetFeed();   // the replay's recorded lines are not the service's
+                _serviceFeed = paused;
+            }
+            else
+            {
+                DropPausedFeed();
+                _followedSinceUtc = DateTime.UtcNow;
+                _serviceFeed = new ServiceFeed(path, OnEvent);
+            }
             _serviceFeedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _serviceFeedTimer.Tick += (_, _) => _ = PollServiceAsync();
             _serviceFeedTimer.Start();
@@ -184,6 +204,27 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex) { AppLog.Error("follow the service", ex); }
         RaiseServiceMode();
+    }
+
+    // Kept but not read while a replay plays. It used to be thrown away, and a new follower starts at the end of the log: the rows
+    // were gone after the replay, and a verdict the service wrote during it was never shown or notified.
+    private ServiceFeed? _pausedServiceFeed;
+
+    private void PauseFollowingService()
+    {
+        if (_serviceFeed is not { } feed) return;
+        try { _serviceFeedTimer?.Stop(); } catch (Exception ex) { AppLog.Error("service feed timer", ex); }
+        _serviceFeedTimer = null;
+        _serviceFeed = null;
+        _pausedServiceFeed = feed;
+        RaiseServiceMode();
+    }
+
+    private void DropPausedFeed()
+    {
+        var paused = _pausedServiceFeed;
+        _pausedServiceFeed = null;
+        try { paused?.Dispose(); } catch (Exception ex) { AppLog.Error("stop following the service", ex); }
     }
 
     private void StopFollowingService(bool clearRows)
@@ -213,6 +254,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(SuspendTip));
         OnPropertyChanged(nameof(ReleaseTip));
         OnPropertyChanged(nameof(EndTip));
+        OnPropertyChanged(nameof(MapTip));
         OnPropertyChanged(nameof(ServiceControlsNote));
         CommandManager.InvalidateRequerySuggested();
     }

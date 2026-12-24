@@ -125,6 +125,11 @@ public sealed record HelloMessage
     public string Name { get; init; } = "";
     public string Version { get; init; } = "";
     public int Pid { get; init; }
+    /// <summary>
+    /// True for a command typed beside the companion's service (<c>--lookup</c>, <c>--submit</c>, <c>--doctor</c>): it connects for a
+    /// moment under the same name and must not take the service's place. Left out means the companion itself.
+    /// </summary>
+    public bool Command { get; init; }
 }
 
 /// <summary>Asks for the event stream. <see cref="SinceSeq"/> resumes after the last event the companion handled; left out means from now.</summary>
@@ -213,6 +218,8 @@ public sealed record ActResultMessage
     public string Id { get; init; } = "";
     public bool Ok { get; init; }
     public string Message { get; init; } = "";
+    /// <summary>Set by the client, never sent: the request went out and no answer came back, so the core may still do it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Unanswered { get; init; }
 }
 
 /// <summary>Work the core hands a companion: today, scan the program file of one process with the antivirus.</summary>
@@ -238,6 +245,8 @@ public sealed record ByeMessage
 {
     public string T { get; init; } = CompanionMessageTypes.Bye;
     public string Reason { get; init; } = "";
+    /// <summary>The number of the run's last event, when the core is stopping and this companion was handed every one of them; else 0.</summary>
+    public long Last { get; init; }
 }
 
 public sealed record RefusedMessage

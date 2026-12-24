@@ -1,0 +1,146 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using BruceEDR.Companions;
+using BruceEDR.Configuration;
+using Microsoft.Win32;
+
+namespace BruceEDR.Hosting;
+
+/// <summary>What <see cref="ServiceControl"/> reaches outside this program to install and remove the service: the tools, the service's registration and the installer's notes.</summary>
+internal sealed class ServiceMachine
+{
+    /// <summary>The one a test lends the code it calls. Null, as always outside a test, is this PC.</summary>
+    internal static readonly AsyncLocal<ServiceMachine?> Test = new();
+
+    /// <summary>Runs sc, schtasks or taskkill: the exit code and what it printed. Null runs the real one.</summary>
+    public Func<string, string[], (int Code, string Output)>? Tool { get; init; }
+
+    /// <summary>The command line a service is registered with, or null when there is no such service or it cannot be read.</summary>
+    public Func<string, string?> CommandLine { get; init; } = Registered;
+
+    /// <summary>Where the installer's notes are kept, for the minutes between a removal and the install after it.</summary>
+    public ICompanionServiceMemory Memory { get; init; } = new RegistryServiceMemory();
+
+    /// <summary>Where the watchdog task's definition is written for schtasks to read. Null is the program's own folder.</summary>
+    public string? DefinitionFolder { get; init; }
+
+    /// <summary>How long an install waits for a service that is still being removed. Tests shorten it.</summary>
+    public TimeSpan DeleteWait { get; init; } = TimeSpan.FromSeconds(60);
+
+    public static ServiceMachine Current => Test.Value ?? new ServiceMachine();
+
+    /// <summary>Read from the registry and not from <c>sc qc</c>, whose output loses letters of a path that the console's code page does not have.</summary>
+    private static string? Registered(string service)
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + service);
+            return key?.GetValue("ImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        }
+        catch { return null; }
+    }
+}
+
+/// <summary>
+/// Keeps the service on the config it was installed with. The path after <c>--config</c> in its registration decides that, and the installer
+/// takes the service away and puts it back with a plain <c>--install</c>, on an upgrade and on a repair. A service installed with
+/// <c>--install --config D:\EDR\bruce.config.json</c> then ran on the shipped config beside the program: monitor mode, no watchlist, no
+/// exceptions, and nothing said so. So the installer's removal (<c>--uninstall --remember-for-upgrade</c>) notes the path where only
+/// administrators can write, as the companions note whether they ran, and its install (<c>--install --after-upgrade</c>) uses the note once.
+/// A path that is not there any more, that a standard user can change by now or that does not load is not used, and the output says so.
+/// </summary>
+internal static class ServiceConfigRecord
+{
+    private static string Name(string service) => service + ".Config";
+
+    /// <summary>The value of <c>--config</c> in the command line a service is registered with, or null when it names none.</summary>
+    public static string? ConfigOf(string? commandLine)
+    {
+        var m = Regex.Match(commandLine ?? "", "\\s--config\\s+(?:\"([^\"]+)\"|([^\\s\"]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return !m.Success ? null : m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+    }
+
+    /// <summary>
+    /// Notes the config of a service the installer is about to remove. Nothing is noted for one on the config beside the program
+    /// (<paramref name="beside"/>), which is what a plain install uses anyway. With no service (<paramref name="commandLine"/> is null) the
+    /// note of an earlier removal stays: a cancelled repair runs a second one, and the install that follows still needs it.
+    /// </summary>
+    public static void Remember(ICompanionServiceMemory memory, string service, string? commandLine, string beside, DateTime utcNow, TextWriter output)
+    {
+        if (commandLine is null) return;
+        if (ConfigOf(commandLine) is not { } config || Same(config, beside)) { Forget(memory, service, output); return; }
+        try
+        {
+            memory.Write(Name(service), utcNow.ToString("O", CultureInfo.InvariantCulture) + " " + config);
+            output.WriteLine($"Noted for the install that follows: the service '{service}' runs on the config {config}.");
+        }
+        catch (Exception ex)
+        {
+            output.WriteLine($"The config of the service '{service}' could not be noted ({ex.Message}). To put the service back on it afterwards: " +
+                             $"BruceEDR.exe --install --config \"{config}\"");
+        }
+    }
+
+    /// <summary>Drops the note. A failure is said, never thrown: a note left behind is too old to be used an hour later.</summary>
+    public static void Forget(ICompanionServiceMemory memory, string service, TextWriter output)
+    {
+        try { memory.Delete(Name(service)); }
+        catch (Exception ex) { output.WriteLine($"The note of the config of '{service}' could not be deleted ({ex.Message})."); }
+    }
+
+    /// <summary>
+    /// The config for an <c>--install</c> that names none, or null for the one beside the program, as ever: the one the service is registered
+    /// with (<paramref name="commandLine"/>) when there is a service, and after the installer's removal the one it noted. The note is dropped.
+    /// </summary>
+    public static string? Choose(ICompanionServiceMemory memory, string service, string? commandLine, bool afterUpgrade, string beside, DateTime utcNow,
+        Func<string, string?> trustProblem, TextWriter output)
+    {
+        string? config = ConfigOf(commandLine);
+        if (commandLine is null && afterUpgrade)
+        {
+            try { config = Noted(memory.Read(Name(service)), utcNow); }
+            catch (Exception ex)
+            {
+                output.WriteLine($"Which config the service '{service}' had before could not be read ({ex.Message}), so it is set up on {beside}.");
+            }
+        }
+        Forget(memory, service, output);
+        if (config is null || Same(config, beside)) return null;
+
+        if (Problem(config, trustProblem) is { } why)
+        {
+            output.WriteLine($"The service '{service}' had the config {config}, which is not used: {why}. It is set up on {beside} instead. " +
+                             $"Once that is put right: BruceEDR.exe --install --config \"{config}\"");
+            return null;
+        }
+        output.WriteLine($"The service '{service}' keeps its config {config}. For another one: BruceEDR.exe --install --config <path>.");
+        return config;
+    }
+
+    /// <summary>The path in a note this upgrade or repair made, or null: the removal and the install after it are minutes apart.</summary>
+    private static string? Noted(object? value, DateTime utcNow)
+    {
+        string[] parts = (value as string ?? "").Split(' ', 2);
+        if (parts.Length != 2 || !DateTime.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime when) ||
+            when.Kind != DateTimeKind.Utc) return null;
+        TimeSpan age = utcNow - when;
+        return age <= CompanionServiceInstaller.UpgradeRecordLifetime && age >= -TimeSpan.FromMinutes(5) ? parts[1] : null;
+    }
+
+    /// <summary>Why a service may not be put on this config, or null. Asked again here because the file may have changed since it was installed with.</summary>
+    private static string? Problem(string config, Func<string, string?> trustProblem)
+    {
+        if (!Path.IsPathFullyQualified(config)) return "it is not a full path";
+        if (!File.Exists(config)) return "the file is not there";
+        if (trustProblem(config) is { } trust) return trust;
+        try { ConfigLoader.Load(config); return null; }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    /// <summary>True when both name one file, by their spelling.</summary>
+    internal static bool Same(string a, string b)
+    {
+        try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+        catch { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+    }
+}

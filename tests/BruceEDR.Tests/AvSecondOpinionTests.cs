@@ -125,6 +125,24 @@ public sealed class AvSecondOpinionTests : IDisposable
     }
 
     [Fact]
+    public void A_program_that_locks_its_own_file_does_not_keep_the_next_one_from_being_scanned()
+    {
+        var rig = new Rig();
+        string locked = Image("locked.exe"), next = Image("next.exe", "another program");
+        using var held = HeldFile.Hold(locked);
+        Assert.True(rig.Opinion.OnVerdict(Snap(700097, locked)));
+        Assert.True(rig.Opinion.OnVerdict(Snap(700096, next)));
+
+        var scans = new Thread(() => rig.Opinion.RunPending()) { IsBackground = true };
+        scans.Start();
+
+        Assert.True(scans.Join(TimeSpan.FromSeconds(90)), "the scan thread waits for the lock");
+        Assert.Contains(rig.Events, e => e.Pid == 700096 && e.Trigger == SecondOpinion.ScannedTrigger);
+        Assert.False(ScanFiles.Read(locked, long.MaxValue, out _, out string problem));
+        Assert.Contains("could not be read in time", problem);
+    }
+
+    [Fact]
     public void A_detection_stands_when_the_antivirus_removed_the_file_after_judging_it()
     {
         var rig = new Rig();

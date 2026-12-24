@@ -271,7 +271,7 @@ public static class ScoutWarnings
     /// </summary>
     public const string CustomCommands =
         "Custom commands are ON. A RunCommand step runs a program or script you choose with this agent's full rights: as " +
-        "SYSTEM under the BruceEDR service, or as an elevated administrator under the desktop app. That is unrestricted " +
+        "SYSTEM under the Scout service, or as an elevated administrator when Scout runs in a console. That is unrestricted " +
         "console access to this machine. Anyone who can edit bruce.config.json, the scout\\commands folder or a script a rule " +
         "names can make BruceEDR run anything as SYSTEM, and anyone who can start a program with a name your rules watch can " +
         "make your command run whenever they choose. BruceEDR checks that only administrators can change those files and " +

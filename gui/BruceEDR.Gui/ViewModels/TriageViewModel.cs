@@ -294,10 +294,17 @@ public sealed class TriageViewModel : ViewModelBase
     }
     public bool HasSelection => _selected is not null;
 
+    // Deleted while their run goes on: the next refresh hands each of them in again.
+    private readonly RemovedCases _removed = new();
+
+    /// <summary>The person asked for a case again, so a deleted one is kept again.</summary>
+    public void Restore(string key) => _removed.Forget(key);
+
     /// <summary>Called by the main view model as profiles change; adds or refreshes a library entry.</summary>
     public void Upsert(IncidentCase c)
     {
         var existing = Incidents.FirstOrDefault(i => i.Key == c.Key);
+        if (existing is null && _removed.StaysRemoved(c)) return;
         bool changed = existing is null || existing.Case.Steps.Count != c.Steps.Count || existing.Case.Score != c.Score
                        || existing.Case.State != c.State || existing.Case.Disposition != c.Disposition;
         if (!changed) return;
@@ -371,6 +378,8 @@ public sealed class TriageViewModel : ViewModelBase
                 MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
+        _removed.Add(item.Case);
+        _dirty.Remove(item.Key);
         Incidents.Remove(item);
         if (ReferenceEquals(_selected, item)) SelectedIncident = Incidents.FirstOrDefault();
         OnPropertyChanged(nameof(HasIncidents));
@@ -391,6 +400,7 @@ public sealed class TriageViewModel : ViewModelBase
                 MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
+        foreach (var cleared in Incidents) _removed.Add(cleared.Case);
         Incidents.Clear();
         _dirty.Clear();
         SelectedIncident = null;

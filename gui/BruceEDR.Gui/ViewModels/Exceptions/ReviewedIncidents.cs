@@ -2,8 +2,8 @@ using BruceEDR.Core;
 
 namespace BruceEDR.Gui.ViewModels;
 
-// Plain C#, no WPF types (see the note at the top of ProgramAllow.cs). Kept in the app's UI state (Services/UiState.cs), never in
-// bruce.config.json: setting a verdict aside changes what this window lists, not what the engine scores.
+// Plain C#, no WPF types (see the note at the top of ProgramAllow.cs). Kept in a file only administrators can write (ReviewStore.cs),
+// never in bruce.config.json: setting a verdict aside changes what this window lists, not what the engine scores.
 
 /// <summary>One verdict the person set aside, and what it had done by then.</summary>
 public sealed class ReviewedIncident
@@ -95,9 +95,9 @@ public sealed class ReviewedIncidents
     {
         string key = KeyOf(s.IncidentId, s.Generation);
         if (!_byKey.TryGetValue(key, out var r)) return ReviewState.Listed;
-        // The same id on another program is not the verdict that was reviewed.
-        if (r.ImagePath.Length > 0 && s.ImagePath.Length > 0 && !string.Equals(r.ImagePath, s.ImagePath, StringComparison.OrdinalIgnoreCase))
-            return ReviewState.Listed;
+        // The same id on another program is not the verdict that was reviewed. An entry that names no program covers only a verdict
+        // that names none either: ids are easy to foretell (the date, a counter from 1, the pid), so an id alone must hide nothing.
+        if (!string.Equals(r.ImagePath, (s.ImagePath ?? "").Trim(), StringComparison.OrdinalIgnoreCase)) return ReviewState.Listed;
         bool newTechnique = s.Techniques.Any(t => !r.Techniques.Contains(t, StringComparer.OrdinalIgnoreCase));
         bool newRule = s.ReasonLog.Any(e => e.Points > 0 && e.RuleId.Length > 0 && !r.RuleIds.Contains(e.RuleId, StringComparer.OrdinalIgnoreCase));
         if (!newTechnique && !newRule) return ReviewState.Hidden;
@@ -112,7 +112,7 @@ public sealed class ReviewedIncidents
     public static bool MayHold(ProfileSnapshot s, bool monitorOnly)
         => s.SuspendedByAnalyst || (!s.ReleasedByAnalyst && s.Contained && (!s.ContainmentSkipped || !monitorOnly));
 
-    /// <summary>The entries to keep in the UI state, newest first.</summary>
+    /// <summary>The entries to keep for the next start, newest first.</summary>
     public IReadOnlyList<ReviewedIncident> Saved => _byKey.Values.OrderByDescending(r => r.SetAsideUtc).ToList();
 
     private void Trim()

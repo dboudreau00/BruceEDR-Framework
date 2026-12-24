@@ -189,6 +189,11 @@ public sealed class RunModeViewModel : ScoutObservable
 
     /// <summary>Asks before anything happens; null or false is "no" (fail closed).</summary>
     public Func<bool, Task<bool>>? Confirm { get; set; }
+    /// <summary>
+    /// Writes what is chosen on the set-up page to the config the service is about to read. Null when it is in the file (or that page is
+    /// not open), else why it was not saved: then nothing is installed, or the service would run without it.
+    /// </summary>
+    public Func<string?>? SaveChoices { get; set; }
     /// <summary>Stops this app's engine and waits until it has let go; false when it still runs (its suspended-process check was cancelled).</summary>
     public Func<Task<bool>>? StopEngine { get; set; }
     /// <summary>Reads the service's state again, so the window follows the service once it runs.</summary>
@@ -247,7 +252,10 @@ public sealed class RunModeViewModel : ScoutObservable
         ((ScoutCommand)InstallCommand).Raise();
     }
 
-    /// <summary>Asks, stops this app's engine if it runs, runs --install off the calling thread, and says what came of it.</summary>
+    /// <summary>
+    /// Asks, saves what the set-up page shows, stops this app's engine if it runs, runs --install off the calling thread, and says what
+    /// came of it.
+    /// </summary>
     public async Task InstallAsync()
     {
         if (!CanInstall) return;
@@ -262,6 +270,12 @@ public sealed class RunModeViewModel : ScoutObservable
         Message = "Installing the service...";
         try
         {
+            if (SaveChoices?.Invoke() is { } notSaved)
+            {
+                Failed = true;
+                Message = "Nothing was installed. " + notSaved;
+                return;
+            }
             if (live && !(StopEngine is { } stop && await stop()))
             {
                 Failed = true;

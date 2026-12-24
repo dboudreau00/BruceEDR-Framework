@@ -228,7 +228,7 @@ public static class DomainAnalysis
     private static readonly HashSet<string> ManagedCloudAndCdnSuffixes = new(StringComparer.Ordinal)
     {
         // AWS / CloudFront
-        "cloudfront.net", "amazonaws.com", "awsglobalaccelerator.com", "awsstatic.com",
+        "cloudfront.net", "amazonaws.com", "amazonaws.com.cn", "awsglobalaccelerator.com", "awsstatic.com",
         // Google / Cloud Run / GCP / YouTube
         "run.app", "cloudfunctions.net", "appspot.com", "googleusercontent.com", "gstatic.com",
         "googleapis.com", "1e100.net", "google.com", "googlevideo.com", "gvt1.com", "gvt2.com",
@@ -238,11 +238,11 @@ public static class DomainAnalysis
         "azureedge.net", "azurefd.net", "azurewebsites.net", "trafficmanager.net", "windows.net",
         "msedge.net", "msecnd.net", "office.com", "office.net", "office365.com", "microsoft.com",
         "microsoftonline.com", "live.com", "windowsupdate.com", "bing.com", "msn.com", "sfx.ms",
-        "sharepoint.com", "onedrive.com", "visualstudio.com", "aka.ms",
+        "sharepoint.com", "onedrive.com", "visualstudio.com", "aka.ms", "footprintdns.com",
         // Akamai / Fastly / Cloudflare CDN (excluding trycloudflare.com / workers.dev / pages.dev)
         "akamaiedge.net", "akamaihd.net", "akadns.net", "akamaized.net", "akamai.net",
         "edgekey.net", "edgesuite.net", "fastly.net", "fastlylb.net",
-        "cloudflare.com", "cloudflare-dns.com", "cdn.cloudflare.net", "cloudflareinsights.com",
+        "cloudflare.com", "cloudflare-dns.com", "cdn.cloudflare.net", "cloudflareinsights.com", "cloudflarestorage.com",
         // Mozilla / Firefox services, Apple, Meta CDN, PKI OCSP/CRL
         "mozilla.com", "mozilla.net", "mozilla.org", "firefox.com", "mozgcp.net",
         "icloud.com", "apple.com", "mzstatic.com", "aaplimg.com", "cdn-apple.com",
@@ -631,29 +631,29 @@ public static class DomainAnalysis
     private static bool LooksLikeTunnel(string[] labels, int suffixLabels, out string why)
     {
         why = "";
-        string left = labels[0];
+        // The longest part between hyphens is judged, not the whole label. People join words and ids with hyphens (a GUID, Epic's
+        // launcherwaitingroom-public-service-prod06), and an encoder's output is one unbroken run. A label that begins with "_" is a
+        // service or protocol name of its owner, such as Active Directory's _msdcs, not data.
+        string left = labels[0].StartsWith('_') ? "" : labels[0].Split('-').MaxBy(static part => part.Length) ?? "";
 
         if (left.Length >= 40)
         {
-            why = $"left-most label is {left.Length} characters, far past what human-chosen names use; consistent with DNS tunnelling";
+            why = $"left-most label holds an unbroken run of {left.Length} characters, far past what human-chosen names use; consistent with DNS tunnelling";
             return true;
         }
 
         if (left.Length >= 24 && (IsBase32Like(left) || IsHexLike(left)))
         {
-            why = $"left-most label is a {left.Length}-character base32/hex-looking blob; consistent with an encoded DNS tunnel payload";
+            why = $"left-most label holds a {left.Length}-character base32/hex-looking blob; consistent with an encoded DNS tunnel payload";
             return true;
         }
 
-        // Hyphenated infrastructure names (e.g. sgtm-prod-985009374134) easily reach 20-32
-        // characters with moderate character variety; real encoded DNS tunnel blobs either omit
-        // hyphens (base32/base64url/hex) or run significantly longer.
-        if (left.Length >= 20 && (!left.Contains('-') || left.Length >= 36))
+        if (left.Length >= 20)
         {
             double h = Entropy(left);
             if (h >= 3.6)
             {
-                why = $"left-most label is {left.Length} characters at {h.ToString("0.00", CultureInfo.InvariantCulture)} bits/char; consistent with encoded data in DNS";
+                why = $"left-most label holds {left.Length} characters at {h.ToString("0.00", CultureInfo.InvariantCulture)} bits/char; consistent with encoded data in DNS";
                 return true;
             }
         }

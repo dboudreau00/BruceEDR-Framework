@@ -93,6 +93,14 @@ public sealed class GeoIpTests
     }
 
     [Fact]
+    public void An_ipv4_address_written_as_ipv6_is_the_same_address()
+    {
+        Assert.NotEqual("", Load().Locate("8.8.8.8").CountryCode);
+        Assert.Equal(Load().Locate("8.8.8.8").CountryCode, Load().Locate("::ffff:8.8.8.8").CountryCode);
+        Assert.True(Load().Locate("::ffff:10.1.2.3").IsPrivate);
+    }
+
+    [Fact]
     public void Ipv6_private_space_is_still_recognised_as_local()
         => Assert.True(GeoIpDatabase.IsPrivate(IPAddress.Parse("fe80::1")));
 

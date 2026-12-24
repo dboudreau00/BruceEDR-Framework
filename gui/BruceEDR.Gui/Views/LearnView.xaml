@@ -620,12 +620,16 @@
                                 <TextBlock Text="{Binding BestGradeLine}" Style="{StaticResource Tag.Text}"/>
                             </Border>
                         </WrapPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0" Visibility="{Binding CertificateLine, Converter={StaticResource NonEmptyToVis}}">
+                        <Grid Margin="0,10,0,0" Visibility="{Binding CertificateLine, Converter={StaticResource NonEmptyToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
                             <!-- The tick pairs the colour with a shape, so "earned" is not told by green alone -->
                             <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="13" Margin="0,2,6,0" VerticalAlignment="Top"
                                        Visibility="{Binding CertificateEarned, Converter={StaticResource BoolToVis}}" Foreground="{StaticResource Brush.Safe}"/>
-                            <TextBlock Text="{Binding CertificateLine}" Style="{StaticResource Learn.CertificateText}" TextWrapping="Wrap"/>
-                        </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{Binding CertificateLine}" Style="{StaticResource Learn.CertificateText}" TextWrapping="Wrap"/>
+                        </Grid>
                     </StackPanel>
                 </DockPanel>
             </Border>

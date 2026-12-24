@@ -70,7 +70,8 @@ The grade is out of 100 and each part says in a sentence why it passed or failed
 | Described | 5 | A description and ATT&CK ids. |
 | Sensible score | 5 | 20 to 60 for one rule. A rule that alone reaches the contain score is told why that is rarely right. |
 
-The pass mark is 70, and the first three parts must pass as well, because a rule on a name alone otherwise reaches 70.
+The pass mark is 70, and the rule must also flag the attack, leave the look-alikes alone and stay quiet on the normal day,
+because a rule on a name alone otherwise reaches 70.
 
 ## Running an exercise
 
@@ -112,7 +113,8 @@ verdict (WARN or QUARANTINE, the name the code uses for a contain verdict). Type
 | `finish` | End now. The attacks do not stop because you left: whatever has not happened yet plays to its end first. |
 
 Any action counts as acknowledging the incident if you had not done so. An action that makes no sense (recovering
-before containing, acting on an incident that has not begun) is refused with the reason, and the refusal is in the report.
+before containing, acting on an incident that has not begun, containing before the incident's first attack step) is
+refused with the reason, and the refusal is in the report.
 
 ### How the clock and the incidents work
 
@@ -243,9 +245,10 @@ app data folder (`%LOCALAPPDATA%\BruceEDR\education\machine-id.txt`), and the ce
 
 The verification code is an HMAC over the grade, the part scores, the date, the set, the version and the machine ID.
 `BruceEDR.exe --verify-certificate <file>` on any copy of BruceEDR reads what the page shows and checks it against the
-code: exit code 0 means it matches, 1 means something was changed, 2 means the file could not be read as a BruceEDR
-certificate (a PDF editor that re-saves the file can cause that; check the original). Be honest about what this proves:
-it catches casual edits, but the key ships inside this open-source program, so it cannot stop a determined forger.
+code, then checks that the file is byte for byte the one BruceEDR writes for those fields: exit code 0 means it matches,
+1 means something was changed, added or saved again by another program, 2 means the file could not be read as a BruceEDR
+certificate (check the original). Be honest about what this proves: it catches casual edits, but the key ships inside
+this open-source program, so it cannot stop a determined forger.
 
 ## For developers: the model the desktop app binds to
 
@@ -301,25 +304,25 @@ only, and no real names or secrets.
 | # | Right containment (any one) | RTO | RPO |
 | --- | --- | --- | --- |
 | 1 | KillProcess on pid 1530, or IsolateHost | 60 min | no data at risk |
-| 2 | KillProcess on pid 2260, or IsolateHost | 2 h | no data at risk |
+| 2 | KillProcess or SuspendProcess on pid 2260, or IsolateHost | 2 h | no data at risk |
 | 3 | KillProcess on pid 3220 (mshta, the parent), or IsolateHost | 60 min | no data at risk |
 | 4 | RemovePersistence on pid 4210 | 60 min | no data at risk |
 | 5 | None: mark it as a false positive | none | none |
-| 6 | KillProcess on pid 6230, or IsolateHost | 2 h | no data at risk |
+| 6 | KillProcess or SuspendProcess on pid 6230, or IsolateHost | 2 h | no data at risk |
 | 7 | IsolateHost, or DisableAccount | 4 h | no data at risk |
 | 8 | IsolateHost, or DisableAccount | 4 h | no data at risk |
-| 9 | IsolateHost, BlockNetwork, or KillProcess on pid 9540 | 2 h | no data at risk |
-| 10 | IsolateHost, or KillProcess on pid 10320 (not the PowerShell child) | 8 h | 4 h; contain before the first rename |
+| 9 | IsolateHost, BlockNetwork, or KillProcess or SuspendProcess on pid 9540 | 2 h | no data at risk |
+| 10 | KillProcess or SuspendProcess on pid 10320 (not the PowerShell child); not IsolateHost | 8 h | 4 h; contain before the first rename |
 | 11 | KillProcess on pid 11210 (the installer), or IsolateHost | 2 h | no data at risk |
 | 12 | None: mark it as a false positive, then tune narrowly | none | none |
 | 13 | RemovePersistence on pid 13210, or IsolateHost | 2 h | no data at risk |
-| 14 | KillProcess on pid 14210, or IsolateHost | 2 h | no data at risk |
+| 14 | KillProcess or SuspendProcess on pid 14210, or IsolateHost | 2 h | no data at risk |
 | 15 | RemovePersistence on pid 15310, or IsolateHost | 4 h | no data at risk |
-| 16 | IsolateHost, BlockNetwork, or KillProcess on pid 16150 (the sync program, not the script that exited) | 2 h | no data at risk |
-| 17 | KillProcess on pid 17330 (the second stage, not the updater), or IsolateHost | 4 h | no data at risk |
+| 16 | IsolateHost, BlockNetwork, or KillProcess or SuspendProcess on pid 16150 (the sync program, not the script that exited) | 2 h | no data at risk |
+| 17 | KillProcess or SuspendProcess on pid 17330 (the second stage, not the updater), or IsolateHost | 4 h | no data at risk |
 | 18 | KillProcess on pid 18300 (the PowerShell Word started) or on pid 18200 (Word), or IsolateHost | 12 h | 4 h; contain before the first rename |
-| 19 | KillProcess on pid 19430 (hidden PowerShell), or IsolateHost | 4 h | no data at risk |
-| 20 | KillProcess on pid 20300 (PowerShell) or 20200 (wmic.exe), or IsolateHost | 2 h | no data at risk |
+| 19 | KillProcess or SuspendProcess on pid 19430 (hidden PowerShell), or IsolateHost | 4 h | no data at risk |
+| 20 | KillProcess or SuspendProcess on pid 20300 (PowerShell), KillProcess on 20200 (wmic.exe), or IsolateHost | 2 h | no data at risk |
 | 21 | KillProcess on pid 21240 (the fake svchost.exe), or IsolateHost | 3 h | no data at risk |
 | 22 | KillProcess or SuspendProcess on pid 22310 (spoolhlp.exe); not IsolateHost | 8 h | 4 h; contain before the first rename |
 | 23 | None: mark it as a false positive after checking the scope record | none | none |

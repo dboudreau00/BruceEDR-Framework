@@ -36,6 +36,13 @@ public sealed class CompanionHubOptions
     public string PipeName { get; init; } = CompanionProtocol.PipeName;
     /// <summary>The access list. Null is <see cref="CompanionPipe.ForThisProcess"/>.</summary>
     public PipeSecurity? Security { get; init; }
+    /// <summary>
+    /// Checks which account is at the other end, after its first message and before anything is answered: why it is refused, or null. Null
+    /// is <see cref="CompanionPipe.ClientProblem"/>. The access list already keeps a standard user out; this holds if it is ever wrong.
+    /// </summary>
+    public Func<NamedPipeServerStream, string?>? VerifyClient { get; init; }
+    /// <summary>How often a hub whose pipe name was taken tries again.</summary>
+    public TimeSpan NameTakenRetry { get; init; } = TimeSpan.FromSeconds(30);
     /// <summary>The version the core tells a companion in <c>welcome</c>.</summary>
     public string ServerVersion { get; init; } = "";
     /// <summary>How many events the replay ring holds (1,000 to 200,000).</summary>
@@ -87,7 +94,22 @@ public sealed class CompanionHub : IEventSink
         public BruceEvent Event = null!;
         public string? Origin;
         private byte[]? _frame;
-        public byte[] Frame() => _frame ??= CompanionCodec.EncodeEventFrame(Seq, Event);
+        public byte[] Frame() => _frame ??= Encode();
+
+        private byte[] Encode()
+        {
+            var whole = CompanionCodec.EncodeEventFrame(Seq, Event);
+            if (whole.Length - 4 <= CompanionProtocol.MaxFrameBytes) return whole;
+            // Without its lists rather than not at all: skipping it kept a verdict from every companion, and nothing said so.
+            return CompanionCodec.EncodeEventFrame(Seq, Event with
+            {
+                Reasons = Event.Reasons.Take(20).Select(r => r.Length > 500 ? r[..500] : r).ToArray(),
+                StagedArchives = Array.Empty<string>(), Ancestry = Array.Empty<string>(), RemoteEndpoints = Array.Empty<string>(),
+                Domains = Array.Empty<string>(), CommandLine = "",
+                Message = (Event.Message.Length > 4000 ? Event.Message[..4000] : Event.Message) +
+                          " (this event was too large to send whole; the incident log on the PC has all of it)"
+            });
+        }
     }
 
     private sealed class Client
@@ -101,6 +123,8 @@ public sealed class CompanionHub : IEventSink
         public string Name = "";
         public string Version = "";
         public int Pid;
+        /// <summary>A command run beside the companion's service (<see cref="HelloMessage.Command"/>): it may send, and gets no requests.</summary>
+        public bool Command;
         public DateTime ConnectedUtc = DateTime.UtcNow;
         public volatile bool Registered;
         public volatile bool Subscribed;
@@ -149,6 +173,7 @@ public sealed class CompanionHub : IEventSink
     {
         _o = options;
         _pipeName = options.PipeName;
+        WriteTimeout = options.WriteTimeout;
         Backend = backend;
         _millis = options.Millis ?? (() => Environment.TickCount64);
         _security = options.Security ?? CompanionPipe.ForThisProcess();
@@ -167,6 +192,9 @@ public sealed class CompanionHub : IEventSink
     public string PipeName => _pipeName;
 
     private string _pipeName;
+
+    /// <summary>As <see cref="CompanionHubOptions.WriteTimeout"/>. A test that wants a client that never reads makes it long, so a slow PC cannot end it.</summary>
+    internal TimeSpan WriteTimeout { get; set; }
 
     /// <summary>Changes the pipe's name before <see cref="Start"/>. Tests use it so they never open the real pipe.</summary>
     internal void UsePipeName(string name)
@@ -190,6 +218,20 @@ public sealed class CompanionHub : IEventSink
     /// </summary>
     public bool Start()
     {
+        lock (_startGate) return Open(first: true);
+    }
+
+    private readonly object _startGate = new();
+    private Timer? _retry;
+
+    /// <summary>
+    /// What was logged before the pipe opens, oldest first: numbered as the run's first events, so a companion that was away is handed what
+    /// the core found at its start (a config error, a refused rule pack). Set before <see cref="Start"/>.
+    /// </summary>
+    public Func<IEnumerable<BruceEvent>>? Earlier { get; set; }
+
+    private bool Open(bool first)
+    {
         if (_running) return true;
         if (Volatile.Read(ref _disposed) == 1) return false;
         try
@@ -198,13 +240,24 @@ public sealed class CompanionHub : IEventSink
         }
         catch (Exception ex)
         {
-            _problem = ex is CompanionPipe.NameTakenException ? ex.Message : $"the pipe could not be opened ({ex.GetType().Name}: {ex.Message})";
-            _o.Warn?.Invoke("companion hub: " + _problem + ". No companion can connect.");
+            bool taken = ex is CompanionPipe.NameTakenException;
+            _problem = taken ? ex.Message : $"the pipe could not be opened ({ex.GetType().Name}: {ex.Message})";
+            if (first) _o.Warn?.Invoke("companion hub: " + _problem + ". No companion can connect" + (taken ? " until that program lets it go." : "."));
+            // Another program can hold the name for a moment, or on purpose: the hub used to stay closed until the next start.
+            if (taken) (_retry ??= new Timer(_ => { lock (_startGate) Open(first: false); })).Change(_o.NameTakenRetry, Timeout.InfiniteTimeSpan);
             return false;
         }
+        _problem = null;
+        try
+        {
+            foreach (var e in Earlier?.Invoke() ?? Array.Empty<BruceEvent>())
+                lock (_gate) Number(e);
+        }
+        catch { /* the events are in the incident log; the pipe matters more */ }
         _stop = new CancellationTokenSource();
         _running = true;
         _acceptLoop = Task.Run(() => AcceptLoop(_stop.Token));
+        if (!first) _o.Log?.Invoke("companion hub: the pipe name is free again; companions can connect now");
         // No line here: on a PC without companions the hub's lines were noise at every start that nobody could act on (U14).
         // The core says what matters once the first companion connects (FirstConnection); a pipe that cannot open is still a warning.
         return true;
@@ -226,7 +279,7 @@ public sealed class CompanionHub : IEventSink
     public void Stop()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
-        _running = false;
+        lock (_startGate) { _retry?.Dispose(); _running = false; }
         // Tell the companions that are connected, through their own writer so no frame is cut in two, and give them a moment.
         foreach (var c in _clients) SendBye(c, "the core is stopping");
         var deadline = Stopwatch.StartNew();
@@ -250,13 +303,19 @@ public sealed class CompanionHub : IEventSink
         {
             lock (_gate)
             {
-                long seq = ++_last;
-                _ring[seq % _capacity] = new Entry { Seq = seq, Event = e, Origin = e.Source };
+                Number(e);
             }
             foreach (var c in _clients)
                 if (c.Subscribed) c.Signal();
         }
         catch { /* the logger must never fail because of a companion */ }
+    }
+
+    /// <summary>Gives the event the next number and keeps it. Caller holds <c>_gate</c>.</summary>
+    private void Number(BruceEvent e)
+    {
+        long seq = ++_last;
+        _ring[seq % _capacity] = new Entry { Seq = seq, Event = e, Origin = e.Source };
     }
 
     private long OldestLocked() => _last - _base == 0 ? 0 : Math.Max(_base + 1, _last - _capacity + 1);
@@ -267,13 +326,13 @@ public sealed class CompanionHub : IEventSink
     public bool Dispatch(string companion, RequestMessage request)
     {
         foreach (var c in _clients)
-            if (c.Registered && string.Equals(c.Name, companion, StringComparison.Ordinal))
+            if (c.Registered && !c.Command && string.Equals(c.Name, companion, StringComparison.Ordinal))
                 return SendControl(c, CompanionCodec.EncodeFrame(request));
         return false;
     }
 
-    /// <summary>True when a companion with this name is connected.</summary>
-    public bool IsConnected(string companion) => _clients.Any(c => c.Registered && string.Equals(c.Name, companion, StringComparison.Ordinal));
+    /// <summary>True when a companion with this name is connected. A command run beside it is not the companion.</summary>
+    public bool IsConnected(string companion) => _clients.Any(c => c.Registered && !c.Command && string.Equals(c.Name, companion, StringComparison.Ordinal));
 
     // ------------------------------------------------------------------ status
 
@@ -292,7 +351,7 @@ public sealed class CompanionHub : IEventSink
             seq = _last;
             count = (int)Math.Min(_capacity, _last - _base);
         }
-        var clients = _clients.Where(c => c.Registered).Select(StatusOf).ToList();
+        var clients = _clients.Where(c => c.Registered && !c.Command).Select(StatusOf).ToList();
         // A companion that said goodbye while the hub was stopping is already gone from the list: what it had been handed by then
         // still counts (the stop hands it the events that were left before it says bye).
         foreach (var d in _departed)
@@ -385,6 +444,13 @@ public sealed class CompanionHub : IEventSink
                 }
             }
             if (first is null) return;
+            // After the first message, because Windows tells who a client is only once something was read from it.
+            if ((_o.VerifyClient ?? CompanionPipe.ClientProblem)(stream) is { } refusal)
+            {
+                Interlocked.Increment(ref _refused);
+                _o.Warn?.Invoke("companion hub: closed a connection: " + refusal);
+                return;
+            }
             if (!CompanionCodec.TryParse(first, out var type, out var root, out var problem))
             {
                 _o.Warn?.Invoke("companion hub: closed a connection: " + problem);
@@ -417,6 +483,7 @@ public sealed class CompanionHub : IEventSink
             c.Name = hi.Name;
             c.Version = (hi.Version ?? "").Length > 64 ? hi.Version![..64] : hi.Version ?? "";
             c.Pid = hi.Pid;
+            c.Command = hi.Command;
             where = $"companion '{c.Name}' (pid {c.Pid})";
             Register(c);
             if (Interlocked.Exchange(ref _anyConnected, 1) == 0)
@@ -483,12 +550,16 @@ public sealed class CompanionHub : IEventSink
         }
     }
 
+    /// <summary>
+    /// A newer connection takes the place of the older one of the same companion. A command and the service of that companion are two:
+    /// each used to put the other out, over and over until the command ended, and what either had to say then was often lost.
+    /// </summary>
     private void Register(Client c)
     {
         Client? replaced = null;
         lock (_clientsGate)
         {
-            replaced = _clients.FirstOrDefault(x => x.Registered && x.Name == c.Name);
+            replaced = _clients.FirstOrDefault(x => x.Registered && x.Name == c.Name && x.Command == c.Command);
             var list = _clients.Where(x => x != replaced).ToList();
             c.Registered = true;
             list.Add(c);
@@ -504,7 +575,7 @@ public sealed class CompanionHub : IEventSink
 
     private void Unregister(Client c)
     {
-        if (!_running && c.Registered) _departed.Add(StatusOf(c));
+        if (!_running && c.Registered && !c.Command) _departed.Add(StatusOf(c));
         lock (_clientsGate) _clients = _clients.Where(x => x != c).ToArray();
     }
 
@@ -565,8 +636,16 @@ public sealed class CompanionHub : IEventSink
                 {
                     // The core is stopping: hand over the events still waiting before saying goodbye, so the companion's
                     // last event is the core's last event and a restart gap starts where the core really stopped.
-                    if (ReferenceEquals(control, c.ByeFrame) && !_running && c.Subscribed) await DrainEventsBeforeBye(c).ConfigureAwait(false);
-                    await WriteAsync(c, control).ConfigureAwait(false);
+                    var send = control;
+                    if (ReferenceEquals(control, c.ByeFrame) && !_running && c.Subscribed)
+                    {
+                        await DrainEventsBeforeBye(c).ConfigureAwait(false);
+                        // Said only when it is so: the companion then knows that the numbers up to the next run were never events.
+                        long last;
+                        lock (_gate) last = c.Cursor > _last ? _last : 0;
+                        if (last > 0) send = CompanionCodec.EncodeFrame(new ByeMessage { Reason = c.ByeReason ?? "", Last = last });
+                    }
+                    await WriteAsync(c, send).ConfigureAwait(false);
                     wroteAny = true;
                     if (ReferenceEquals(control, c.ByeFrame)) { EndClient(c, c.ByeReason ?? "closing"); return; }
                 }
@@ -623,12 +702,12 @@ public sealed class CompanionHub : IEventSink
     private async Task WriteAsync(Client c, byte[] frame)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(c.Cts.Token);
-        cts.CancelAfter(_o.WriteTimeout);
+        cts.CancelAfter(WriteTimeout);
         try { await CompanionFrames.WriteAsync(c.Stream, frame, cts.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (!c.Cts.IsCancellationRequested)
         {
             c.ByeReason = "not reading";
-            _o.Warn?.Invoke($"companion hub: '{c.Name}' did not read for {(int)_o.WriteTimeout.TotalSeconds} s and was disconnected; the core was not slowed");
+            _o.Warn?.Invoke($"companion hub: '{c.Name}' did not read for {(int)WriteTimeout.TotalSeconds} s and was disconnected; the core was not slowed");
             EndClient(c, c.ByeReason);
             throw;
         }

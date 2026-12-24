@@ -78,8 +78,12 @@ public static class CompanionStatusFile
         byte[] bytes;
         try
         {
-            if (!File.Exists(path)) return new CompanionStatusReading(CompanionFreshness.Missing, null, null);
             bytes = File.ReadAllBytes(path);
+        }
+        // Not asked with File.Exists first: it says "not there" of a file this account may not see, and a running companion was "not installed".
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new CompanionStatusReading(CompanionFreshness.Missing, null, null);
         }
         catch (UnauthorizedAccessException)
         {

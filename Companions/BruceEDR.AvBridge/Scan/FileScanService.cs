@@ -73,7 +73,8 @@ public sealed class FileScanService
     {
         var cfg = _config();
         string full = filePath;
-        try { if (!string.IsNullOrWhiteSpace(filePath) && Path.IsPathFullyQualified(filePath)) full = Path.GetFullPath(filePath); } catch { }
+        // A name that ends in a dot is left as it is, for Problem to refuse: made full, it would name another file.
+        try { if (!string.IsNullOrWhiteSpace(filePath) && Path.IsPathFullyQualified(filePath) && !SafePaths.OpensAnotherFile(filePath)) full = Path.GetFullPath(filePath); } catch { }
         string? problem = ScanFiles.Problem(full, cfg.MaxFileBytes, out long length);
         // Hashed before anyone is asked, so the report names the file as it was when the scan began.
         string sha = problem is null ? ScanFiles.Sha256(full, cfg.MaxFileBytes) ?? "" : "";

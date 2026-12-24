@@ -15,6 +15,7 @@ public static class ScanFiles
         if (!Path.IsPathFullyQualified(filePath)) return "the path is not a full path";
         if (filePath.StartsWith(@"\\", StringComparison.Ordinal) || filePath.StartsWith("//", StringComparison.Ordinal))
             return "it is a network or device path; only local files are scanned";
+        if (SafePaths.OpensAnotherFile(filePath)) return "a name in the path ends in a dot or a space, so Windows would open another file";
         try
         {
             var info = new FileInfo(filePath);
@@ -37,7 +38,8 @@ public static class ScanFiles
         problem = "";
         try
         {
-            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+            using var fs = OpenInTime(filePath);
+            if (fs is null) { problem = "the file could not be read in time; another program may hold a lock on it"; return false; }
             if (OperatingSystem.IsWindows() && !SafePaths.TryLocalFinalPath(fs.SafeFileHandle, out _))
             {
                 problem = "it resolves to a network or non-local path; only local files are scanned";
@@ -61,6 +63,36 @@ public static class ScanFiles
         }
     }
 
+    /// <summary>
+    /// Opens the file for reading, or null when that takes too long. A program can hold a lock on its own file and never let go: opening it
+    /// waits for the lock, reading it afterwards does not. One such file kept the only scan thread, and every other program went unscanned.
+    /// Failures are thrown as usual.
+    /// </summary>
+    private static FileStream? OpenInTime(string filePath)
+    {
+        var gate = new object();
+        bool gaveUp = false;
+        Exception? failure = null;
+        // A key of its own for every ask: a file opened too late is closed, never handed to a later scan, which may be about another file.
+        bool there = BoundedRead.Try($"scan|{filePath}|{Guid.NewGuid():N}", () =>
+        {
+            try
+            {
+                var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+                lock (gate) if (!gaveUp) return fs;
+                fs.Dispose();
+            }
+            catch (Exception ex) { failure = ex; }
+            return null;
+        }, out FileStream? opened, atLeast: OpeningMayTake);
+        if (there && opened is not null) return opened;
+        if (there && failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        lock (gate) gaveUp = true;
+        return null;
+    }
+
+    private static readonly TimeSpan OpeningMayTake = TimeSpan.FromSeconds(5);
+
     // A file can grow after the initial metadata check. Limit work even when a writer keeps appending.
     internal static string? BoundedHash(Stream input, long maxBytes)
     {
@@ -82,8 +114,8 @@ public static class ScanFiles
         try
         {
             if (Problem(filePath, maxBytes, out _) is not null) return null;
-            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
-            if (OperatingSystem.IsWindows() && !SafePaths.TryLocalFinalPath(fs.SafeFileHandle, out _))
+            using var fs = OpenInTime(filePath);
+            if (fs is null || (OperatingSystem.IsWindows() && !SafePaths.TryLocalFinalPath(fs.SafeFileHandle, out _)))
                 return null;
             return BoundedHash(fs, maxBytes);
         }

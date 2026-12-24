@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
@@ -54,7 +55,8 @@ public static class ApiReports
     // Query parameter names that carry credentials but do not contain "key"/"token"/"secret".
     private static readonly string[] SecretQueryNames =
     {
-        "sig", "signature", "password", "passwd", "pwd", "credential", "auth", "code", "state", "session"
+        "sig", "signature", "password", "passwd", "pwd", "credential", "auth", "code", "state", "session",
+        "x-amz-signature", "x-goog-signature"
     };
 
     // ------------------------------------------------------------------- JSON
@@ -394,30 +396,32 @@ public static class ApiReports
         foreach (var e in result.Executions)
         {
             index++;
+            // The request says which query parameter carries its key; the name itself need not look secret (appid).
+            string? keyName = e.Request.Auth.Kind == ApiAuthKind.ApiKeyQuery ? e.Request.Auth.KeyName : null;
             executions.Add(new ExecutionReport
             {
                 Index = index,
                 Name = mask.Scrub(RedactUrl(e.Request.DisplayName)),
                 Method = string.IsNullOrWhiteSpace(e.Request.Method) ? "GET" : e.Request.Method,
-                Url = mask.Scrub(RedactUrl(string.IsNullOrEmpty(e.ResolvedUrl) ? e.Request.Url : e.ResolvedUrl)),
+                Url = mask.Scrub(RedactUrl(string.IsNullOrEmpty(e.ResolvedUrl) ? e.Request.Url : e.ResolvedUrl, keyName)),
                 StatusCode = e.Response.StatusCode,
                 ReasonPhrase = e.Response.ReasonPhrase,
                 ElapsedMs = Math.Round(e.Response.Elapsed.TotalMilliseconds, 3),
                 BodyBytes = e.Response.BodyBytes,
                 BodyTruncated = e.Response.BodyTruncated,
                 ContentType = e.Response.ContentType,
-                Error = mask.Scrub(e.Response.Error),
+                Error = mask.Scrub(RedactUrlsIn(e.Response.Error, keyName)),
                 Warnings = e.Response.Warnings.Select(mask.Scrub).ToArray(),
                 Passed = e.Passed,
                 RequestHeaders = RedactHeaders(e.Request.Headers.Where(h => h.Enabled), mask),
                 ResponseHeaders = RedactHeaders(e.Response.Headers, mask),
-                RedirectChain = e.Response.RedirectChain.Select(u => mask.Scrub(RedactUrl(u))).ToArray(),
+                RedirectChain = e.Response.RedirectChain.Select(u => mask.Scrub(RedactUrl(u, keyName))).ToArray(),
                 Assertions = e.Assertions.Select(a => new AssertionReport
                 {
                     Name = a.Name,
                     Kind = a.Kind.ToString(),
                     Passed = a.Passed,
-                    Detail = mask.Scrub(a.Detail)
+                    Detail = mask.Scrub(RedactUrlsIn(a.Detail, keyName))
                 }).ToArray(),
                 // A capture is a slice of the response body, so it is treated as one: masked
                 // by name when the name says credential, otherwise excerpted.
@@ -545,7 +549,8 @@ public static class ApiReports
                 ? Array.Empty<string>()
                 : environment.Variables
                     .Where(kv => environment.IsSecret(kv.Key) && (kv.Value?.Length ?? 0) >= MinScrubbableLength)
-                    .Select(kv => kv.Value)
+                    // Also as it looks inside an address, where ':' and friends are percent-encoded.
+                    .SelectMany(kv => new[] { kv.Value, Uri.EscapeDataString(kv.Value) })
                     .Distinct(StringComparer.Ordinal)
                     // Longest first, then ordinal: a shorter secret that is a substring of a
                     // longer one must not shred the longer one into a half-masked string, and
@@ -584,6 +589,9 @@ public static class ApiReports
         if (v.Length == 0) return v;
 
         if (IsCookieHeader(name)) return RedactCookie(v);
+        // These carry addresses, and an address carries OAuth codes, tokens and signatures whatever the header is called.
+        if (name?.ToLowerInvariant() is "location" or "content-location" or "referer" or "refresh") return RedactUrl(v);
+        if (string.Equals(name, "Link", StringComparison.OrdinalIgnoreCase)) return RedactUrlsIn(v);
         if (!IsSecretName(name)) return v;
 
         int space = v.IndexOf(' ');
@@ -633,11 +641,32 @@ public static class ApiReports
     /// theoretical concern. Works on the raw string so a URL too broken to parse is
     /// still redacted rather than skipped.
     /// </summary>
-    internal static string RedactUrl(string? url)
+    internal static string RedactUrl(string? url, string? keyName = null)
     {
         if (string.IsNullOrEmpty(url)) return "";
-        string s = url;
+        string s = MaskUserInfo(url, RedactionPlaceholder);
 
+        // The fragment is read like a query: the implicit OAuth flow puts the access token there.
+        int hash = s.IndexOf('#');
+        string fragment = hash < 0 ? "" : "#" + MaskPairs(s[(hash + 1)..], keyName);
+        if (hash >= 0) s = s[..hash];
+
+        int q = s.IndexOf('?');
+        if (q >= 0) s = s[..(q + 1)] + MaskPairs(s[(q + 1)..], keyName);
+        return s + fragment;
+    }
+
+    /// <summary>Redacts every address written inside a longer text, such as an error message or a Link header.</summary>
+    internal static string RedactUrlsIn(string? text, string? keyName = null) =>
+        string.IsNullOrEmpty(text) ? "" : UrlInText.Replace(text, m => RedactUrl(m.Value, keyName));
+
+    private static readonly Regex UrlInText = new(@"(?<=<)[^<>\s]+(?=>)|https?://[^\s'""<>]+",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+
+    /// <summary>Masks the password (or the whole login, when it is one token) in front of the host of an address.</summary>
+    internal static string MaskUserInfo(string url, string placeholder)
+    {
+        string s = url;
         int schemeEnd = s.IndexOf("://", StringComparison.Ordinal);
         if (schemeEnd >= 0)
         {
@@ -653,30 +682,27 @@ public static class ApiReports
                 // "user:secret@" keeps the user; "secret@" alone (a token used as userinfo)
                 // used to pass through untouched. Mask the whole thing when it has no
                 // user/password split.
-                string masked = colon >= 0 ? userinfo[..colon] + ":" + RedactionPlaceholder : RedactionPlaceholder;
+                string masked = colon >= 0 ? userinfo[..colon] + ":" + placeholder : placeholder;
                 s = s[..authorityStart] + masked + authority[at..] + s[authorityEnd..];
             }
         }
+        return s;
+    }
 
-        int q = s.IndexOf('?');
-        if (q < 0) return s;
-
-        int fragment = s.IndexOf('#', q);
-        string query = fragment >= 0 ? s[(q + 1)..fragment] : s[(q + 1)..];
-        string tail = fragment >= 0 ? s[fragment..] : "";
-        if (query.Length == 0) return s;
-
+    private static string MaskPairs(string query, string? keyName)
+    {
         string[] pairs = query.Split('&');
         for (int i = 0; i < pairs.Length; i++)
         {
             int eq = pairs[i].IndexOf('=');
             if (eq <= 0) continue;
             string name = Uri.UnescapeDataString(pairs[i][..eq]);
-            if (IsSecretName(name) || SecretQueryNames.Contains(name.ToLowerInvariant()))
+            if (IsSecretName(name) || SecretQueryNames.Contains(name.ToLowerInvariant()) ||
+                string.Equals(name, keyName, StringComparison.OrdinalIgnoreCase))
                 pairs[i] = pairs[i][..eq] + "=" + RedactionPlaceholder;
         }
 
-        return s[..(q + 1)] + string.Join("&", pairs) + tail;
+        return string.Join("&", pairs);
     }
 
     // -------------------------------------------------------------- escaping

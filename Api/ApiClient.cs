@@ -105,6 +105,21 @@ public sealed class ApiClient : IApiClient
     /// </summary>
     private long _nextSendTicks;
 
+    /// <summary>The proxy requests go through: the one Windows is set to use. Replaced only by tests.</summary>
+    internal IWebProxy Proxy { get; init; } = HttpClient.DefaultProxy;
+
+    /// <summary>How long a connection (with its TLS handshake) may take. Shortened only by tests.</summary>
+    internal TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>Looks a name up. Test seam: a test that asks the PC's own DNS server waits for whatever that server does.</summary>
+    internal Func<string, CancellationToken, Task<IPAddress[]>> Resolve { get; init; } = Dns.GetHostAddressesAsync;
+
+    /// <summary>
+    /// How long a name may take to look up here before it is left to the proxy. On a network where only the proxy knows outside names,
+    /// Windows needs about ten seconds to say so, and every request would wait for that.
+    /// </summary>
+    internal TimeSpan ProxiedLookup { get; init; } = TimeSpan.FromSeconds(2);
+
     public ApiClient(ApiSafetyPolicy policy, IClock? clock = null)
     {
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
@@ -154,6 +169,10 @@ public sealed class ApiClient : IApiClient
         string boundary = "----BruceEDRBoundary" + Guid.NewGuid().ToString("n");
         if (!TryBuildBody(resolved, boundary, _policy, out byte[]? payload, out string bodyContentType, out string bodyError))
             return Fail(started, sw, bodyError, uri.AbsoluteUri);
+
+        // The auth block and the media type name become header lines as well, and imported files fill them.
+        if (SplitsTheRequest(resolved) is { } split)
+            return Fail(started, sw, $"invalid header value for '{split}': control characters are not allowed", uri.AbsoluteUri);
 
         // Pace the send. Everything above this line can fail without a packet leaving the
         // machine, so a refused, malformed or unbuildable request neither waits nor burns a
@@ -217,7 +236,8 @@ public sealed class ApiClient : IApiClient
         // A shared handler would need an AsyncLocal to route certificates back to the
         // right request, and would also share connections (and therefore TLS sessions)
         // across targets, which is exactly what we are trying to observe.
-        using var handler = CreateHandler(tls, _policy);
+        Uri? proxy = null;   // the proxy of the hop being sent, null when it goes direct
+        using var handler = CreateHandler(tls, () => proxy);
         using var http = new HttpClient(handler, disposeHandler: false)
         {
             // Timing is owned by the linked CTS above so a timeout is reported as a
@@ -248,6 +268,11 @@ public sealed class ApiClient : IApiClient
 
                 using var message = BuildMessage(method, current, resolved, payload, bodyContentType, boundary,
                                                  sendBody, crossOrigin ? credentialHeaders : null, droppedHeaders);
+
+                proxy = ProxyFor(current);
+                if (proxy is not null && await TargetRefusalAsync(current, linked.Token).ConfigureAwait(false) is { } behindProxy)
+                    return Fail(started, sw, "blocked by API safety policy: " + behindProxy, current.AbsoluteUri, tls.Build(), chain,
+                                CollectWarnings());
 
                 response?.Dispose();
                 response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, linked.Token)
@@ -308,7 +333,12 @@ public sealed class ApiClient : IApiClient
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             return Fail(started, sw, $"timed out after {timeoutSeconds}s", current.AbsoluteUri, tls.Build(), chain,
-                        CollectWarnings());
+                        CollectWarnings()) with { NoAnswer = true };
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Neither the caller nor the request's own timeout: the connect timeout fired.
+            return Fail(started, sw, NoConnection(), current.AbsoluteUri, tls.Build(), chain, CollectWarnings()) with { NoAnswer = true };
         }
         catch (OperationCanceledException)
         {
@@ -318,13 +348,14 @@ public sealed class ApiClient : IApiClient
         }
         catch (HttpRequestException ex)
         {
-            return Fail(started, sw, "request failed: " + Flatten(ex), current.AbsoluteUri, tls.Build(), chain,
-                        CollectWarnings());
+            var seen = tls.Build();
+            return Fail(started, sw, CertificateRefusal(seen) ?? "request failed: " + Flatten(ex), current.AbsoluteUri, seen, chain,
+                        CollectWarnings()) with { NoAnswer = true };
         }
         catch (Exception ex)
         {
             return Fail(started, sw, "request failed: " + Flatten(ex), current.AbsoluteUri, tls.Build(), chain,
-                        CollectWarnings());
+                        CollectWarnings()) with { NoAnswer = true };
         }
         finally
         {
@@ -333,6 +364,48 @@ public sealed class ApiClient : IApiClient
     }
 
     public void Dispose() => _disposed = true;
+
+    /// <summary>The name of the header that would carry a line break or another control character, or null.</summary>
+    private static string? SplitsTheRequest(ApiRequest request)
+    {
+        var auth = request.Auth;
+        if (HasControlChars(auth.AuthorizationHeader() ?? "")) return "Authorization";
+        if (auth.Kind == ApiAuthKind.ApiKeyHeader && (HasControlChars(auth.KeyName ?? "") || HasControlChars(auth.KeyValue ?? "")))
+            return Printable(auth.KeyName ?? "");
+        return HasControlChars(request.Body.ContentType ?? "") ? "Content-Type" : null;
+    }
+
+    private string NoConnection() => $"no connection within {ConnectTimeout.TotalSeconds:F0} s";
+
+    /// <summary>Why the certificate the server showed was refused, or null when it was not.</summary>
+    private static string? CertificateRefusal(TlsInfo? tls) => tls is not { ChainValid: false }
+        ? null
+        : $"the certificate was refused: {string.Join("; ", tls.ChainErrors)} (subject {tls.Subject}, valid until {tls.NotAfterUtc:yyyy-MM-dd})";
+
+    /// <summary>The proxy a request for <paramref name="url"/> goes through, or null when it goes direct.</summary>
+    private Uri? ProxyFor(Uri url)
+    {
+        if (Proxy.IsBypassed(url)) return null;
+        var proxy = Proxy.GetProxy(url);
+        return proxy is null || proxy == url ? null : proxy;
+    }
+
+    /// <summary>
+    /// Behind a proxy the socket goes to the proxy, so the connect callback never sees the target's addresses; they are checked
+    /// here instead. A name that does not resolve on this PC is left to the proxy: it has already passed the allowlist.
+    /// </summary>
+    private async Task<string?> TargetRefusalAsync(Uri url, CancellationToken ct)
+    {
+        var lookup = LookUpAsync(url.IdnHost, ct);
+        if (await Task.WhenAny(lookup, Task.Delay(ProxiedLookup, ct)).ConfigureAwait(false) != lookup) return null;
+        var found = await lookup.ConfigureAwait(false);
+        return found is { Length: > 0 } && _policy.FilterResolved(found, ApiSafetyPolicy.IsLoopbackHostName(url.IdnHost)).Length == 0
+            ? RefusedAddresses(url.IdnHost)
+            : null;
+    }
+
+    private static string RefusedAddresses(string host) =>
+        $"host '{host}' resolved only to addresses the API policy refuses (internal, link-local, loopback or metadata space)";
 
     // -------------------------------------------------------------- throttle
 
@@ -496,10 +569,12 @@ public sealed class ApiClient : IApiClient
         return names;
     }
 
+    /// <summary>
+    /// Authorization, Cookie, any name the exporters treat as a secret (curl and HAR imports give API keys as plain headers), and
+    /// Host, which would ask the new server for the first one's site.
+    /// </summary>
     private static bool IsCredentialHeaderName(string name) =>
-        string.Equals(name, "Authorization", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(name, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(name, "Cookie", StringComparison.OrdinalIgnoreCase);
+        string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase) || ApiExporters.IsSecretName(name);
 
     /// <summary>
     /// Method and body for the next hop. 303 always downgrades to GET; 301/302 downgrade
@@ -602,24 +677,20 @@ public sealed class ApiClient : IApiClient
     /// underneath us, and gives multipart a stable boundary.
     /// </summary>
     /// <summary>
-    /// Resolves a host and keeps only the addresses the policy allows connecting to. A
-    /// literal address skips DNS. Never throws: a resolution failure is an empty result,
-    /// which the caller reports as a policy refusal.
+    /// The addresses of a host; a literal address skips DNS. Null when the name could not be looked up, which is a different thing
+    /// from a name whose addresses the policy refuses. Never throws.
     /// </summary>
-    internal static async Task<IPAddress[]> ResolvePermittedAsync(string host, ApiSafetyPolicy policy, CancellationToken ct)
+    private async Task<IPAddress[]?> LookUpAsync(string host, CancellationToken ct)
     {
-        IPAddress[] resolved;
         try
         {
             string bare = host.Trim();
             if (bare.Length >= 2 && bare[0] == '[' && bare[^1] == ']') bare = bare[1..^1];
-            resolved = IPAddress.TryParse(bare, out var literal)
+            return IPAddress.TryParse(bare, out var literal)
                 ? new[] { literal }
-                : await Dns.GetHostAddressesAsync(bare, ct).ConfigureAwait(false);
+                : await Resolve(bare, ct).ConfigureAwait(false);
         }
-        catch { return Array.Empty<IPAddress>(); }
-
-        return policy.FilterResolved(resolved, ApiSafetyPolicy.IsLoopbackHostName(host));
+        catch { return null; }
     }
 
     /// <summary>
@@ -931,10 +1002,15 @@ public sealed class ApiClient : IApiClient
 
         using var timeoutCts = new CancellationTokenSource(timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
-        using var handler = CreateHandler(new TlsCapture(), _policy);
+        var tls = new TlsCapture();
+        Uri? proxy = ProxyFor(uri);
+        using var handler = CreateHandler(tls, () => proxy);
         using var http = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         try
         {
+            if (proxy is not null && await TargetRefusalAsync(uri, linked.Token).ConfigureAwait(false) is { } behindProxy)
+                return ApiStreamResult.Failed("blocked by API safety policy: " + behindProxy);
+
             using var request = new HttpRequestMessage(new HttpMethod(verb), uri);
             if (jsonBody is not null)
                 request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
@@ -980,12 +1056,17 @@ public sealed class ApiClient : IApiClient
         {
             return ApiStreamResult.Failed($"timed out after {timeout.TotalSeconds:F0} s");
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return ApiStreamResult.Failed(NoConnection());
+        }
         catch (OperationCanceledException)
         {
             return ApiStreamResult.Failed("cancelled");
         }
         catch (HttpRequestException ex)
         {
+            if (CertificateRefusal(tls.Build()) is { } certificate) return ApiStreamResult.Failed(certificate);
             return ApiStreamResult.Failed(ex.InnerException is null ? ex.Message : ex.Message + " (" + ex.InnerException.Message + ")");
         }
         catch (Exception ex)
@@ -1049,10 +1130,12 @@ public sealed class ApiClient : IApiClient
         }
     }
 
-    private static SocketsHttpHandler CreateHandler(TlsCapture capture, ApiSafetyPolicy policy)
+    private SocketsHttpHandler CreateHandler(TlsCapture capture, Func<Uri?> proxyOfThisHop)
     {
         var handler = new SocketsHttpHandler
         {
+            Proxy = Proxy,
+
             // DNS pinning. The allowlist is checked by NAME before any socket opens; this
             // callback re-checks the ADDRESSES that name resolves to and connects only to
             // one the policy permits, so a rebinding name cannot route the request into
@@ -1061,11 +1144,15 @@ public sealed class ApiClient : IApiClient
             ConnectCallback = async (context, ct) =>
             {
                 var ep = context.DnsEndPoint;
-                IPAddress[] permitted = await ResolvePermittedAsync(ep.Host, policy, ct).ConfigureAwait(false);
-                if (permitted.Length == 0)
-                    throw new HttpRequestException(
-                        $"host '{ep.Host}' resolved only to addresses the API policy refuses " +
-                        "(internal, link-local, loopback or metadata space)");
+                IPAddress[] found = await LookUpAsync(ep.Host, ct).ConfigureAwait(false)
+                                    ?? throw new HttpRequestException($"the name '{ep.Host}' could not be looked up");
+
+                // The proxy Windows is set to use may well sit at an internal address; its own targets are checked before the send.
+                var proxy = proxyOfThisHop();
+                bool isProxy = proxy is not null && ep.Port == proxy.Port &&
+                               string.Equals(ep.Host.Trim('[', ']'), proxy.IdnHost.Trim('[', ']'), StringComparison.OrdinalIgnoreCase);
+                IPAddress[] permitted = isProxy ? found : _policy.FilterResolved(found, ApiSafetyPolicy.IsLoopbackHostName(ep.Host));
+                if (permitted.Length == 0) throw new HttpRequestException(RefusedAddresses(ep.Host));
 
                 Exception? last = null;
                 foreach (var addr in permitted)
@@ -1087,7 +1174,7 @@ public sealed class ApiClient : IApiClient
             // requests produces results the operator cannot reproduce by hand.
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(15)
+            ConnectTimeout = ConnectTimeout
         };
 
         handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
@@ -1235,6 +1322,7 @@ public sealed class ApiClient : IApiClient
                     Thumbprint = cert?.Thumbprint ?? "",
                     SignatureAlgorithm = cert?.SignatureAlgorithm?.FriendlyName ?? cert?.SignatureAlgorithm?.Value ?? "",
                     KeySizeBits = KeySize(cert),
+                    KeyAlgorithm = cert?.PublicKey.Oid.Value ?? "",
                     ChainValid = errors == SslPolicyErrors.None,
                     ChainErrors = errorList,
                     SubjectAltNames = SubjectAltNames(cert)

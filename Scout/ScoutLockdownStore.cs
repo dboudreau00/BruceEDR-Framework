@@ -87,7 +87,7 @@ public sealed class ScoutLockdownStore
     /// <summary>Runs <paramref name="work"/> under the machine-wide Scout mutex. Re-entrant on the same thread.</summary>
     public T WithLock<T>(Func<T> work)
     {
-        using var held = ScoutStateLock.Acquire(_paths.MutexName, LockWait, _paths.MutexOwnerAllowed);
+        using var held = ScoutStateLock.Acquire(_paths.MutexName, LockWait, _paths.MutexOwnerAllowed, _paths.LockScope);
         return work();
     }
 
@@ -118,8 +118,21 @@ public sealed class ScoutLockdownStore
     private void Write(LockdownState state)
     {
         if (_paths.FolderProblem() is { } problem) throw new IOException("the Scout folder cannot be trusted: " + problem);
-        SafePaths.ReplacePrivateFile(_paths.State, ScoutJson.Bytes(state));
+        Retry(() => SafePaths.ReplacePrivateFile(_paths.State, ScoutJson.Bytes(state)));
         PublishMarker(state.SinceUtc);
+    }
+
+    /// <summary>
+    /// Windows refuses to replace or delete a file while another program has it open, and the app, the core and the service all read the
+    /// record for their status every few seconds. Such a read lasts a moment, so a refused write is tried again for about half a second.
+    /// </summary>
+    private static void Retry(Action write)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try { write(); return; }
+            catch (IOException) when (attempt < 10) { Thread.Sleep(50); }
+        }
     }
 
     /// <summary>
@@ -142,6 +155,29 @@ public sealed class ScoutLockdownStore
     /// <summary>Marks an entry applied. Returns false (the change is made, the step is done with a warning) when the update fails.</summary>
     public bool MarkApplied(long seq) => Update(seq, e => e with { Status = LockdownStatus.Applied });
 
+    /// <summary>
+    /// After a change was made: false when its entry is gone (an unlock ran meanwhile), true when it is there, and null when that cannot be
+    /// told or written. With <paramref name="applied"/> the entry is marked applied. An entry is known by what it changes as well as by
+    /// its number, because a new lockdown counts from 1 again.
+    /// </summary>
+    internal bool? Settle(long seq, string kind, string target, bool applied)
+    {
+        try
+        {
+            return WithLock<bool?>(() =>
+            {
+                var state = Read();
+                if (state is null || !state.Entries.Any(e => Is(e, seq, kind, target))) return false;
+                if (applied)
+                    Write(state with { Entries = state.Entries.Select(e => Is(e, seq, kind, target) ? e with { Status = LockdownStatus.Applied } : e).ToArray() });
+                return true;
+            });
+        }
+        catch { return null; }
+    }
+
+    private static bool Is(LockdownEntry e, long seq, string kind, string target) => e.Seq == seq && e.Kind == kind && e.Target == target;
+
     public bool MarkRestoreFailed(long seq, string reason)
         => Update(seq, e => e with { Status = LockdownStatus.RestoreFailed, Detail = StripReason(e.Detail) + " | restore failed: " + reason });
 
@@ -162,11 +198,20 @@ public sealed class ScoutLockdownStore
     }
 
     /// <summary>Removes a restored entry; deletes the file when nothing is left.</summary>
-    public void Remove(long seq) => WithLock(() =>
+    public void Remove(long seq) => Remove(e => e.Seq == seq);
+
+    /// <summary>Removes several restored entries with one write, or with a delete when nothing is left.</summary>
+    internal void Remove(IReadOnlyCollection<long> seqs) => Remove(e => seqs.Contains(e.Seq));
+
+    /// <summary>Removes the entry of a change that was not made, and never one of a later lockdown that has the same number.</summary>
+    internal void Remove(long seq, string kind, string target) => Remove(e => Is(e, seq, kind, target));
+
+    private void Remove(Func<LockdownEntry, bool> which) => WithLock(() =>
     {
         var state = Read();
         if (state is null) return;
-        var left = state.Entries.Where(e => e.Seq != seq).ToArray();
+        var left = state.Entries.Where(e => !which(e)).ToArray();
+        if (left.Length == state.Entries.Length) return;
         if (left.Length == 0) DeleteState();
         else Write(state with { Entries = left });
     });
@@ -186,7 +231,7 @@ public sealed class ScoutLockdownStore
     private void DeleteState()
     {
         RemoveMarker();
-        SafePaths.DeleteFile(_paths.State);
+        Retry(() => SafePaths.DeleteFile(_paths.State));
     }
 
     // ------------------------------------------------------------------ the marker the installer reads
@@ -253,7 +298,7 @@ public sealed class ScoutLockdownStore
         "A BruceEDR Scout lockdown has been in force since " + sinceUtc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture) + ".\r\n" +
         "This note holds nothing else, and the installer only looks for it. To lift the lockdown, run BruceEDR.Scout.exe --scout-unlock as an administrator.\r\n");
 
-    private static string StripReason(string detail)
+    internal static string StripReason(string detail)
     {
         int i = detail.IndexOf(" | restore failed: ", StringComparison.Ordinal);
         return i < 0 ? detail : detail[..i];

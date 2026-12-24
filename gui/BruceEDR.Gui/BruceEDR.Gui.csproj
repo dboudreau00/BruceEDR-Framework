@@ -20,6 +20,8 @@
     <!-- Requests administrator rights at launch (UAC), needed for ETW + process access. -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\bruce.ico</ApplicationIcon>
+    <!-- These programs run as administrator or SYSTEM: .NET must not load the code a user's DOTNET_STARTUP_HOOKS names before them. -->
+    <StartupHookSupport>false</StartupHookSupport>
   </PropertyGroup>
 
   <ItemGroup>

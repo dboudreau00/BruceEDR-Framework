@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using BruceEDR.Core;
+using BruceEDR.Native;
 using BruceEDR.Response;
 using BruceEDR.Security;
 using Microsoft.Win32.SafeHandles;
@@ -63,14 +64,12 @@ public sealed class ScoutProcessActions
         if (h is null) return ScoutActResult.Failed(why);
         if (!GetProcessMemoryInfo(h, out var counters, (uint)Marshal.SizeOf<PROCESS_MEMORY_COUNTERS_EX>()))
             return ScoutActResult.Failed($"the process's memory size could not be read (Win32 error {Marshal.GetLastWin32Error()})");
-        long estimate = (long)counters.PrivateUsage;
-        long cap = (long)Math.Min(maxMegabytes, QuarantineVault.MaxItemBytes / (1024 * 1024)) * 1024 * 1024;
-        if (estimate > cap)
-            return ScoutActResult.Failed($"refused: the process holds {estimate / (1024 * 1024)} MB of private memory, above the {cap / (1024 * 1024)} MB limit");
+        if (CommittedBytes(h) is not { } committed)
+            return ScoutActResult.Failed($"the process's memory map could not be read (Win32 error {Marshal.GetLastWin32Error()})");
         string dir = _bridge.Paths.Dumps;
         if (_bridge.Paths.SubFolderProblem(dir) is { } folder) return ScoutActResult.Failed("the dump folder cannot be trusted: " + folder);
-        if (GetDiskFreeSpaceExW(dir, out ulong free, out _, out _) && (long)free < estimate * 2 + (1L << 30))
-            return ScoutActResult.Failed($"refused: the disk has {free / (1024 * 1024)} MB free, less than twice the dump plus 1 GB");
+        long? free = GetDiskFreeSpaceExW(dir, out ulong bytes, out _, out _) ? (long)Math.Min(bytes, long.MaxValue) : null;
+        if (DumpRefusal((long)counters.PrivateUsage, committed, free, maxMegabytes) is { } tooLarge) return ScoutActResult.Failed("refused: " + tooLarge);
         string file = Path.Combine(dir, $"{m.RunId}-{m.Pid}.dmp");
         try
         {
@@ -89,15 +88,23 @@ public sealed class ScoutProcessActions
                 }
             }
             long size = new FileInfo(file).Length;
+            if (size > QuarantineVault.MaxItemBytes)
+            {
+                // The process mapped more memory between the look at its size and the dump.
+                SafePaths.DeleteFile(file);
+                return ScoutActResult.Failed($"refused: the dump came to {size >> 20} MB, above the {QuarantineVault.MaxItemBytes >> 20} MB a dump may have; it was deleted");
+            }
             string sha;
             using (var read = File.OpenRead(file)) sha = Convert.ToHexString(SHA256.HashData(read));
             if (_bridge.Vault is { } vault)
             {
                 var entry = vault.Store(file, $"Scout memory dump of {m.ProcessName} (pid {m.Pid}), run {m.RunId}", m.Pid, m.ProcessName, true, out string error);
+                if (entry is null) PruneDumpFiles(dir);
                 if (entry is null) return ScoutActResult.Failed($"the dump was written but the vault refused it ({error}); it stays as an admin-only file in {dir}");
                 RetainDumps(vault, entry.Id);
                 return ScoutActResult.Done($"memory dump stored in the vault as {entry.Id} ({size} bytes, SHA-256 {sha})");
             }
+            PruneDumpFiles(dir);
             return ScoutActResult.Done($"memory dump written ({size} bytes, SHA-256 {sha}); the vault is off, so it stays as an admin-only file in the Scout dumps folder");
         }
         catch (Exception ex)
@@ -105,6 +112,48 @@ public sealed class ScoutProcessActions
             try { SafePaths.DeleteFile(file); } catch { }
             return ScoutActResult.Failed($"the dump failed: {ex.GetType().Name}");
         }
+    }
+
+    private const int KeptDumps = 5;
+
+    /// <summary>
+    /// Why a dump of this size is not made, or null. The rule's limit is on private memory, which is what tells programs apart. The file
+    /// holds every committed page, mapped files and program images included, so that sum is held against what the vault takes and
+    /// against the free disk space: a program that maps one huge file has little private memory.
+    /// </summary>
+    internal static string? DumpRefusal(long privateBytes, long committedBytes, long? freeBytes, int maxMegabytes)
+    {
+        long most = QuarantineVault.MaxItemBytes;
+        long cap = Math.Min(maxMegabytes * 1024L * 1024, most);
+        if (privateBytes > cap) return $"the process holds {privateBytes >> 20} MB of private memory, above the {cap >> 20} MB limit";
+        if (committedBytes > most) return $"a dump would hold {committedBytes >> 20} MB with the files and programs mapped into the process, above the {most >> 20} MB a dump may have";
+        return freeBytes < committedBytes * 2 + (1L << 30) ? $"the disk has {freeBytes >> 20} MB free, less than twice the dump plus 1 GB" : null;
+    }
+
+    /// <summary>The sum of the committed memory regions of a process, whatever is behind them; null when its memory map cannot be read.</summary>
+    internal static long? CommittedBytes(SafeProcessHandle process)
+    {
+        long sum = 0, address = 0;
+        uint size = (uint)Marshal.SizeOf<NativeMethods.MEMORY_BASIC_INFORMATION>();
+        while (NativeMethods.VirtualQueryEx(process.DangerousGetHandle(), new IntPtr(address), out var region, size) != 0)
+        {
+            if (region.State == NativeMethods.MEM_COMMIT) sum += (long)region.RegionSize;
+            long next = (long)region.BaseAddress + (long)region.RegionSize;
+            if (next <= address) break;
+            address = next;
+        }
+        return address == 0 ? null : sum;
+    }
+
+    /// <summary>Keeps the newest dump files that did not go to the vault (it is off, or refused them), as many as the vault keeps.</summary>
+    internal static void PruneDumpFiles(string dir)
+    {
+        try
+        {
+            foreach (var old in new DirectoryInfo(dir).GetFiles("*.dmp").OrderByDescending(f => f.LastWriteTimeUtc).Skip(KeptDumps))
+                try { SafePaths.DeleteFile(old.FullName); } catch { /* the next dump tries again */ }
+        }
+        catch { /* housekeeping; the dump itself is written */ }
     }
 
     /// <summary>Keeps the dumps of the last 5 runs in the vault; older ones are purged.</summary>
@@ -115,7 +164,7 @@ public sealed class ScoutProcessActions
             string list = Path.Combine(_bridge.Paths.Root, "dumps.json");
             var ids = File.Exists(list) ? ScoutJson.Read<string[]>(File.ReadAllBytes(list)) ?? Array.Empty<string>() : Array.Empty<string>();
             var all = ids.Append(newId).ToList();
-            while (all.Count > 5) { vault.Purge(all[0], out _); all.RemoveAt(0); }
+            while (all.Count > KeptDumps) { vault.Purge(all[0], out _); all.RemoveAt(0); }
             SafePaths.ReplacePrivateFile(list, ScoutJson.Bytes(all.ToArray()));
         }
         catch { /* retention is housekeeping; the dump itself is stored */ }

@@ -204,7 +204,7 @@ public class GuiFirstRunTests
     {
         string xaml = Gui("Views", "DashboardView.xaml");
         string empty = xaml[xaml.IndexOf("A green tick means", StringComparison.Ordinal)..];
-        empty = empty[..empty.IndexOf("Set up and start", StringComparison.Ordinal)];
+        empty = empty[..empty.IndexOf("Idle.SetUpLabel", StringComparison.Ordinal)];
 
         Assert.Contains("Nothing flagged", empty);
         Assert.Contains("Binding IsLive}\" Value=\"False\"", empty);

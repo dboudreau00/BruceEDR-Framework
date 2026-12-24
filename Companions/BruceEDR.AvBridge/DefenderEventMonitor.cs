@@ -38,6 +38,8 @@ public sealed record DefenderDetection
     public IReadOnlyList<string> Files { get; init; } = Array.Empty<string>();
     /// <summary>The processes among those resources, with the start time Defender gave.</summary>
     public IReadOnlyList<(int Pid, DateTime? StartedUtc)> Processes { get; init; } = Array.Empty<(int, DateTime?)>();
+    /// <summary>The pids among <see cref="Processes"/> that are named only for having fetched a file (a browser's download).</summary>
+    public IReadOnlyCollection<int> Openers { get; init; } = Array.Empty<int>();
     /// <summary>The program that was handling the file, as a full path; empty when Defender wrote "Unknown".</summary>
     public string ProcessPath { get; init; } = "";
     public string User { get; init; } = "";
@@ -87,7 +89,7 @@ public static class DefenderEventParser
         }
 
         string rawPath = Field("Path", "Target File Name");
-        var (files, processes) = ParseResources(rawPath);
+        var (files, processes) = ParseResources(rawPath, out var openers);
         string process = Field("Process Name");
         return new DefenderDetection
         {
@@ -102,6 +104,7 @@ public static class DefenderEventParser
             RawPath = rawPath,
             Files = files,
             Processes = processes,
+            Openers = openers,
             ProcessPath = Path.IsPathFullyQualified(process) ? process : "",
             User = Field("Detection User", "Remediation User", "User"),
             Action = Field("Action Name", "Action"),
@@ -120,7 +123,15 @@ public static class DefenderEventParser
     /// <c>webfile:_C:\x\a.exe|http://...|pid:1234,ProcessStart:...</c>. Kinds this does not know are left in the raw text.
     /// </summary>
     public static (IReadOnlyList<string> Files, IReadOnlyList<(int Pid, DateTime? StartedUtc)> Processes) ParseResources(string? path)
+        => ParseResources(path, out _);
+
+    /// <param name="path">Defender's Path field.</param>
+    /// <param name="openers">The pids named only by a <c>webfile</c>: the program that fetched the file, not what was detected.</param>
+    internal static (IReadOnlyList<string> Files, IReadOnlyList<(int Pid, DateTime? StartedUtc)> Processes) ParseResources(string? path, out IReadOnlyCollection<int> openers)
     {
+        var fetched = new HashSet<int>();
+        var detected = new HashSet<int>();
+        openers = fetched;
         var files = new List<string>();
         var processes = new List<(int, DateTime?)>();
         foreach (var part in (path ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -140,6 +151,8 @@ public static class DefenderEventParser
             {
                 var m = PidPattern.Match(value);
                 if (!m.Success || !int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) || pid <= 4) continue;
+                if (kind != "webfile") { detected.Add(pid); fetched.Remove(pid); }
+                else if (!detected.Contains(pid)) fetched.Add(pid);
                 DateTime? started = null;
                 if (m.Groups[2].Success && long.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out long fileTime))
                 {
@@ -363,6 +376,7 @@ public sealed class DefenderEventMonitor : IDisposable, IMonitorHealth
             RuleId = RuleId,
             Files = d.Files,
             Processes = d.Processes,
+            Openers = d.Openers,
             ActingImage = d.ProcessPath,
             TimeUtc = d.TimeUtc
         });

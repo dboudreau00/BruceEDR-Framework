@@ -151,6 +151,27 @@ public class EducationExerciseTests
     }
 
     [Fact]
+    public void Containing_before_the_attack_has_begun_is_refused_and_recorded()
+    {
+        var s = NewSession();
+        s.Start();
+        s.AdvanceTo(S(5));   // the first attack step of the test attack is at 10 s
+        var early = s.Contain(1, ContainmentAction.IsolateHost);
+        Assert.False(early.Ok);
+        Assert.Contains("Nothing to contain has happened", early.Message);
+        Assert.False(s.Recover(1).Ok);
+        s.AdvanceTo(S(10));
+        Assert.True(s.Contain(1, ContainmentAction.IsolateHost).Ok);
+    }
+
+    [Fact]
+    public void A_time_longer_than_a_day_shows_all_its_hours()
+    {
+        Assert.Equal("+30:00:05.5", ExerciseStreamFormat.Clock(TimeSpan.FromHours(30) + TimeSpan.FromSeconds(5.5)));
+        Assert.Equal("+00:01:05.0", ExerciseStreamFormat.Clock(S(65)));
+    }
+
+    [Fact]
     public void A_wrong_containment_first_then_a_late_right_one_misses_rto_and_rpo_and_is_graded_by_the_rubric()
     {
         var s = NewSession();
@@ -287,6 +308,25 @@ public class EducationExerciseTests
     }
 
     [Fact]
+    public async Task A_PC_that_slept_in_an_exercise_carries_on_where_it_was()
+    {
+        var clock = new ManualClock();
+        var s = NewSession();
+        int ticks = 0;
+        using var cts = new CancellationTokenSource();
+        var player = new ExercisePlayer(s, clock, (t, _) =>
+        {
+            clock.Advance(++ticks == 2 ? TimeSpan.FromHours(1) : t);
+            if (ticks == 5) { cts.Cancel(); cts.Token.ThrowIfCancellationRequested(); }
+            return Task.CompletedTask;
+        }, speed: 1);
+        await player.RunAsync(cts.Token);
+
+        Assert.Equal(ExerciseState.Running, s.State);
+        Assert.True(s.Elapsed < TimeSpan.FromSeconds(5), $"the clock reached {s.Elapsed}");
+    }
+
+    [Fact]
     public async Task A_paused_player_holds_the_clock_and_the_speed_is_clamped()
     {
         var clock = new ManualClock();
@@ -319,6 +359,8 @@ public class EducationExerciseTests
     [InlineData("""{"actions":[{"incident":1,"do":"ack","at":1,"afterAlert":2}]}""")]
     [InlineData("""{"actions":[{"incident":0,"do":"ack","at":1}]}""")]
     [InlineData("""{"steps":[]}""")]
+    [InlineData("""{"actions":[{"incident":"1","do":"ack","at":1}]}""")]
+    [InlineData("""{"actions":[{"incident":1,"do":"contain","action":"KillProcess","pid":"200","at":1}]}""")]
     public void A_learner_script_with_a_mistake_is_refused_not_half_played(string json)
         => Assert.ThrowsAny<FormatException>(() => ScriptedLearner.Parse(json));
 

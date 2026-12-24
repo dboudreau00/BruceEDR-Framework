@@ -69,7 +69,7 @@ public sealed class TrayIcon : IDisposable
             if (!_isLive())
             {
                 var service = _service?.Invoke();
-                if (service is { ServiceRunning: true })
+                if (service is { EngineElsewhere: true })
                     Notify(service.Short, service.Headline + " This app is in the tray and runs no engine of its own. Double-click the tray icon to reopen it.");
                 else
                     Notify("Not monitoring", "BruceEDR is in the tray but nothing is being watched. Double-click the tray icon to set it up and start it.");

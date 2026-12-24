@@ -11,6 +11,7 @@ filebeat.inputs:
   - type: filestream
     id: bruceedr-incidents
     paths:
+      # Only SYSTEM and administrators can read this file, so Filebeat has to run as one of them (LocalSystem is its default).
       # telemetry.jsonlPath, which is beside BruceEDR.exe unless you changed it.
       - 'C:\Program Files\BruceEDR\incidents.jsonl'
     parsers:

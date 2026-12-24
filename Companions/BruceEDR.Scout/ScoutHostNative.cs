@@ -235,6 +235,7 @@ internal static class ScoutHostNative
 
     public const uint CR_SUCCESS = 0;
     public const uint DN_HAS_PROBLEM = 0x400;
+    public const uint CM_PROB_NEED_RESTART = 14;
     public const uint CM_PROB_DISABLED = 22;
     public const uint CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE = 0;
 

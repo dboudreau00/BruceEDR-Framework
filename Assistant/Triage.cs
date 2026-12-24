@@ -65,6 +65,8 @@ public sealed record IncidentCase
     public int ContainAt { get; init; }
     public string State { get; init; } = "";
     public bool MonitorOnly { get; init; }
+    /// <summary>Whether BruceEDR's own verdict stopped the process. Null in a case saved before this was recorded.</summary>
+    public bool? Automatic { get; init; }
     public IReadOnlyList<string> Techniques { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> RemoteEndpoints { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> Domains { get; init; } = Array.Empty<string>();
@@ -126,8 +128,11 @@ public sealed record IncidentCase
         }
         steps = steps.Select((st, i) => st with { Number = i + 1 }).ToList();
 
+        // The same order as the Dashboard: what finally happened to the process comes before what the verdict said.
         string state = s.Terminated ? "Terminated"
+                     : s.Exited ? "Ended"
                      : s.SuspendedByAnalyst ? "Suspended"
+                     : s.ReleasedByAnalyst ? "Released"
                      : s.Contained ? BruceEDR.Activity.ContainmentWord.Of(s, monitorOnly)
                      : "Flagged";
         return new IncidentCase
@@ -148,6 +153,7 @@ public sealed record IncidentCase
             ContainAt = containAt,
             State = state,
             MonitorOnly = monitorOnly,
+            Automatic = s.Contained && !s.ContainmentSkipped,
             Techniques = s.Techniques,
             RemoteEndpoints = s.RemoteEndpoints,
             Domains = s.Domains,
@@ -265,7 +271,35 @@ public static class Personas
 /// <summary>Renders an incident as the text sent to a provider, with personal data and secrets removed.</summary>
 public static class IncidentDigest
 {
-    private static readonly Regex UserProfile = new(@"(?i)(\\Users\\|/Users/|/home/)([^\\/""'\s]+)", RegexOptions.CultureInvariant);
+    // A profile name may hold spaces (C:\Users\John Smith\...): then the whole of it up to the next backslash is the name.
+    private static readonly Regex UserProfile = new(@"(?i)(\\Users\\|/Users/|/home/)([^\\/""':;*?<>|=,+&\[\]\r\n]{1,64}(?=\\)|[^\\/""'\s]+)",
+        RegexOptions.CultureInvariant);
+
+    // Passwords typed as plainly as this are too short and too plain for the secret scanner, which is built to stay quiet. The
+    // switch or the program says what the value is. Group 1 is kept, what follows it is removed.
+    private const string Value = @"(""[^""\r\n]*""|'[^'\r\n]*'|[^\s""'&|<>;]+)";
+    private static readonly Regex[] PasswordPlaces =
+    {
+        Place(@"((?<![^\s""'])(?:--|-|/)(?:password|passwd|pass|pwd|token|secret|api[-_]?key|client[-_]?secret|rp)(?::|=|\s+(?![-/])))(?![$%{*])"),
+        Place(@"(\bnet1?(?:\.exe)?""?\s+user\s+(?!/)[^\s]+\s+)(?![/*])"),
+        Place(@"(\bnet1?(?:\.exe)?""?\s+use\s+(?:(?:[a-z]:|\*|lpt\d:?)\s+)?(?:""\\\\[^""]*""|\\\\\S+)\s+)(?![/*])"),
+        Place(@"(\bpsexec(?:64)?(?:\.exe)?""?\s[^|&\r\n]{0,300}?\s-p\s+)"),
+        Place(@"(\bsqlcmd(?:\.exe)?""?\s[^|&\r\n]{0,300}?\s(?-i:-P)\s*)"),
+        Place(@"(\bmysql(?:dump|admin)?(?:\.exe)?""?\s[^|&\r\n]{0,300}?\s(?-i:-p))"),
+        Place(@"((?<![^\s""'])(?:-u|--user)\s+""?[^\s:""]+:)(?!\d+(?:[\s""]|$))"),
+        Place(@"(\baws_(?:secret_access_key|session_token)\s+)"),
+        Place(@"(\bConvertTo-SecureString\s+(?:-String\s+)?)(?=['""][^$])"),
+    };
+
+    // Account names given to a switch. The built-in service accounts name nobody.
+    private static readonly Regex[] UserPlaces =
+    {
+        Place(@"((?<![^\s""'])(?:/user:|/ru\s+))(?!""?(?:SYSTEM|NT AUTHORITY|LocalService|NetworkService)\b)"),
+        Place(@"(\b(?:psexec(?:64)?|sqlcmd|mysql(?:dump|admin)?)(?:\.exe)?""?\s[^|&\r\n]{0,300}?\s-u\s+)"),
+    };
+
+    private static Regex Place(string before) =>
+        new(before + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly Regex Base64Run = new(@"[A-Za-z0-9+/]{60,}={0,2}", RegexOptions.CultureInvariant);
     // Log text is attacker-controlled: it must never close the evidence block early.
     private static readonly Regex IncidentTag = new(@"<\s*/?\s*incident\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -275,7 +309,28 @@ public static class IncidentDigest
     {
         if (string.IsNullOrEmpty(text)) return "";
         if (!redact) return text;
-        string s = text;
+        string s = RemoveSecrets(text);
+        foreach (var place in UserPlaces) s = place.Replace(s, "$1<user>");
+        s = UserProfile.Replace(s, m => m.Groups[1].Value + "<user>");
+        string user = Environment.UserName;
+        if (user.Length >= 3 && !user.EndsWith('$') && !CommonNames.Contains(user)) s = ReplaceWord(s, user, "<user>");
+        string machine = Environment.MachineName;
+        if (machine.Length >= 3) s = ReplaceWord(s, machine, "<host>");
+        s = Base64Run.Replace(s, m => m.Value[..24] + $"...[encoded, {m.Length} chars]");
+        return s;
+    }
+
+    /// <summary>Account names that are also ordinary words or name nobody; replacing them would garble the text.</summary>
+    private static readonly HashSet<string> CommonNames = new(StringComparer.OrdinalIgnoreCase)
+        { "system", "user", "admin", "administrator", "test", "local service", "network service" };
+
+    private static string ReplaceWord(string s, string word, string with) =>
+        Regex.Replace(s, @"(?<!\w)" + Regex.Escape(word) + @"(?!\w)", with, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Removes passwords, tokens and keys and nothing else: file paths and names stay whole.</summary>
+    internal static string RemoveSecrets(string s)
+    {
+        foreach (var place in PasswordPlaces) s = place.Replace(s, "$1[secret removed]");
 
         var rawSpans = SecretScanner.ScanSpans(s);
         if (rawSpans.Count > 0)
@@ -298,13 +353,29 @@ public static class IncidentDigest
             for (int i = merged.Count - 1; i >= 0; i--)
                 s = s[..merged[i].Start] + "[secret removed]" + s[merged[i].End..];
         }
-
-        s = UserProfile.Replace(s, m => m.Groups[1].Value + "<user>");
-        string machine = Environment.MachineName;
-        if (machine.Length >= 3)
-            s = Regex.Replace(s, @"\b" + Regex.Escape(machine) + @"\b", "<host>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        s = Base64Run.Replace(s, m => m.Value[..24] + $"...[encoded, {m.Length} chars]");
         return s;
+    }
+
+    /// <summary>
+    /// A rule's reason without the secrets it may quote. The engine quotes the first 80 characters of a command line, and a token cut
+    /// there no longer looks like one, so the quote is swapped for the same length of the command line after its secrets are removed.
+    /// </summary>
+    internal static string Reason(string reason, string? commandLine)
+    {
+        if (!string.IsNullOrEmpty(commandLine))
+        {
+            string raw = FlattenControlChars(commandLine);
+            string clean = FlattenControlChars(RemoveSecrets(commandLine));
+            if (!string.Equals(raw, clean, StringComparison.Ordinal))
+                for (int at = reason.IndexOf('='); at >= 0; at = reason.IndexOf('=', at + 1))
+                {
+                    int start = at + 1, length = 0;
+                    while (length < raw.Length && start + length < reason.Length && reason[start + length] == raw[length]) length++;
+                    if (length < Math.Min(8, raw.Length)) continue;
+                    reason = reason[..start] + clean[..Math.Min(length, clean.Length)] + reason[(start + length)..];
+                }
+        }
+        return RemoveSecrets(reason);
     }
 
     public static string Render(IncidentCase c, bool redact)
@@ -316,8 +387,10 @@ public static class IncidentDigest
         if (c.ImagePath.Length > 0) sb.AppendLine($"Image: {R(c.ImagePath)}");
         if (c.CommandLine.Length > 0) sb.AppendLine($"Command line: {Clip(R(c.CommandLine), 600)}");
         if (c.Lineage.Count > 1) sb.AppendLine($"Started by: {R(string.Join(" > ", c.Lineage))}");
-        sb.AppendLine($"Verdict: {c.State}, score {c.Score} (peak {c.PeakScore}, contain threshold {c.ContainAt})" +
-                      (c.MonitorOnly ? "; monitor mode, so nothing was stopped" : ""));
+        string outcome = Outcome(c) is { Length: > 0 } happened ? "; " + happened
+                       : c.MonitorOnly && c.State is "Would contain" or "Would not contain" or "Flagged" or "" ? "; monitor mode, so nothing was stopped"
+                       : "";
+        sb.AppendLine($"Verdict: {c.State}, score {c.Score} (peak {c.PeakScore}, contain threshold {c.ContainAt})" + outcome);
         if (c.IsReplay) sb.AppendLine("Context: this is a recorded attack trace replayed for training, not live activity on this computer.");
         if (c.Techniques.Count > 0)
             sb.AppendLine("ATT&CK: " + R(string.Join("; ", c.Techniques.Take(20).Select(t => $"{t} {AttackCatalog.Lookup(t).Name}"))));
@@ -328,12 +401,27 @@ public static class IncidentDigest
         foreach (var st in c.Steps)
         {
             sb.Append(CultureInfo.InvariantCulture, $"{st.Number}. {st.TimeUtc:HH:mm:ss} [{st.Stage}] {(st.Points >= 0 ? "+" : "")}{st.Points} points, score {st.ScoreAfter}: ");
-            sb.AppendLine(Clip(R(string.Join("; ", st.Evidence.Select(e => StripPoints(e)))), 700));
+            sb.AppendLine(Clip(R(string.Join("; ", st.Evidence.Select(e => StripPoints(redact ? Reason(e, c.CommandLine) : e)))), 700));
         }
         sb.Append("</incident>");
         string text = sb.ToString();
         return text.Length <= MaxChars ? text : text[..(MaxChars - 12)] + "\n</incident>";
     }
+
+    /// <summary>
+    /// What happened to a process that is no longer just flagged or contained: ended, suspended or released, and by whom. "" for
+    /// the other states, which the state word and the mode already describe.
+    /// </summary>
+    internal static string Outcome(IncidentCase c) => c.State switch
+    {
+        "Terminated" => c.Automatic == false ? "a person ended the program; BruceEDR had not stopped it" : "BruceEDR ended the program",
+        "Suspended" => "a person suspended the program, and it stays frozen until it is released",
+        "Released" => "a person released the program, so it may be running",
+        "Ended" => c.Automatic == true
+            ? "BruceEDR contained the program, and it has since ended"
+            : "the program has ended; BruceEDR did not stop it",
+        _ => ""
+    };
 
     private static string FlattenControlChars(string s)
     {

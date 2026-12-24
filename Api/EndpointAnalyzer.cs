@@ -118,12 +118,18 @@ public static class EndpointAnalyzer
     /// <param name="request">The request as the operator configured it. Used only to know
     /// what authentication was sent and what Origin was offered — never replayed.</param>
     /// <param name="response">The observed response. A response with
-    /// <see cref="ApiResponse.Error"/> set yields no findings: nothing was observed.</param>
+    /// <see cref="ApiResponse.Error"/> set yields no findings, except that a certificate which was refused is still graded.</param>
     /// <param name="nowUtc">Injected time, so certificate-expiry findings are deterministic.</param>
     public static IReadOnlyList<ApiFinding> Analyze(ApiRequest request, ApiResponse response, DateTime nowUtc)
     {
-        if (response is null || !response.Completed) return Array.Empty<ApiFinding>();
+        if (response is null) return Array.Empty<ApiFinding>();
         request ??= new ApiRequest();
+        if (!response.Completed)
+        {
+            // A refused certificate was still observed, and it is what a TLS check is for.
+            var shownTo = response.Tls is { ChainValid: false } ? EndpointUri(response, request) : null;
+            return shownTo is null ? Array.Empty<ApiFinding>() : AnalyzeTls(response.Tls, shownTo, nowUtc);
+        }
 
         var findings = new List<ApiFinding>();
         findings.AddRange(AnalyzeHeaders(response));
@@ -369,9 +375,12 @@ public static class EndpointAnalyzer
                     Snip("names: " + string.Join(", ", names.Take(8)))));
         }
 
-        // --- Key strength. Applied only when the algorithm looks like RSA: a 256-bit
-        //     ECDSA key is strong, and a naive "KeySizeBits < 2048" test would slander it.
-        bool rsa = (tls.SignatureAlgorithm ?? "").Contains("rsa", StringComparison.OrdinalIgnoreCase);
+        // --- Key strength. Applied only to RSA keys: a 256-bit ECDSA key is strong, and a naive
+        //     "KeySizeBits < 2048" test would slander it. The certificate's own key says what it is; without it the signature
+        //     algorithm is the only hint, and the elliptic curve sizes are left alone.
+        bool rsa = tls.KeyAlgorithm.Length > 0
+            ? tls.KeyAlgorithm.StartsWith("1.2.840.113549.1.1.", StringComparison.Ordinal)
+            : (tls.SignatureAlgorithm ?? "").Contains("rsa", StringComparison.OrdinalIgnoreCase) && tls.KeySizeBits is not (256 or 384 or 521);
         if (rsa && tls.KeySizeBits > 0 && tls.KeySizeBits < MinRsaKeyBits)
             f.Add(New("tls-weak-key", "RSA key is smaller than 2048 bits", FindingSeverity.High,
                 $"The certificate carries a {tls.KeySizeBits}-bit RSA key. Anything under 2048 bits is below every current baseline and is refused outright by several client stacks.",

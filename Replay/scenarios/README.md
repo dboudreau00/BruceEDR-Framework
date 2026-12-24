@@ -20,7 +20,7 @@ The three attack scenarios also name the rules that must score in them (`rule:<i
 shipped rule that stops matching fails `--selftest` and the gate even when another rule still pushes
 the process over the line. When you change a rule one of them names, run the self-test.
 
-`education/` holds the ten demo incidents of the education module (`BruceEDR.exe --exercise`, see
+`education/` holds the 23 demo incidents of the education module (`BruceEDR.exe --exercise`, see
 [docs/EDUCATION.md](../../docs/EDUCATION.md)). Each is an ordinary scenario in this format, with its own
 expectations and `rule:` lines, so `--selftest` replays and checks them with the others. Each also carries one
 `{"#":"exercise","exercise":{...}}` line with the teaching metadata; since any object with a `"#"` property is a
@@ -235,12 +235,3 @@ Before committing a recording:
    a contain verdict for a build is not a detection.
 6. If your rule is prone to a specific false positive, add the benign counter-example to
    `benign-developer-day.jsonl` in the same pull request rather than a separate one.
-
-### Known rough edge
-
-`benign-developer-day.jsonl` avoids `powershell.exe -NoProfile`, which is what the
-developer would really have typed: `-NoProfile` contains `-nop`, one of the substrings in
-`IocDatabase.CommandLineIocs`, so it scores +15 on an entirely ordinary shell. That is a
-real false-positive source in the current rule set. It is called out here rather than
-hidden, because a benign trace that quietly dodges a known weakness is worse than no
-benign trace at all.

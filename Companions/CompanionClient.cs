@@ -29,25 +29,37 @@ public sealed class CompanionCursorStore
     public string Path => _path;
 
     /// <summary>The saved number, or null when there is none or the file is not a number.</summary>
-    public long? Read()
+    public long? Read() => Read(out _);
+
+    private const string RunEnded = " end";
+
+    /// <summary>As <see cref="Read()"/>; <paramref name="runEnded"/> when that was the last event of a run of the core that ended.</summary>
+    public long? Read(out bool runEnded)
     {
+        runEnded = false;
         try
         {
             if (!File.Exists(_path)) return null;
             string text = File.ReadAllText(_path).Trim();
+            runEnded = text.EndsWith(RunEnded, StringComparison.Ordinal);
+            if (runEnded) text = text[..^RunEnded.Length];
             return long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long seq) && seq >= 0 ? seq : null;
         }
         catch { return null; }
     }
 
     /// <summary>Saves the number. False, with the reason, when the folder cannot be trusted or the write failed; never throws.</summary>
-    public bool TryWrite(long seq, out string? problem)
+    public bool TryWrite(long seq, out string? problem) => TryWrite(seq, runEnded: false, out problem);
+
+    /// <summary>As above; with <paramref name="runEnded"/> it is also kept that the core's run ended with that event.</summary>
+    public bool TryWrite(long seq, bool runEnded, out string? problem)
     {
         problem = null;
         try
         {
             if (_folderProblem() is { } folder) { problem = folder; return false; }
-            SafePaths.ReplacePrivateFile(_path, System.Text.Encoding.ASCII.GetBytes(seq.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            SafePaths.ReplacePrivateFile(_path, System.Text.Encoding.ASCII.GetBytes(
+                seq.ToString(System.Globalization.CultureInfo.InvariantCulture) + (runEnded ? RunEnded : "")));
             return true;
         }
         catch (Exception ex) { problem = $"{ex.GetType().Name}: {ex.Message}"; return false; }
@@ -63,6 +75,8 @@ public sealed class CompanionClientOptions
     public string PipeName { get; init; } = CompanionProtocol.PipeName;
     /// <summary>Follow the core's event stream. A companion that only sends (or only acts) can turn it off.</summary>
     public bool Subscribe { get; init; } = true;
+    /// <summary>A command that connects for a moment beside the companion's service (see <see cref="HelloMessage.Command"/>).</summary>
+    public bool Command { get; init; }
     /// <summary>Where the last handled event number is kept; null keeps it in memory only.</summary>
     public CompanionCursorStore? Cursor { get; init; }
     /// <summary>
@@ -113,6 +127,10 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
     private Stream? _stream;
     private long _lastSeq;
     private long _flushedSeq = -1;
+    private long _endedSeq = -1;     // the last event of a run of the core that ended and handed over everything; -1 when not known
+    private long _flushedEnd = -1;
+    private readonly object _takeGate = new();
+    private volatile bool _taking = true;
     private long _lastFlushMillis;
     private volatile bool _connected;
     private int _disposed;
@@ -126,14 +144,21 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         _refusals = new LogBackoff(options.RefusalLogInterval, options.RefusalLogInterval, options.Millis);
         _outbox = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(Math.Max(1, options.OutboxEvents))
         { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
-        _lastSeq = options.Cursor?.Read() ?? 0;
+        bool ended = false;
+        _lastSeq = options.Cursor?.Read(out ended) ?? 0;
         _flushedSeq = _lastSeq;
+        if (ended) _endedSeq = _flushedEnd = _lastSeq;
     }
 
     /// <summary>An event of the core, with its number. Not called for an event this companion sent itself.</summary>
     public Action<long, BruceEvent>? OnEvent { get; set; }
     /// <summary>Events <c>from</c> to <c>to</c> were not delivered (the companion was away too long, or too slow). The companion logs an event for it.</summary>
     public Action<long, long>? OnGap { get; set; }
+    /// <summary>
+    /// The core was restarted, after it had handed this companion everything: the numbers <c>from</c> to <c>to</c> were never events.
+    /// Called in place of <see cref="OnGap"/>.
+    /// </summary>
+    public Action<long, long>? OnCoreRestarted { get; set; }
     /// <summary>Work for this companion (an antivirus bridge gets <c>scan</c>).</summary>
     public Action<RequestMessage>? OnRequest { get; set; }
     /// <summary>True when the connection is up (after welcome), false when it dropped.</summary>
@@ -161,6 +186,16 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         _stop = new CancellationTokenSource();
         var ct = _stop.Token;
         _loop = Task.Run(() => RunAsync(ct));
+    }
+
+    /// <summary>
+    /// Takes no further event: one that arrives from now on is not handled and the saved number does not move past it, so it is asked for
+    /// again after the restart. A companion that is stopping calls this before it lets go of its outputs. What it sends still goes out.
+    /// </summary>
+    public void StopTaking()
+    {
+        _taking = false;
+        lock (_takeGate) { }     // the event being handled now is finished first
     }
 
     public async Task StopAsync()
@@ -258,7 +293,7 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
     private async Task<bool> SessionAsync(Stream stream, CancellationToken ct)
     {
         await WriteAsync(stream, CompanionCodec.EncodeFrame(new HelloMessage
-        { Name = _o.Name, Version = _o.Version, Pid = _o.Pid }), ct).ConfigureAwait(false);
+        { Name = _o.Name, Version = _o.Version, Pid = _o.Pid, Command = _o.Command }), ct).ConfigureAwait(false);
 
         // The hub answers hello with welcome, or with bye and a reason (a protocol version it does not speak).
         WelcomeMessage welcome;
@@ -312,7 +347,14 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
                 if (type == CompanionMessageTypes.Pong) { lastPong.Restart(); continue; }
                 if (type == CompanionMessageTypes.Bye)
                 {
-                    LastProblem = "the core said goodbye: " + (CompanionCodec.Read<ByeMessage>(root, out _)?.Reason ?? "no reason given");
+                    var bye = CompanionCodec.Read<ByeMessage>(root, out _);
+                    LastProblem = "the core said goodbye: " + (bye?.Reason ?? "no reason given");
+                    lock (_takeGate)
+                        if (_taking && bye is { Last: > 0 } && bye.Last >= LastSeq)
+                        {
+                            Interlocked.Exchange(ref _lastSeq, bye.Last);
+                            Interlocked.Exchange(ref _endedSeq, bye.Last);
+                        }
                     break;
                 }
                 Dispatch(type, root);
@@ -394,10 +436,14 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
                     var m = CompanionCodec.Read<EventMessage>(root, out _);
                     var e = m is null ? null : CompanionCodec.ReadEvent(m.Event, out _);
                     if (m is null || e is null) return;
-                    Interlocked.Increment(ref _eventsReceived);
-                    try { OnEvent?.Invoke(m.Seq, e); }
-                    catch (Exception ex) { _o.Log?.Invoke($"handling event {m.Seq} failed: {ex.GetType().Name}: {ex.Message}"); }
-                    Interlocked.Exchange(ref _lastSeq, m.Seq);
+                    lock (_takeGate)
+                    {
+                        if (!_taking) return;
+                        Interlocked.Increment(ref _eventsReceived);
+                        try { OnEvent?.Invoke(m.Seq, e); }
+                        catch (Exception ex) { _o.Log?.Invoke($"handling event {m.Seq} failed: {ex.GetType().Name}: {ex.Message}"); }
+                        Interlocked.Exchange(ref _lastSeq, m.Seq);
+                    }
                     FlushCursor(force: false);
                     break;
                 }
@@ -405,11 +451,16 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
                 {
                     var g = CompanionCodec.Read<GapMessage>(root, out _);
                     if (g is null) return;
-                    Interlocked.Increment(ref _gapsReceived);
-                    try { OnGap?.Invoke(g.From, g.To); }
-                    catch (Exception ex) { _o.Log?.Invoke($"handling gap {g.From}-{g.To} failed: {ex.GetType().Name}: {ex.Message}"); }
-                    // What is gone will not come: the next event to follow is after the gap.
-                    if (g.To > LastSeq) Interlocked.Exchange(ref _lastSeq, g.To);
+                    lock (_takeGate)
+                    {
+                        if (!_taking) return;
+                        bool restarted = g.From - 1 == Interlocked.Read(ref _endedSeq);
+                        if (!restarted) Interlocked.Increment(ref _gapsReceived);
+                        try { (restarted ? OnCoreRestarted : OnGap)?.Invoke(g.From, g.To); }
+                        catch (Exception ex) { _o.Log?.Invoke($"handling gap {g.From}-{g.To} failed: {ex.GetType().Name}: {ex.Message}"); }
+                        // What is gone will not come: the next event to follow is after the gap.
+                        if (g.To > LastSeq) Interlocked.Exchange(ref _lastSeq, g.To);
+                    }
                     break;
                 }
                 case CompanionMessageTypes.ActResult:
@@ -506,7 +557,7 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
             { return new ActResultMessage { Id = id, Ok = false, Message = "needs the core engine: the request could not be sent" }; }
             try { return await tcs.Task.WaitAsync(cts.Token).ConfigureAwait(false); }
             catch (OperationCanceledException)
-            { return new ActResultMessage { Id = id, Ok = false, Message = $"the core did not answer within {(int)(timeout ?? _o.ActTimeout).TotalSeconds} s; the action may still run" }; }
+            { return new ActResultMessage { Id = id, Ok = false, Unanswered = true, Message = $"the core did not answer within {(int)(timeout ?? _o.ActTimeout).TotalSeconds} s; the action may still run" }; }
         }
         finally { lock (_actsGate) _acts.Remove(id); }
     }
@@ -516,7 +567,7 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         List<(string Id, TaskCompletionSource<ActResultMessage> Tcs)> pending;
         lock (_actsGate) { pending = _acts.Select(kv => (kv.Key, kv.Value)).ToList(); _acts.Clear(); }
         foreach (var (id, tcs) in pending)
-            tcs.TrySetResult(new ActResultMessage { Id = id, Ok = false, Message = "needs the core engine: " + why });
+            tcs.TrySetResult(new ActResultMessage { Id = id, Ok = false, Unanswered = true, Message = "needs the core engine: " + why });
     }
 
     // ------------------------------------------------------------------ the cursor
@@ -527,11 +578,16 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
         var store = _o.Cursor;
         if (store is null) return;
         long seq = LastSeq;
-        if (seq == Interlocked.Read(ref _flushedSeq)) return;
+        long end = Interlocked.Read(ref _endedSeq);
+        if (seq == Interlocked.Read(ref _flushedSeq) && (end != seq || end == Interlocked.Read(ref _flushedEnd))) return;
         long now = Environment.TickCount64;
         if (!force && now - Interlocked.Read(ref _lastFlushMillis) < 1000) return;
         Interlocked.Exchange(ref _lastFlushMillis, now);
-        if (store.TryWrite(seq, out var problem)) Interlocked.Exchange(ref _flushedSeq, seq);
+        if (store.TryWrite(seq, runEnded: end == seq, out var problem))
+        {
+            Interlocked.Exchange(ref _flushedSeq, seq);
+            Interlocked.Exchange(ref _flushedEnd, end);
+        }
         else _o.Log?.Invoke("the event cursor could not be saved: " + problem);
     }
 }
@@ -539,7 +595,9 @@ public sealed class CompanionClient : IAsyncDisposable, IDisposable
 /// <summary>
 /// "Is the program that made this pipe the core?" A standard user can create a pipe named <c>BruceEDR.Companions</c> before the core
 /// does, and a companion that connected to it would hand its events to that user. The hub refuses to open a pipe whose name is
-/// taken; this is the other side of that: a companion connects only to a server that is an installed BruceEDR.
+/// taken; this is the other side of that: a companion connects only to a server that is an installed BruceEDR and whose pipe belongs to
+/// SYSTEM or Administrators. The program file alone is not enough: a standard user may start the installed BruceEDR.exe and, as its
+/// owner, run code of their own in it, but no code of theirs can make a pipe owned by either.
 /// </summary>
 public static class CompanionServerCheck
 {
@@ -559,25 +617,39 @@ public static class CompanionServerCheck
 
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
-    /// <summary>Null when the server of <paramref name="client"/> is BruceEDR.exe or BruceEDR.Gui.exe from a folder only administrators can change; otherwise why not.</summary>
-    public static string? Verify(NamedPipeClientStream client)
+    /// <summary>
+    /// Null when the pipe of <paramref name="client"/> belongs to SYSTEM or Administrators and its server is BruceEDR.exe or BruceEDR.Gui.exe
+    /// from a folder only administrators can change; otherwise why not.
+    /// </summary>
+    public static string? Verify(NamedPipeClientStream client) => Verify(client, ImageProblem);
+
+    /// <param name="imageProblem">Test seam: the judgement on the server's program file, so the check of the owner can be seen alone.</param>
+    internal static string? Verify(NamedPipeClientStream client, Func<string, string?> imageProblem)
     {
         if (!OperatingSystem.IsWindows()) return "not Windows";
         try
         {
+            // Read from this connection's own handle; unlike a process id, an owner cannot be used again by another program.
+            if (OwnerProblem(client.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier) is { } stranger) return stranger;
             if (!GetNamedPipeServerProcessId(client.SafePipeHandle, out uint pid)) return "the pipe's server could not be identified";
             using var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if (process.IsInvalid) return $"the pipe's server (pid {pid}) could not be opened";
             var buffer = new char[32768];
             uint size = (uint)buffer.Length;
             if (!QueryFullProcessImageNameW(process, 0, buffer, ref size) || size == 0) return $"the program of the pipe's server (pid {pid}) is unknown";
-            return ImageProblem(new string(buffer, 0, (int)size));
+            return imageProblem(new string(buffer, 0, (int)size));
         }
         catch (Exception ex) { return $"{ex.GetType().Name}: {ex.Message}"; }
     }
 
+    /// <summary>The judgement on the pipe's owner.</summary>
+    internal static string? OwnerProblem(SecurityIdentifier? owner)
+        => SafePaths.IsAdministrative(owner) ? null : $"the pipe belongs to {owner?.Value ?? "an unknown account"}, not to SYSTEM or Administrators";
+
+    internal static string? ImageProblem(string image) => ImageProblem(image, null);
+
     /// <summary>The judgement on the server's program file, apart from the Windows calls that find it.</summary>
-    internal static string? ImageProblem(string image, Func<string, string?>? writeRisk = null)
+    internal static string? ImageProblem(string image, Func<string, string?>? writeRisk)
     {
         string leaf = Path.GetFileName(image);
         if (!CoreExecutables.Contains(leaf, StringComparer.OrdinalIgnoreCase)) return $"the pipe's server is '{leaf}', not BruceEDR";

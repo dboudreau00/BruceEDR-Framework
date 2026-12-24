@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using BruceEDR.Configuration;
 using BruceEDR.Detection;
 using BruceEDR.Security;
@@ -45,29 +46,38 @@ public sealed record ExceptionTarget
 public sealed class RuleExceptionEditor : ScoutObservable
 {
     private readonly string _configPath;
+    private readonly IProgramFacts _facts;
     private readonly Func<string, bool> _isAdminOnly;
     private readonly ExceptionTarget _target;
     private readonly bool _adminOnly;
     private readonly string _signer = "";
     private readonly string _sha256 = "";
     private readonly string _date;
+    private readonly bool _tooLarge;
+    private readonly Func<string, bool> _keepsItsPoints;
+    private int? _unchanged;
 
     /// <param name="facts">The file's standing; production passes <see cref="DiskProgramFacts"/>, whose admin-only judgement is the engine's.</param>
-    public RuleExceptionEditor(ExceptionTarget target, string configPath, IProgramFacts facts, DateTime now, string preselectRuleId = "")
+    /// <param name="keepsItsPoints">Whether a signature never excuses a rule's points; null asks the rule packs the config names.</param>
+    public RuleExceptionEditor(ExceptionTarget target, string configPath, IProgramFacts facts, DateTime now, string preselectRuleId = "",
+                               Func<string, bool>? keepsItsPoints = null)
     {
         _target = target;
         _configPath = configPath;
         _isAdminOnly = facts.AdminOnly;
+        _facts = facts;
         _date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         ProcessName = target.ProcessName;
         ImagePath = (target.ImagePath ?? "").Trim();
         HasPath = Path.IsPathFullyQualified(ImagePath);
         IsHost = ProgramHosts.IsHost(target.ProcessName) || ProgramHosts.IsHost(ImagePath);
 
+        // Every line of a rule counts, the "Taken back" one of an exception included: a rule already stopped sums to nothing.
         Rules = target.Reasons
-            .Where(r => r.Points > 0 && IsExceptable(r.RuleId))
+            .Where(r => IsExceptable(r.RuleId))
             .GroupBy(r => r.RuleId.Trim(), StringComparer.OrdinalIgnoreCase)
-            .Select(g => new RuleChoice(g.Key, g.Sum(r => r.Points), g.Count(), g.First().Text))
+            .Where(g => g.Sum(r => r.Points) > 0)
+            .Select(g => new RuleChoice(g.Key, g.Sum(r => r.Points), g.Count(r => r.Points > 0), g.First(r => r.Points > 0).Text))
             .OrderByDescending(c => c.Points)
             .ThenBy(c => c.RuleId, StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -79,6 +89,7 @@ public sealed class RuleExceptionEditor : ScoutObservable
             {
                 var (signed, publisher) = facts.Signature(ImagePath);
                 if (signed && publisher.Length > 0) _signer = publisher;
+                else if (Safe(() => facts.TooLargeToHash(ImagePath), false)) _tooLarge = true;
                 else _sha256 = facts.Sha256(ImagePath);
             }
         }
@@ -86,11 +97,20 @@ public sealed class RuleExceptionEditor : ScoutObservable
             : _adminOnly ? "Named by its path. Only administrators can change files in that folder."
             : _signer.Length > 0 ? $"Named by its path and its publisher ({_signer}). An update still matches; another or an unsigned file put there does not."
             : _sha256.Length == 64 ? "Named by its SHA-256, because it is unsigned and a standard user can change files in that folder. An update needs a new exception."
+            : _tooLarge ? ProgramAllow.TooLargeToName(Name)
             : $"{Name}'s file could not be read, so it cannot be named exactly.";
+        if (HasPath && ProgramAllow.HasVersionFolder(ImagePath) && (_adminOnly || _signer.Length > 0))
+            Identity = (_adminOnly ? "Named by its path" : $"Named by its path and its publisher ({_signer})") +
+                       ". Its folder carries a version number, so it needs a new exception after an update.";
+        // Which rules a signature never excuses is asked only for a program the signature discount applies to.
+        bool discounted = target.Reasons.Any(r => r.Points < 0 && r.Text.StartsWith("Signed by a trusted publisher", StringComparison.Ordinal));
+        _keepsItsPoints = keepsItsPoints ?? (discounted ? UnexcusedRules(configPath) : static _ => false);
 
         if (IsHost)
         {
-            _parent = (target.ParentImagePath ?? "").Trim();
+            // A parent the engine would refuse (unsigned, in a folder a standard user can write) is not offered.
+            string parent = (target.ParentImagePath ?? "").Trim();
+            if (parent.Length > 0 && (ParentSignerOf(parent).Length > 0 || Safe(() => facts.AdminOnly(parent), false))) _parent = parent;
             _commandLinePart = ScriptPart(target.CommandLine);
         }
         _note = $"Added from the dashboard on {_date}";
@@ -158,8 +178,40 @@ public sealed class RuleExceptionEditor : ScoutObservable
     public bool HasProblem => _problem.Length > 0;
     public bool CanSave => HasRules && _selected is not null && _problem.Length == 0;
 
-    /// <summary>The score the process would have without the chosen rule.</summary>
-    public int RemainingScore => Math.Max(0, _target.Score - (_selected?.Points ?? 0));
+    /// <summary>
+    /// The score the engine will decide on without the chosen rule: the verdict score less the rule's points, but never under what
+    /// the other rules a signature does not excuse gave. After a save that changes nothing for this process (the rule was stopped
+    /// already, or the narrowing does not fit it) it is at least the warn score, so the row is not taken off the list.
+    /// </summary>
+    public int RemainingScore
+    {
+        get
+        {
+            if (_unchanged is { } kept) return kept;
+            if (_selected is null) return Math.Max(0, _target.Score);
+            int unexcused = _target.Reasons
+                .Where(r => r.RuleId.Trim().Length > 0 && !string.Equals(r.RuleId.Trim(), _selected.RuleId, StringComparison.OrdinalIgnoreCase)
+                            && _keepsItsPoints(r.RuleId.Trim()))
+                .Sum(r => r.Points);
+            return Math.Max(Math.Max(0, _target.Score - _selected.Points), Math.Min(_target.Score, unexcused));
+        }
+    }
+
+    /// <summary>The rules of the config's packs that a trusted signature takes nothing off: those marked undiscounted, and recovery ones.</summary>
+    private static Func<string, bool> UnexcusedRules(string configPath)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string rules = ConfigLoader.Load(configPath).Detection.RulesPath;
+            string dir = Path.IsPathRooted(rules) ? rules : Path.Combine(AppContext.BaseDirectory, rules);
+            if (Directory.Exists(dir))
+                foreach (var rule in RuleEngine.LoadDirectory(dir).Rules)
+                    if (rule.Undiscounted || rule.Techniques.Contains("T1490", StringComparer.OrdinalIgnoreCase)) ids.Add(rule.Id);
+        }
+        catch (Exception) { /* Without the packs the sum is the plain one. */ }
+        return ids.Contains;
+    }
 
     /// <summary>What the exception does to this row: whether it leaves the list.</summary>
     public string Outcome => _selected is null ? ""
@@ -178,18 +230,64 @@ public sealed class RuleExceptionEditor : ScoutObservable
         Signer = _signer,
         Sha256 = _sha256,
         Parent = IsHost ? _parent.Trim() : "",
+        ParentSigner = IsHost ? ParentSignerOf(_parent.Trim()) : "",
         CommandLineContains = IsHost ? _commandLinePart.Trim() : "",
         Note = _note.Trim(),
         Enabled = true,
     };
 
+    private (string Path, string Signer) _parentSigner = ("", "");
+
+    /// <summary>Who signed a parent that lies in a folder a standard user can write; "" when only administrators can or it is unsigned.</summary>
+    private string ParentSignerOf(string parent)
+    {
+        if (string.Equals(_parentSigner.Path, parent, StringComparison.OrdinalIgnoreCase)) return _parentSigner.Signer;
+        string signer = "";
+        if (Path.IsPathFullyQualified(parent) && !Safe(() => _facts.AdminOnly(parent), false))
+        {
+            var (signed, publisher) = Safe(() => _facts.Signature(parent), (false, ""));
+            if (signed) signer = publisher;
+        }
+        _parentSigner = (parent, signer);
+        return signer;
+    }
+
+    /// <summary>What the service's log puts in place of names and secrets: no real command line contains it.</summary>
+    private static readonly Regex Redacted = new(@"<user>|<host>|\[secret removed\]|\.\.\.\[(?:cut|encoded), \d+ chars\]",
+                                                RegexOptions.CultureInvariant);
+
+    /// <summary>Why the command line part could never match as the person means it, or null.</summary>
+    private string? CommandLinePartProblem()
+    {
+        string part = _commandLinePart.Trim();
+        if (!IsHost || part.Length == 0) return null;
+        if (Redacted.Match(part) is { Success: true } mark)
+            return $"{mark.Value} stands for text BruceEDR left out of its log; the real command line has other text there. Keep a part without it.";
+        if (part.AsSpan().IndexOfAny('*', '?') >= 0 && !_target.CommandLine.Contains(part, StringComparison.OrdinalIgnoreCase))
+            return "The command line part is compared as plain text: * and ? are not wildcards. Give a part the command line really contains.";
+        return null;
+    }
+
+    /// <summary>Whether the narrowing as written fits the process the dialog was opened for (an unknown parent cannot be checked).</summary>
+    private bool FitsThisProcess()
+    {
+        if (!IsHost) return true;
+        string part = _commandLinePart.Trim(), parent = Environment.ExpandEnvironmentVariables(_parent.Trim());
+        return (part.Length == 0 || _target.CommandLine.Contains(part, StringComparison.OrdinalIgnoreCase))
+               && (parent.Length == 0 || _target.ParentImagePath.Length == 0
+                   || string.Equals(parent, _target.ParentImagePath, StringComparison.OrdinalIgnoreCase));
+    }
+
     private void Revalidate()
     {
+        _unchanged = null;
         OnPropertyChanged(nameof(Outcome));
         OnPropertyChanged(nameof(RemainingScore));
         if (!HasRules) { Problem = NoRulesReason; return; }
         if (!HasPath) { Problem = Identity; return; }
         if (_selected is null) { Problem = "Choose the rule to stop."; return; }
+        if (_tooLarge) { Problem = Identity; return; }
+        if (CommandLinePartProblem() is { } unfit) { Problem = unfit; return; }
         Problem = DetectionExceptionList.Problem(Build(), _isAdminOnly) is { } why ? "It would be refused: " + why + "." : "";
     }
 
@@ -198,8 +296,14 @@ public sealed class RuleExceptionEditor : ScoutObservable
     {
         Revalidate();
         if (!CanSave) return false;
-        var (ok, message, _) = ExceptionFile.Add(_configPath, Build(), _isAdminOnly, Name);
+        var (ok, message, added) = ExceptionFile.Add(_configPath, Build(), _isAdminOnly, Name);
         if (!ok) { Problem = message; return false; }
+        bool fits = FitsThisProcess();
+        if (!fits)
+            message = $"Saved, but {Name} as it runs now does not match the parent or command line text you gave" +
+                      (Redacted.IsMatch(_target.CommandLine) ? " (the log leaves names out, so this could not be checked)" : "") +
+                      ", so it may only apply to other starts and this row stays. Undo it on the Watchlist tab.";
+        if (!fits || !added) _unchanged = Math.Max(_target.Score, _target.WarnAt);
         SavedMessage = message;
         return true;
     }
@@ -217,7 +321,10 @@ public sealed class RuleExceptionEditor : ScoutObservable
             int comma = token.IndexOf(',');                       // rundll32 C:\x\y.dll,Entry
             if (comma > 0) token = token[..comma];
             string ext = Path.GetExtension(token);
-            if (token.Length >= DetectionExceptionList.MinCommandLinePart && ScriptExtensions.Contains(ext)) return token;
+            if (!ScriptExtensions.Contains(ext)) continue;
+            // The log writes <user> and the like over names: keep the end after the last such mark, which the real line has too.
+            token = Redacted.Split(token)[^1];
+            if (token.Length >= DetectionExceptionList.MinCommandLinePart) return token;
         }
         return "";
     }
@@ -294,7 +401,7 @@ public static class ExceptionFile
     /// <summary>The same rule for the same program, named the same way and narrowed the same way (the note does not count).</summary>
     public static bool Same(DetectionExceptionConfig a, DetectionExceptionConfig b)
         => Eq(a.Rule, b.Rule) && Eq(a.Path, b.Path) && Eq(a.Signer, b.Signer) && Eq(a.Sha256, b.Sha256)
-           && Eq(a.Parent, b.Parent) && Eq(a.CommandLineContains, b.CommandLineContains);
+           && Eq(a.Parent, b.Parent) && Eq(a.ParentSigner, b.ParentSigner) && Eq(a.CommandLineContains, b.CommandLineContains);
 
     private static bool Eq(string? a, string? b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 }

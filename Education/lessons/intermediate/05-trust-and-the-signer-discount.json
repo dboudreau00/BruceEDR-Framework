@@ -24,7 +24,7 @@
     },
     {
       "heading": "Try it",
-      "text": "In the lab nothing is trusted, so the discount is never in play. Play incident 3 and look at the scores in the stream. Then imagine your own PC, which trusts Microsoft by default. Take one of the scores and subtract 30. Which of the alerts would still reach the warn line of 40? What would have to be true of the process for the alert to survive?\n\nWhen incident 14 is available, play it and ask which parts of the story a signature check would have approved."
+      "text": "In the lab nothing is trusted, so the discount is never in play. Play incident 3 and look at the scores in the stream. Then imagine your own PC, which trusts Microsoft by default. Take one of the scores and subtract 30, unless it comes from a download or remote-payload rule: those keep their points whoever signed the program. Which of the alerts would still reach the warn line of 40? What would have to be true of the process for the alert to survive?\n\nWhen incident 14 is available, play it and ask which parts of the story a signature check would have approved."
     }
   ],
   "keyPoints": [

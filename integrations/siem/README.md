@@ -11,7 +11,7 @@ recipes use.
 | [sentinel/](sentinel/) | Microsoft Sentinel | KQL parsers and two analytics rule samples | `cef` (or `native`) over syslog |
 | [wazuh/](wazuh/) | Wazuh | rules, and a decoder for the syslog route | `native` |
 | [generic-syslog.md](generic-syslog.md) | rsyslog, syslog-ng, Graylog, anything else | what is on the wire, and receiver examples | any |
-| [samples/](samples/) | all | real events in every format | |
+| [samples/](samples/) | all | example events in every format (`User` is empty in the core's own detections) | |
 
 ## How this content is kept honest
 

@@ -11,9 +11,14 @@ public static class SecurityProductsCommandLine
 {
     /// <summary>Exit code 0 when a product is protecting this PC, 1 when none is or none was found.</summary>
     public static int Run(string configPath, TextWriter output)
-        => Run(ConfigLoader.Load(configPath, strict: false).Integrations, output, SecurityProductProbe.ForMachine(),
-               path => SecurityVendors.Load(BruceEDR.Hosting.Composition.ResolvePath(path), KernelPolicy.WriteRisk, _ => { }),
-               path => LoadNotes(BruceEDR.Hosting.Composition.ResolvePath(path)));
+    {
+        var cfg = ConfigLoader.Load(configPath, strict: false);
+        // Else a config that does not parse printed the default vendor list and Defender settings as if they were the operator's.
+        foreach (var issue in cfg.Issues.Where(i => i.IsError)) output.WriteLine("config: " + issue.Message);
+        return Run(cfg.Integrations, output, SecurityProductProbe.ForMachine(),
+                   path => SecurityVendors.Load(BruceEDR.Hosting.Composition.ResolvePath(path), KernelPolicy.WriteRisk, _ => { }),
+                   path => LoadNotes(BruceEDR.Hosting.Composition.ResolvePath(path)));
+    }
 
     private static IReadOnlyList<string> LoadNotes(string file)
     {

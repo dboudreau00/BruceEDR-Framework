@@ -106,9 +106,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         _dispatcher = Dispatcher.CurrentDispatcher;
         _configPath = configPath;
-        _ui = ui;
-        _setAside = new ReviewedIncidents(ui?.ReviewedIncidents);
+        // What keeps a verdict from being shown comes from the administrators' folder, never from the UI state (ReviewStore).
+        _review = new ReviewStore(AppPaths.MachineRoot);
+        if (_review.Problem is { } unread) AppLog.Info("the reviewed verdicts were not read, so all of them are listed: " + unread);
+        _setAside = new ReviewedIncidents(_review.Reviewed);
         Settings = new SettingsViewModel(configPath);
+        Settings.AttachReview(_review);
         // Turning on enforce while monitoring names what is listed as "Would contain" and can leave it reported (EnforcePrompt).
         Settings.WouldContainNow = WouldContainNow;
         Settings.KeepReportedOnEnforce = keep => _host?.KeepReportedOnNextEnforce(keep);
@@ -164,6 +167,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             WatchlistEditor.LoadFrom(initial);
             // A saved session can be opened before anything runs: its map shows the score a verdict would use with this config.
             Activity.TrustDiscount = Math.Max(0, initial.Detection.TrustDiscount);
+            Activity.SessionsKept = initial.Telemetry.SessionsKept;
         }
         catch (Exception ex) { AppLog.Error("initial config load", ex); }
 
@@ -172,7 +176,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             () => !IsLive && !_stopping && !_starting && Setup.CanStart && Setup.SelectedScenario is not null);
         SetCoverageModeCommand = new RelayCommandP(p => CoverageMode = p as string == "list" ? "list" : "matrix");
         StopCommand = new RelayCommand(StopEngine, () => IsLive);
-        OpenSetupCommand = new RelayCommand(() => { Setup.Load(); IsSetupOpen = true; }, () => !IsLive);
+        OpenSetupCommand = new RelayCommand(() => { _openingPagePending = false; Setup.Load(); IsSetupOpen = true; }, () => !IsLive);
         ReviewSettingsCommand = new RelayCommand(ReviewSettings);
         OpenScoutCommand = new RelayCommand(() => { IsSetupOpen = false; SelectedTabIndex = ScoutTabIndex; });
         ExploreHistoryCommand = new RelayCommand(ExploreHistory, () => !IsLive);
@@ -202,7 +206,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         OpenLocationCommand = new RelayCommand(OpenLocation,
             () => HasSelection && !string.IsNullOrEmpty(SelectedThreat?.ImagePath));
         ExplainThreatCommand = new RelayCommand(ExplainSelectedInTriage, () => HasSelection);
-        ShowThreatOnMapCommand = new RelayCommand(() => _ = ShowSelectedOnMapAsync(), () => HasSelection);
+        // The service keeps the process tree itself: with its rows there is no map here to show one on (MapTip says so).
+        ShowThreatOnMapCommand = new RelayCommand(() => _ = ShowSelectedOnMapAsync(), () => HasSelection && !FollowsService);
         LookUpHashCommand = new RelayCommand(() => { if (SelectedSampleTarget is { } t) _ = Samples.LookUpAsync(t); },
             () => HasSelection && !IsReplay && Samples.CanLookUp(SelectedSampleTarget));
         SubmitSampleCommand = new RelayCommand(SubmitSelectedSample, () => HasSelection && !IsReplay && Samples.CanSubmit(SelectedSampleTarget));
@@ -245,7 +250,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         };
         // Like Scout, the service is looked at whether or not this app runs an engine: "Not monitoring" is only true of the PC
         // when the service is not doing the monitoring.
-        _serviceWatcher = new ServiceWatcher(configPath);
+        // While this window's engine runs, starts or stops, the engine lock it holds is not "another engine".
+        _serviceWatcher = new ServiceWatcher(configPath) { RunsEngineHere = () => _composition is not null || _starting || _stopping };
+        ShowDashboardCommand = new RelayCommand(ShowDashboard);
         OpenServiceEventsCommand = new RelayCommand(OpenServiceEvents, () => !IsLive && ServiceWatch.CanShowEvents);
         _scoutTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _scoutTimer.Tick += (_, _) => { _ = Scout.RefreshStatusAsync(); _ = RefreshServiceWatchAsync(); };
@@ -261,6 +268,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
         // Settings shows what the config could not be read as, instead of a page of zeros that Save then refuses.
         Settings.ConfigProblem = Setup.LoadError;
+        Setup.Saved += ReloadEditors;
         Setup.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SetupViewModel.LoadError)) Settings.ConfigProblem = Setup.LoadError; };
 
         // Coverage is a property of the rules, so it is shown before anything goes live.
@@ -364,14 +372,16 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         bool running;
         try
         {
-            running = await Task.Run(() =>
+            _startTask = Task.Run(() =>
             {
                 // Takes the one-engine-per-PC lock before anything is opened, and refuses a
                 // config a standard user can change, exactly as the service and the console do.
                 built = Composition.BuildForMonitoring(_configPath, EngineHolder.DesktopApp, sink);
                 built.SessionDirectory = built.Config.Telemetry.SaveSessions ? AppPaths.SessionRoot : null;
+                _startingBuilt = built;
                 return built.Host.Start();
             });
+            running = await _startTask;
         }
         catch (EngineStartRefusedException refused)
         {
@@ -394,8 +404,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             _lastSignals = 0;
 
             _composition = built!;
+            _startingBuilt = null;
             _host = _composition.Host;
             Activity.AttachLive(_composition.Activity);
+            Activity.SessionsKept = _composition.Config.Telemetry.SessionsKept;
             AttachScout(ScoutWiring.ForEngine(_composition) ?? ScoutWiring.Offline(_configPath));
             var comp = _composition;
             _detection = () => comp.Config.Detection;
@@ -463,8 +475,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(ShowIdleDetail));
             OnPropertyChanged(nameof(EmptyListNote));
             OnPropertyChanged(nameof(DashboardHealth));
+            RaiseEngineElsewhere();
             RaiseRail();
             if (!_isLive) StatusText = value.Short;
+            if (!_isLive) ApplyIdleReadout();
+            // The set-up screen names another window or the console agent too, not only the service.
+            Setup.ShowOtherEngine(value);
             // The set-up screen read the service once when it opened. Someone who follows its advice and stops the service must
             // see the notice go (and someone who starts it must see it come) without reopening the app.
             if (wasRunning != value.ServiceRunning && !_isLive) Setup.RefreshServiceState();
@@ -485,10 +501,70 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private async Task RefreshServiceWatchAsync()
     {
         if (Interlocked.Exchange(ref _readingService, 1) == 1) return;
-        try { ServiceWatch = await Task.Run(_serviceWatcher.Read); }
+        try
+        {
+            ServiceWatch = await Task.Run(_serviceWatcher.Read);
+            OpenDashboardIfMonitored();
+        }
         catch (Exception ex) { AppLog.Error("service state", ex); }
         finally { Interlocked.Exchange(ref _readingService, 0); }
     }
+
+    /// <summary>What the status bar and the Dashboard say where this window has no number of its own (see <see cref="IdleReadout"/>).</summary>
+    public IdleReadout Idle => _isLive ? IdleReadout.Own : IdleReadout.For(_serviceWatch);
+
+    /// <summary>The indicator count in the status bar, which this window does not have while another engine runs.</summary>
+    public string IndicatorText => !_isLive && _serviceWatch.EngineElsewhere ? IdleReadout.NotHere
+        : IndicatorCount.ToString(CultureInfo.CurrentCulture);
+
+    /// <summary>Why the maps and charts stay empty while an engine that is not this window's monitors the PC; "" otherwise.</summary>
+    public string ActivityNote => _isLive ? "" : _serviceWatch.ActivityNote;
+
+    /// <summary>The offer to show the service's events file: only where there is one.</summary>
+    public bool ShowEventsButton => !_isLive && _serviceWatch.CanShowEvents;
+
+    private void RaiseEngineElsewhere()
+    {
+        OnPropertyChanged(nameof(Idle));
+        OnPropertyChanged(nameof(IndicatorText));
+        OnPropertyChanged(nameof(ActivityNote));
+        OnPropertyChanged(nameof(ShowEventsButton));
+    }
+
+    /// <summary>Puts the words of <see cref="Idle"/> where this window's engine would put its numbers.</summary>
+    private void ApplyIdleReadout()
+    {
+        var idle = Idle;
+        SignalRate = idle.Rate;
+        SignalsProcessed = idle.Processed;
+        LatencyP95 = idle.Latency;
+        Uptime = idle.Uptime;
+        Monitors = idle.Sources;
+    }
+
+    // The window opens on set-up until the first answer about the service; this is that one look, never a later one.
+    private bool _openingPagePending = true;
+
+    /// <summary>
+    /// A PC the service already monitors opens on the Dashboard, not on a set-up page whose Start is refused and which greys out every
+    /// other page (<see cref="SetupChoices.OpensOnSetup"/>). Not when the person asked for set-up meanwhile.
+    /// </summary>
+    private void OpenDashboardIfMonitored()
+    {
+        if (!_openingPagePending) return;
+        _openingPagePending = false;
+        if (SetupChoices.OpensOnSetup(_serviceWatch.ServiceRunning, Setup.HasLoadError) || _isLive || _starting || !_isSetupOpen) return;
+        ShowDashboard();
+    }
+
+    private void ShowDashboard()
+    {
+        IsSetupOpen = false;
+        SelectedTabIndex = DashboardTabIndex;
+    }
+
+    /// <summary>"Open the Dashboard" on the set-up page's notice that another engine monitors this PC.</summary>
+    public ICommand ShowDashboardCommand { get; }
 
     private void OpenServiceEvents()
     {
@@ -576,7 +652,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         Setup.Message = "Starting the replay...";
         CommandManager.InvalidateRequerySuggested();
         // Reset before the session exists: its first events arrive while Start is still returning.
-        StopFollowingService(clearRows: false);
+        PauseFollowingService();
         IsReplay = true;
         ResetFeed();
         ReplaySession? session = null;
@@ -595,7 +671,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             _starting = false;
             CommandManager.InvalidateRequerySuggested();
         }
-        if (session is null) { IsReplay = false; return; }
+        if (session is null)
+        {
+            IsReplay = false;
+            FollowServiceIfItRuns();
+            return;
+        }
 
         try
         {
@@ -636,12 +717,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             IsRunning = false;
             try { session.Dispose(); } catch (Exception dex) { AppLog.Error("replay dispose", dex); }
             Setup.Message = "The replay could not start: " + ex.Message;
+            FollowServiceIfItRuns();
         }
     }
 
     /// <summary>Tears down a half-started engine, off the UI thread, so a retry starts clean.</summary>
     private void AbandonStart(Composition? comp, string why)
     {
+        _startingBuilt = null;   // disposed below
         _composition = null;
         _host = null;
         _detection = null;
@@ -669,9 +752,15 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         IsSetupOpen = true;
         Setup.Message = why;
         SetProblem(why);
+        // StartAsync stopped following the service; IsLive never changed, so nothing else would start it again.
+        FollowServiceIfItRuns();
+        if (FollowsService) ClearProblem();
     }
 
     private bool _starting;
+    // The engine being started, so that closing the window meanwhile still stops what it opens.
+    private Task<bool>? _startTask;
+    private volatile Composition? _startingBuilt;
 
     /// <summary>The Start button: save the set-up choices, confirm enforce mode, go live.</summary>
     private async void StartFromSetup()
@@ -682,6 +771,13 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         if (problem is not null)
         {
             Setup.Message = "Not saved. " + problem;
+            return;
+        }
+        // Refused before anything is written: a running engine reads the saved file within seconds, so a Start that was then refused
+        // had already switched it to enforce mode, with the app saying only that it could not start.
+        if (EngineGuard.IsHeld())
+        {
+            Setup.Message = "Not started, and nothing was saved. " + EngineGuard.HeldMessage(EngineGuard.CurrentHolder());
             return;
         }
         if (Setup.Enforce && !SetupViewModel.ConfirmEnforceMode("Start in enforce mode")) return;
@@ -794,6 +890,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             Uptime = "0s";
             RateHistory = Array.Empty<double>();
             RuleCount = RejectedRuleCount = IndicatorCount = CoveredTechniqueCount = ObservedTechniqueCount = 0;
+            // Zeros are this window's numbers; while another engine runs they would read as that engine doing nothing.
+            if (!_isLive) ApplyIdleReadout();
         }
         catch (Exception ex) { AppLog.Error("reset views", ex); }
     }
@@ -808,28 +906,66 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             SelectedTabIndex = SettingsTabIndex;
             return;
         }
-        if (!IsLive)
-        {
-            var problem = Setup.ValidateThresholds();
-            if (problem is not null)
-            {
-                Setup.Message = "Not saved. " + problem;
-                return;
-            }
-            // Saving here writes the mode too, so enforce gets the same confirmation as Start.
-            if (Setup.Enforce && !Setup.EnforceOnDisk && !SetupViewModel.ConfirmEnforceMode("Turn on enforce mode"))
-                Setup.Enforce = false;
-            if (!Setup.Save()) return;
-            try
-            {
-                var cfg = ConfigLoader.Load(_configPath);
-                Settings.LoadFrom(cfg);
-                WatchlistEditor.LoadFrom(cfg);
-            }
-            catch (Exception ex) { AppLog.Error("settings reload", ex); }
-        }
+        // Saving here writes the mode too, so enforce gets the same question as Start.
+        if (!IsLive && !SaveSetupChoices()) return;
         IsSetupOpen = false;
         SelectedTabIndex = SettingsTabIndex;
+    }
+
+    /// <summary>
+    /// Saves what the set-up page shows, asking first where that turns enforce mode on; declined keeps monitor mode and saves the rest.
+    /// False when nothing was saved, and Setup.Message says why.
+    /// </summary>
+    private bool SaveSetupChoices()
+    {
+        var problem = Setup.ValidateThresholds();
+        if (problem is not null)
+        {
+            Setup.Message = "Not saved. " + problem;
+            return false;
+        }
+        if (Setup.Enforce && !Setup.EnforceOnDisk)
+        {
+            // While the service monitors, it re-arms what it has reported as soon as it reads the file: the question says so.
+            var targets = WouldContainNow();
+            if (targets.ByService)
+            {
+                if (SetupViewModel.ConfirmEnforceByService("Turn on enforce mode", targets.WouldContain) == EnforceChoice.AllowFirst)
+                {
+                    Setup.Message = EnforcePrompt.NothingSaved;
+                    return false;
+                }
+            }
+            else if (!SetupViewModel.ConfirmEnforceMode("Turn on enforce mode")) Setup.Enforce = false;
+        }
+        return Setup.Save();
+    }
+
+    /// <summary>
+    /// What the service install saves first: the choices on the open set-up page, which it used to start without. Null when they are
+    /// in the config (or set-up is not open), else why not.
+    /// </summary>
+    private string? SaveChoicesForService()
+    {
+        if (!ShowSetup) return null;
+        if (Setup.HasLoadError) return Setup.LoadError;
+        Setup.Message = "";
+        return SaveSetupChoices() ? null : Setup.Message;
+    }
+
+    /// <summary>
+    /// Settings and the watchlist are read again after set-up wrote the file. Left alone, their next Save put the old values back.
+    /// </summary>
+    private void ReloadEditors()
+    {
+        try
+        {
+            var cfg = ConfigLoader.Load(_configPath);
+            Settings.LoadFrom(cfg);
+            WatchlistEditor.LoadFrom(cfg);
+            Activity.SessionsKept = cfg.Telemetry.SessionsKept;
+        }
+        catch (Exception ex) { AppLog.Error("settings reload", ex); }
     }
 
     /// <summary>
@@ -942,11 +1078,13 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         try { _scoutTimer.Stop(); } catch (Exception ex) { AppLog.Error("scout timer stop", ex); }
         try { _toastTimer.Stop(); } catch (Exception ex) { AppLog.Error("toast timer stop", ex); }
-        try { StopFollowingService(clearRows: false); } catch (Exception ex) { AppLog.Error("service feed stop", ex); }
+        try { StopFollowingService(clearRows: false); DropPausedFeed(); } catch (Exception ex) { AppLog.Error("service feed stop", ex); }
         try { _timer?.Stop(); } catch (Exception ex) { AppLog.Error("timer stop", ex); }
         // A Stop still in flight must finish, or its ETW sessions could outlive the app.
         try { _stopTask?.Wait(TimeSpan.FromSeconds(20)); } catch (Exception ex) { AppLog.Error("stop wait", ex); }
-        try { _composition?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose", ex); }
+        // So must a Start: its event tracing sessions went on in Windows after the app had exited.
+        try { _startTask?.Wait(TimeSpan.FromSeconds(20)); } catch (Exception ex) { AppLog.Error("start wait", ex); }
+        try { (_composition ?? _startingBuilt)?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose", ex); }
         try { _replay?.Dispose(); } catch (Exception ex) { AppLog.Error("dispose replay", ex); }
         try { Triage.CancelAll(); } catch (Exception ex) { AppLog.Error("triage shutdown", ex); }
         try { Lab.Dispose(); Exercises.Dispose(); Learn.Dispose(); } catch (Exception ex) { AppLog.Error("learn pages shutdown", ex); }
@@ -1127,18 +1265,19 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     }
 
     // Verdicts the person set aside: excepted under the warn score, or marked reviewed (a false positive). They stay off the list
-    // and out of the header while they score nothing new (ReviewedIncidents), and are kept in the UI state across a restart.
+    // and out of the header while they score nothing new (ReviewedIncidents), and are kept across a restart (ReviewStore).
     private readonly ReviewedIncidents _setAside;
-    private readonly UiState? _ui;
+    private readonly ReviewStore _review;
 
     private string DispositionOf(ProfileSnapshot s)
         => _setAside.ReasonFor(s.IncidentId, s.Generation) == ReviewedIncidents.FalsePositive ? IncidentCase.FalsePositive : "";
 
-    private void SaveSetAside()
+    /// <summary>Keeps the list for the next start. Returns what to say when that failed, or "".</summary>
+    private string SaveSetAside()
     {
-        if (_ui is null) return;
-        _ui.ReviewedIncidents = _setAside.Saved.ToList();
-        _ui.Save();
+        if (_review.SaveReviewed(_setAside.Saved) is not { } problem) return "";
+        AppLog.Info("the reviewed verdicts were not saved: " + problem);
+        return " This holds until the app closes, because the list could not be saved: " + problem;
     }
 
     /// <summary>"Mark reviewed (false positive)": the row leaves the list and the header, and its incident is tagged in triage.</summary>
@@ -1161,10 +1300,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         {
             _setAside.Mark(row.IncidentId, row.Generation, row.ImagePath, row.Techniques,
                 row.ReasonRows.Where(r => r.Detail.Points > 0).Select(r => r.Detail.RuleId), ReviewedIncidents.FalsePositive, DateTime.UtcNow);
-            SaveSetAside();
+            string notKept = SaveSetAside();
             int tagged = Triage.SetDisposition(row.IncidentId, row.ImagePath, IncidentCase.FalsePositive);
             ShowActionNotice(row.Name, true, "Marked reviewed as a false positive" + (tagged > 0 ? ", and its incident is tagged so in Incident triage" : "") +
-                                             ". It comes back if the program does something new.");
+                                             ". It comes back if the program does something new." + notKept);
             SelectedThreat = null;
             Threats.Remove(row);
             _ = RefreshAsync();   // the header and the counts follow at once
@@ -1200,15 +1339,17 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// The running processes enforce mode would contain the next time they act, for the enforce question: the rows listed as "Would
-    /// contain", and the ones set aside here that are. Empty while nothing runs here or during a replay.
+    /// contain", and the ones set aside here that are. While the service is the engine, the rows that are its: it re-arms them when it
+    /// reads the saved config. None while nothing monitors, or during a replay.
     /// </summary>
-    private IReadOnlyList<string> WouldContainNow()
+    private EnforceTargets WouldContainNow()
     {
-        if (!_isLive || _isReplay) return Array.Empty<string>();
+        if (_isReplay || (!_isLive && !_serviceWatch.ServiceRunning)) return EnforceTargets.None;
         var listed = Threats.Where(t => t.State == "Would contain" && !t.Ended).Select(t => $"{t.Name} (pid {t.Pid})");
         var setAside = _setAsideNow.Where(s => s.Contained && s.ContainmentSkipped && s.WouldNotContain.Length == 0 && !s.Exited && !s.Terminated)
                                    .Select(s => $"{s.ProcessName} (pid {s.Pid}, set aside on the Dashboard)");
-        return listed.Concat(setAside).ToArray();
+        // Set aside verdicts are this app's engine's; with the service there are none here.
+        return new EnforceTargets((_isLive ? listed.Concat(setAside) : listed).ToArray(), ByService: !_isLive);
     }
 
     private void EndSelected()
@@ -1549,27 +1690,43 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         var row = SelectedThreat;
         if (row is null) return;
-        var match = Triage.Incidents.FirstOrDefault(i =>
-            (!string.IsNullOrEmpty(row.IncidentId) && string.Equals(i.Case.IncidentId, row.IncidentId, StringComparison.OrdinalIgnoreCase))
-            || i.Pid == row.Pid);
-        if (match is null && _host is not null)
-        {
-            try
-            {
-                var snaps = _host.ListProfiles(onlyContained: false);
-                CaptureIncidents(snaps);
-                match = Triage.Incidents.FirstOrDefault(i =>
-                    (!string.IsNullOrEmpty(row.IncidentId) && string.Equals(i.Case.IncidentId, row.IncidentId, StringComparison.OrdinalIgnoreCase))
-                    || i.Pid == row.Pid);
-            }
-            catch (Exception ex) { AppLog.Error("explain threat lookup", ex); }
-        }
         SelectedTabIndex = TriageTabIndex;
-        if (match is not null)
+        IncidentCase? wanted;
+        try { wanted = CaseOf(row); }
+        catch (Exception ex) { AppLog.Error("explain threat lookup", ex); wanted = null; }
+        var match = wanted is null ? null : CaseLookup.Find(Triage.Incidents, i => i.Case, wanted);
+        if (match is null && wanted is not null)
         {
-            Triage.SelectedIncident = match;
-            Triage.OpenScene(match, 1);
+            // Asked for by hand, so it is kept again even if it was deleted earlier.
+            Triage.Restore(wanted.Key);
+            Triage.Upsert(wanted);
+            match = CaseLookup.Find(Triage.Incidents, i => i.Case, wanted);
         }
+        if (match is null)
+        {
+            LastMessage = "Incident triage has no recorded steps for this process.";
+            return;
+        }
+        Triage.SelectedIncident = match;
+        Triage.OpenScene(match, 1);
+    }
+
+    /// <summary>
+    /// The case of a Dashboard row, from the engine that made the row: this window's, or the service's verdict lines. Null when that
+    /// engine no longer lists it, or recorded no reason for it.
+    /// </summary>
+    private IncidentCase? CaseOf(ThreatRow row)
+    {
+        var titles = RuleTitles();
+        var snaps = _host?.ListProfiles(onlyContained: false)
+                    ?? _serviceFeed?.Book.Snapshots(id => titles.TryGetValue(id, out var title) ? title : null);
+        var s = snaps?.FirstOrDefault(p => p.Pid == row.Pid && p.Generation == row.Generation);
+        if (s is null || s.ReasonLog.Count == 0) return null;
+        string source = IsReplay ? "Replay · " + ReplayName : "Live";
+        var started = _host is null ? _followedSinceUtc : _startedUtc;
+        return IncidentCase.From(s, source, IsReplay, started, ContainAt, IsMonitorOnly)
+            with { Disposition = DispositionOf(s) }
+            with { Score = VerdictDisplay.Score(s) };
     }
 
     private Task ShowSelectedOnMapAsync() => SelectedThreat is { } row ? ShowPidOnMapAsync(row.Pid) : Task.CompletedTask;
@@ -1590,6 +1747,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public void ShowProcessOnDashboard(int pid)
     {
         if (pid <= 0) return;
+        // A tray notification reaches here with set-up still open, which would cover the process just asked for.
+        IsSetupOpen = false;
         var row = Threats.FirstOrDefault(t => t.Pid == pid);
         if (row is null)
         {
@@ -1654,7 +1813,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             catch (Exception ex) { AppLog.Error("surface", ex); endpoints = Array.Empty<SurfaceEndpoint>(); }
             if (!ReferenceEquals(host, _host)) return;
             MergeSurface(endpoints);
-            MergeTechniques(host);
+            // The engine's own thread answers this: asked from here it held the window still while that thread was busy.
+            var observed = await Task.Run(host.ObservedTechniques);
+            if (!ReferenceEquals(host, _host)) return;
+            MergeTechniques(observed);
 
             // Real containment and what monitor mode only reported are counted apart: after a
             // switch to enforce, a skipped one must never be shown as contained.
@@ -1994,11 +2156,11 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     // for ever and the matrix was never built: Coverage showed "0 of 0" over a blank panel.
     private bool _matrixBuilt;
 
-    private void MergeTechniques(BruceHost? host)
+    private void MergeTechniques(IReadOnlyDictionary<string, int>? seen)
     {
         try
         {
-            var observed = host?.ObservedTechniques() ?? new Dictionary<string, int>();
+            var observed = seen ?? new Dictionary<string, int>();
             var covered = _ruleCoverage;
 
             var ids = new SortedSet<string>(covered.Keys, StringComparer.OrdinalIgnoreCase);
@@ -2285,6 +2447,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(ShowIdleDetail));
             OnPropertyChanged(nameof(EmptyListNote));
             OnPropertyChanged(nameof(DashboardHealth));
+            RaiseEngineElsewhere();
             RaiseRail();
             FollowServiceIfItRuns();
             CommandManager.InvalidateRequerySuggested();
@@ -2397,7 +2560,11 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public int ObservedTechniqueCount { get => _observedTechniqueCount; set => Set(ref _observedTechniqueCount, value); }
 
     private int _indicatorCount;
-    public int IndicatorCount { get => _indicatorCount; set => Set(ref _indicatorCount, value); }
+    public int IndicatorCount
+    {
+        get => _indicatorCount;
+        set { if (Set(ref _indicatorCount, value)) OnPropertyChanged(nameof(IndicatorText)); }
+    }
 
     private string _throughput = "";
     public string Throughput { get => _throughput; set => Set(ref _throughput, value); }
@@ -2442,7 +2609,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         get => _lastMessage;
         set
         {
-            if (!Set(ref _lastMessage, value) || string.IsNullOrEmpty(value)) return;
+            // Shown also when the words are the same as last time: a copy that failed twice looked like it worked the second time.
+            _lastMessage = value;
+            OnPropertyChanged(nameof(LastMessage));
+            if (string.IsNullOrEmpty(value)) return;
             ToastText = value;
             ToastIsError = value.StartsWith("Error", StringComparison.OrdinalIgnoreCase)
                         || value.Contains("failed", StringComparison.OrdinalIgnoreCase)

@@ -192,7 +192,7 @@ public sealed class CollectionRunner
             Response = response,
             Assertions = EvaluateAssertions(resolved, response),
             Captured = response.Completed ? ApplyCaptures(resolved, response) : Empty(),
-            Findings = analyzeSecurity && response.Completed ? Analyze(resolved, response) : Array.Empty<ApiFinding>()
+            Findings = analyzeSecurity && (response.Completed || response.Tls is { ChainValid: false }) ? Analyze(resolved, response) : Array.Empty<ApiFinding>()
         };
     }
 
@@ -253,7 +253,7 @@ public sealed class CollectionRunner
             headers = merged;
         }
 
-        ApiAuth auth = request.Auth.Kind == ApiAuthKind.None ? collection.Auth : request.Auth;
+        ApiAuth auth = request.Auth is { Kind: ApiAuthKind.None, NoneOnPurpose: false } ? collection.Auth : request.Auth;
 
         return request with { Headers = headers, Auth = auth };
     }

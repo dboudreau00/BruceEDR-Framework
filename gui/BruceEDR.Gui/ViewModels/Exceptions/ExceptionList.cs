@@ -20,7 +20,8 @@ public sealed class ExceptionRow
         var parts = new List<string>();
         if ((config.Signer ?? "").Trim() is { Length: > 0 } signer) parts.Add("signed by " + signer);
         if (path.Length > 0 && sha.Length > 0) parts.Add("this build only (SHA-256)");
-        if ((config.Parent ?? "").Trim() is { Length: > 0 } parent) parts.Add("started by " + parent);
+        if ((config.Parent ?? "").Trim() is { Length: > 0 } parent) 
+            parts.Add("started by " + parent + ((config.ParentSigner ?? "").Trim() is { Length: > 0 } by ? ", signed by " + by : ""));
         if ((config.CommandLineContains ?? "").Trim() is { Length: > 0 } cmd) parts.Add($"command line containing \"{cmd}\"");
         Narrowing = parts.Count > 0 ? string.Join("; ", parts) : "only this program";
         Note = (config.Note ?? "").Trim();

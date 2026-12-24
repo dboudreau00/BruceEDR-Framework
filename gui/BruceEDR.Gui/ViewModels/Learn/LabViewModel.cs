@@ -654,12 +654,12 @@ public sealed record LabResultView
         string Proc(int pid, string name) => (name.Length > 0 ? name : "pid") + "[" + pid.ToString(CultureInfo.InvariantCulture) + "]";
 
         // Which rule fired on which process: one row per rule and process, in the order they first fired.
-        var firstAt = new Dictionary<(string, int), TimeSpan>();
+        var firstAt = new Dictionary<(string, int, string), TimeSpan>();
         foreach (var s in r.ScoredSteps)
             foreach (var h in s.Hits)
-                firstAt.TryAdd((h.RuleId.ToLowerInvariant(), h.Pid), s.At);
+                firstAt.TryAdd((h.RuleId.ToLowerInvariant(), h.Pid, h.ProcessName), s.At);
         var byRule = r.Findings
-            .GroupBy(f => (Id: f.RuleId.ToLowerInvariant(), f.Pid))
+            .GroupBy(f => (Id: f.RuleId.ToLowerInvariant(), f.Pid, f.ProcessName))
             .Select(g =>
             {
                 var f = g.First();
@@ -671,7 +671,7 @@ public sealed record LabResultView
             .OrderBy(x => x.At).ThenBy(x => x.Row.RuleId, StringComparer.OrdinalIgnoreCase)
             .Select(x => x.Row).ToList();
         int distinctRules = r.Findings.Select(f => f.RuleId.ToLowerInvariant()).Distinct().Count();
-        int processesScored = r.Findings.Where(f => f.Points != 0).Select(f => f.Pid).Distinct().Count();
+        int processesScored = r.Findings.Where(f => f.Points != 0).Select(f => (f.Pid, f.ProcessName)).Distinct().Count();
 
         var steps = r.ScoredSteps.Take(max).Select(s => new LabStepRow(
             ExerciseClockOf(s.At), Proc(s.Pid, s.Process), s.Event,
@@ -681,8 +681,10 @@ public sealed record LabResultView
 
         var verdicts = r.Verdicts.Take(max).Select(v =>
         {
-            r.Seen.TryGetValue(v.Pid, out var seen);
-            string name = seen.Name ?? "";
+            // The program that held the pid when the verdict was given, not the first one that ever did.
+            var at = v.AtUtc - r.StartUtc;
+            string name = r.ScoredSteps.FirstOrDefault(s => s.Pid == v.Pid && s.At == at)?.Process
+                          ?? r.Seen.LastOrDefault(p => p.Pid == v.Pid)?.Name ?? "";
             if (name.Length == 0) name = r.Findings.FirstOrDefault(f => f.Pid == v.Pid)?.ProcessName ?? "";
             bool contain = v.Verdict.Equals("Quarantine", StringComparison.OrdinalIgnoreCase);
             return new LabVerdictRow(ExerciseClockOf(v.AtUtc - r.StartUtc), Proc(v.Pid, name), contain ? "Contain" : "Warn", v.Score.ToString(CultureInfo.InvariantCulture),
@@ -701,9 +703,8 @@ public sealed record LabResultView
                     ? $"Every one of the file's {LabViewModel.Count(r.Expectations.Count, "expectation")} was met."
                     : $"{unmet} of the file's {LabViewModel.Count(r.Expectations.Count, "expectation")} {(unmet == 1 ? "was" : "were")} missed:";
 
-        var scoredPids = new HashSet<int>(r.Findings.Where(f => f.Points > 0).Select(f => f.Pid));
-        var quietAll = r.Seen.Where(kv => !scoredPids.Contains(kv.Key)).OrderByDescending(kv => kv.Value.Events).ThenBy(kv => kv.Key).ToList();
-        var quiet = quietAll.Take(30).Select(kv => $"{Proc(kv.Key, kv.Value.Name)}: {LabViewModel.Count(kv.Value.Events, "event")}, scored nothing").ToList();
+        var quietAll = r.Seen.Where(p => !p.Scored).OrderByDescending(p => p.Events).ThenBy(p => p.Pid).ToList();
+        var quiet = quietAll.Take(30).Select(p => $"{Proc(p.Pid, p.Name)}: {LabViewModel.Count(p.Events, "event")}, scored nothing").ToList();
         string quietLine = quietAll.Count == 0
             ? "Every process that did something scored at least once."
             : $"{LabViewModel.Count(quietAll.Count, "process")} did something and scored nothing. If the recording holds an attack, what the rules missed is among them" +

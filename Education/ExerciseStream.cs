@@ -57,9 +57,11 @@ public static class ExerciseStreamFormat
 {
     private const int MaxEvent = 110;
 
-    /// <summary>The exercise clock as the stream and the report print it: <c>+hh:mm:ss.f</c>.</summary>
+    /// <summary>The exercise clock as the stream and the report print it: <c>+hh:mm:ss.f</c>. A recording can be longer than a day,
+    /// so the hours are all of them, not the hours of the last day.</summary>
     public static string Clock(TimeSpan t)
-        => (t < TimeSpan.Zero ? "-" : "+") + t.Duration().ToString(@"hh\:mm\:ss\.f", CultureInfo.InvariantCulture);
+        => (t < TimeSpan.Zero ? "-" : "+") + ((int)t.Duration().TotalHours).ToString("00", CultureInfo.InvariantCulture) +
+           t.Duration().ToString(@"\:mm\:ss\.f", CultureInfo.InvariantCulture);
 
     /// <summary>A duration in words a learner reads quickly: <c>45 s</c>, <c>3 min 05 s</c>, <c>2 h 10 min</c>.</summary>
     public static string Duration(TimeSpan t)
@@ -104,6 +106,7 @@ public static class ExerciseStreamFormat
     {
         string text = s.Kind switch
         {
+            Core.SignalKind.ProcessStart when ProcessRundown.Is(s) => "was already running: " + (s.CommandLine.Length > 0 ? s.CommandLine : s.ImagePath),
             Core.SignalKind.ProcessStart => (s.ParentPid > 0 ? $"started by pid {s.ParentPid}: " : "started: ") +
                                             (s.CommandLine.Length > 0 ? s.CommandLine : s.ImagePath),
             Core.SignalKind.ProcessStop => "exited",

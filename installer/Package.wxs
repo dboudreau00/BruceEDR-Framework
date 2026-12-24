@@ -375,7 +375,7 @@
     <!-- Clean-up. Never fatal: a failed step is logged and the removal goes on. The service
          goes on ANY removal, upgrade included, so its exe is not locked when replaced; the
          firewall clean-up only on a full uninstall. -->
-    <SetProperty Id="RemoveBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --uninstall --no-pause"
+    <SetProperty Id="RemoveBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --uninstall --no-pause [BruceUpgradeUninstallArg]"
                  Before="RemoveBruceService" Sequence="execute"
                  Condition="REMOVE~=&quot;ALL&quot;" />
     <CustomAction Id="RemoveBruceService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
@@ -390,8 +390,11 @@
     <!-- The other half of that removal: when the service existed before this install began (BRUCE_SERVICE_PATH) and
          this is an install, not a repair or a removal, create it and its watchdog task again from the new files and
          start them. Never fatal: the install command says what it could not do in its output, and a PC without the service
-         is what an upgrade used to leave behind every time. -->
-    <SetProperty Id="RestoreBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --install --no-pause"
+         is what an upgrade used to leave behind every time.
+         A service that was installed with a config of its own keeps it: every removal below that is followed by an install notes the
+         path (remember-for-upgrade) and the install after it uses the note once (after-upgrade), see ServiceConfigRecord. Without a note,
+         as after the removal by a version before this one, the install uses the config in the install folder. -->
+    <SetProperty Id="RestoreBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --install --no-pause --after-upgrade"
                  Before="RestoreBruceService" Sequence="execute"
                  Condition="BRUCE_SERVICE_PATH AND (NOT Installed OR (REINSTALL AND NOT REMOVE~=&quot;ALL&quot;))" />
     <CustomAction Id="RestoreBruceService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
@@ -399,15 +402,15 @@
     <!-- The same for a repair of the core service, which RestoreBruceService starts again from the new files (#108): a cancelled repair
          removes it and its watchdog task first, so the files it holds can be put back, and RollbackBruceRepair, which is scheduled before
          StopBruceForRepair, creates and starts it again from the old files. Repair only: an upgrade is a different rollback. -->
-    <SetProperty Id="RollbackRestoreBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --uninstall --no-pause" Before="RollbackRestoreBruceService" Sequence="execute" Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
+    <SetProperty Id="RollbackRestoreBruceService" Value="&quot;[InstallDir]BruceEDR.exe&quot; --uninstall --no-pause --remember-for-upgrade" Before="RollbackRestoreBruceService" Sequence="execute" Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
     <CustomAction Id="RollbackRestoreBruceService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
 
     <!-- A repair replaces the running service's files too. Without this the service held them, Windows Installer
          replaced them in use and asked for a restart at the end. Stop and remove the service and its watchdog first,
          as a removal does, and put them back from the repaired files with RestoreBruceService. -->
-    <SetProperty Id="RollbackBruceRepair" Value="&quot;[InstallDir]BruceEDR.exe&quot; --install --no-pause" Before="RollbackBruceRepair" Sequence="execute" Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
+    <SetProperty Id="RollbackBruceRepair" Value="&quot;[InstallDir]BruceEDR.exe&quot; --install --no-pause --after-upgrade" Before="RollbackBruceRepair" Sequence="execute" Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
     <CustomAction Id="RollbackBruceRepair" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
-    <SetProperty Id="StopBruceForRepair" Value="&quot;[InstallDir]BruceEDR.exe&quot; --uninstall --no-pause"
+    <SetProperty Id="StopBruceForRepair" Value="&quot;[InstallDir]BruceEDR.exe&quot; --uninstall --no-pause --remember-for-upgrade"
                  Before="StopBruceForRepair" Sequence="execute"
                  Condition="BRUCE_SERVICE_PATH AND Installed AND REINSTALL AND NOT REMOVE~=&quot;ALL&quot;" />
     <CustomAction Id="StopBruceForRepair" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"

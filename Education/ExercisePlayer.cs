@@ -44,6 +44,9 @@ public sealed class ExercisePlayer
     /// <summary>How often the clock is read.</summary>
     public TimeSpan Tick { get; init; } = TimeSpan.FromMilliseconds(100);
 
+    /// <summary>A longer silence than this between two reads of the clock is the PC asleep, not the learner thinking.</summary>
+    private static readonly TimeSpan Asleep = TimeSpan.FromSeconds(5);
+
     /// <summary>Starts the session and plays it until it finishes or <paramref name="ct"/> is cancelled.</summary>
     public async Task RunAsync(CancellationToken ct = default)
     {
@@ -55,7 +58,8 @@ public sealed class ExercisePlayer
             while (_session.State == ExerciseState.Running)
             {
                 var now = _clock.UtcNow;
-                if (!Paused && now > last) simulatedTicks += (now - last).Ticks * Speed;
+                // Time asleep does not count, or waking the PC would play every remaining attack at once.
+                if (!Paused && now > last) simulatedTicks += (now - last > Asleep ? Tick : now - last).Ticks * Speed;
                 last = now;
                 var target = TimeSpan.FromTicks((long)Math.Min(simulatedTicks, TimeSpan.MaxValue.Ticks / 2.0));
                 if (_learner is not null) _learner.RunUntil(_session, target);
@@ -141,7 +145,7 @@ public sealed class ScriptedLearner
             n++;
             string where = $"action {n}";
             if (a.ValueKind != JsonValueKind.Object) throw new FormatException($"{where} is not an object");
-            if (!a.TryGetProperty("incident", out var inc) || !inc.TryGetInt32(out int incident) || incident < 1)
+            if (!a.TryGetProperty("incident", out var inc) || inc.ValueKind != JsonValueKind.Number || !inc.TryGetInt32(out int incident) || incident < 1)
                 throw new FormatException($"{where} needs \"incident\": the incident number");
             string verb = a.TryGetProperty("do", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : "";
             LearnerActionKind kind = verb.ToLowerInvariant() switch
@@ -164,7 +168,7 @@ public sealed class ScriptedLearner
             }
             if (a.TryGetProperty("pid", out var pe))
             {
-                if (!pe.TryGetInt32(out int p) || p <= 0) throw new FormatException($"{where}: \"pid\" must be a positive whole number");
+                if (pe.ValueKind != JsonValueKind.Number || !pe.TryGetInt32(out int p) || p <= 0) throw new FormatException($"{where}: \"pid\" must be a positive whole number");
                 pid = p;
             }
             TimeSpan? Seconds(string name)

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Diagnostics;
 using BruceEDR.Configuration;
 using BruceEDR.Core;
@@ -54,12 +55,12 @@ public sealed class AnalystActionIdentityTests : IDisposable
         public void Dispose() { }
     }
 
-    private BruceHost NewHost(Sink? sink = null)
+    private BruceHost NewHost(Sink? sink = null, int warn = 40)
     {
         var log = new Logger(sink);
         var response = new ResponseManager(log, new AuthenticodeVerifier(new AllowlistConfig()));
         var engine = new DetectionEngine(
-            new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70, TrustDiscount = 30 },
+            new EngineOptions { WarnThreshold = warn, QuarantineThreshold = 70, TrustDiscount = 30 },
             _ => false,
             new EngineDependencies { ResolveProcessName = null });
         var host = new BruceHost(engine, response, new NullScanner(), log, new BruceHostOptions
@@ -120,6 +121,28 @@ public sealed class AnalystActionIdentityTests : IDisposable
         Assert.Contains("pid reused", suspended.Message);
         Assert.False(resumed.Ok);
         Assert.Contains("pid reused", resumed.Message);
+    }
+
+    [Fact]
+    public void Info_on_a_listed_entry_shows_that_process_and_not_the_next_holder_of_its_pid()
+    {
+        var host = NewHost(warn: 1);   // so that one finding is enough for the entry to be listed
+        var first = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+        const int pid = 70002;
+        Track(host, pid, "first.exe", first);
+        // A read of a browser's saved logins, so that the entry scores enough to be listed.
+        host.Submit(new Signal
+        {
+            Kind = SignalKind.FileCreate, Pid = pid, ProcessName = "first.exe", TimestampUtc = first.AddSeconds(1),
+            FilePath = @"C:\Users\a\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+        });
+        Assert.True(SpinWait.SpinUntil(() => host.ListProfiles(false).Any(p => p.Pid == pid), TimeSpan.FromSeconds(10)));
+        long generation = host.ListProfiles(false).Single(p => p.Pid == pid).Generation;
+        host.Submit(new Signal { Kind = SignalKind.ProcessStop, Pid = pid, TimestampUtc = first.AddSeconds(5) });
+        host.Submit(new Signal { Kind = SignalKind.ProcessStart, Pid = pid, ProcessName = "second.exe", ImagePath = @"C:\t\second.exe", TimestampUtc = first.AddSeconds(9) });
+
+        Assert.True(SpinWait.SpinUntil(() => host.Info(pid).Message.Contains("second.exe"), TimeSpan.FromSeconds(10)));
+        Assert.Contains("first.exe", host.Info(pid, generation).Message);
     }
 
     [Fact]
