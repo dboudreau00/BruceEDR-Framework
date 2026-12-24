@@ -66,6 +66,25 @@ public sealed class VaultCommandLineTests : IDisposable
     }
 
     [Fact]
+    public void Items_taken_while_the_vault_was_on_are_listed_and_restored_after_it_was_switched_off()
+    {
+        var (id, original) = Vaulted();
+        string config = Config();
+        string json = File.ReadAllText(config);
+        var node = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        node["response"]!["useEncryptedVault"] = false;
+        File.WriteAllText(config, node.ToJsonString());
+        int Ask(StringWriter w, params string[] args) => VaultCommandLine.Run(config, args, w, _guard);
+
+        var said = new StringWriter();
+        Assert.Equal(0, Ask(said, "--vault", "list"));
+        Assert.Contains(id, said.ToString());
+        Assert.Contains("switched off now", said.ToString());
+        Assert.Equal(0, Ask(new StringWriter(), "--vault", "restore", id));
+        Assert.True(File.Exists(original));
+    }
+
+    [Fact]
     public void An_empty_or_missing_vault_says_so_and_creates_nothing()
     {
         var (exit, output) = Run("--vault", "list");

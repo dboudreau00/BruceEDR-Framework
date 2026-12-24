@@ -306,8 +306,10 @@ public static class MonitorSupport
     /// covered by the NetworkConnect signal, so this would only double-count.</description></item>
     /// <item><description><c>*.local</c> -- mDNS/Bonjour. Extremely high volume on any
     /// network with printers or cast devices, and not routable off-link.</description></item>
-    /// <item><description><c>wpad*</c> / <c>isatap*</c> -- proxy and tunnel
-    /// autodiscovery. Windows queries these constantly and unprompted. Note that WPAD
+    /// <item><description><c>wpad</c> / <c>isatap</c>, bare or directly under one of
+    /// <see cref="LocalHostSuffixes"/> -- proxy and tunnel autodiscovery. Windows queries
+    /// these constantly and unprompted. Under any other domain the name is kept, because
+    /// whoever owns that domain can encode data behind it. Note that WPAD
     /// hijacking is itself an attack technique, so this exclusion is a genuine blind
     /// spot; detecting it needs the response, not the query.</description></item>
     /// <item><description><c>localhost</c> -- loopback.</description></item>
@@ -330,8 +332,9 @@ public static class MonitorSupport
         if (d == "in-addr.arpa" || d.EndsWith(".in-addr.arpa", StringComparison.Ordinal)) return true;
         if (d == "ip6.arpa" || d.EndsWith(".ip6.arpa", StringComparison.Ordinal)) return true;
         if (d == "local" || d.EndsWith(".local", StringComparison.Ordinal)) return true;
-        if (d == "wpad" || d.StartsWith("wpad.", StringComparison.Ordinal)) return true;
-        if (d == "isatap" || d.StartsWith("isatap.", StringComparison.Ordinal)) return true;
+        if (d is "wpad" or "isatap") return true;
+        if ((d.StartsWith("wpad.", StringComparison.Ordinal) || d.StartsWith("isatap.", StringComparison.Ordinal)) &&
+            IsLocalSuffix(d[(d.IndexOf('.') + 1)..])) return true;
 
         string m = NormalizeDomain(machineName);
         if (m.Length == 0) return false;
@@ -348,10 +351,13 @@ public static class MonitorSupport
         if (m.Length < 4 || d.Length <= m.Length || d[m.Length] != '.') return false;
         if (!d.StartsWith(m, StringComparison.Ordinal)) return false;
 
-        string tail = d[(m.Length + 1)..];
+        return IsLocalSuffix(d[(m.Length + 1)..]);
+    }
+
+    private static bool IsLocalSuffix(string tail)
+    {
         foreach (string suffix in LocalHostSuffixes)
             if (string.Equals(tail, suffix, StringComparison.Ordinal)) return true;
-
         return false;
     }
 
@@ -521,6 +527,19 @@ public static class MonitorSupport
     }
 
     /// <summary>
+    /// What a request for a thread of another process amounts to as a right on that process, or 0 when it amounts to nothing. The
+    /// two masks share their bits but not their meaning: 0x40 asks a thread for its times and a process for its handles. Setting
+    /// a thread's context is how an APC or a hijacked thread runs code in its process, so that right, and those that lead to it,
+    /// become PROCESS_CREATE_THREAD. Reading times, stacks and registers, which profilers and monitoring tools do, becomes nothing.
+    /// </summary>
+    public static uint ThreadAccessAsProcessAccess(uint threadAccess)
+    {
+        const uint threadSetContext = 0x0010;
+        const uint runsCode = threadSetContext | StandardWriteDac | StandardWriteOwner | MaximumAllowed | GenericAll | GenericWrite;
+        return (threadAccess & runsCode) != 0 ? ProcessCreateThread : 0;
+    }
+
+    /// <summary>
     /// As <see cref="IsInjectionCapableAccess"/> without <c>PROCESS_DUP_HANDLE</c>: the rights that let
     /// the caller put code or data into the target. Handle duplication is how a browser, an Electron app
     /// or a console host manages its own helpers, and on a workstation it was most of what the
@@ -678,7 +697,6 @@ public static class MonitorSupport
     {
         "frombase64string",
         "-encodedcommand",
-        "[char[]]",
         "-bxor",
         "[reflection.assembly]::load",
         "invoke-obfuscation"
@@ -690,7 +708,7 @@ public static class MonitorSupport
     /// Fires on any one of: an encoded-command flag with a base64 argument, a long
     /// base64 run, a known literal marker (<c>FromBase64String</c>, <c>[char[]]</c>,
     /// <c>-bxor</c>, reflective assembly loads), a char-array join, repeated
-    /// brace-dollar variable constructs, heavy backtick escaping, a single line over
+    /// (dense) brace-dollar variable constructs, heavy backtick escaping, a single line over
     /// 1000 characters, or a high ratio of punctuation to alphanumerics.
     ///
     /// This is an INPUT to scoring, not a verdict. Known false positives: minified
@@ -708,6 +726,12 @@ public static class MonitorSupport
         foreach (string marker in ObfuscationMarkers)
             if (script.Contains(marker, StringComparison.OrdinalIgnoreCase)) return true;
 
+        // A cast to characters. At the end of a line it casts nothing: it is the type of the parameter on the next one, as in
+        // the DriveLetter of Windows' own Storage module.
+        for (int i = script.IndexOf("[char[]]", StringComparison.OrdinalIgnoreCase); i >= 0;
+             i = script.IndexOf("[char[]]", i + 8, StringComparison.OrdinalIgnoreCase))
+            if (i + 8 < script.Length && script[i + 8] is not ('\r' or '\n')) return true;
+
         // Char-array reconstruction: -join is common on its own, so it only counts
         // when paired with a character source.
         if (script.Contains("-join", StringComparison.OrdinalIgnoreCase) &&
@@ -719,11 +743,12 @@ public static class MonitorSupport
         int backticks = CountChar(script, '`');
         if (backticks >= 5 && backticks > script.Length * 0.02) return true;
 
-        // ${...} is legal PowerShell but rare; obfuscators lean on it heavily to break
-        // up identifiers, so several occurrences (or one wrapping an escape) is telling.
+        // ${...} is legal PowerShell, and Windows PowerShell writes it all through the text it generates for its own CIM
+        // modules (NetTCPIP, DnsClient, SmbShare). Obfuscators use it to break up identifiers, so what tells is a script made
+        // of little else, or an escape inside the braces, which no name needs.
         int braceDollar = CountOccurrences(script, "${");
-        if (braceDollar >= 3) return true;
-        if (braceDollar >= 1 && backticks >= 1) return true;
+        if (braceDollar >= 3 && braceDollar * 100L > script.Length) return true;
+        if (braceDollar >= 1 && backticks >= 1 && HasEscapeInsideBraces(script)) return true;
 
         string head = script.Length <= MaxRegexScanChars ? script : script[..MaxRegexScanChars];
 
@@ -740,6 +765,97 @@ public static class MonitorSupport
             // the structural checks above already ran over the whole body.
         }
 
+        return false;
+    }
+
+    /// <summary>
+    /// True for PowerShell text that is one table of literals and can run nothing: a module manifest (.psd1). PowerShell hands those
+    /// over like any script, and the manifests of Windows' own modules list Invoke-WebRequest, Invoke-Expression and Get-Clipboard
+    /// among the commands they export, so every session that loaded them would be scored as a download cradle. Judged by the text
+    /// alone, never by the file's name, which a script can choose. Whatever is not plainly a literal, a key or a bracket makes it a
+    /// script: a bare word where a value belongs is a command, and "$" or "`" inside double quotes can hold one.
+    /// </summary>
+    public static bool IsLiteralTable(string script)
+    {
+        // PowerShell also takes the typographic quotes for quotes, which would end a string here at another place than there.
+        if (string.IsNullOrEmpty(script) || script.AsSpan().IndexOfAnyInRange('\u2018', '\u201E') >= 0) return false;
+
+        var open = new Stack<char>();
+        bool any = false;
+        char before = '\0';                 // the last character that counted, 'v' for a value and 'k' for a key
+        for (int i = 0; i < script.Length;)
+        {
+            char c = script[i];
+            if (c is ' ' or '\t' or '\r' or '\n') { i++; continue; }
+            // Only after a blank or a line end: inside a bare word "#" is a character like any other.
+            if (c == '#' && i > 0 && script[i - 1] is not (' ' or '\t' or '\r' or '\n')) return false;
+            if (c == '#') { while (i < script.Length && script[i] is not ('\r' or '\n')) i++; continue; }
+            if (c == '@')
+            {
+                if (i + 1 >= script.Length || script[i + 1] is not ('{' or '(')) return false;
+                if (!any && script[i + 1] != '{') return false;
+                any = true;
+                open.Push(before = script[i + 1]);
+                i += 2;
+                continue;
+            }
+            if (!any) return false;
+            if (c is '}' or ')')
+            {
+                if (open.Count == 0 || open.Pop() != (c == '}' ? '{' : '(')) return false;
+                before = 'v'; i++;
+            }
+            else if (c is '\'' or '"')
+            {
+                int end = script.IndexOf(c, i + 1);
+                if (end < 0 || (c == '"' && script.AsSpan(i, end - i).IndexOfAny('$', '`') >= 0)) return false;
+                before = 'v'; i = end + 1;
+            }
+            else if (c is ',' or ';') { before = c; i++; }
+            else if (c == '=')
+            {
+                if (before is not ('k' or 'v')) return false;
+                before = '='; i++;
+            }
+            else
+            {
+                int start = i;
+                if (c == '$') i++;
+                while (i < script.Length && (char.IsAsciiLetterOrDigit(script[i]) || script[i] is '_' or '.')) i++;
+                string word = script[start..i];
+                if (word.Length == 0) return false;
+                if (word.ToLowerInvariant() is "$true" or "$false" or "$null" || word.All(ch => char.IsAsciiDigit(ch) || ch == '.') && char.IsAsciiDigit(c))
+                {
+                    before = 'v';
+                    continue;
+                }
+                // A key: directly inside a table, where no value is due, with "=" behind it.
+                if (word.Contains('.') || c == '$' || open.Count == 0 || open.Peek() != '{' || before is '=' or ',') return false;
+                int next = i;
+                while (next < script.Length && script[next] is ' ' or '\t') next++;
+                if (next >= script.Length || script[next] != '=') return false;
+                before = 'k';
+            }
+        }
+        return any && open.Count == 0;
+    }
+
+    /// <summary>
+    /// <see cref="LooksObfuscatedScript"/> on the first 8,192 characters. The guess was measured on that much text; on a long
+    /// ordinary module one long line or one table of characters further down is enough to call it obfuscated. The rule packs
+    /// still read the whole text.
+    /// </summary>
+    public static bool LooksObfuscatedOpening(string script)
+        => LooksObfuscatedScript(script.Length <= ObfuscationGuessChars ? script : script[..ObfuscationGuessChars]);
+
+    private const int ObfuscationGuessChars = 8192;
+
+    /// <summary>True for a backtick between "${" and the next "}" on the same line.</summary>
+    private static bool HasEscapeInsideBraces(string s)
+    {
+        for (int i = s.IndexOf("${", StringComparison.Ordinal); i >= 0; i = s.IndexOf("${", i + 2, StringComparison.Ordinal))
+            for (int j = i + 2; j < s.Length && s[j] is not ('}' or '\r' or '\n'); j++)
+                if (s[j] == '`') return true;
         return false;
     }
 
@@ -859,6 +975,37 @@ internal sealed class SignalDeduplicator
 /// it is not unit tested -- it is kept small and defensive instead, and lives beside
 /// the pure helpers only so the four monitors do not each carry a private copy.
 /// </summary>
+/// <summary>
+/// Tells when the system clock and the performance counter have moved apart. An event's time comes from the counter and one reference
+/// point, taken when the session opened, and the two drift by seconds a day; when Windows corrects the clock they part at once. A
+/// process's start time, read from Windows, is compared with its start event (a reused pid is told by it), so once they were more
+/// than two seconds apart BruceEDR took every new program for another one and refused to suspend or end it until it was restarted.
+/// </summary>
+internal sealed class EventClock
+{
+    /// <summary>Far below what the comparisons allow, and far above what reading two clocks one after the other can differ by.</summary>
+    internal static readonly TimeSpan Tolerance = TimeSpan.FromMilliseconds(100);
+
+    private readonly Func<(DateTime Utc, long Ticks)> _now;
+    private (DateTime Utc, long Ticks) _from;
+
+    public EventClock(Func<(DateTime Utc, long Ticks)>? now = null)
+    {
+        _now = now ?? (static () => (DateTime.UtcNow, System.Diagnostics.Stopwatch.GetTimestamp()));
+        _from = _now();
+    }
+
+    /// <summary>True once for each move past <see cref="Tolerance"/>. Cheap enough to ask for every event; not for more than one thread.</summary>
+    public bool Moved()
+    {
+        var now = _now();
+        double counted = (now.Ticks - _from.Ticks) / (double)System.Diagnostics.Stopwatch.Frequency;
+        if (Math.Abs((now.Utc - _from.Utc).TotalSeconds - counted) <= Tolerance.TotalSeconds) return false;
+        _from = now;
+        return true;
+    }
+}
+
 internal static class EtwSessionSupport
 {
     /// <summary>
@@ -886,6 +1033,15 @@ internal static class EtwSessionSupport
         {
             log.Error("enumerate ETW sessions", ex);
         }
+    }
+
+    /// <summary>
+    /// Puts a live session's event times back in step with the system clock when that has moved (<see cref="EventClock"/>). Called for
+    /// every event, on the thread that reads the session, before the event's time is read.
+    /// </summary>
+    public static void KeepInStep(EventClock clock, TraceEventSession? session)
+    {
+        if (clock.Moved()) session?.Source.SynchronizeClock();
     }
 
     /// <summary>

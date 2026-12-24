@@ -40,13 +40,22 @@ public sealed class FirstInstallFixTests
     }
 
     [Fact]
-    public void The_same_handler_opening_its_parent_or_another_program_is_still_scored()
+    public void The_crash_handler_may_open_the_program_it_watches_and_no_other()
     {
         var sim = DiscordLaunch(Aggressive, SignedUser("Discord Inc.", Discord));
         sim.Start(5000, 4664, "notepad.exe", @"C:\Windows\System32\notepad.exe", SignedAdmin("Microsoft Windows", @"C:\Windows\System32\notepad.exe"));
-        sim.Open(3248, 3788, FullAccess);               // the main process is not a sibling
-        sim.Open(3248, 5000, FullAccess);               // nor is another program
-        Assert.Equal(50, sim.Score(3248));
+        sim.Open(3248, 3788, FullAccess);               // the main process, which started it to be watched
+        Assert.Equal(0, sim.Score(3248));
+        sim.Open(3248, 5000, FullAccess);               // another program
+        Assert.Equal(25, sim.Score(3248));
+
+        sim.Open(7628, 3788, FullAccess);               // a renderer watches nobody: opening the main process is an escape
+        Assert.Equal(25, sim.Score(7628));
+
+        const string Tool = @"C:\Users\lab\AppData\Local\Temp\tool.exe";
+        var unsigned = DiscordLaunch(Aggressive, Unsigned(false, Tool), Tool);
+        unsigned.Open(3248, 3788, FullAccess);
+        Assert.Equal(25, unsigned.Score(3248));
     }
 
     [Fact]

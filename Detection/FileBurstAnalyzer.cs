@@ -44,7 +44,11 @@ public sealed record FileBurstFinding
 /// WHAT COUNTS AS A NEW EXTENSION. An extension of letters and digits that no document type uses and that is not a
 /// temporary or backup suffix (<c>.tmp</c>, <c>.bak</c>, <c>.old</c>, <c>.part</c>, <c>.crdownload</c>, an editor's
 /// <c>~</c> or <c>___jb_old___</c>). It is known from a rename that names the new file (a replay, the folder watcher),
-/// from the process opening <c>&lt;renamed document&gt;.&lt;extension&gt;</c> afterwards, or from a replacing copy.
+/// from the process opening <c>&lt;renamed document&gt;.&lt;extension&gt;</c> afterwards, or from a replacing copy. Whatever stands
+/// between the document's name and that extension is part of the new name: several families put an id and a mail address there
+/// (<c>report.docx.id[1E857D00].[help@example.com].phobos</c>). A side file kept beside a photo (<c>IMG_1.CR2.xmp</c>) that the
+/// program then moves as well is taken back out: it is going along with the photo. Any other file renamed a second time stays
+/// counted, because an encryptor may use a working extension first and its own one at the end.
 ///
 /// HONEST LIMITS. A program that encrypts a document in place and keeps its name, opening it the ordinary way, renames
 /// nothing and writes no copy: the file monitor does not report writes, so that is not seen. A live rename event does
@@ -103,8 +107,20 @@ public sealed class FileBurstAnalyzer
         if (!string.IsNullOrEmpty(newPath) && _tracks.TryGetValue(pid, out var own) && own.Generation == generation &&
             own.Touched.Contains(newPath))
             Untouch(own, newPath);
-        if (!IsUserDocument(oldPath)) return null;
+        if (!IsUserDocument(oldPath))
+        {
+            if (!_tracks.TryGetValue(pid, out var known) || known.Generation != generation || string.IsNullOrEmpty(oldPath) ||
+                OriginalOf(oldPath) is not { } beside || !known.Touched.Contains(beside)) return null;
+            if (IsPhotoSideFile(beside, oldPath)) known.NewExt.Remove(beside);
+            // The document's second rename, with its new name known: that name is the one it ends up with.
+            string final = NewExtension(beside, newPath);
+            if (final.Length == 0 || !string.Equals(OriginalOf(newPath!), beside, StringComparison.OrdinalIgnoreCase)) return null;
+            Evidence(known, beside, final, at, Path.GetFileName(beside) + " to " + Path.GetFileName(newPath!));
+            return Check(known, at);
+        }
         var t = TrackFor(pid, generation, at, create: true)!;
+        // A text document rewritten and then renamed away was no note.
+        if (t.Notes.TryGetValue(Path.GetFileName(oldPath!), out var left)) left.Remove(Path.GetDirectoryName(oldPath!) ?? "");
         Touch(t, oldPath!, at);
         string ext = NewExtension(oldPath!, newPath);
         if (ext.Length > 0) Evidence(t, oldPath!, ext, at, Path.GetFileName(oldPath!) + " to " + Path.GetFileName(newPath!));
@@ -129,8 +145,7 @@ public sealed class FileBurstAnalyzer
         string ext = Path.GetExtension(path);
         if (IsNewExtension(ext))
         {
-            string original = path[..^ext.Length];
-            if (!IsUserDocument(original)) return null;
+            if (OriginalOf(path) is not { } original) return null;
             string e = ext.ToLowerInvariant();
             string example = Path.GetFileName(original) + " to " + Path.GetFileName(path);
             var existing = TrackFor(pid, generation, at, create: false);
@@ -153,10 +168,10 @@ public sealed class FileBurstAnalyzer
             if (t.Copies.Count < MaxEntries) t.Copies[original] = (at, e, example);
             return null;
         }
-        // A note: kept for a process already counted, or one writing into a user's folder (a note can come before the
-        // first document of its folder is renamed). Program folders, AppData and Temp take notes of their own all day.
-        if (created && NoteExtensions.Contains(ext) &&
-            TrackFor(pid, generation, at, create: IsUnderUserFolder(path)) is { } tracked)
+        // A note: only in a user's folder, where the documents are (it can come before the first document of its folder is
+        // renamed). Program folders, AppData and Temp take notes of their own all day.
+        if (created && NoteExtensions.Contains(ext) && IsUnderUserFolder(path) &&
+            TrackFor(pid, generation, at, create: true) is { } tracked)
         {
             Note(tracked, path, at);
             return Check(tracked, at);
@@ -318,11 +333,42 @@ public sealed class FileBurstAnalyzer
         if (name.Length == 0 || folder.Length == 0) return;
         if (!t.Notes.TryGetValue(name, out var folders))
         {
-            if (t.Notes.Count >= MaxNotes) return;
+            if (t.Notes.Count >= MaxNotes && !DropOldestSingle(t)) return;
             t.Notes[name] = folders = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         }
-        if (folders.Count < _minNoteFolders * 2 || folders.ContainsKey(folder)) folders[folder] = at;
+        if (folders.Count >= _minNoteFolders * 2 && !folders.ContainsKey(folder) && !DropOldestUntouched(t, folders)) return;
+        folders[folder] = at;
     }
+
+    /// <summary>Makes room for a note name: the oldest one seen in a single folder goes. A ransom note is in many.</summary>
+    private static bool DropOldestSingle(Track t)
+    {
+        string? oldest = null;
+        var when = DateTime.MaxValue;
+        foreach (var (name, folders) in t.Notes)
+        {
+            if (folders.Count > 1) continue;
+            var at = folders.Count == 0 ? DateTime.MinValue : folders.Values.First();
+            if (oldest is null || at < when) { oldest = name; when = at; }
+        }
+        return oldest is not null && t.Notes.Remove(oldest);
+    }
+
+    /// <summary>
+    /// Makes room for a folder: the oldest one in which no document was renamed goes. An encryptor walks the whole profile and
+    /// leaves its note in the empty folders too, and those used to fill the list before it reached the pictures.
+    /// </summary>
+    private static bool DropOldestUntouched(Track t, Dictionary<string, DateTime> folders)
+    {
+        var touched = TouchedFolders(t);
+        string? oldest = null;
+        foreach (var (folder, at) in folders)
+            if (!touched.Contains(folder) && (oldest is null || at < folders[oldest])) oldest = folder;
+        return oldest is not null && folders.Remove(oldest);
+    }
+
+    private static HashSet<string> TouchedFolders(Track t)
+        => new(t.Touched.Select(p => Path.GetDirectoryName(p) ?? ""), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Forgets everything older than the window before <paramref name="at"/>.</summary>
     private void Purge(Track t, DateTime at)
@@ -367,7 +413,7 @@ public sealed class FileBurstAnalyzer
         int noteFolders = 0;
         if (t.Notes.Count > 0)
         {
-            var touchedFolders = new HashSet<string>(t.Touched.Select(p => Path.GetDirectoryName(p) ?? ""), StringComparer.OrdinalIgnoreCase);
+            var touchedFolders = TouchedFolders(t);
             foreach (var (name, folders) in t.Notes)
             {
                 int n = folders.Keys.Count(touchedFolders.Contains);
@@ -406,9 +452,29 @@ public sealed class FileBurstAnalyzer
         // audio and video
         ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".wma", ".mp4", ".mov", ".avi", ".mkv", ".wmv", ".m4v",
         // archives, mail, databases, password safes
-        ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".pst", ".ost", ".eml", ".msg",
+        ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".zst", ".lz4", ".lzma", ".lz", ".br", ".z", ".pst", ".ost", ".eml", ".msg",
         ".sql", ".mdb", ".accdb", ".sqlite", ".db", ".dbf", ".qbw", ".qbb", ".kdbx",
     };
+
+    /// <summary>What photo programs, cameras and photo exports keep beside a picture, under the picture's own name.</summary>
+    private static readonly HashSet<string> SideFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".xmp", ".aae", ".thm", ".pp3", ".dop", ".nksc", ".json",
+    };
+
+    /// <summary>The pictures and videos such a side file belongs to.</summary>
+    private static readonly HashSet<string> PhotoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".webp", ".raw", ".cr2", ".nef", ".arw", ".dng", ".psd",
+        ".mp4", ".mov", ".avi", ".mkv", ".m4v",
+    };
+
+    /// <summary>
+    /// True for a side file of the picture <paramref name="original"/>. Only beside a picture: a Word file that becomes
+    /// <c>report.docx.xmp</c> has no such side file, so an encryptor does not get out of the count by using that extension.
+    /// </summary>
+    private static bool IsPhotoSideFile(string original, string path)
+        => SideFileExtensions.Contains(Path.GetExtension(path)) && PhotoExtensions.Contains(Path.GetExtension(original));
 
     /// <summary>Suffixes programs add for a moment or for a backup: a download in progress, a save in progress, an older version.</summary>
     private static readonly HashSet<string> TemporaryExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -422,6 +488,23 @@ public sealed class FileBurstAnalyzer
     {
         ".txt", ".htm", ".html", ".hta", ".rtf", ".url",
     };
+
+    /// <summary>
+    /// The user's document a path with a new extension was made from, or null: the path without that extension, or, when a name is
+    /// longer than that, the part up to the first document extension in it (<c>budget.xlsx</c> in
+    /// <c>budget.xlsx.id[9ECFA84E].[help@example.com].8base</c>).
+    /// </summary>
+    private static string? OriginalOf(string path)
+    {
+        int last = path.Length - Path.GetExtension(path).Length;
+        if (IsUserDocument(path[..last])) return path[..last];
+        int name = path.LastIndexOfAny(Separators) + 1;
+        int dot = path.IndexOf('.', name);
+        if (dot < 0 || dot >= last || !IsUnderUserFolder(path)) return null;
+        for (; dot >= 0 && dot < last; dot = path.IndexOf('.', dot + 1))
+            if (dot > name && DocumentExtensions.Contains(Path.GetExtension(path[..dot]))) return path[..dot];
+        return null;
+    }
 
     /// <summary>A document, picture, media, archive or database file under a user folder, outside AppData.</summary>
     public static bool IsUserDocument(string? path)

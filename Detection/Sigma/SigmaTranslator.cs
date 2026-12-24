@@ -195,6 +195,10 @@ internal static class SigmaTranslator
                 if (!mine.Any(c => ReferenceEquals(c, cond))) mine.Add(cond);
             }
             if (contradiction) continue;   // "x and not x" can never match
+            // A filter leaves something out by a fact the signal must carry. A live process start can name only the file, and no
+            // live signal names a user: without this the filter fails and the rule fires on the very thing it leaves out.
+            if (none.Any(c => c.Field == "imagePath")) all.Add(FullImagePath);
+            if (none.Any(c => c.Field == "user") && !all.Any(c => c.Field == "user")) all.Add(new RuleCondition { Field = "user", Op = MatchOp.Exists });
             all.AddRange(extraAll);
             none.AddRange(extraNone);
             // A clause that only says what must not be there matches every other signal of the kind, as the Sigma
@@ -205,6 +209,9 @@ internal static class SigmaTranslator
         if (result.Count == 0) throw new SigmaRefusal("its condition can never be true for a signal BruceEDR sees");
         return result;
     }
+
+    /// <summary>A path with its folder (C:\..., \\server\..., \Device\...), not only a file name.</summary>
+    private static readonly RuleCondition FullImagePath = new() { Field = "imagePath", Op = MatchOp.Regex, Value = @"^(?:[A-Za-z]:)?\\" };
 
     /// <summary>"not exists" is "missing" and "not missing" is "exists": both read better as a test that must hold.</summary>
     private static (RuleCondition, bool Negated) Positive(SigmaLiteral lit)

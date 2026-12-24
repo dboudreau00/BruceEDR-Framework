@@ -8,6 +8,10 @@ on:
     paths: ["kernel/**", ".github/workflows/driver.yml"]
   workflow_dispatch:
 
+# Read-only, and every action by its exact commit: a tag can be moved to other code.
+permissions:
+  contents: read
+
 concurrency:
   group: driver-${{ github.ref }}
   cancel-in-progress: true
@@ -21,7 +25,9 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Restore the WDK NuGet packages
         shell: pwsh
@@ -49,10 +55,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the unsigned build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: brucefilter-unsigned
           if-no-files-found: error
+          retention-days: 5
           path: |
             kernel/BruceFilter/x64/Release/BruceFilter.sys
             kernel/BruceFilter/x64/Release/BruceFilter.inf

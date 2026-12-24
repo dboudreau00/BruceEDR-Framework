@@ -294,7 +294,11 @@ public static class CertificatePdf
         return sb.ToString();
     }
 
-    private static readonly Regex ShownText = new(@"\((?<s>(?:\\.|[^\\)])*)\)\s*Tj", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+    // An unescaped '(' ends the attempt (Write escapes every one): without that, a file of them took minutes to read.
+    private static readonly Regex ShownText = new(@"\((?<s>(?:\\.|[^\\()])*)\)\s*Tj", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    /// <summary>A certificate is a few kilobytes; a much larger file is not one and is not searched.</summary>
+    private const int MaxBytes = 64 * 1024;
 
     /// <summary>Every string the page shows, in order, unescaped.</summary>
     public static IReadOnlyList<string> ShownStrings(byte[] pdf)
@@ -311,6 +315,8 @@ public static class CertificatePdf
     {
         if (pdf.Length < 16 || Encoding.Latin1.GetString(pdf, 0, 8) != "%PDF-1.4")
             return (CertificateCheck.Unreadable, "This is not a PDF written by BruceEDR (it does not start with %PDF-1.4).", null);
+        if (pdf.Length > MaxBytes)
+            return (CertificateCheck.Unreadable, $"This file is larger than {MaxBytes / 1024} KB, which no certificate BruceEDR writes is.", null);
         var shown = ShownStrings(pdf);
         string? Find(string prefix) => shown.FirstOrDefault(s => s.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..];
 
@@ -357,6 +363,11 @@ public static class CertificatePdf
         var band = GradeRubric.BandFor(cert.Percent);
         if (band.Letter != cert.Letter)
             return (CertificateCheck.Tampered, $"The grade letter {cert.Letter} does not belong to {cert.Percent}%.", cert);
+        // The code covers the fields only. What a viewer shows can be changed without touching them (an editor's Save appends a new
+        // page to the file; a line can be drawn over another), so the file must also be, byte for byte, the one these fields make.
+        if (!pdf.AsSpan().SequenceEqual(Write(cert)))
+            return (CertificateCheck.Tampered, "The file is not as BruceEDR wrote it: it was changed or saved again by another program, " +
+                                               "so what it shows may differ from what was graded. Check the original file.", cert);
         return (CertificateCheck.Valid, "The certificate matches its verification code: it has not been edited since BruceEDR wrote it.", cert);
     }
 

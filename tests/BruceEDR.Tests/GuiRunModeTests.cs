@@ -10,6 +10,26 @@ namespace BruceEDR.Tests;
 /// </summary>
 public class GuiRunModeTests
 {
+    [Fact]
+    public async Task The_SetUp_Choices_Are_Saved_Before_The_Service_Is_Installed_And_Nothing_Is_Installed_Without_Them()
+    {
+        var runner = new FakeRunner();
+        var refused = Card(runner);
+        refused.SaveChoices = () => "The scores are the wrong way round.";
+        await refused.InstallAsync();
+        Assert.Empty(runner.Calls);
+        Assert.True(refused.Failed);
+        Assert.Contains("Nothing was installed. The scores", refused.Message);
+
+        var saved = Card(runner);
+        bool asked = false;
+        saved.SaveChoices = () => { asked = true; Assert.Empty(runner.Calls); return null; };
+        await saved.InstallAsync();
+        Assert.True(asked);
+        Assert.Single(runner.Calls);
+        Assert.Contains("SaveChoices = SaveChoicesForService,", Gui("ViewModels", "MainViewModel.Service.cs"));
+    }
+
     private const string AppDir = @"C:\Program Files\BruceEDR";
     private const string Config = @"C:\Program Files\BruceEDR\bruce.config.json";
     private static readonly string Agent = Path.Combine(AppDir, "BruceEDR.exe");

@@ -457,6 +457,7 @@ public sealed class LearnViewModel : ScoutObservable, IDisposable
         LeavePage();
         var page = new RuleChallengePageViewModel(this, challenge);
         page.Apply(_snapshot);
+        if (_drafts.TryGetValue(page.Id, out var draft)) page.RuleText = draft;
         Challenge = page;
         Page = LearnPage.Challenge;
         RaiseTitles();
@@ -559,10 +560,15 @@ public sealed class LearnViewModel : ScoutObservable, IDisposable
         ShowRequested?.Invoke();
     }
 
-    /// <summary>Leaves the page that is open: a rule check still running on it is cancelled.</summary>
+    /// <summary>What the learner had typed per challenge: reading a lesson again must not throw a half-written rule away.</summary>
+    private readonly Dictionary<string, string> _drafts = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Leaves the page that is open: a rule check still running on it is cancelled, and the rule text is kept.</summary>
     private void LeavePage()
     {
-        _challenge?.CancelCheck();
+        if (_challenge is null) return;
+        _drafts[_challenge.Id] = _challenge.RuleText;
+        _challenge.CancelCheck();
     }
 
     private void GoBack()

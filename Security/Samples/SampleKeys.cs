@@ -86,11 +86,12 @@ public static class SampleKeys
     internal const int MaxBytes = 1024;
 
     /// <summary>The full path of a configured key file; a relative one is beside the agent. Empty means the default file.</summary>
-    public static string ResolveFile(SampleService service, string configured)
+    /// <param name="baseDirectory">A test's program folder; null is this program's. The bridge's own is companions\, beside the agent.</param>
+    public static string ResolveFile(SampleService service, string configured, string? baseDirectory = null)
     {
         string c = (configured ?? "").Trim();
         if (c.Length == 0) return SampleServices.DefaultKeyFile(service);
-        return Path.IsPathRooted(c) ? Path.GetFullPath(c) : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, c));
+        return Path.IsPathRooted(c) ? Path.GetFullPath(c) : Path.GetFullPath(Path.Combine(BruceEDR.Scout.ScoutShared.InstallDirectory(baseDirectory), c));
     }
 
     /// <summary>

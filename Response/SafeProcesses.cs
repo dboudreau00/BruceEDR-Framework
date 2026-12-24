@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BruceEDR.Security;
 
 namespace BruceEDR.Response;
 
@@ -32,17 +33,27 @@ public sealed class SafeProcesses
 
     public IReadOnlyCollection<string> Images => _images;
 
-    /// <summary>True when the image path, expanded and made full, is on the list.</summary>
-    public bool Contains(string? imagePath) => Normalize(imagePath) is { } path && _images.Contains(path);
+    /// <summary>
+    /// True when the image path, expanded and made full, is on the list. Never for a path that making it full turns into another one
+    /// (<see cref="Security.SafePaths.OpensAnotherFile"/>).
+    /// </summary>
+    public bool Contains(string? imagePath) => !Security.SafePaths.OpensAnotherFile(imagePath) && Normalize(imagePath) is { } path && _images.Contains(path);
 
     /// <summary>
     /// Loads every *.json file in <paramref name="directory"/>, in name order. <paramref name="writeRisk"/>
     /// is null for a file only administrators can change; any other file is skipped and noted.
     /// </summary>
-    public static SafeProcesses Load(string directory, Func<string, string?> writeRisk, Action<string> note)
+    public static SafeProcesses Load(string directory, Func<string, string?> writeRisk, Action<string> note) => Load(directory, writeRisk, note, null);
+
+    /// <param name="held">Reads the files, and knows afterwards which ones another program held. Null does not wait for any.</param>
+    internal static SafeProcesses Load(string directory, Func<string, string?> writeRisk, Action<string> note, HeldFiles? held)
     {
+        held ??= new HeldFiles(TimeSpan.Zero);
         var images = new List<string>();
-        foreach (var file in Directory.GetFiles(directory, "*.json").Order(StringComparer.OrdinalIgnoreCase))
+        string[] files;
+        try { files = held.GetFiles(directory, "*.json"); }
+        catch (IOException ex) { note($"the folder {directory} could not be listed: {ex.Message}"); return Empty; }
+        foreach (var file in files.Order(StringComparer.OrdinalIgnoreCase))
         {
             string name = Path.GetFileName(file);
             if (writeRisk(file) is { } risk)
@@ -50,7 +61,7 @@ public sealed class SafeProcesses
                 note($"{name} not loaded: {risk}");
                 continue;
             }
-            try { images.AddRange(Parse(name, File.ReadAllText(file), note)); }
+            try { images.AddRange(Parse(name, held.ReadAllText(file), note)); }
             catch (IOException ex) { note($"{name} not loaded: {ex.Message}"); }
             catch (UnauthorizedAccessException ex) { note($"{name} not loaded: {ex.Message}"); }
         }

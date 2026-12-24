@@ -67,7 +67,7 @@ public sealed class CompositionGateTests : IDisposable
                 auditPath = Path.Combine(_dir, "audit.log"),
             },
         };
-        File.WriteAllText(ConfigPath, JsonSerializer.Serialize(config));
+        LiveConfig.Save(ConfigPath, JsonSerializer.Serialize(config));
     }
 
     private static ProfileSnapshot Snapshot() => new()

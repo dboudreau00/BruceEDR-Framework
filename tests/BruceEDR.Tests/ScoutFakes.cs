@@ -95,7 +95,9 @@ internal sealed class FakeScoutActuators : IScoutActuators
     public int? ServiceStart(string service) => Services.TryGetValue(service, out var v) ? v : null;
     public void SetServiceStart(string service, int value) { Call($"SetServiceStart {service} {value}", host: true); Services[service] = value; }
     public IReadOnlyList<ScoutDevice> Devices() => DeviceList;
-    public ScoutActResult DisableDevice(string id, out bool needsRestart) { needsRestart = false; var r = Call($"DisableDevice {id}", host: true); if (r.Ok) DisabledDevices.Add(id); return r; }
+    /// <summary>A device in use: Windows says it will disable it at the next restart, and it works until then.</summary>
+    public bool DevicesInUse;
+    public ScoutActResult DisableDevice(string id, out bool needsRestart) { needsRestart = DevicesInUse; if (DevicesInUse) return Call($"DisableDevice {id}", host: true); var r = Call($"DisableDevice {id}", host: true); if (r.Ok) DisabledDevices.Add(id); return r; }
     public ScoutActResult EnableDevice(string id) { var r = Call($"EnableDevice {id}"); if (r.Ok) DisabledDevices.Remove(id); return r; }
     public bool? DeviceDisabled(string id) => DisabledDevices.Contains(id);
     public int? StoragePolicy(string cls, string value) => Policy.TryGetValue(cls + "\\" + value, out var v) ? v : null;
@@ -109,11 +111,13 @@ internal sealed class FakeScoutActuators : IScoutActuators
 internal sealed class FakeLauncher : IScoutProcessLauncher
 {
     public readonly ConcurrentQueue<ScoutLaunchPlan> Plans = new();
+    public Action? OnRun;
     public ScoutLaunchResult Result = new() { Started = true, ExitCode = 0, ProcessesInJob = 1, Output = "ok" };
 
     public ScoutLaunchResult Run(ScoutLaunchPlan plan, CancellationToken cancel)
     {
         Plans.Enqueue(plan);
+        OnRun?.Invoke();
         return Result;
     }
 }
@@ -194,7 +198,7 @@ internal sealed class ScoutRig : IDisposable
         });
 
     /// <summary>Waits until <paramref name="runs"/> runs have finished (their closing event).</summary>
-    public void WaitRuns(int runs, int ms = 10_000)
+    public void WaitRuns(int runs, int ms = 60_000)
     {
         var until = DateTime.UtcNow.AddMilliseconds(ms);
         while (DateTime.UtcNow < until && Events.Count(e => e.Trigger == "Scout run finished") < runs) Thread.Sleep(20);

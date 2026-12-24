@@ -328,6 +328,8 @@ public sealed class RuleChallengePageViewModel : ScoutObservable
             }
 
             Show(grade);
+            // The box takes typing while the check runs: a result for other text than what is there now is an old one.
+            ResultIsStale = !string.Equals(text, _ruleText, StringComparison.Ordinal);
             (CheckLine, CheckLevel) = ("", "plain");
             (SaveLine, SaveLevel) = ("Saving your result on this PC...", "plain");
 

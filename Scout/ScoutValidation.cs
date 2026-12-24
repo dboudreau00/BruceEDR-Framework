@@ -29,8 +29,11 @@ public sealed record ScoutValidationContext
     public bool? PowerOffAcknowledged { get; init; }
 
     /// <summary>The checks the config loader runs on this machine.</summary>
-    public static ScoutValidationContext ForMachine(ResponseConfig? response) => new()
+    /// <param name="baseDirectory">A test's program folder; null is this program's.</param>
+    public static ScoutValidationContext ForMachine(ResponseConfig? response, string? baseDirectory = null) => new()
     {
+        // In a companion the program's own folder is companions\, while the engine that runs a step looks beside BruceEDR.exe.
+        InstallDirectory = ScoutShared.InstallDirectory(baseDirectory),
         IsolationAllowlistEmpty = response is null ? null : (response.IsolationAllowlist ?? Array.Empty<string>()).Length == 0,
         CommandFileProblem = ScoutCommandPath.MachineProblem,
         PowerOffAcknowledged = new ScoutPowerOffAckStore(ScoutPaths.Machine).IsAcknowledged

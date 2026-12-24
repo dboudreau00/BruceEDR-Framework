@@ -1,7 +1,9 @@
 # Sending BruceEDR events to a SIEM
 
 BruceEDR writes every event to a file on the PC (`incidents.jsonl`, rolled over to `incidents.1.jsonl` and on at
-`telemetry.maxFileMegabytes`, 64 MB by default; a shipper that names the file exactly reads each line once). A SIEM (see the
+`telemetry.maxFileMegabytes`, 64 MB by default; a shipper that names the file exactly reads each line once). Only SYSTEM and
+administrators can read that file and the audit log, so a shipper has to run as SYSTEM or as an administrator (see
+[The three choices](#the-three-choices)). A SIEM (see the
 [glossary](GLOSSARY.md)) is where a team looks at the events of many machines at once, and it is the
 only copy an attacker who owns the PC cannot edit. This page takes you from a fresh install to "I can
 see the event in my SIEM" for Splunk, Elastic, Microsoft Sentinel and Wazuh, and for a plain syslog
@@ -29,7 +31,8 @@ hands every event it logs to the Forwarder over a local pipe (see [COMPANIONS.md
 - The settings below are the same `bruce.config.json` settings as before. The Forwarder reads them
   itself and applies a change a few seconds after you save the file, with no restart.
 - It keeps its place: if the Forwarder was stopped for a while it asks the agent for the events it
-  missed and sends them, and it says in an event when the agent had already forgotten some.
+  missed and sends them, what the agent logged at its own start included, and it says in an event when the agent had already
+  forgotten some.
 - The last lines of a run are written after the agent has closed its link to the Forwarder, so they
   are in the incident file only: the `shutdown complete.` line and one `WARN` line, with the trigger
   `unconfirmed at shutdown`, for each piece of work the agent stopped before it finished, including
@@ -53,7 +56,9 @@ them by itself; its log (`C:\ProgramData\BruceEDR\companions\logs\forwarder.log`
 | `cef` | ArcSight Common Event Format, one line | Microsoft Sentinel, ArcSight, QRadar |
 
 The format applies to the incident file, syslog and the webhook together. The audit log always
-stays native. Real events in every format are in
+stays native. While the service monitors, the desktop app follows the incident file only in the
+native format: with any other, it says so and shows nothing from the service, so read the findings in
+your SIEM. Real events in every format are in
 [integrations/siem/samples](../integrations/siem/samples/).
 
 **2. The transport: how the event leaves the PC.**
@@ -65,9 +70,20 @@ stays native. Real events in every format are in
 | `syslog`, protocol `tls` | a collector across a network you do not control | yes | a refused connection or certificate |
 | `webhook` | anything with an HTTPS endpoint: Splunk HEC, Elasticsearch | with `https://` | every answer that is not a 2xx |
 
-Syslog and the webhook do not store events while the receiver is down: up to 4096 events wait in
-memory, then the newest are dropped and the agent reports the output as failing. If you cannot lose
-events, ship the file with the SIEM's agent.
+The incident file and the audit log can be read by SYSTEM and administrators only, because they hold the
+command lines, paths and addresses of every account's programs. The SIEM agents named here normally run
+as the Windows service account LocalSystem, which can read them; an agent you moved to an account
+of its own cannot, unless that account is an administrator. BruceEDR sets these permissions
+again at each start and on each new file, so a read permission you add by hand does not last: use the
+Forwarder's syslog or webhook output instead.
+
+What happens while the receiver is down (syslog and the webhook). An event that did not reach the receiver at all (no connection, no answer in time, a name that does not resolve) stays first in
+line and is tried again, after 1 second and then with a growing wait of up to a minute; the events after it wait behind it. Up to
+4,096 events wait in memory; when they are full, the oldest are dropped and counted, and the output is reported as failing. An
+answer that is not a success, such as HTTP 400 or 503, is final: that event is counted as lost and the next one is sent. When the
+Forwarder stops, it spends at most 3 seconds an output on what still waits, and says in one `WARN` event how many events were
+left. After a timeout an event can arrive twice. Syslog over UDP never
+learns whether anything arrived. If you cannot lose events, ship the file with the SIEM's agent.
 
 **3. The check.** After any change:
 
@@ -203,7 +219,8 @@ Things that go wrong:
   certificate the PC trusts. Turning SSL off in HEC's global settings also works in a lab, but then
   the URL is `http://` and you need `"allowSecretOverHttp": true`, which sends the token in the clear.
 - Other routes: a Splunk Universal Forwarder can monitor `incidents.jsonl` (set
-  `sourcetype = bruceedr:native` in its `inputs.conf`); a syslog collector feeding Splunk can take
+  `sourcetype = bruceedr:native` in its `inputs.conf`) when it runs as Local System or as an administrator, not
+  under the restricted account newer installers offer; a syslog collector feeding Splunk can take
   `telemetry.format` `cef` with the `bruceedr:cef` source type.
 
 ## Elastic
@@ -259,7 +276,8 @@ Notes:
 - The data stream name starts with `logs-`, so Elastic Security's default index patterns include it.
   Events BruceEDR warns about or decides to contain have `event.kind: alert`; everything else is
   `event.kind: event`.
-- Other route: Filebeat or Elastic Agent on the PC reading `incidents.jsonl`. A Filebeat input is in
+- Other route: Filebeat or Elastic Agent on the PC reading `incidents.jsonl`, running as LocalSystem or as an
+  administrator. A Filebeat input is in
   [filebeat.yml](../integrations/siem/elastic/filebeat.yml). Use one route, not both.
 - `event.id` is a hash of the event's content. It is not used as the document id here, because a
   repeated identical event would then be refused with a 409 and reported as a failing output.
@@ -305,7 +323,8 @@ Microsoft's design.
    settings to use).
 
 How the CEF fields land, by Microsoft's CEF mapping: the level is in `LogSeverity` (9 for a
-containment verdict, 6 for a warning, 3 for an action, 1 for information, 0 for an agent error), the
+containment verdict, which in monitor mode, the default, stops nothing (the trigger `Process contained` is what says a program
+was stopped), 6 for a warning, 3 for an action, 1 for information, 0 for an agent error), the
 trigger in `DeviceAction`, the score in `DeviceCustomNumber1`, the ATT&CK technique ids in
 `DeviceCustomString1`, the rule ids in `DeviceCustomString2`, the reasons in `DeviceCustomString3`
 and the incident id in `DeviceCustomString4`. The parser gives them their BruceEDR names.
@@ -323,7 +342,8 @@ Notes:
 
 *Written from the Wazuh documentation, not run against a live instance.*
 
-Route: the Wazuh agent on the same PC reads the incident file. Nothing leaves the PC except through
+Route: the Wazuh agent on the same PC reads the incident file (its service has to run as LocalSystem or as an
+administrator to be allowed to). Nothing leaves the PC except through
 the Wazuh agent's own encrypted channel, and nothing is lost while the server is unreachable.
 
 1. **On the PC**, keep `"format": "native"` (the default) and add this inside `<ossec_config>` in
@@ -411,4 +431,5 @@ syslog-ng and Graylog.
   with every release. The layout versions are separate and say their own: `ecs.version` 8.11.0,
   OCSF `metadata.version` 1.1.0, `CEF:0`.
 - The command line in an event is already redacted (secrets, user names, long encoded runs) and cut
-  at 4096 characters.
+  at 4096 characters. Secrets are also removed from the reasons, which keep file paths whole. Redaction
+  is pattern-based: a password typed as a bare argument that no switch or program name marks can remain.

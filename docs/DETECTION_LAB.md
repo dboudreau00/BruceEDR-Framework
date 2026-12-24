@@ -125,14 +125,19 @@ The event time is Sysmon's own `UtcTime`; a Security event is timed by `@timesta
 checked, those two were eight hours off `UtcTime` on the very same Sysmon events, which would have played every Security
 event eight hours away from the Sysmon events around it. Since every Sysmon event carries both clocks, BruceEDR measures
 the offset between them; when all Sysmon events agree on one of a minute or more, it moves the other events by it and
-says so in a note. A `.zip` entry larger than 512 MB unpacked is refused. An `.evtx`
+says so in a note. The files in one `.zip` may unpack to 512 MB together; a file that does not fit is refused. An `.evtx`
 inside a `.zip` is reported, not read: Windows reads `.evtx` only from a file, so unzip it yourself.
+
+One replay is one computer. If the recording holds events of several, the computer with the most events BruceEDR replays
+is kept, because a process id names a process only on the PC it ran on. One replay is also at most 30 days: of a longer
+log, the newest stretch is kept, and a stretch with only a few events is passed over. Both kinds of left-out events are
+counted in the notes, with the computer names or the dates that were kept. To replay another part, export only that part.
 
 ## What becomes a signal
 
 | Event | Signal | Fields used |
 | --- | --- | --- |
-| Sysmon 1, process creation | ProcessStart | ProcessId, ParentProcessId, Image, CommandLine, User |
+| Sysmon 1, process creation | ProcessStart | ProcessId, ParentProcessId, Image, CommandLine, User, ParentImage, ParentCommandLine |
 | Sysmon 3, network connection | NetworkConnect | DestinationIp, DestinationPort; only when `Initiated` is true |
 | Sysmon 5, process terminated | ProcessStop | ProcessId, Image |
 | Sysmon 7, image loaded | ImageLoad | ImageLoaded |
@@ -141,7 +146,7 @@ inside a `.zip` is reported, not read: Windows reads `.evtx` only from a file, s
 | Sysmon 12, 13, 14, registry | RegistryWrite | TargetObject, EventType (`create-key`, `delete-key`, `delete-value`, `set-value`, `rename-key`) |
 | Sysmon 22, DNS query | DnsQuery | QueryName, QueryStatus |
 | Sysmon 23 and 26, file deleted | FileDelete (`delete`) | TargetFilename |
-| Security 4688, process creation | ProcessStart | NewProcessId, ProcessId, NewProcessName, CommandLine |
+| Security 4688, process creation | ProcessStart | NewProcessId, ProcessId, NewProcessName, CommandLine, ParentProcessName |
 
 Everything else is skipped and counted, by reason, in the self-test's `note:` lines and the converter's output. Some
 events are skipped on purpose, the same way the live monitors leave them out: an inbound connection, a process access
@@ -160,6 +165,12 @@ Windows reuses pids. BruceEDR tells processes apart by pid and start time; Sysmo
 for the first process nor a start for the second (a Sysmon config that leaves out events 1 or 5 does this), BruceEDR adds
 a stop for the first one just before, marked `inferred` in its detail. The self-test and the converter say how many.
 Without it the two processes would be merged into one.
+
+Most recordings begin while Word, Explorer and the services are already running, so their own starts are not in them. A
+process start names its parent all the same, so BruceEDR puts that parent before the child as a process that was already
+running, as the live agent is told of one: the rules that read a parent see it, the process map draws it, and it is never
+scored. The self-test and the converter say how many. Where Sysmon could not tell the parent (it writes `-`), nobody is
+named.
 
 ## Limits, honestly
 
@@ -238,8 +249,9 @@ process once, however often the process repeats what it describes.
 | high | high | 45 |
 | critical | critical | 60 |
 
-The default warn line is 40 and the contain line 70, so one `high` or `critical` Sigma rule warns about a process, and
-no single Sigma rule contains one: that takes a second piece of evidence, as it does for the JSON packs. A rule with no
+The Lab and `--selftest` warn at 40, so there one `high` or `critical` Sigma rule warns about a process. A new install
+warns at 50: there one `critical` rule warns and one `high` rule needs a second piece of evidence (the Aggressive
+profile warns at 40). No single Sigma rule contains a process: that takes a second piece of evidence, as it does for the JSON packs. A rule with no
 level, or a level Sigma does not define, is left out.
 
 `tags` of the form `attack.t1059` or `attack.t1059.001` become the rule's ATT&CK techniques (`T1059`, `T1059.001`) and
@@ -289,7 +301,7 @@ Fields (the Sysmon names the SigmaHQ taxonomy uses):
 | QueryName | dns_query | domain | |
 | ImageLoaded | image_load | filePath | |
 | GrantedAccess | process_access | desiredAccess | Exact masks only (`0x1010`, a list of them). |
-| TargetObject | registry_* | registryKey | The key and value name, `HKLM\...` or `HKU\<sid>\...`, as Sysmon writes it. |
+| TargetObject | registry_* | registryTarget | The key and value name, `HKLM\...` or `HKU\<sid>\...`, as Sysmon writes it: every control set is `CurrentControlSet`, and an unnamed value is `(Default)`. |
 | EventType | registry_* | detail | SetValue, CreateKey, DeleteKey, DeleteValue, RenameKey, RenameValue. |
 
 Modifiers that translate exactly:
@@ -335,12 +347,16 @@ write its filters as single-field lists).
 A rule that translates exactly can still see less on a live machine than Sysmon would record:
 
 - The kernel's process-start event names only the program file, not its folder. `Image|endswith: '\x.exe'` works on
-  the name; `Image|contains: '\Temp\'` on a process start fires only when the full path is known (the WMI source, a
-  replay). For other kinds the image comes from the process's record, which gains the full path at its first image load.
+  the name; for `Image|contains: '\Temp\'` BruceEDR asks Windows for the path of the running process, so a program that
+  has already ended by then is missed. For other kinds the image comes from the process's record, which gains the full path at its
+  first image load.
 - The registry monitor reports only autostart and defence-evasion keys, and a registry name can begin at the first label the monitor saw.
   It does not report renames; replayed Sysmon events 14 do.
 - The process-access monitor reports only sensitive rights (memory read or write, thread creation, terminate).
 - `User` is carried by replayed events, not by the live monitors.
+- A filter (`not`) on the program's folder or on `User` needs the field to be there. When the live signal has only the
+  file name, because the process had already exited, or no user, the rule stays silent: it cannot tell whether the filter
+  would have left the event out.
 
 ### What was tested
 

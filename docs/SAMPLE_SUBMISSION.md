@@ -75,7 +75,7 @@ to it**: switching it on is accepted and does nothing but say so. The reason is 
    `C:\ProgramData\BruceEDR\virustotal.key`, a file only SYSTEM and Administrators can read.
    `--set-unpacme-key` does the same for UnpacMe (`unpacme.key`). The desktop app's Integrations
    page has a **Set key** button per service that writes the same file.
-3. Switch the service on in `bruce.config.json` (below) and run `BruceEDR.exe --doctor`.
+3. Switch the service on in `bruce.config.json` (below) and run `BruceEDR.AvBridge.exe --doctor`.
 
 The key is **never** in `bruce.config.json`, which every user of the PC can read, and never in a
 log, an event, an error message, the desktop app or a report. Anything in the `integrations.samples`
@@ -175,7 +175,7 @@ not flagged or unknown, 3 detected, 2 not sent or failed. Both commands run only
 that only administrators can change, because it decides which key file is read and where the events
 go.
 
-`BruceEDR.exe --doctor` has a section per service: off (fine), on with no key that can be read (a
+`BruceEDR.AvBridge.exe --doctor` has a section per service: off (fine), on with no key that can be read (a
 problem: nothing is sent), on and ready, and a warning whenever uploads are allowed.
 
 ## Limits, on BruceEDR's side

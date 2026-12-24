@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Hosting;
 using BruceEDR.Activity;
@@ -48,7 +48,7 @@ public sealed partial class Composition : IDisposable
     public Watchlist Watchlist { get; private set; } = Watchlist.Empty;
 
     /// <summary>The tamper-evident audit sink, when one is running (null if it failed to open).</summary>
-    public AuditLogSink? Audit { get; private set; }
+    public AuditLogSink? Audit => _sink.Find<AuditLogSink>();
     /// <summary>Observed network/API surface, shared with the engine.</summary>
     public ApiSurfaceInventory Surface { get; }
     /// <summary>The process tree and file histories the activity views draw. Fed by the host, read-only to detection.</summary>
@@ -58,7 +58,37 @@ public sealed partial class Composition : IDisposable
     /// a replay that builds a composition leaves no files behind. The agent and the console set it to
     /// <see cref="ConfiguredSessionDirectory"/>; the desktop app points it at its own folder.
     /// </summary>
-    public string? SessionDirectory { get; set; }
+    public string? SessionDirectory
+    {
+        get => _sessionDirectory;
+        set
+        {
+            _sessionDirectory = value;
+            // Only a run that will be saved: the model learns a verdict while the engine still holds it. The engine forgets an ended
+            // process after ten minutes, so a save that asked only at the end had lost every verdict older than that.
+            if (!string.IsNullOrWhiteSpace(value) && _scoreTimer is null)
+                _scoreTimer = new System.Threading.Timer(_ => LayVerdictsOnActivity(), null, ScoreInterval, ScoreInterval);
+        }
+    }
+
+    private static readonly TimeSpan ScoreInterval = TimeSpan.FromSeconds(30);
+    private string? _sessionDirectory;
+    private System.Threading.Timer? _scoreTimer;
+    private int _laying;
+
+    private void LayVerdictsOnActivity()
+    {
+        if (_closing || Interlocked.Exchange(ref _laying, 1) != 0) return;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_sessionDirectory)) ApplyVerdicts();
+        }
+        catch (Exception ex) { Log.Error("verdicts not added to the run's history", ex); }
+        finally { Interlocked.Exchange(ref _laying, 0); }
+    }
+
+    private void ApplyVerdicts()
+        => Activity.ApplyProfiles(Host.ListProfiles(onlyContained: false), Config.Detection.QuarantineThreshold, Host.MonitorOnly);
 
     /// <summary>The folder <c>telemetry.sessionsPath</c> names, or the default under ProgramData; null when <c>telemetry.saveSessions</c> is off.</summary>
     public string? ConfiguredSessionDirectory => !Config.Telemetry.SaveSessions ? null
@@ -165,6 +195,7 @@ public sealed partial class Composition : IDisposable
         // From here on every suspend is written to disk, so --cleanup can resume exactly what this engine froze
         // after it has stopped or crashed. Only the real engine does this; the test seam below records nothing.
         SuspendLedger.UseMachineFile();
+        SuspendLedger.DropEnded(ResponseManager.CreatedFileTime);
         var log = comp.Log;
         SuspendLedger.ProblemReported = note => log.Warn("suspended processes: " + note);
         // Only a real engine opens the pipe the companion programs use; the test seam below never does.
@@ -194,13 +225,13 @@ public sealed partial class Composition : IDisposable
             if (trustProblem(configPath) is { } trust)
                 throw new EngineStartRefusedException(ConfigTrustRefusal(configPath, trust));
             var comp = Build(configPath, extraSink, packWriteRisk);
-            comp.PackWriteRisk = packWriteRisk;
             // The antivirus second opinion, Microsoft Defender's events and VirusTotal are the AvBridge companion's since 3.9: it
             // follows the hub's event stream. The core only says what it reads about it from its status file.
             comp.LogAvBridgeNotice();
             comp._engineGuard = guard;
             comp.Host.EngineGuard = guard;
             comp.ConfigTrustCheck = trustProblem;
+            if (guard.Notice is { } notice) comp.Log.Warn("engine lock: " + notice);
             return comp;
         }
         catch
@@ -255,7 +286,7 @@ public sealed partial class Composition : IDisposable
         // The loader's findings are logged once the sinks exist (LogConfigIssues), so they reach the event feed and
         // the audit chain as well as the console. Logged before that, they only ever reached a console nobody watches
         // under the service. Only the lines that have no config to hang on to are held in `early`.
-        var cfg = ConfigLoader.Load(configPath);
+        var cfg = ConfigLoader.Load(configPath, patience: ConfigLoader.StartPatience);
         var clock = SystemClock.Instance;
 
         var events = new RingBufferSink(512);
@@ -271,11 +302,12 @@ public sealed partial class Composition : IDisposable
                 Log = log.Info, Warn = log.Warn
             })
             : null;
-        var sink = BuildSink(cfg.Telemetry, log, extraSink, events, companionHub, out var auditSink);
+        var sink = BuildSink(cfg.Telemetry, log, extraSink, events, companionHub, early, out var unopened);
         log.SetSink(sink);
         WatchSinks(sink, log);
         LogConfigIssues(log, cfg);
         foreach (var line in early) log.Warn(line);
+        foreach (var (text, why) in unopened) log.Error(text, why);
         ForwarderNotice.Log(cfg.Telemetry, log.Info);
 
         // allowlist.checkRevocation is a choice made once, so --doctor reports it (ConfigCheck), not every start (U14).
@@ -287,12 +319,15 @@ public sealed partial class Composition : IDisposable
 
         // --- optional analytics -------------------------------------------------
         var ruleHolder = new RuleEngineHolder();
-        var ruleSet = LoadRules(cfg.Detection, log, out var packs, packWriteRisk: packWriteRisk);
+        var patience = new HeldFiles.Patience(HeldAtStart);
+        var heldRules = new HeldFiles(patience);
+        var ruleSet = LoadRules(cfg.Detection, log, out var packs, packWriteRisk: packWriteRisk, held: heldRules);
         ruleHolder.BudgetExhaustedAlert = msg => log.Info("WARNING: " + msg);
         ruleHolder.Set(ruleSet);
 
         var intelHolder = new IocFeedHolder();
-        var feed = LoadIntel(cfg.Intel, log, packWriteRisk);
+        var heldIntel = new HeldFiles(patience);
+        var feed = LoadIntel(cfg.Intel, log, packWriteRisk, heldIntel);
         intelHolder.Set(feed);
 
         var watchHolder = new WatchlistHolder();
@@ -334,12 +369,16 @@ public sealed partial class Composition : IDisposable
             // and MatchIndicators returns early on an empty feed, so an always-on hasher costs
             // nothing when intel is off.
             ImageHash = hashes.Sha256,
+            FreshImageHash = hashes.Sha256Now,
+            ImageMd5 = hashes.Md5,
             AnalyzeImage = cfg.Detection.EnablePeAnalysis ? images.Analyze : null,
             IdentifyPlatform = PlatformImages.Identify,
             IdentifyPlatformImage = PlatformImages.IdentifyUserSessionImage,
             IdentifyInstallerService = PlatformImages.IsInstallerService,
+            IsInstalledScanner = path => IsInstalledBridge(path, AppContext.BaseDirectory),
             Standing = ImageStanding.Of,
             ProcessCreated = ContainmentGuard.CreatedUtc,
+            RunningImage = ContainmentGuard.RunningImage,
             // The verifier's list is the one a config reload replaces, so the engine reads it live.
             TrustedPublisher = verifier.IsAllowlistedPublisher,
             // Says when a process cannot be read (exited, access denied), so its file is judged by path instead.
@@ -347,7 +386,10 @@ public sealed partial class Composition : IDisposable
             // An allow entry that names a signer reads the file's signature itself, never from the standing cache.
             FileSignature = path =>
             {
-                var (state, publisher) = AuthenticodeVerifier.Inspect(path);
+                if (!BoundedRead.IsLocal(path)) return (false, "");
+                if (!BoundedRead.Try($"signer|{path}|{BoundedRead.Subject}", () => AuthenticodeVerifier.Inspect(path), out var answer))
+                    throw new TimeoutException($"{path} could not be read in time");
+                var (state, publisher) = answer;
                 return (state == SignatureState.Signed, publisher ?? "");
             },
             // A reload that changes who is trusted is applied to the processes already scored.
@@ -371,9 +413,11 @@ public sealed partial class Composition : IDisposable
         var isolation = new NetworkIsolation(log, clock);
         var response = new ResponseManager(log, verifier, vault);
         var engine = new DetectionEngine(options, response.IsTrusted, deps);
-        var playbook = LoadPlaybook(cfg.Response, log, packWriteRisk);
-        var safeProcesses = LoadSafeProcesses(cfg.Response, log);
-        var securityVendors = LoadSecurityVendors(cfg.Integrations.SecurityProducts, cfg.Response, log);
+        HeldFiles heldPlaybook = new(patience), heldSafe = new(patience), heldVendors = new(patience);
+        var playbook = LoadPlaybook(cfg.Response, log, packWriteRisk, heldPlaybook).At(cfg.Detection.QuarantineThreshold);
+        // Replaced once, when a list that was held at the start can be read (NoteHeld below).
+        var safeProcesses = LoadSafeProcesses(cfg.Response, log, heldSafe);
+        var securityVendors = LoadSecurityVendors(cfg.Integrations.SecurityProducts, cfg.Response, log, heldVendors);
 
         var activity = new ActivityModel(new ActivityModelOptions
         {
@@ -425,7 +469,6 @@ public sealed partial class Composition : IDisposable
         {
             Rules = ruleSet,
             Intel = feed,
-            Audit = auditSink,
             Watchlist = watchlist
         };
 
@@ -438,6 +481,16 @@ public sealed partial class Composition : IDisposable
         host.ExtendedAction = comp.RunExtendedAction;
         host.ImageAnalyzer = deps.AnalyzeImage;
         host.SinkProblems = comp.SinkProblems;
+        host.MissingContent = comp.MissingContent;
+        comp.PackWriteRisk = packWriteRisk;
+        comp.NoteHeldRules(heldRules, atStart: true);
+        comp.NoteHeldIntel(heldIntel);
+        comp.NoteHeld("the playbook", "until it can be read, a verdict is only logged", heldPlaybook,
+            f => { var read = LoadPlaybook(comp.Config.Response, log, packWriteRisk, f); host.UsePlaybook(read.At(comp.Config.Detection.QuarantineThreshold)); });
+        comp.NoteHeld("a safe-process list", "until it can be read, enforce mode can suspend a Windows helper that is on it", heldSafe,
+            f => { var read = LoadSafeProcesses(comp.Config.Response, log, f); if (f.Held.Count == 0) safeProcesses = read; });
+        comp.NoteHeld("the security vendor list", "until it can be read, enforce mode can suspend a part of another security product that does not run protected", heldVendors,
+            f => { var read = LoadSecurityVendors(comp.Config.Integrations.SecurityProducts, comp.Config.Response, log, f); if (f.Held.Count == 0) securityVendors = read; });
         comp._configWatcher = ConfigLoader.Watch(configPath, comp.ApplyIfTrusted, m => log.Warn("config: " + m));
         comp.ConnectMinifilter(cfg);
         comp.StartControlServer(cfg);
@@ -551,6 +604,15 @@ public sealed partial class Composition : IDisposable
         RecoveryInhibitedWindow = TimeSpan.FromSeconds(cfg.Detection.RecoveryInhibitedWindowSeconds)
     };
 
+    /// <summary>
+    /// True for the antivirus bridge installed with this core: exactly <c>companions\BruceEDR.AvBridge.exe</c> under its folder, in a
+    /// place where only administrators can write (what a SYSTEM service has to meet too). A copy anywhere else, or an install in a
+    /// folder a standard user can change, is not it. Read each time it is asked, so permissions loosened later count at once.
+    /// </summary>
+    internal static bool IsInstalledBridge(string path, string baseDirectory, Func<string, string?>? writeRisk = null)
+        => string.Equals(path, Path.Combine(baseDirectory, "companions", "BruceEDR.AvBridge.exe"), StringComparison.OrdinalIgnoreCase) &&
+           ServiceControl.IsProtectedInstallLocation(path, out _, writeRisk);
+
     /// <summary>Where BruceEDR writes its own files: archives there are never scored as staging (see EngineOptions.OwnFolders).</summary>
     internal static IReadOnlyList<string> OwnFolders(BruceConfig cfg)
     {
@@ -579,11 +641,11 @@ public sealed partial class Composition : IDisposable
     /// a pack file a standard user can change is not loaded when it is outside the install folder. Null asks nothing.
     /// </param>
     internal static RuleSet LoadRules(DetectionConfig d, Logger log, out RuleSet packs, Func<string, string?>? writeRisk = null,
-                                      Func<string, string?>? packWriteRisk = null)
+                                      Func<string, string?>? packWriteRisk = null, HeldFiles? held = null)
     {
-        packs = LoadPacks(d, log, packWriteRisk);
+        packs = LoadPacks(d, log, packWriteRisk, held);
         if (!d.EnableRuleEngine) return packs;
-        return BruceEDR.Detection.Sigma.SigmaLoader.Merge(packs, LoadSigma(d, log, writeRisk));
+        return BruceEDR.Detection.Sigma.SigmaLoader.Merge(packs, LoadSigma(d, log, writeRisk, held));
     }
 
     /// <summary>
@@ -591,14 +653,14 @@ public sealed partial class Composition : IDisposable
     /// packs are (a relative path that leaves the agent folder is refused). A file a standard user can change is not
     /// loaded. One line says how many loaded and how many were left out; --sigma-report says why for each.
     /// </summary>
-    internal static BruceEDR.Detection.Sigma.SigmaLoadResult LoadSigma(DetectionConfig d, Logger log, Func<string, string?>? writeRisk = null)
+    internal static BruceEDR.Detection.Sigma.SigmaLoadResult LoadSigma(DetectionConfig d, Logger log, Func<string, string?>? writeRisk = null, HeldFiles? held = null)
     {
         var none = BruceEDR.Detection.Sigma.SigmaLoadResult.Empty;
         if (!d.EnableRuleEngine || string.IsNullOrWhiteSpace(d.SigmaRulesPath)) return none;
         var dir = ResolveContentDir(d.SigmaRulesPath, "sigma rules", log, problemsAreWarnings: true);
         if (dir is null) return none;
 
-        var sigma = BruceEDR.Detection.Sigma.SigmaLoader.LoadDirectory(dir, writeRisk ?? KernelPolicy.WriteRisk);
+        var sigma = BruceEDR.Detection.Sigma.SigmaLoader.LoadDirectory(dir, writeRisk ?? KernelPolicy.WriteRisk, held);
         // A file that was refused or could not be read is a rule the operator thinks is running: a warning. A rule left
         // out because it does not translate exactly is expected of a community set, so it is an Info line.
         foreach (var p in sigma.Untrusted.Take(20))
@@ -614,7 +676,7 @@ public sealed partial class Composition : IDisposable
         return sigma;
     }
 
-    private static RuleSet LoadPacks(DetectionConfig d, Logger log, Func<string, string?>? packWriteRisk = null)
+    private static RuleSet LoadPacks(DetectionConfig d, Logger log, Func<string, string?>? packWriteRisk = null, HeldFiles? held = null)
     {
         if (!d.EnableRuleEngine) return new RuleSet(Array.Empty<DetectionRule>(), Array.Empty<RuleValidationError>());
         var dir = ResolveContentDir(d.RulesPath, "rules", log, problemsAreWarnings: true);
@@ -629,7 +691,7 @@ public sealed partial class Composition : IDisposable
         // refused for monitoring unless only administrators can write it, so a pack under it is as trustworthy as the program; a
         // folder anywhere else that detection.rulesPath names is asked, file by file, as the Sigma rules are (#116).
         var askWhoCanChange = packWriteRisk is not null && !IsUnder(Path.GetFullPath(AppContext.BaseDirectory), dir) ? packWriteRisk : null;
-        var set = RuleEngine.LoadDirectory(dir, null, askWhoCanChange);
+        var set = RuleEngine.LoadDirectory(dir, null, askWhoCanChange, held);
         foreach (var note in set.Errors.Where(e => !e.IsBlocking).Take(20))
             log.Info("rules: " + note);
         var blocking = set.BlockingErrors.ToList();
@@ -679,7 +741,7 @@ public sealed partial class Composition : IDisposable
     /// The programs containment never touches (safe-processes\*.json). A list file a standard user
     /// could edit is skipped: an entry there would put a program beyond containment.
     /// </summary>
-    internal static SafeProcesses LoadSafeProcesses(ResponseConfig r, Logger log)
+    internal static SafeProcesses LoadSafeProcesses(ResponseConfig r, Logger log, HeldFiles? held = null)
     {
         // Containment spares exactly the programs on these lists, so a list that did not load, or that loaded
         // in part, is said at the same level as any other protection that is not what the operator expects.
@@ -695,7 +757,7 @@ public sealed partial class Composition : IDisposable
             return SafeProcesses.Empty;
         }
         int problems = 0;
-        var safe = SafeProcesses.Load(dir, KernelPolicy.WriteRisk, m => { problems++; log.Warn("safe processes: " + m); });
+        var safe = SafeProcesses.Load(dir, KernelPolicy.WriteRisk, m => { problems++; log.Warn("safe processes: " + m); }, held);
         log.Info($"safe processes: {safe.Count} program(s) that containment leaves alone when Windows started them");
         if (problems > 0 || safe.Count == 0)
             log.Warn($"safe processes: {(problems > 0 ? problems + " problem(s) above, and " : "")}only {safe.Count} program(s) are exempt from containment" +
@@ -708,7 +770,7 @@ public sealed partial class Composition : IDisposable
     /// (integrations/security-vendors.json). A list file a standard user could edit is skipped, as for the
     /// safe-process lists: an entry there would put a program beyond containment.
     /// </summary>
-    internal static SecurityVendors LoadSecurityVendors(SecurityProductsConfig s, ResponseConfig r, Logger log)
+    internal static SecurityVendors LoadSecurityVendors(SecurityProductsConfig s, ResponseConfig r, Logger log, HeldFiles? held = null)
     {
         if (!s.ProtectFromContainment)
         {
@@ -726,7 +788,7 @@ public sealed partial class Composition : IDisposable
         try
         {
             vendors = SecurityVendors.Load(ResolvePath(s.VendorsPath), KernelPolicy.WriteRisk,
-                m => { problems++; log.Warn("security vendors: " + m); });
+                m => { problems++; log.Warn("security vendors: " + m); }, held);
         }
         catch (Exception ex)
         {
@@ -740,7 +802,7 @@ public sealed partial class Composition : IDisposable
         return vendors;
     }
 
-    internal static IocFeed LoadIntel(IntelConfig i, Logger log, Func<string, string?>? writeRisk = null)
+    internal static IocFeed LoadIntel(IntelConfig i, Logger log, Func<string, string?>? writeRisk = null, HeldFiles? held = null)
     {
         if (!i.Enabled) return new IocFeed();
         var dir = ResolveContentDir(i.FeedPath, "intel", log);
@@ -774,7 +836,7 @@ public sealed partial class Composition : IDisposable
         {
             if (m.StartsWith(IocFeed.RefusedPrefix, StringComparison.Ordinal)) { log.Warn($"intel: '{dir}' " + m.Replace("ioc feed ", "")); return; }
             if (++problems <= Shown) log.Info("intel: " + m);
-        }, askWhoCanChange);
+        }, askWhoCanChange, held);
         if (problems > Shown)
             log.Warn($"intel: {problems - Shown} more problem(s) in the indicator feeds were not shown");
         return feed;
@@ -839,7 +901,7 @@ public sealed partial class Composition : IDisposable
         return c.StartsWith(b + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static Playbook LoadPlaybook(ResponseConfig r, Logger log, Func<string, string?>? writeRisk = null)
+    internal static Playbook LoadPlaybook(ResponseConfig r, Logger log, Func<string, string?>? writeRisk = null, HeldFiles? held = null)
     {
         if (string.IsNullOrWhiteSpace(r.PlaybookPath)) return Playbook.Default();
         try
@@ -868,7 +930,15 @@ public sealed partial class Composition : IDisposable
                     return Playbook.Default();
                 }
             }
-            var pb = Playbook.FromJson(File.ReadAllText(path), out var errors);
+            string json;
+            try { json = (held ??= new HeldFiles(TimeSpan.Zero)).ReadAllText(path); }
+            // The operator's own playbook may well be milder than the built-in one, so nothing is done until it can be read.
+            catch (IOException) when (held is { Held.Count: > 0 })
+            {
+                log.Warn($"playbook '{path}' is held open by another program; until it can be read, verdicts are only logged");
+                return new Playbook(new[] { new PlaybookRule { Name = "playbook-not-read-yet", Actions = new[] { PlaybookAction.Log } } });
+            }
+            var pb = Playbook.FromJson(json, out var errors);
             foreach (var e in errors) log.Warn("playbook: " + e);
             return pb;
         }
@@ -1094,9 +1164,10 @@ public sealed partial class Composition : IDisposable
             !p.First.Stores.SequenceEqual(p.Second.Stores, StringComparer.OrdinalIgnoreCase));
 
     private static CompositeSink BuildSink(TelemetryConfig t, Logger log, IEventSink? extra,
-        RingBufferSink events, IEventSink? companions, out AuditLogSink? audit)
+        RingBufferSink events, IEventSink? companions, List<string> early, out List<(string Text, Exception Why)> unopened)
     {
-        audit = null;
+        // What goes wrong here is logged by the caller once the sinks are in place: said now, it would reach the event feed in memory only.
+        var notOpen = unopened = new();
         // The wire format applies to the file/syslog/webhook sinks so BruceEDR can be
         // a drop-in producer for an existing SIEM. The audit chain deliberately keeps the
         // native shape: its HMACs are computed over that canonical form, and switching the
@@ -1114,27 +1185,38 @@ public sealed partial class Composition : IDisposable
         // Both files roll over at telemetry.maxFileMegabytes, keeping telemetry.keepFiles older ones (U21).
         var rotation = LogRotation.From(t);
 
-        var sinks = new List<IEventSink>();
-        try
+        bool built = false;
+        var sinks = new List<IEventSink>
         {
-            // A path that cannot be written is found now, not after the first incident has been lost to it.
-            JsonlSink.CheckWritable(jsonlPath);
-            sinks.Add(native ? new JsonlSink(jsonlPath, rotation) : new FormattingSink(jsonlPath, formatter, rotation));
-        }
-        catch (Exception ex) { log.Error("incident log unavailable; incidents are NOT being written to a file (check telemetry.jsonlPath)", ex); }
+            Open("event log " + jsonlPath, jsonlPath, "incident log unavailable; incidents are NOT being written to a file (check telemetry.jsonlPath)", () =>
+            {
+                // A path that cannot be written is found now, not after the first incident has been lost to it.
+                JsonlSink.CheckWritable(jsonlPath);
+                return native ? new JsonlSink(jsonlPath, rotation) : new FormattingSink(jsonlPath, formatter, rotation);
+            }),
+            // Open the audit log defensively: if its file is genuinely unreadable (permissions, a damaged key), go on without
+            // it LOUDLY and keep the agent running rather than crashing startup or silently resetting the tamper-evident chain.
+            Open("audit log " + auditPath, auditPath, "audit log unavailable; nothing is written to the audit log", () =>
+                new AuditLogSink(auditPath, m => Warn("AUDIT WARNING: " + m), rotation)),
+        };
 
-        // Open the audit log defensively: if its file is genuinely unreadable (locked,
-        // permissions), disable the audit sink LOUDLY and keep the agent running rather
-        // than crashing startup or silently resetting the tamper-evident chain.
-        try
+        void Warn(string text) { if (built) log.Warn(text); else early.Add(text); }
+
+        IEventSink Open(string name, string path, string unavailable, Func<IEventSink> open)
         {
-            // The integrity warning goes through the logger so it reaches every sink and
-            // the console, not just stderr.
-            var a = new AuditLogSink(auditPath, m => log.Info("AUDIT WARNING: " + m), rotation);
-            sinks.Add(a);
-            audit = a;
+            IEventSink OpenPrivate()
+            {
+                var opened = open();
+                foreach (var problem in PrivateLog.Protect(path)) Warn("log permissions: " + problem);
+                return opened;
+            }
+            try { return OpenPrivate(); }
+            catch (Exception ex)
+            {
+                notOpen.Add((unavailable, ex));
+                return new LogNotOpen(name, ex, OpenPrivate);
+            }
         }
-        catch (Exception ex) { log.Error("audit log unavailable; audit sink disabled", ex); }
 
         // The syslog and webhook outputs are the Forwarder companion's: it follows the hub's event stream and sends what
         // BuildSink's file sink writes, in the same format. The core builds no network sink (ForwarderNotice says so when one is on).
@@ -1146,6 +1228,7 @@ public sealed partial class Composition : IDisposable
             sinks.Add(extra);
 
         if (!native) log.Info($"telemetry format: {formatter.Name}");
+        built = true;
         return new CompositeSink(sinks);
     }
 
@@ -1153,10 +1236,11 @@ public sealed partial class Composition : IDisposable
     {
         if (string.Equals(d.MemoryScanEngine, "yara", StringComparison.OrdinalIgnoreCase))
         {
-            var yara = new YaraMemoryScanner(d.YaraRulesPath, log.Info);
+            // Beside the agent, as every other path: a service starts in System32 and found no rules there.
+            var yara = new YaraMemoryScanner(ResolvePath(d.YaraRulesPath), log.Warn);
             if (yara.Available) return yara;
             yara.Dispose();
-            log.Info("yara unavailable; using builtin scanner");
+            log.Warn("yara unavailable; using builtin scanner");
         }
         return new MemoryScanner(IocDatabase.MemoryStringIocs);
     }
@@ -1201,15 +1285,35 @@ public sealed partial class Composition : IDisposable
         Apply(next);
     }
 
-    /// <summary>Apply the hot-reloadable subset (posture + allowlist + rules + intel).</summary>
+    // Held for a whole reload, and taken by Dispose before anything is torn down.
+    private readonly object _applyGate = new();
+    private volatile bool _closing;
+
+    /// <summary>How long a close waits for a reload that is under way: it compiles the rule packs, a few seconds on a slow PC.</summary>
+    private static readonly TimeSpan ReloadWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Applies a config, one at a time, and none once this composition is closing. A save followed by a restart of the service (what
+    /// the desktop app and the installer do) used to leave a reload running on an engine that had been stopped: it started a new
+    /// control server after "shutdown complete".
+    /// </summary>
     private void Apply(BruceConfig next)
+    {
+        lock (_applyGate)
+        {
+            if (!_closing) ApplyNow(next);
+        }
+    }
+
+    /// <summary>Apply the hot-reloadable subset (posture + allowlist + rules + intel).</summary>
+    private void ApplyNow(BruceConfig next)
     {
         try
         {
-            // Safety switches first. Config is only replaced at the end, so if a later step
+            // Switching a safety off comes first. Config is only replaced at the end, so if a later step
             // throws, the agent must not be left enforcing, isolating or kernel-blocking on a
             // setting the file no longer has.
-            Host.SetMonitorOnly(!next.Response.IsEnforcing);
+            if (!next.Response.IsEnforcing) Host.SetMonitorOnly(true);
             if (next.Response.AllowPlaybookIsolation != _allowPlaybookIsolation)
                 Log.Info(next.Response.AllowPlaybookIsolation
                     ? "response.allowPlaybookIsolation ENABLED live: playbook IsolateHost actions will now run"
@@ -1241,15 +1345,12 @@ public sealed partial class Composition : IDisposable
             // The swap is unconditional: setting enableRuleEngine:false must actually DISARM
             // the loaded packs. Keeping the previous set when the new one is empty would make
             // "turn the rule engine off" a silent no-op with the old rules still firing.
+            // A pack that could not be READ, because another program holds the file, is not that: the running rules stay (PutRulesInForce).
             int rulesBefore = Rules.Rules.Count;
-            var rules = LoadRules(next.Detection, reloadLog.Logger, out var packs, packWriteRisk: PackWriteRisk);
-            _ruleHolder.BudgetExhaustedAlert = msg => Log.Info("WARNING: " + msg);
-            _ruleHolder.Set(rules);
-            Rules = rules;
-
-            var feed = LoadIntel(next.Intel, reloadLog.Logger, PackWriteRisk);
-            _intelHolder.Set(feed);
-            Intel = feed;
+            var heldRules = new HeldFiles(HeldAtReload);
+            PutRulesInForce(next.Detection, reloadLog.Logger, heldRules, out var packs);
+            var heldIntel = new HeldFiles(HeldAtReload);
+            PutIntelInForce(next.Intel, reloadLog.Logger, heldIntel);
 
             // Same unconditional swap as the rule packs: disabling the watchlist, or
             // deleting an entry, has to actually disarm it.
@@ -1260,9 +1361,13 @@ public sealed partial class Composition : IDisposable
             // warnings at once; the count joins the one line this reload ends with.
             _exceptionsHolder.Set(LoadExceptions(next.Detection, reloadLog.Logger));
 
+            // Switching automatic response on comes last, once what this same save allows, excepts and trusts is in force. Loading
+            // the rules takes seconds on a slow PC, and until then the agent contained by the old lists.
+            if (next.Response.IsEnforcing) Host.SetMonitorOnly(false);
+
             ApiPolicy = BuildApiPolicy(next.Api.Studio);
 
-            if (ControlChanged(Config.Api.Control, next.Api.Control))
+            if (!_closing && ControlChanged(Config.Api.Control, next.Api.Control))
                 RestartControlServer(next);
 
             // Everything else is consumed once, while the composition is built: sinks, the
@@ -1272,11 +1377,13 @@ public sealed partial class Composition : IDisposable
             // changed restart-only setting, in the one line that says what the reload changed.
             var pending = RestartRequiredChanges(Config, next);
             Log.Info(ConfigReloadSummary.Describe(ConfigReloadSummary.Changed(Config, next), pending, next, packs, rulesBefore,
-                rules.Rules.Count, watch, feed));
+                Rules.Rules.Count, watch, Intel));
             // The syslog and webhook outputs are the Forwarder's; say so again if the new config wants one and none runs.
             ForwarderNotice.Log(next.Telemetry, Log.Info);
 
             Config = next;
+            NoteHeldRules(heldRules, atStart: false);
+            NoteHeldIntel(heldIntel);
         }
         catch (Exception ex) { Log.Error("apply config", ex); }
     }
@@ -1324,7 +1431,7 @@ public sealed partial class Composition : IDisposable
     /// allowlist, response.mode, response.allowPlaybookIsolation and triage output path) is
     /// deliberately absent.
     /// </summary>
-    private static List<string> RestartRequiredChanges(BruceConfig old, BruceConfig next)
+    internal static List<string> RestartRequiredChanges(BruceConfig old, BruceConfig next)
     {
         var changed = new List<string>();
 
@@ -1354,6 +1461,16 @@ public sealed partial class Composition : IDisposable
         Number("detection.scoreDecayPoints", od.ScoreDecayPoints, nd.ScoreDecayPoints);
         Number("detection.scoreDecayIntervalSeconds", od.ScoreDecayIntervalSeconds, nd.ScoreDecayIntervalSeconds);
         Number("detection.maxTrackedProcesses", od.MaxTrackedProcesses, nd.MaxTrackedProcesses);
+        Number("detection.massRenameMinFiles", od.MassRenameMinFiles, nd.MassRenameMinFiles);
+        Number("detection.massRenameWindowSeconds", od.MassRenameWindowSeconds, nd.MassRenameWindowSeconds);
+        Number("detection.ransomNoteMinFolders", od.RansomNoteMinFolders, nd.RansomNoteMinFolders);
+        Number("detection.recoveryInhibitedWindowSeconds", od.RecoveryInhibitedWindowSeconds, nd.RecoveryInhibitedWindowSeconds);
+
+        // Who containment leaves alone, and the look at the installed antivirus: both are read once, while the composition is built.
+        var os = old.Integrations.SecurityProducts; var ns = next.Integrations.SecurityProducts;
+        Flag("integrations.securityProducts.detect", os.Detect, ns.Detect);
+        Flag("integrations.securityProducts.protectFromContainment", os.ProtectFromContainment, ns.ProtectFromContainment);
+        Text("integrations.securityProducts.vendorsPath", os.VendorsPath, ns.VendorsPath);
 
         var ot = old.Telemetry; var nt = next.Telemetry;
         Text("telemetry.format", ot.Format, nt.Format);
@@ -1361,18 +1478,21 @@ public sealed partial class Composition : IDisposable
         Text("telemetry.auditPath", ot.AuditPath, nt.AuditPath);
         Number("telemetry.maxFileMegabytes", ot.MaxFileMegabytes, nt.MaxFileMegabytes);
         Number("telemetry.keepFiles", ot.KeepFiles, nt.KeepFiles);
+        // Switching sessions off is honoured at once (SaveSession asks again); the folder to save into is set at the start.
+        if (!ot.SaveSessions && nt.SaveSessions) changed.Add("telemetry.saveSessions");
+        Text("telemetry.sessionsPath", ot.SessionsPath, nt.SessionsPath);
         // telemetry.syslog and telemetry.webhook are the Forwarder's: it reads them itself and applies a change without a restart.
 
         var oi = old.Intel; var ni = next.Intel;
         // Turning intel OFF does take effect (the reload installs an empty feed); turning it
         // back ON does not, because the engine was wired with a null indicator source.
-        Text("intel.feedPath", oi.FeedPath, ni.FeedPath);
         Number("intel.hitScore", oi.HitScore, ni.HitScore);
 
         var orr = old.Response; var nr = next.Response;
         Flag("response.useEncryptedVault", orr.UseEncryptedVault, nr.UseEncryptedVault);
         Text("response.quarantineVaultPath", orr.QuarantineVaultPath, nr.QuarantineVaultPath);
         Text("response.playbookPath", orr.PlaybookPath, nr.PlaybookPath);
+        Text("response.safeProcessesPath", orr.SafeProcessesPath, nr.SafeProcessesPath);
         Flag("companions.hub.enabled", old.Companions.Hub.Enabled, next.Companions.Hub.Enabled);
         Number("companions.eventBuffer", old.Companions.EventBuffer, next.Companions.EventBuffer);
 
@@ -1383,6 +1503,7 @@ public sealed partial class Composition : IDisposable
         Text("service.serviceName", old.Service.ServiceName, next.Service.ServiceName);
         Number("service.heartbeatIntervalSeconds",
             old.Service.HeartbeatIntervalSeconds, next.Service.HeartbeatIntervalSeconds);
+        Number("service.watchdogStaleSeconds", old.Service.WatchdogStaleSeconds, next.Service.WatchdogStaleSeconds);
 
         return changed;
     }
@@ -1395,9 +1516,12 @@ public sealed partial class Composition : IDisposable
               (err.Length > 0 ? ". Note: " + err : "")
             : "AUDIT LOG TAMPERED/BROKEN: " + err;
 
-    /// <summary>One line per telemetry sink that is failing (event log, audit log, syslog, webhook); empty while all deliver.</summary>
+    /// <summary>
+    /// One line per output that is failing: the event log and the audit log, which the core writes, and syslog and the webhook, as the
+    /// Forwarder's status file says. Empty while all deliver.
+    /// </summary>
     public IReadOnlyList<string> SinkProblems()
-        => _sink.Health.Select(h => h.Problem).OfType<string>().ToArray();
+        => _sink.Health.Select(h => h.Problem).Append(ForwarderNotice.Problem(Config.Telemetry)).OfType<string>().ToArray();
 
     /// <summary>
     /// Says, once per change, when a sink starts failing and when it works again: as an ERROR
@@ -1475,10 +1599,11 @@ public sealed partial class Composition : IDisposable
     public string? SaveSession()
     {
         var dir = SessionDirectory;
-        if (string.IsNullOrWhiteSpace(dir)) return null;
+        // Asked again here: a run whose command lines and paths the operator has since asked not to keep is not saved at its stop.
+        if (string.IsNullOrWhiteSpace(dir) || !Config.Telemetry.SaveSessions) return null;
         try
         {
-            Activity.ApplyProfiles(Host.ListProfiles(onlyContained: false), Config.Detection.QuarantineThreshold, Host.MonitorOnly);
+            ApplyVerdicts();
             var snapshot = Activity.Snapshot();
             if (snapshot.Processes.Count == 0) return null;
             // The agent's own folder (ProgramData by default) is written as SYSTEM, so a folder a
@@ -1506,9 +1631,14 @@ public sealed partial class Composition : IDisposable
 
     public void Dispose()
     {
-        try { _avBridgeNotice?.Dispose(); } catch { }
-        SaveSession();
+        // No reload from here on, and one that is under way is finished first (within a limit: a stop must not hang on it).
+        _closing = true;
         try { _configWatcher?.Dispose(); } catch { }
+        lock (_heldGate) _heldTimer?.Dispose();
+        if (Monitor.TryEnter(_applyGate, ReloadWait)) Monitor.Exit(_applyGate);
+        try { _avBridgeNotice?.Dispose(); } catch { }
+        try { _scoreTimer?.Dispose(); } catch { }
+        SaveSession();
         try { _control?.Dispose(); } catch { }
         // Before the engine and the sinks go: a companion in the middle of an action gets its answer or a goodbye, not a broken pipe.
         StopCompanionHub();
@@ -1595,39 +1725,46 @@ internal sealed class ExceptionsHolder
 /// permanently unreadable path is not re-attempted on every signal.
 /// </summary>
 /// <summary>
-/// Caches PE analysis per image path so a machine launching the same binary hundreds of
-/// times parses it once. Bounded, and a parse failure is cached as "nothing to say" so an
-/// unreadable path is not retried on every process start.
+/// Caches PE analysis per file (path, size and write time) so a machine launching the same binary hundreds of
+/// times parses it once. Bounded in number and in size: only what the engine scores is kept, because a small file can
+/// list thousands of long import names and any user can start hundreds of such files. A file that could not be read is
+/// looked at again at the next start.
 /// </summary>
 internal sealed class ImageAnalysisCache
 {
     private const int MaxEntries = 2048;
     private const long MaxFileBytes = 64L * 1024 * 1024;
 
-    private readonly Dictionary<string, FileAnalysis?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, FileAnalysis> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
 
     public FileAnalysis? Analyze(string path)
     {
-        if (string.IsNullOrEmpty(path)) return null;
-        lock (_gate)
-        {
-            if (_cache.TryGetValue(path, out var cached)) return cached;
-        }
-
-        FileAnalysis? result = null;
+        if (string.IsNullOrEmpty(path) || !BoundedRead.IsLocal(path)) return null;
+        string key;
         try
         {
-            var info = new FileInfo(path);
-            if (info.Exists && info.Length <= MaxFileBytes)
-                result = FileAnalyzer.Analyze(path, MaxFileBytes);
+            var info = new FileInfo(SafePaths.Literal(path));
+            if (!info.Exists || info.Length > MaxFileBytes) return null;
+            key = ImageHashCache.KeyOf(info, path);
         }
-        catch { result = null; }
+        catch { return null; }
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(key, out var cached)) return cached;
+        }
+
+        if (!BoundedRead.Try("image|" + key, () => FileAnalyzer.Analyze(SafePaths.Literal(path), MaxFileBytes), out var result) || result is null) return null;
+        if (result.Sha256.Length == 0) return null;   // it was never read
+        result = result with
+        {
+            Sections = Array.Empty<PeSection>(), ImportedDlls = Array.Empty<string>(), ImportedFunctions = Array.Empty<string>()
+        };
 
         lock (_gate)
         {
             if (_cache.Count >= MaxEntries) _cache.Clear();
-            _cache[path] = result;
+            _cache[key] = result;
         }
         return result;
     }
@@ -1636,7 +1773,7 @@ internal sealed class ImageAnalysisCache
 internal sealed class ImageHashCache
 {
     private const int MaxEntries = 4096;
-    private const long MaxFileBytes = 64L * 1024 * 1024;
+    private const long MaxFileBytes = Detection.DetectionExceptionList.MaxHashedBytes;
 
     // Keyed on path + length + last-write so an overwrite at the same path (a dropper
     // that replaces its own binary) is re-hashed instead of answered from the cache
@@ -1646,25 +1783,41 @@ internal sealed class ImageHashCache
     private readonly Dictionary<string, string> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
 
-    public string? Sha256(string path)
+    internal static string KeyOf(FileInfo info, string path)
+        => path + "|" + info.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + "|" + info.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public string? Sha256(string path) => Hash(path, SHA256.HashData, "", fresh: false);
+
+    /// <summary>For the MD5 lines of an indicator feed.</summary>
+    public string? Md5(string path) => Hash(path, MD5.HashData, "md5|", fresh: false);
+
+    /// <summary>Read from the file whatever the cache holds: a standard user can set the size and the write time the cache goes by.</summary>
+    public string? Sha256Now(string path) => Hash(path, SHA256.HashData, "", fresh: true);
+
+    private string? Hash(string path, Func<Stream, byte[]> compute, string kind, bool fresh)
     {
-        if (string.IsNullOrEmpty(path)) return null;
+        if (string.IsNullOrEmpty(path) || !BoundedRead.IsLocal(path)) return null;
 
         FileInfo info;
         try
         {
-            info = new FileInfo(path);
+            info = new FileInfo(SafePaths.Literal(path));
             if (!info.Exists || info.Length > MaxFileBytes) return null;
         }
         catch { return null; }
 
-        string key = path + "|" + info.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                          + "|" + info.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        lock (_gate)
-        {
-            if (_cache.TryGetValue(key, out var cached)) return cached;
-        }
+        string key = kind + KeyOf(info, path);
+        if (!fresh)
+            lock (_gate)
+            {
+                if (_cache.TryGetValue(key, out var cached)) return cached;
+            }
+        return BoundedRead.Try(fresh ? $"hash-now|{KeyOf(info, path)}|{BoundedRead.Subject}" : (kind.Length > 0 ? kind : "hash|") + KeyOf(info, path), () => Read(path, key, compute), out string? hash) ? hash : null;
+    }
 
+    private string? Read(string path, string key, Func<Stream, byte[]> compute)
+    {
         string hash;
         try
         {
@@ -1673,9 +1826,9 @@ internal sealed class ImageHashCache
             // so. File.OpenRead (FileShare.Read) fails against a live image with a
             // sharing violation -- the common case, since the interesting binary is the
             // one that is running.
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
+            using var fs = new FileStream(SafePaths.Literal(path), FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
-            hash = Convert.ToHexString(SHA256.HashData(fs));
+            hash = Convert.ToHexString(compute(fs));
         }
         catch { return null; }   // transient; try again next time rather than remembering failure
 
@@ -1783,12 +1936,18 @@ public sealed class BruceWorker : BackgroundService
     /// </summary>
     private static void WriteHeartbeat(string path, Logger log)
     {
-        try
+        for (int attempt = 1; ; attempt++)
         {
-            SafePaths.WritePrivateFile(path,
-                System.Text.Encoding.ASCII.GetBytes(DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString()));
+            try
+            {
+                SafePaths.WritePrivateFile(path,
+                    System.Text.Encoding.ASCII.GetBytes(DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString()));
+                return;
+            }
+            // Something is reading the file at this moment (a backup, a scanner): that passes, and it is no error.
+            catch (IOException) when (attempt < 4) { Thread.Sleep(50); }
+            catch (Exception ex) { log.Error("heartbeat", ex); return; }
         }
-        catch (Exception ex) { log.Error("heartbeat", ex); }
     }
 }
 
@@ -1823,20 +1982,21 @@ public static class Watchdog
             Console.Error.WriteLine("[watchdog] no trustworthy heartbeat folder; not supervising");
             return 2;
         }
-        var stale = TimeSpan.FromSeconds(cfg.Service.WatchdogStaleSeconds);
-        var interval = TimeSpan.FromSeconds(cfg.Service.HeartbeatIntervalSeconds);
+        var watch = new Supervision(Beat.Of(cfg.Service, hbPath), ConfigChanges(configPath, m => Console.Error.WriteLine("[watchdog] " + m)));
 
-        Console.WriteLine($"[watchdog] monitoring service '{svc}' via {hbPath} (stale>{stale.TotalSeconds}s)");
+        Console.WriteLine($"[watchdog] monitoring service '{svc}' via {hbPath} (stale>{watch.Current.Stale.TotalSeconds}s)");
 
         using var stop = new ManualResetEventSlim(false);
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); };
 
         EngineHolder? standingDownFor = null;
+        // Since the service was last started, as far as this watchdog can tell: its own start (both start with Windows), or a restart it ordered.
+        var sinceStart = Stopwatch.StartNew();
         while (!stop.IsSet)
         {
             try
             {
-                var step = Decide(HeartbeatAge(hbPath), stale, EngineGuard.CurrentHolder());
+                var step = watch.Pass(HeartbeatAge, EngineGuard.CurrentHolder(), sinceStart.Elapsed);
                 if (step == WatchdogStep.Restart)
                 {
                     if (standingDownFor is not null)
@@ -1844,6 +2004,7 @@ public static class Watchdog
                     standingDownFor = null;
                     Console.WriteLine($"[watchdog] heartbeat stale; restarting '{svc}'");
                     ServiceControl.Restart(svc);
+                    sinceStart.Restart();
                 }
                 else if (step == WatchdogStep.StandDown)
                 {
@@ -1858,7 +2019,7 @@ public static class Watchdog
             }
             catch (Exception ex) { Console.Error.WriteLine($"[watchdog] {ex.Message}"); }
 
-            stop.Wait(interval);
+            stop.Wait(watch.Current.Interval);
         }
         return 0;
     }
@@ -1868,8 +2029,18 @@ public static class Watchdog
     {
         /// <summary>The heartbeat is fresh: the service is monitoring.</summary>
         Healthy,
+        /// <summary>
+        /// The heartbeat is stale, but the service may only just have been started and writes its first one when the rules are
+        /// loaded and the monitors run. Restarting it now would start that over, for ever on a PC that needs longer than one pass.
+        /// </summary>
+        Starting,
         /// <summary>The heartbeat is stale or missing and nothing else holds the engine: restart the service.</summary>
         Restart,
+        /// <summary>
+        /// Stale or missing, but not yet for <see cref="StalePassesBeforeRestart"/> passes in a row. After a wake from sleep, or when the
+        /// clock is set forward, the last heartbeat looks old for a pass although nothing is wrong.
+        /// </summary>
+        Doubtful,
         /// <summary>
         /// The heartbeat is stale because the desktop app or a console agent holds the one-engine lock. The service
         /// would be refused again, so it is left alone until that engine stops.
@@ -1884,10 +2055,93 @@ public static class Watchdog
     /// engine stands the watchdog down: with the service itself as holder (a hung service) or no holder that can be
     /// told, it restarts as before.
     /// </summary>
-    internal static WatchdogStep Decide(TimeSpan? heartbeatAge, TimeSpan stale, EngineHolder? engineHolder)
+    internal static WatchdogStep Decide(TimeSpan? heartbeatAge, TimeSpan stale, EngineHolder? engineHolder, TimeSpan? sinceStart = null)
     {
         if (heartbeatAge is { } age && age <= stale) return WatchdogStep.Healthy;
-        return engineHolder is EngineHolder.DesktopApp or EngineHolder.Console or EngineHolder.Cleanup ? WatchdogStep.StandDown : WatchdogStep.Restart;
+        if (engineHolder is EngineHolder.DesktopApp or EngineHolder.Console or EngineHolder.Cleanup) return WatchdogStep.StandDown;
+        // A service gets as long to write its first heartbeat as it gets between two.
+        return sinceStart is { } since && since < stale ? WatchdogStep.Starting : WatchdogStep.Restart;
+    }
+
+    /// <summary>How many passes in a row must find the heartbeat stale before the service is restarted.</summary>
+    internal const int StalePassesBeforeRestart = 3;
+
+    /// <summary>The heartbeat to read and how old it may be, as one config says.</summary>
+    internal sealed record Beat(string Path, TimeSpan Stale, TimeSpan Interval)
+    {
+        internal static Beat Of(ServiceConfig s, string path)
+            => new(path, TimeSpan.FromSeconds(s.WatchdogStaleSeconds), TimeSpan.FromSeconds(s.HeartbeatIntervalSeconds));
+    }
+
+    /// <summary>
+    /// What the watchdog remembers between passes. The service takes a changed heartbeat path or interval when it is next started, and
+    /// the watchdog runs since boot, so both the values it last saw the service started with and the ones in the file now count:
+    /// a heartbeat fresh by either is fresh. Else a longer interval had a healthy service restarted over and over.
+    /// </summary>
+    internal sealed class Supervision
+    {
+        private readonly Func<Beat?> _changed;
+        private Beat _started;
+        private int _stale;
+
+        /// <param name="changed">The values of a config that has changed and can be used, or null.</param>
+        internal Supervision(Beat first, Func<Beat?> changed)
+        {
+            _started = Current = first;
+            _changed = changed;
+        }
+
+        internal Beat Current { get; private set; }
+
+        /// <summary>One pass. <see cref="WatchdogStep.Restart"/> is returned once it is due; the caller restarts the service.</summary>
+        internal WatchdogStep Pass(Func<string, TimeSpan?> heartbeatAge, EngineHolder? holder, TimeSpan sinceStart)
+        {
+            Current = _changed() ?? Current;
+            var step = Decide(heartbeatAge(Current.Path), Current.Stale, holder, sinceStart);
+            if (step != WatchdogStep.Healthy && _started != Current && Decide(heartbeatAge(_started.Path), _started.Stale, holder) == WatchdogStep.Healthy)
+                step = WatchdogStep.Healthy;
+            if (step != WatchdogStep.Restart) { _stale = 0; return step; }
+            if (++_stale < StalePassesBeforeRestart) return WatchdogStep.Doubtful;
+            _stale = 0;
+            _started = Current;          // the service is started again, so it takes what the file says now
+            return step;
+        }
+    }
+
+    /// <summary>
+    /// Answers with the config's values when the file has been written since it was last read. A file that is not there, that a
+    /// standard user can change or that does not load changes nothing, as at the start. The service's name is not read again: it is
+    /// the one that was installed, and --install starts this watchdog afresh.
+    /// </summary>
+    internal static Func<Beat?> ConfigChanges(string configPath, Action<string> warn, Func<string, string?>? trustProblem = null,
+        Func<string, string?>? resolvePath = null)
+    {
+        var seen = File.GetLastWriteTimeUtc(configPath);
+        return () =>
+        {
+            try
+            {
+                if (!File.Exists(configPath)) return null;
+                var written = File.GetLastWriteTimeUtc(configPath);
+                if (written == seen) return null;
+                if ((trustProblem ?? (p => ConfigLoader.TrustProblem(p)))(configPath) is { } trust)
+                {
+                    seen = written;
+                    warn(trust + "; the values read before stay in force");
+                    return null;
+                }
+                var next = ConfigLoader.Load(configPath);
+                var path = (resolvePath ?? (p => ResolveHeartbeatPath(p, warn)))(next.Service.HeartbeatPath);
+                seen = written;
+                return path is null ? null : Beat.Of(next.Service, path);
+            }
+            catch (Exception ex)
+            {
+                // Perhaps met half way through a save: read again at the next pass.
+                warn($"the changed config could not be read ({ex.Message}); the values read before stay in force");
+                return null;
+            }
+        };
     }
 
     internal static string StandDownMessage(string service, EngineHolder holder)
@@ -1930,16 +2184,31 @@ public static class Watchdog
         return null;
     }
 
-    private static TimeSpan? HeartbeatAge(string path)
+    /// <summary>
+    /// How old the heartbeat is, or null when there is none or it cannot be read. The service rewrites the file in place every few
+    /// seconds, so a read can meet a write: it shares the file with the writer (it used to be refused then, and refused the writer in
+    /// turn), and a file caught empty or half written is as old as its last write. Either one used to read as "no heartbeat", and the
+    /// watchdog restarted a service that was monitoring.
+    /// </summary>
+    internal static TimeSpan? HeartbeatAge(string path)
     {
-        try
+        for (int attempt = 1; ; attempt++)
         {
-            if (!File.Exists(path)) return null;
-            if (!long.TryParse(File.ReadAllText(path).Trim(), out var unix)) return null;
-            var written = DateTimeOffset.FromUnixTimeSeconds(unix);
-            return DateTimeOffset.UtcNow - written;
+            try
+            {
+                if (!File.Exists(path)) return null;
+                string text;
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream))
+                    text = reader.ReadToEnd().Trim();
+                var written = long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long unix)
+                    ? DateTimeOffset.FromUnixTimeSeconds(unix)
+                    : new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
+                return DateTimeOffset.UtcNow - written;
+            }
+            catch (IOException) when (attempt < 4) { Thread.Sleep(50); }
+            catch { return null; }
         }
-        catch { return null; }
     }
 }
 
@@ -1948,9 +2217,22 @@ public static class ServiceControl
 {
     private const string WatchdogTask = "BruceEDRWatchdog";
 
-    public static int Install(BruceConfig cfg, string configPath)
+    /// <summary>
+    /// The config for an <c>--install</c> that names none, or null for the one beside the program (<paramref name="beside"/>): a service that
+    /// is there, or was until the installer's upgrade or repair took it away, keeps its own (<see cref="ServiceConfigRecord"/>).
+    /// </summary>
+    public static string? ConfigToKeep(string beside, bool afterUpgrade)
     {
-        string exe = Environment.ProcessPath ?? "";
+        string svc = ConfigLoader.Load(beside, strict: false).Service.ServiceName;
+        var pc = ServiceMachine.Current;
+        return ServiceConfigRecord.Choose(pc.Memory, svc, pc.CommandLine(svc), afterUpgrade, beside, DateTime.UtcNow,
+            p => ConfigLoader.TrustProblem(p), Console.Out);
+    }
+
+    public static int Install(BruceConfig cfg, string configPath) => Install(cfg, configPath, Environment.ProcessPath ?? "");
+
+    internal static int Install(BruceConfig cfg, string configPath, string exe)
+    {
         string fileName = Path.GetFileName(exe).ToLowerInvariant();
         if (string.IsNullOrEmpty(exe) || fileName is "dotnet.exe" or "dotnet")
         {
@@ -1986,27 +2268,58 @@ public static class ServiceControl
                 @"beside the exe under Program Files (or in an admin-only folder) and pass --config again.");
             return 1;
         }
-        int rc = 0;
         // Quote the binPath value so the stored ImagePath is quoted (CWE-428). An
         // unquoted "C:\Program Files\...\BruceEDR.exe" lets a local user drop
         // C:\Program.exe and get it run as LocalSystem. sc.exe never adds quotes itself.
         // The config path travels with it so the service loads the file the operator
         // installed with, not whatever bruce.config.json sits next to the exe.
-        rc |= Sc("create", svc, "binPath=", $"\"{exe}\" --config \"{fullConfig}\"",
-                 "start=", "auto", "DisplayName=", "BruceEDR EDR");
+        string binPath = $"\"{exe}\" --config \"{fullConfig}\"";
+        // A service that is there is set up again. --install is how a lost watchdog task is put back (the doctor says so), and it used to
+        // do that and then report that the service could not be created.
+        bool exists, changed;
+        int Register()
+        {
+            exists = QueryState(svc) is not null;
+            changed = exists && !string.Equals(ServiceMachine.Current.CommandLine(svc), binPath, StringComparison.OrdinalIgnoreCase);
+            var (code, said) = Capture("sc", exists ? "config" : "create", svc, "binPath=", binPath, "start=", "auto", "DisplayName=", "BruceEDR EDR");
+            if (code != ErrorServiceMarkedForDelete && !string.IsNullOrWhiteSpace(said)) Console.WriteLine(said.Trim());
+            return code;
+        }
+        int rc = Register();
+        // An upgrade deletes the old service just before this, and Windows removes it only once every program that has it open (the
+        // Services window, a monitoring tool) lets go. Until then it can be neither changed nor created. One try left the PC without the
+        // service as soon as that program was closed. The companions wait in the same way (CompanionServiceInstaller).
+        var deleteWait = ServiceMachine.Current.DeleteWait;
+        var waited = Stopwatch.StartNew();
+        if (rc == ErrorServiceMarkedForDelete)
+            Console.WriteLine($"Service '{svc}' is still being removed because another program has it open. Waiting up to {deleteWait.TotalSeconds:0} seconds...");
+        while (rc == ErrorServiceMarkedForDelete && waited.Elapsed < deleteWait)
+        {
+            Thread.Sleep(500);
+            rc = Register();
+        }
+        if (rc == ErrorServiceMarkedForDelete)
+        {
+            Console.Error.WriteLine($"Service '{svc}' could not be installed: another program keeps the old one open. Close the Services window and any tool that " +
+                                    $"watches services, then run from an administrator prompt: \"{exe}\" --install");
+            return rc;
+        }
         Sc("description", svc, "User-mode behavioural EDR agent for RAT / infostealer IOCs");
         Sc("failure", svc, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/5000");
 
         // Register the watchdog as a SYSTEM scheduled task that starts at boot, and start it
-        // now: an ONSTART task alone left the PC with no watchdog until the next reboot.
-        int task = RunTool("schtasks", "/Create", "/TN", WatchdogTask,
-            "/TR", $"\"{exe}\" --watchdog --config \"{fullConfig}\"",
-            "/SC", "ONSTART", "/RL", "HIGHEST", "/RU", "SYSTEM", "/F");
+        // now: a task with a boot trigger alone left the PC with no watchdog until the next reboot.
+        // One that runs is ended first: it goes on with the config it was started with, and a task that runs is not started again.
+        if (exists) Capture("schtasks", "/End", "/TN", WatchdogTask);
+        int task = WatchdogTaskXml.Create(WatchdogTask, exe, fullConfig, args => RunTool("schtasks", args), ServiceMachine.Current.DefinitionFolder);
         int taskRun = task == 0 ? RunTool("schtasks", "/Run", "/TN", WatchdogTask) : task;
 
+        // A service that runs on another registration is stopped first: it goes on with the program and the config it was started with.
+        if (changed) Stop(svc);
         int start = Sc("start", svc);
+        if (start == ErrorServiceAlreadyRunning) start = 0;             // on this very registration, so it goes on monitoring
         bool running = start == 0 && WaitForState(svc, StateRunning, TimeSpan.FromSeconds(30));
-        Console.WriteLine(InstallSummary(svc, rc, running, start, task, taskRun));
+        Console.WriteLine(InstallSummary(svc, rc, running, start, task, taskRun, exists));
         if (rc == 0 && !running) rc = start != 0 ? start : 1;
         if (rc == 0 && taskRun != 0) rc = taskRun;
         return rc;
@@ -2016,14 +2329,16 @@ public static class ServiceControl
     /// What --install really achieved. It used to print "installed and started" whatever sc start
     /// said, so a service that refused its config looked installed and running.
     /// </summary>
-    internal static string InstallSummary(string svc, int createRc, bool running, int startRc, int taskRc, int taskRunRc)
+    /// <param name="updated">The service was there already and was set up again.</param>
+    internal static string InstallSummary(string svc, int createRc, bool running, int startRc, int taskRc, int taskRunRc, bool updated = false)
     {
-        if (createRc != 0) return "Install completed with warnings: the service could not be created (see the sc output above).";
+        if (createRc != 0) return $"Install completed with warnings: the service could not be {(updated ? "updated" : "created")} (see the sc output above).";
+        string done = updated ? "updated" : "installed";
         var lines = new List<string>
         {
             running
-                ? $"Service '{svc}' installed and running."
-                : $"Service '{svc}' installed but NOT running (sc start exit {startRc}). The reason is in Event Viewer > " +
+                ? $"Service '{svc}' {done} and running."
+                : $"Service '{svc}' {done} but NOT running (sc start exit {startRc}). The reason is in Event Viewer > " +
                   "Windows Logs > Application, source BruceEDR. Fix it, then run: sc start " + svc
         };
         lines.Add(taskRc != 0
@@ -2078,20 +2393,27 @@ public static class ServiceControl
     /// <summary>sc.exe exit code when the named service does not exist.</summary>
     private const int ErrorServiceDoesNotExist = 1060;
 
-    public static int Uninstall(BruceConfig cfg)
+    /// <summary>sc.exe exit code for a deleted service that another program still has open.</summary>
+    private const int ErrorServiceMarkedForDelete = 1072;
+
+    /// <summary>sc.exe exit code for starting a service that runs.</summary>
+    private const int ErrorServiceAlreadyRunning = 1056;
+
+    /// <param name="rememberForUpgrade">The installer passes it when it puts the service back afterwards: the config it runs on is noted first.</param>
+    public static int Uninstall(BruceConfig cfg, bool rememberForUpgrade = false)
     {
         string svc = cfg.Service.ServiceName;
+        var pc = ServiceMachine.Current;
+        if (rememberForUpgrade)
+            ServiceConfigRecord.Remember(pc.Memory, svc, pc.CommandLine(svc), Path.Combine(AppContext.BaseDirectory, "bruce.config.json"), DateTime.UtcNow, Console.Out);
+        else
+            ServiceConfigRecord.Forget(pc.Memory, svc, Console.Out);     // nothing is left behind for a service that does not come back (#109)
         // The watchdog restarts a stopped service, and schtasks /Delete does not end an
         // instance that is already running, so end it first: otherwise it races the removal
         // and keeps BruceEDR.exe locked while an uninstaller tries to delete it.
         RunTool("schtasks", "/End", "/TN", WatchdogTask);
         RunTool("schtasks", "/Delete", "/TN", WatchdogTask, "/F");
-        if (IsNotStopped(svc))
-        {
-            Sc("stop", svc);
-            if (!WaitForState(svc, StateStopped, TimeSpan.FromSeconds(20)))
-                ForceKill(svc);                       // hung: won't honor SERVICE_CONTROL_STOP
-        }
+        Stop(svc);
         int rc = Sc("delete", svc);
         if (rc == ErrorServiceDoesNotExist)
         {
@@ -2103,6 +2425,15 @@ public static class ServiceControl
     }
 
     public static int Start(string serviceName) => Sc("start", serviceName);
+
+    /// <summary>Stops the service unless it is stopped, by force when it does not answer in 20 seconds.</summary>
+    private static void Stop(string svc)
+    {
+        if (!IsNotStopped(svc)) return;
+        Sc("stop", svc);
+        if (!WaitForState(svc, StateStopped, TimeSpan.FromSeconds(20)))
+            ForceKill(svc);                       // hung: won't honor SERVICE_CONTROL_STOP
+    }
 
     // SERVICE_STATUS.dwCurrentState values. These numbers are part of the Win32 ABI and are
     // printed verbatim by sc.exe on every locale, unlike the words next to them.
@@ -2129,7 +2460,7 @@ public static class ServiceControl
         int rc = Sc("start", serviceName);
         // SCM failure-actions may have already restarted a crashed service; treat
         // ERROR_SERVICE_ALREADY_RUNNING (1056) as success so recovery isn't a "failure".
-        return rc == 1056 ? 0 : rc;
+        return rc == ErrorServiceAlreadyRunning ? 0 : rc;
     }
 
     private static bool IsRunning(string serviceName) => QueryState(serviceName) == StateRunning;
@@ -2247,6 +2578,7 @@ public static class ServiceControl
     // Like RunTool but returns captured stdout for parsing `sc query`/`queryex`.
     private static (int code, string stdout) Capture(string tool, params string[] args)
     {
+        if (ServiceMachine.Test.Value?.Tool is { } standIn) return standIn(tool, args);
         try
         {
             string exe = Path.IsPathRooted(tool)
@@ -2274,6 +2606,7 @@ public static class ServiceControl
 
     private static int RunTool(string tool, params string[] args)
     {
+        if (ServiceMachine.Test.Value?.Tool is { } standIn) return standIn(tool, args).Code;
         try
         {
             string exe = Path.IsPathRooted(tool)

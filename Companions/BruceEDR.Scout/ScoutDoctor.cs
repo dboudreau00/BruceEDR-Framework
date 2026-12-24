@@ -35,7 +35,7 @@ public static class ScoutDoctor
 
         if (cfg is not null)
         {
-            var scout = cfg.Scout;
+            var scout = ScoutShared.WithStarterRules(cfg.Scout, ScoutShared.InstallDirectory());
             var issues = ScoutValidation.Validate(scout, ScoutValidationContext.ForMachine(cfg.Response));
             var invalid = ScoutValidation.InvalidRuleIds(issues);
             int armed = scout.Rules.Count(r => ScoutPlanner.EffectiveMode(scout, r) == ScoutModes.Armed);

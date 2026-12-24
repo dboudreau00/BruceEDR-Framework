@@ -208,7 +208,7 @@
         {
           "all": [
             { "field": "processName", "op": "in", "values": ["megacmd.exe", "megaclient.exe", "megasync.exe", "winscp.com", "winscp.exe", "pscp.exe"] },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:put|-upload|/upload|synchronize)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:^|[\\s\"'])(?:m?put\\b|[-/]?synchronize\\b|[-/]upload\\b)" }
           ]
         }
       ],
@@ -233,24 +233,39 @@
         {
           "all": [
             { "field": "processName", "op": "equals", "value": "curl.exe" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:(?-i:\\s-[FT]\\s)|--form|--upload-file|--data-binary\\s*@)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:(?-i:(?:^|[\\s\"'])-[aBfgGiIjJkLlMnNOpqRsSvVZ0-6#]*[FT](?:[\\s\"'A-Za-z]))|--form|--upload-file|--data-binary\\s*[\"']?@)" }
           ]
         },
         {
           "all": [
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:invoke-restmethod|invoke-webrequest|uploadfile)" },
-            { "field": "commandLine", "op": "regex", "value": "(?i)(?:-method\\s+post|-infile|\\.uploadfile\\()" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:invoke-restmethod|invoke-webrequest|uploadfile|\\b(?:irm|iwr)\\s)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:-infile\\b|\\.uploadfile\\()" }
           ]
         },
         {
           "all": [
-            { "field": "scriptText", "op": "regex", "value": "(?i)(?:invoke-restmethod|invoke-webrequest|webclient)" },
-            { "field": "scriptText", "op": "regex", "value": "(?i)(?:-infile|\\.uploadfile\\(|-method\\s+post)" }
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:invoke-restmethod|invoke-webrequest|\\b(?:irm|iwr)\\s)" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)-method(?:\\s+|:)[\"']?(?:post|put)\\b" },
+            { "field": "commandLine", "op": "regex", "value": "(?i)(?:\\s-form\\b|readallbytes|openread|get-content\\b[^\\r\\n]{0,80}-(?:raw|asbytestream|encoding\\s+byte)\\b)" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "scriptText", "op": "regex", "value": "(?i)(?:invoke-restmethod|invoke-webrequest|webclient|\\b(?:irm|iwr)\\s)" },
+            { "field": "scriptText", "op": "regex", "value": "(?i)(?:-infile\\b|\\.uploadfile\\()" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "scriptText", "op": "regex", "value": "(?i)(?:invoke-restmethod|invoke-webrequest|webclient|\\b(?:irm|iwr)\\s)" },
+            { "field": "scriptText", "op": "regex", "value": "(?i)-method(?:\\s+|:)[\"']?(?:post|put)\\b" },
+            { "field": "scriptText", "op": "regex", "value": "(?i)(?:\\s-form\\b|readallbytes|openread|get-content\\b[^\\r\\n]{0,80}-(?:raw|asbytestream|encoding\\s+byte)\\b)" }
           ]
         }
       ],
       "falsePositives": [
-        "CI pipelines, crash-report uploaders and vendor telemetry agents all POST files. On a build server this rule is not usable as written."
+        "CI pipelines, crash-report uploaders and vendor telemetry agents all POST files. On a build server this rule is not usable as written.",
+        "A PowerShell POST counts only with a sign that a file is sent (-InFile, -Form, UploadFile, ReadAllBytes, OpenRead, Get-Content -Raw). A script that posts text to an API or a chat does not match, and neither does one that posts data it collected in a variable."
       ]
     },
 
@@ -264,12 +279,12 @@
       "techniques": ["T1048.003", "T1048"],
       "references": ["https://attack.mitre.org/techniques/T1048/003/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["NetworkConnect"],
       "detection": [
         {
           "all": [
-            { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "ftp.exe", "wscript.exe", "cscript.exe", "certutil.exe", "bitsadmin.exe", "curl.exe"] },
+            { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "installutil.exe", "msbuild.exe", "wmic.exe", "curl.exe", "ftp.exe"] },
             { "field": "remotePort", "op": "in", "values": ["21", "990"] }
           ],
           "none": [
@@ -292,12 +307,12 @@
       "techniques": ["T1048", "T1041"],
       "references": ["https://attack.mitre.org/techniques/T1048/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["NetworkConnect"],
       "detection": [
         {
           "all": [
-            { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "curl.exe"] },
+            { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "installutil.exe", "msbuild.exe", "wmic.exe", "curl.exe"] },
             { "field": "remotePort", "op": "in", "values": ["25", "465", "587", "2525"] }
           ],
           "none": [
@@ -328,7 +343,7 @@
             { "field": "domain", "op": "regex", "value": "^[a-f0-9]{32,63}\\.[a-z0-9-]{1,63}\\." }
           ],
           "none": [
-            { "field": "domain", "op": "regex", "value": "(?i)(?:^|\\.)(?:akamai(?:edge|hd)?\\.net|cloudfront\\.net|azureedge\\.net|edgekey\\.net|1e100\\.net|windowsupdate\\.com|sophosxl\\.net|avts\\.mcafee\\.com|spamhaus\\.org)$" },
+            { "field": "domain", "op": "regex", "value": "(?i)(?:^|\\.)(?:akamai(?:edge|hd)?\\.net|cloudfront\\.net|azureedge\\.net|edgekey\\.net|1e100\\.net|windowsupdate\\.com|sophosxl\\.net|avts\\.mcafee\\.com|spamhaus\\.org|footprintdns\\.com|amazonaws\\.com(?:\\.cn)?|r2\\.cloudflarestorage\\.com)$" },
             { "field": "browser", "op": "equals", "value": "true" }
           ]
         }
@@ -373,7 +388,7 @@
       "techniques": ["T1113", "T1115", "T1119"],
       "references": ["https://attack.mitre.org/techniques/T1113/"],
       "enabled": true,
-      "oncePerProcess": false,
+      "oncePerProcess": true,
       "kinds": ["ScriptContent", "ProcessStart"],
       "detection": [
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)(?:copyfromscreen|get-clipboard|\\[windows\\.forms\\.clipboard\\]|system\\.windows\\.forms\\.clipboard)" }] },
@@ -404,13 +419,14 @@
           ],
           "none": [
             { "field": "detail", "op": "in", "values": ["open", "dir"] },
-            { "field": "processName", "op": "in", "values": ["winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "acrord32.exe", "acrobat.exe", "chrome.exe", "msedge.exe", "firefox.exe", "spoolsv.exe", "msiexec.exe", "notepad.exe", "wordpad.exe"] }
+            { "field": "processName", "op": "in", "values": ["winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "acrord32.exe", "acrobat.exe", "chrome.exe", "msedge.exe", "firefox.exe", "spoolsv.exe", "msiexec.exe", "notepad.exe", "wordpad.exe"] },
+            { "field": "installedProgram", "op": "equals", "value": "true" }
           ]
         }
       ],
       "falsePositives": [
         "Office autosave, print spooling and PDF printing all write documents to temp paths; the exclusion list covers the obvious producers but not every viewer or converter installed on a machine.",
-        "Email clients other than Outlook write attachments to temp when the user opens them."
+        "Email clients write attachments to temp when the user opens them. One that is signed and installed where only administrators can write is left out (installedProgram); one installed per user is not."
       ]
     }
   ]

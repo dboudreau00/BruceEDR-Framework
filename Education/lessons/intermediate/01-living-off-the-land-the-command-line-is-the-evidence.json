@@ -16,7 +16,7 @@
     },
     {
       "heading": "The parent adds the second half",
-      "text": "The command line says what was asked. The parent says who asked. A rule can combine both. In the shipped packs, a LOLBin started by an Office application scores 45 points, and one started by a browser or a PDF reader scores 40. In incident 3 the parent is Explorer, because the user opened a shortcut inside a zipped attachment. The shortcut's target was mshta with a web address, which is why the command line matters more than the parent here.\n\nWhen both agree, as in incident 1 with Word starting a hidden PowerShell that downloads a script, the case is easy. The difficult alerts are the ones where the two disagree, and you have to decide which to believe."
+      "text": "The command line says what was asked. The parent says who asked. A rule can combine both. In the shipped packs, a LOLBin started by an Office application or Adobe Reader scores 45 points, and one started by a browser scores 40. In incident 3 the parent is Explorer, because the user opened a shortcut inside a zipped attachment. The shortcut's target was mshta with a web address, which is why the command line matters more than the parent here.\n\nWhen both agree, as in incident 1 with Word starting a hidden PowerShell that downloads a script, the case is easy. The difficult alerts are the ones where the two disagree, and you have to decide which to believe."
     },
     {
       "heading": "What signing does and does not do",

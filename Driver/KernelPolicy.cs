@@ -283,6 +283,7 @@ public static class KernelPolicy
     /// </summary>
     public static string? WriteRisk(string path)
     {
+        if (Security.SafePaths.OpensAnotherFile(path)) return Security.SafePaths.AnotherFileProblem(path);
         try
         {
             var file = new FileInfo(path);
@@ -325,6 +326,7 @@ public static class KernelPolicy
     /// </summary>
     public static string? WriteRiskOfNearest(string path)
     {
+        if (Security.SafePaths.OpensAnotherFile(path)) return Security.SafePaths.AnotherFileProblem(path);
         try
         {
             var full = Path.GetFullPath(path);
@@ -342,6 +344,33 @@ public static class KernelPolicy
                 if (problem is not null) return $"{dir.FullName} {problem}";
                 rights = AncestorRights;
                 includeInheritOnly = false;
+            }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return $"its permissions could not be read ({ex.GetType().Name})";
+        }
+    }
+
+    /// <summary>
+    /// Null when nobody but SYSTEM, Administrators or TrustedInstaller can put a file into <paramref name="folder"/>, or move it or a
+    /// folder above it aside. No file is opened, because its owner may hold a lock on it, and a link is not followed. From the drive
+    /// down, so that nothing below a folder a user controls is asked at all.
+    /// </summary>
+    internal static string? WriteRiskOfFolder(string folder)
+    {
+        if (Security.SafePaths.OpensAnotherFile(folder)) return Security.SafePaths.AnotherFileProblem(folder);
+        try
+        {
+            var chain = new Stack<DirectoryInfo>();
+            for (var dir = new DirectoryInfo(folder); dir is not null; dir = dir.Parent) chain.Push(dir);
+            while (chain.TryPop(out var dir))
+            {
+                if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 && dir.LinkTarget is not null) return $"{dir.FullName} is a link";
+                bool itself = chain.Count == 0;
+                var problem = Risk(dir.GetAccessControl(), itself ? FolderRights : AncestorRights, includeInheritOnly: itself);
+                if (problem is not null) return $"{dir.FullName} {problem}";
             }
             return null;
         }

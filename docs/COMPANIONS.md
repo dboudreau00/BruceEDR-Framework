@@ -52,9 +52,12 @@ PC and no ordinary user can open it**:
   network does not share this one;
 - the access list is part of the call that creates the pipe, so there is no moment in which it exists with another one;
 - the first instance is made so that it fails when the name is already taken. A program that made a pipe of that name first
-  (a standard user can) does not get joined: the hub says "the pipe name is already in use" and stays closed;
-- a companion, for its part, connects only to a server that is `BruceEDR.exe` or `BruceEDR.Gui.exe` in a folder that standard
-  users cannot change, and connects at the "identification" level so that the server could never act as the companion. When it
+  (a standard user can) does not get joined: the hub says "the pipe name is already in use", stays closed and tries again every
+  30 seconds until the name is free;
+- the hub asks Windows which account a program that connected runs as, and closes the connection unless it is SYSTEM or an
+  elevated administrator;
+- a companion, for its part, connects only to a pipe that belongs to SYSTEM or the Administrators group and whose server is
+  `BruceEDR.exe` or `BruceEDR.Gui.exe` in a folder that standard users cannot change, and connects at the "identification" level so that the server could never act as the companion. When it
   refuses a server, its status file gives the reason at every try, and its log says it at once (a `WARN` line such as
   `refused the pipe 'BruceEDR.Companions': the pipe's server is 'powershell.exe', not BruceEDR`) and then at most once an hour
   while it goes on. Once it has reached the core again, a later refusal is logged at once.
@@ -93,7 +96,7 @@ Companion to core:
 
 | `t` | Members | Meaning |
 | --- | --- | --- |
-| `hello` | `proto` (1), `name` (`scout`, `forwarder` or `avbridge`), `version`, `pid` | The first message. A newer connection from the same name replaces the older one. |
+| `hello` | `proto` (1), `name` (`scout`, `forwarder` or `avbridge`), `version`, `pid`, `command` (optional) | The first message. A newer connection from the same name replaces the older one. `command` is true for a command such as `--submit` that runs beside the service: the two stay connected together, and requests go to the service only. |
 | `subscribe` | `events` (true), `sinceSeq` (optional) | Follow the event stream. With `sinceSeq` the stream resumes after that number; without it, from now. |
 | `ingest-event` | `event` (a BruceEvent as in `incidents.jsonl`, in its native form) | The core logs it through every sink. At most 64 KiB. |
 | `ingest-detection` | `pid`, `processStartUtc`, `points` (1 to 100), `source` (`antivirus`, `virustotal`, `defender`), `reasonId`, `summary` | Points for one process. Antivirus bridge only. |
@@ -110,7 +113,7 @@ Core to companion:
 | `act-result` | `id`, `ok`, `message` | The answer to an `act`. |
 | `request` | `id`, `kind` (`scan`), `pid`, `processStartUtc`, `processName`, `imagePath`, `incidentId` | Work for the antivirus bridge (the playbook action ScanWithAntivirus). Logged and dropped when none is connected. |
 | `refused` | `for`, `reason` | An event, a detection or a message was not taken, and why. A companion may ignore it. |
-| `pong`, `bye` | `reason` for `bye` | `bye` comes before the core closes the connection (a protocol version it does not speak, too many companions, or the core stopping). |
+| `pong`, `bye` | `reason`, `last` for `bye` | `bye` comes before the core closes the connection (a protocol version it does not speak, too many companions, or the core stopping). |
 
 ### Numbers, the ring and gaps
 
@@ -118,7 +121,13 @@ The hub numbers every event and keeps the last `companions.eventBuffer` of them 
 that was stopped remembers the number of the last event it handled in `companions\<name>.cursor`, and subscribes with
 `sinceSeq` set to it when it starts again. If the ring has already forgotten some of what it missed, the hub says so with a
 `gap`. Numbers only go up, across restarts of the core too: they start from the clock, so a number saved before a restart
-is always lower than any number of the new run, and the `gap` that follows says the span is gone.
+is always lower than any number of the new run, and the `gap` that follows says the span is gone. A new run's first numbers go to
+what the core logged before it opened the pipe, so a companion that was away is handed that too.
+
+When the core stops and a companion was handed every event, the `bye` says so: `last` is the number of the run's last event. The
+companion keeps that with its cursor. The `gap` after the restart then starts right after `last` and stands for numbers that were
+never events, so the companion says in plain words that the core was restarted and nothing is missing (the Forwarder in an `INFO`
+event with the trigger `core restarted`, the antivirus bridge in its log). Every other gap is one:
 
 The cursor is saved a moment after an event is handled, so after a crash the last few events can arrive twice. A companion
 treats an event it has already handled as harmless.
@@ -134,7 +143,8 @@ The numbers themselves are not on the events in that file, so the core writes th
   them: "Events numbered L+1 to S (up to ...) had not been handed to the Forwarder when BruceEDR stopped". They are the last
   lines of that run in the file.
 
-A companion that keeps running while the core restarts reports one gap after the restart, ending at N - 1. Of that gap only the
+A companion that had not been handed everything when the core stopped, or whose core ended without a `bye` (a crash), reports one
+gap after the restart, ending at N - 1. Of that gap only the
 numbers up to S were events; S + 1 to N - 1 were never used. So a gap that starts after S lost nothing, and one that starts at
 or before S lost exactly the events the `unconfirmed at shutdown` line lists.
 
@@ -177,8 +187,9 @@ tripwires and the forwarder's queue should keep working while the core is stoppe
 same reason the core does: the service runs as SYSTEM.
 
 The old command names of the core keep working. `BruceEDR.exe --scan file` finds `BruceEDR.AvBridge.exe` beside itself (in
-`companions\` first), runs it with the same arguments on the same console, and returns its exit code. When the companion is
-not installed it prints which installer feature to add and exits with code 2.
+`companions\` first), runs it with the same arguments on the same console, and returns its exit code. A file name without a
+folder means the folder you are in. When the companion is not installed it prints which installer feature to add and exits
+with code 2.
 
 ## Scout in particular
 
@@ -232,10 +243,18 @@ companion can still be built and run against a core you changed, but it cannot j
 `companions\forwarder.cursor`, and hands each event to the syslog and webhook outputs of `telemetry.syslog` and `telemetry.webhook`,
 formatted as `telemetry.format` says. Nothing about those outputs changed: the same TLS rules, the same single allowed host for the
 webhook, the same secret handling (the secret is read from its protected file and never written to a log, a status file or an event) and
-the same bounded queue of 4,096 events, which drops and counts what does not fit while a server is down.
+the same bounded queue of 4,096 events.
+
+An event that did not reach the receiver at all (no connection, no answer in time, a name that does not resolve) stays first in
+line and is tried again, after 1 second and then with a growing wait of up to a minute; the events after it wait behind it. Up to
+4,096 events wait in memory; when they are full, the oldest are dropped and counted, and the output is reported as failing. An
+answer that is not a success, such as HTTP 400 or 503, is final: that event is counted as lost and the next one is sent. When the
+Forwarder stops, it spends at most 3 seconds an output on what still waits, and says in one `WARN` event how many events were
+left. After a timeout an event can arrive twice.
 
 - It reads `bruce.config.json` itself, refuses it while a standard user could change it, and rebuilds its outputs when the file (or the
-  secret file) changes. A relative path in the config means beside `BruceEDR.exe`, not beside the Forwarder.
+  secret file) changes; what waits goes to the new outputs. While it runs, a file that is missing or holds a value that cannot be
+  used changes nothing: the outputs stay as they are and it says so. A relative path in the config means beside `BruceEDR.exe`, not beside the Forwarder.
 - Its status file shows `received`, `syslogSent`, `syslogFailed`, `syslogDropped`, `webhookSent`, `webhookFailed`, `webhookDropped`,
   `queueDepth` and `gaps`, and the last problem of an output. When an output starts failing, or works again, it says so once in an event
   that the core logs. Its own log says it at once too, and then, while the output keeps failing, again after 1 minute, 2, 4 and so on

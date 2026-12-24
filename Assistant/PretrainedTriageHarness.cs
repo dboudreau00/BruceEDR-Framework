@@ -395,6 +395,22 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             };
         }
 
+        // Ended, suspended or released: who did it matters more than the mode, and none of it is automatic containment.
+        if (IncidentDigest.Outcome(c) is { Length: > 0 } outcome)
+        {
+            string sentence = char.ToUpperInvariant(outcome[0]) + outcome[1..] + ".";
+            return personaId switch
+            {
+                "mom" => $"{sentence} Anything it reached before that may have been seen, so keep an eye on your saved accounts.",
+                "executive" => $"{sentence} What {proc} reached before that (score {c.Score}/{c.ContainAt}) still needs review.",
+                "network" => $"{sentence} " + (hasExfil
+                    ? "It had contacted external endpoints, so that earlier traffic warrants proxy review."
+                    : "No external network egress was recorded."),
+                "soc" => $"Posture '{c.State}' (score {c.Score}, peak {c.PeakScore}, threshold {c.ContainAt}): {outcome}.",
+                _ => $"{sentence} Any saved credentials or staged files it touched before then may have been exposed."
+            };
+        }
+
         bool notContained = string.Equals(c.State, "Not contained", StringComparison.OrdinalIgnoreCase);
         bool wouldNotContain = string.Equals(c.State, "Would not contain", StringComparison.OrdinalIgnoreCase);
 
@@ -429,9 +445,7 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             };
         }
 
-        bool contained = string.Equals(c.State, "Contained", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(c.State, "Terminated", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(c.State, "Suspended", StringComparison.OrdinalIgnoreCase);
+        bool contained = string.Equals(c.State, "Contained", StringComparison.OrdinalIgnoreCase);
 
         return personaId switch
         {
@@ -504,7 +518,9 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
 
         bool hasCreds = c.Steps.Any(s => Classify(s) is StepKind.CredentialStore or StepKind.Lsass);
         bool hasNet = c.RemoteEndpoints.Count > 0 || c.Domains.Count > 0;
-        bool notStopped = c.MonitorOnly
+        bool gone = c.State is "Terminated" or "Ended";
+        bool released = c.State == "Released";
+        bool notStopped = c.State is not ("Terminated" or "Ended" or "Suspended" or "Released") && c.MonitorOnly
             || string.Equals(c.State, "Not contained", StringComparison.OrdinalIgnoreCase)
             || string.Equals(c.State, "Would not contain", StringComparison.OrdinalIgnoreCase);
         string proc = CleanField(c.ProcessName, redact);
@@ -518,7 +534,9 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 hasCreds
                     ? "Change your important browser or account passwords from a clean device and turn on two-step sign-in codes."
                     : "Ask someone you trust in IT or support to look over this program before letting it run again.",
-                notStopped
+                gone ? "The program is no longer running. Do not start it again until someone you trust has looked at it."
+                : released ? "The program was released, so it may be running. Close it if you did not start it yourself."
+                : notStopped
                     ? "BruceEDR did not freeze this program, so it may still be running. Ask someone you trust to check it now, and close it if you did not start it yourself."
                     : "Leave the frozen program as it is until support confirms whether it should be removed."
             },
@@ -527,7 +545,8 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
                 hasCreds
                     ? "Direct IT security to rotate affected user sessions and enforce MFA re-authentication for the workstation owner."
                     : "Have IT security validate whether the flagged application belongs to an approved business workflow.",
-                notStopped
+                released ? "Confirm who released the program and why, because it may be running."
+                : notStopped
                     ? "Confirm who is reviewing and stopping this running program, because automatic containment did not freeze it."
                     : "Confirm any staged temporary files or startup entries left before containment have been removed."
             },
@@ -542,7 +561,10 @@ public sealed class PretrainedTriageHarness : ITriageGenerator
             },
             "soc" => new[]
             {
-                $"Verify process tree and binary provenance for {proc} (pid {c.Pid}){(notStopped ? " and decide whether to suspend or terminate it manually, since automatic containment did not stop it" : " before ending it or releasing it")}.",
+                $"Verify process tree and binary provenance for {proc} (pid {c.Pid}){(gone ? "; it is no longer running, so work from the file and the logs"
+                    : released ? " and decide whether to suspend or end it again, since it was released"
+                    : notStopped ? " and decide whether to suspend or terminate it manually, since automatic containment did not stop it"
+                    : " before ending it or releasing it")}.",
                 hasCreds
                     ? "Revoke browser session cookies/OAuth tokens, rotate exposed credentials, and remove any staged archives in Temp."
                     : "Inspect persistence locations (Run keys, Startup folders, Scheduled Tasks, Services) and hunt process/command-line IOCs across the fleet.",

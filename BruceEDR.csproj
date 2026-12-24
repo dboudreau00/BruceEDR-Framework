@@ -13,6 +13,8 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Same mark as the GUI, so BruceEDR.exe is recognizable in Explorer. -->
     <ApplicationIcon>gui\BruceEDR.Gui\Assets\bruce.ico</ApplicationIcon>
+    <!-- These programs run as administrator or SYSTEM: .NET must not load the code a user's DOTNET_STARTUP_HOOKS names before them. -->
+    <StartupHookSupport>false</StartupHookSupport>
   </PropertyGroup>
 
   <!-- Optional YARA engine. OFF by default so the standard build carries no
@@ -29,7 +31,7 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
     <!-- Reads Sigma rules (YAML) from rules/sigma. Pinned; the only YAML parser in the build. -->
-    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(EnableYara)' == 'true'">

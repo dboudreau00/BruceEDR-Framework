@@ -270,7 +270,8 @@ public sealed class TraceReplay
     }
 
     private static string Offset(TimeSpan t)
-        => (t < TimeSpan.Zero ? "-" : "") + t.Duration().ToString(@"hh\:mm\:ss\.fff", CultureInfo.InvariantCulture);
+        => (t < TimeSpan.Zero ? "-" : "") + ((int)t.Duration().TotalHours).ToString("00", CultureInfo.InvariantCulture) +
+           t.Duration().ToString(@"\:mm\:ss\.fff", CultureInfo.InvariantCulture);
 }
 
 /// <summary>

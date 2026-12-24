@@ -62,6 +62,12 @@ public sealed class WindowsDoctorSystem : IDoctorSystem
     /// question is "who can create or replace files in it", which is what that check answers for a file that is not
     /// there: the name below is only asked about and never created.
     /// </summary>
+    public string? FindLink(string path)
+    {
+        try { return SafePaths.FindLink(Path.GetFullPath(path)); }
+        catch { return null; }   // a path that cannot be followed is refused by WriteRisk, which asks next
+    }
+
     public string? WriteRisk(string path)
     {
         try
@@ -157,14 +163,8 @@ public sealed class WindowsDoctorSystem : IDoctorSystem
         try { name = Path.GetFileName(path); } catch { return null; }
         foreach (string candidate in new[] { path, Path.Combine(AppContext.BaseDirectory, "state", name) })
         {
-            try
-            {
-                if (!File.Exists(candidate)) continue;
-                if (!long.TryParse(File.ReadAllText(candidate).Trim(), out long unix)) continue;
-                var age = DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(unix);
-                if (best is null || age < best) best = age;
-            }
-            catch { /* unreadable: unknown */ }
+            // The watchdog's own reading: it never locks the service's write out and does not take one it meets for a missing file.
+            if (Watchdog.HeartbeatAge(candidate) is { } age && (best is null || age < best)) best = age;
         }
         return best;
     }

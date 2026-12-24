@@ -55,6 +55,7 @@ public sealed class RuleEngine
     /// per-match Regex timeout, which bounds a single pattern rather than the whole pack.
     /// </summary>
     internal static readonly TimeSpan EvaluationBudget = TimeSpan.FromMilliseconds(250);
+    private static readonly long EvaluationBudgetTicks = (long)(EvaluationBudget.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
 
     /// <summary>
     /// Regex match budget. A catastrophically backtracking pattern in a community rule must
@@ -147,7 +148,12 @@ public sealed class RuleEngine
     /// replayed or tested and wrong for an engine that will monitor.
     /// </param>
     public static RuleSet LoadDirectory(string dir, Action<string>? warn = null, Func<string, string?>? writeRisk = null)
+        => LoadDirectory(dir, warn, writeRisk, null);
+
+    /// <param name="held">Reads the files, and knows afterwards which ones another program held. Null does not wait for any.</param>
+    internal static RuleSet LoadDirectory(string dir, Action<string>? warn, Func<string, string?>? writeRisk, BruceEDR.Security.HeldFiles? held)
     {
+        held ??= new BruceEDR.Security.HeldFiles(TimeSpan.Zero);
         var rules = new List<DetectionRule>();
         var errors = new List<RuleValidationError>();
         int rejected = 0;
@@ -167,7 +173,7 @@ public sealed class RuleEngine
         string[] files;
         try
         {
-            files = Directory.GetFiles(dir, "*.json", SearchOption.AllDirectories);
+            files = held.GetFiles(dir, "*.json", SearchOption.AllDirectories);
         }
         catch (Exception ex)
         {
@@ -204,7 +210,7 @@ public sealed class RuleEngine
             string text;
             try
             {
-                text = File.ReadAllText(file);
+                text = held.ReadAllText(file);
             }
             catch (Exception ex)
             {
@@ -597,14 +603,17 @@ public sealed class RuleEngine
         // bounded queue starts dropping events. Bound the whole evaluation instead: once the
         // budget is spent, stop and keep what matched. Losing the tail of one signal's rules
         // is strictly better than stalling detection for every process on the box.
-        var budget = System.Diagnostics.Stopwatch.StartNew();
+        // The time the context's lookups take (they read files) is not the rules' and does not count.
+        long lookupsBefore = ctx.LookupTicks;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         bool exhausted = false;
 
         foreach (var cr in _compiled)
         {
             if (!cr.Enabled) continue;
             if (cr.Kinds is not null && !ContainsKind(cr.Kinds, kind)) continue;
-            if (budget.Elapsed > EvaluationBudget) { exhausted = true; break; }
+            long spent = System.Diagnostics.Stopwatch.GetTimestamp() - started - (ctx.LookupTicks - lookupsBefore);
+            if (spent > EvaluationBudgetTicks) { exhausted = true; break; }
 
             try
             {

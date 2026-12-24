@@ -17,20 +17,22 @@ namespace BruceEDR.Hosting;
 /// app can show detections without watching this machine. The host starts no monitor, runs
 /// in monitor mode with auto-kill off, scans no memory, hashes and parses no image, and
 /// resolves process names from the trace only. Its pids are fiction and must stay that way.
+/// Only the waiting between events is squeezed: the engine runs on the recording's own clock, so its windows, beacon
+/// rhythm and rates are the recording's and the verdicts are the ones the same file gets in the Lab.
 /// </summary>
 public sealed class ReplaySession : IDisposable
 {
     /// <summary>Playback aims at roughly this long, so a five-minute beacon trace stays watchable.</summary>
     public const double TargetSeconds = 20;
 
-    /// <summary>
-    /// Compression cap. Beacon detection ignores gaps under one second, and the shipped beacon
-    /// trace calls every 30 s, so anything faster would hide the beacon it exists to show.
-    /// </summary>
+    /// <summary>Compression cap, so that the order of events can still be watched as it happens.</summary>
     public const double MaxSpeed = 15;
 
+    /// <summary>With more than this waiting, feeding pauses: the host drops what its 8,192-entry queues cannot hold.</summary>
+    private const int QueueRoom = 4000;
+
     private readonly CancellationTokenSource _cts = new();
-    private readonly IClock _clock;
+    private readonly ManualClock _time;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private int _fed;
     private int _disposed;
@@ -54,7 +56,7 @@ public sealed class ReplaySession : IDisposable
         => Math.Clamp(duration.TotalSeconds / TargetSeconds, 1, MaxSpeed);
 
     private ReplaySession(BruceHost host, ActivityModel activity, BruceConfig cfg, ReplayScoring scoring, TraceScenario scenario, RuleSet rules,
-        IocFeed intel, IClock clock, Func<TimeSpan, CancellationToken, Task> delay)
+        IocFeed intel, ManualClock time, Func<TimeSpan, CancellationToken, Task> delay)
     {
         Host = host;
         Activity = activity;
@@ -63,7 +65,7 @@ public sealed class ReplaySession : IDisposable
         Scenario = scenario;
         Rules = rules;
         Intel = intel;
-        _clock = clock;
+        _time = time;
         _delay = delay;
         Speed = SpeedFor(scenario.Duration);
         Completion = Task.Run(PlayAsync);
@@ -76,7 +78,7 @@ public sealed class ReplaySession : IDisposable
     /// Windows event recording, is judged by this PC's scores, as monitoring is (<see cref="ReplayScoring"/>, issue 107).
     /// <see cref="Scoring"/> says which.
     /// </summary>
-    /// <param name="clock">Engine clock; tests pass a manual one.</param>
+    /// <param name="clock">Says when the replay starts, and times the metrics; tests pass a manual one.</param>
     /// <param name="delay">Waits out a compressed gap; tests advance their clock instead of sleeping.</param>
     public static ReplaySession Start(string configPath, string scenarioPath, IEventSink sink,
         IClock? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
@@ -87,7 +89,7 @@ public sealed class ReplaySession : IDisposable
         return StartWith(cfg, ReplayLoader.LoadScenario(scenarioPath), sink, scoring, clock, delay);
     }
 
-    /// <param name="clock">Engine clock; tests pass a manual one.</param>
+    /// <param name="clock">Says when the replay starts, and times the metrics; tests pass a manual one.</param>
     /// <param name="delay">Waits out a compressed gap; tests advance their clock instead of sleeping.</param>
     public static ReplaySession Start(BruceConfig cfg, TraceScenario scenario, IEventSink sink,
         IClock? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
@@ -107,26 +109,35 @@ public sealed class ReplaySession : IDisposable
         var rules = Composition.LoadRules(cfg.Detection, log);
         var intel = Composition.LoadIntel(cfg.Intel, log);
         var watchlist = Composition.LoadWatchlist(cfg.Watchlist, log);
-        var playbook = Composition.LoadPlaybook(cfg.Response, log);
+        var playbook = Composition.LoadPlaybook(cfg.Response, log).At(cfg.Detection.QuarantineThreshold);
         var ruleEngine = new RuleEngine(rules);
+
+        // A recording judged by this PC's scores is judged as monitoring here would judge it: with its exceptions and its monitoring
+        // profile. A lesson teaches the plain verdict, so it takes neither. An exception that names a signer cannot match in a replay.
+        var exceptions = scoring.Lesson ? null : Composition.LoadExceptions(cfg.Detection, log);
+        bool ownStores = !scoring.Lesson && MonitoringProfiles.ExemptsOwnStores(cfg.Detection.Profile);
 
         var names = new Dictionary<int, string>();
         foreach (var step in scenario.Events)
             if (step?.Signal is { Pid: > 0 } s && !string.IsNullOrEmpty(s.ProcessName))
                 names[s.Pid] = s.ProcessName;
 
-        var tree = new ProcessTree(c);
-        var surface = cfg.Api.EnableSurfaceInventory ? new ApiSurfaceInventory(c) : null;
+        // The recording's clock, ending now: nothing is stamped in the future, and two events keep the time between them.
+        var time = new ManualClock(c.UtcNow - scenario.Duration);
+        var tree = new ProcessTree(time);
+        var surface = cfg.Api.EnableSurfaceInventory ? new ApiSurfaceInventory(time) : null;
         var deps = new EngineDependencies
         {
-            Clock = c,
+            Clock = time,
             Tree = tree,
             Beacons = cfg.Detection.EnableBeaconDetection
-                ? new BeaconAnalyzer(c, cfg.Detection.BeaconMinConnections)
+                ? new BeaconAnalyzer(time, cfg.Detection.BeaconMinConnections)
                 : null,
             RulesProvider = () => ruleEngine,
             IntelProvider = () => intel,
             WatchlistProvider = () => watchlist,
+            ExceptionsProvider = exceptions is null ? null : () => exceptions,
+            OwnStoreExemption = ownStores ? () => true : null,
             Surface = surface,
             ResolveProcessName = pid => names.TryGetValue(pid, out var n) ? n : null,
             ImageHash = null,
@@ -153,7 +164,7 @@ public sealed class ReplaySession : IDisposable
         log.Info($"replay: '{scenario.Name}', {scenario.Events.Count} signals over " +
                  $"{scenario.Duration.TotalSeconds:F0} s at {SpeedFor(scenario.Duration):F1}x. " +
                  "Nothing on this machine is monitored or touched.");
-        return new ReplaySession(host, activity, cfg, scoring, scenario, rules, intel, c,
+        return new ReplaySession(host, activity, cfg, scoring, scenario, rules, intel, time,
             delay ?? ((t, ct) => Task.Delay(t, ct)));
     }
 
@@ -161,6 +172,7 @@ public sealed class ReplaySession : IDisposable
     {
         var ct = _cts.Token;
         var cursor = TimeSpan.Zero;
+        var start = _time.UtcNow;
         try
         {
             foreach (var step in Scenario.Events)
@@ -172,8 +184,11 @@ public sealed class ReplaySession : IDisposable
                     cursor = step.At;
                 }
                 ct.ThrowIfCancellationRequested();
-                Host.Submit(step.Signal with { TimestampUtc = _clock.UtcNow });
-                Interlocked.Increment(ref _fed);
+                _time.Set(start + step.At);
+                Host.Submit(step.Signal with { TimestampUtc = _time.UtcNow });
+                if (Interlocked.Increment(ref _fed) % 1000 == 0)
+                    while (Host.StatsSnapshot().SignalsQueued > QueueRoom)
+                        await Task.Delay(5, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { }

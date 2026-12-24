@@ -662,12 +662,24 @@ public sealed class QuarantineVault : IDisposable
         }
     }
 
+    private static bool EndsInsideALine(string path)
+    {
+        if (!File.Exists(path)) return false;
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (fs.Length == 0) return false;
+        fs.Seek(-1, SeekOrigin.End);
+        return fs.ReadByte() != '\n';
+    }
+
     private bool TryAppendManifest(ManifestRow row, out string error)
     {
         error = "";
         try
         {
-            File.AppendAllText(_manifestPath, JsonSerializer.Serialize(row, JsonOptions) + Environment.NewLine);
+            // A last line that a power cut tore has no line end. The next row went on in the same line and was lost with it at the next
+            // start, and with it a file whose original had been deleted.
+            string start = EndsInsideALine(_manifestPath) ? Environment.NewLine : "";
+            File.AppendAllText(_manifestPath, start + JsonSerializer.Serialize(row, JsonOptions) + Environment.NewLine);
             return true;
         }
         catch (Exception ex)

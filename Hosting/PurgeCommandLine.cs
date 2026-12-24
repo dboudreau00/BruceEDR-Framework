@@ -119,13 +119,14 @@ internal sealed record PurgeMachine
 /// ProgramData and the logs, so a reinstall was not a fresh start. This lists exactly what it will delete and what it keeps, asks, and
 /// then deletes: <c>%LOCALAPPDATA%\BruceEDR</c> for the account that runs it, <c>%ProgramData%\BruceEDR</c>, the incident and audit logs
 /// with their rolled-over files, the audit key and anchor, triage packages and the service's spare heartbeat folder, and the quarantine
-/// vault only with <c>--include-vault</c>. Never the config or the program files: the installer owns them. A folder the config names
+/// vault only with <c>--include-vault</c>. Never the config or the program files: the installer owns them. What stays, stays wherever it
+/// is: a data folder that holds the config, the program or a vault that is kept is emptied around it. A folder the config names
 /// outside BruceEDR's own folders is named and left alone. It holds the one-engine lock while it works and refuses while anything that
 /// would need the data runs or would put it back: an engine, the app, a companion, processes BruceEDR suspended, a Scout lockdown.
 /// </summary>
 public static class PurgeCommandLine
 {
-    /// <summary>One thing to delete: what it is in words, and its files or folders.</summary>
+    /// <summary>One thing to delete: what it is in words, and its files. With <paramref name="Folder"/> a path may be a folder, which goes whole.</summary>
     private sealed record Item(string Description, IReadOnlyList<string> Paths, bool Folder);
 
     /// <summary>Folders the release ships under the install folder; a config path into one of them is never deleted.</summary>
@@ -196,7 +197,7 @@ public static class PurgeCommandLine
             {
                 try
                 {
-                    if (item.Folder) { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+                    if (item.Folder && Directory.Exists(path)) Directory.Delete(path, recursive: true);
                     else if (File.Exists(path)) File.Delete(path);
                 }
                 catch (Exception ex) { failed.Add($"{path}: {ex.Message}"); }
@@ -248,26 +249,55 @@ public static class PurgeCommandLine
         var notDeleted = new List<string>();
         string configFull = Full(configPath);
         string install = Full(pc.InstallDirectory);
-        string Resolve(string p) => Full(Path.IsPathRooted(p) ? p : Path.Combine(install, p));
+        string Resolve(string? p) => Full(Path.Combine(install, p ?? ""));
 
-        if (Directory.Exists(pc.UserData))
-            items.Add(new($"{pc.UserData} ({Size(pc.UserData)}): the app's data for this account, its saved runs, the incident library, " +
-                          "the assistant key, learning progress and the set-up state", new[] { pc.UserData }, true));
-        if (Directory.Exists(pc.MachineData))
+        // What stays, wherever it is. An operator can keep the config or the vault inside one of the data folders below, and those used to
+        // go whole, with a vault and a config this command had just said it keeps.
+        string vault = Resolve(config.Response.QuarantineVaultPath);
+        var stays = new List<string> { configFull, install };
+        if (!includeVault && Directory.Exists(vault)) stays.Add(vault);
+
+        // A data folder goes whole when nothing in it stays. Otherwise everything in it goes but the entries that are, or hold, what stays.
+        void Data(string folder, string what)
         {
-            var secrets = SafeFiles(pc.MachineData).Select(Path.GetFileName)
-                .Where(n => n!.EndsWith(".key", StringComparison.OrdinalIgnoreCase) || n.Contains("secret", StringComparison.OrdinalIgnoreCase)).ToList();
-            items.Add(new($"{pc.MachineData} ({Size(pc.MachineData)}): the engine's data, saved sessions, the heartbeat, Scout's files, the " +
-                          "companions' status and logs and the control token" +
-                          (secrets.Count > 0 ? $", and the keys and secrets stored there ({string.Join(", ", secrets)}), which the config may still name" : ""),
-                new[] { pc.MachineData }, true));
+            if (!Directory.Exists(folder)) return;
+            if (stays.Any(s => Same(s, folder)))
+            {
+                notDeleted.Add($"{folder} ({what}): " + (Same(install, folder) ? "BruceEDR runs from it" : "it is the quarantine vault as well"));
+                return;
+            }
+            bool Holds(string entry) => stays.Any(s => Same(s, entry) || Under(s, entry));
+            string[] all;
+            try { all = Holds(folder) ? Directory.GetFileSystemEntries(folder) : Array.Empty<string>(); }
+            catch (Exception ex) { notDeleted.Add($"{folder} ({what}): it could not be listed ({ex.Message})"); return; }
+            var left = all.Where(Holds).ToList();
+            if (left.Count == 0)
+            {
+                items.Add(new($"{folder} ({Size(folder)}): {what}", new[] { folder }, true));
+                return;
+            }
+            // The whole folder is deleted as a link when it is one. Its entries would be the entries of the folder behind the link.
+            if (SafePaths.FindLink(folder) is { } link)
+            {
+                notDeleted.Add($"{folder} ({what}): {link} is a link (a junction or symbolic link), which is not followed");
+                return;
+            }
+            var goes = all.Except(left).ToList();
+            if (goes.Count > 0)
+                items.Add(new($"everything in {folder} except {string.Join(" and ", left.Select(Path.GetFileName))} ({Size(goes.Sum(SizeOf))}): {what}", goes, true));
         }
+        Data(pc.UserData, "the app's data for this account, its saved runs, the incident library, the assistant key, learning progress and the set-up state");
+        var secrets = SafeFiles(pc.MachineData).Select(Path.GetFileName)
+            .Where(n => n!.EndsWith(".key", StringComparison.OrdinalIgnoreCase) || n.Contains("secret", StringComparison.OrdinalIgnoreCase)).ToList();
+        Data(pc.MachineData, "the engine's data, saved sessions, the heartbeat, Scout's files, the companions' status and logs and the control token" +
+                             (secrets.Count > 0 ? $", and the keys and secrets stored there ({string.Join(", ", secrets)}), which the config may still name" : ""));
 
         // The logs, with their rolled-over files; the audit log with its key, its anchor and any damaged records set aside.
         void Logs(string what, string path, IEnumerable<string> beside)
         {
             if (IsProtected(path, configFull)) return;
-            var files = new[] { path }.Concat(LogRotation.RolledFiles(path, out _)).Concat(beside)
+            // Every number a roll-over can give, not only those before the first one missing: a file somebody moved away ends that run.
+            var files = new[] { path }.Concat(Enumerable.Range(1, LogRotation.MaxKeep + 1).Select(n => LogRotation.Numbered(path, n))).Concat(beside)
                 .Where(File.Exists).Where(f => !IsProtected(f, configFull)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (files.Count == 0) return;
             items.Add(new(files[0] + (files.Count > 1 ? $" and beside it {string.Join(", ", files.Skip(1).Select(Path.GetFileName))}" : "") +
@@ -281,14 +311,14 @@ public static class PurgeCommandLine
             .Concat(Directory.Exists(auditDir) ? SafeFiles(auditDir).Where(f => Path.GetFileName(f).StartsWith(Path.GetFileName(audit) + ".corrupt-", StringComparison.OrdinalIgnoreCase)) : Array.Empty<string>());
         Logs("the audit log", audit, auditBeside);
 
-        // Folders the config names: deleted only when they are inside BruceEDR's own folders. One inside the app's or the engine's data
-        // folder goes with it; one of those folders themselves, or the install folder, is never a folder of this kind.
+        // Folders the config names: deleted only when they are inside BruceEDR's own folders. One that goes with the app's or the engine's
+        // data above is not listed twice; one of those folders themselves, or the install folder, is never a folder of this kind.
         var roots = new[] { install, Full(pc.MachineData), Full(pc.UserData) };
-        var dataRoots = new[] { Full(pc.MachineData), Full(pc.UserData) };
         void Folder(string what, string path)
         {
-            if (!Directory.Exists(path) || roots.Any(r => Same(r, path)) || dataRoots.Any(r => Under(path, r))) return;
-            if (FolderProblem(path, install, roots, configFull) is { } why) { notDeleted.Add($"{path} ({what}): {why}"); return; }
+            if (!Directory.Exists(path) || roots.Any(r => Same(r, path)) ||
+                items.Any(i => i.Folder && i.Paths.Any(p => Same(p, path) || Under(path, p)))) return;
+            if (FolderProblem(path, install, roots, stays) is { } why) { notDeleted.Add($"{path} ({what}): {why}"); return; }
             items.Add(new($"{path} ({Size(path)}): {what}", new[] { path }, true));
         }
         Folder("triage packages", Resolve(config.Response.TriageOutputPath));
@@ -299,17 +329,23 @@ public static class PurgeCommandLine
         {
             $"the config {configFull} and the program files in {install}: uninstalling removes the program files and keeps the config, so for a completely fresh start delete the config by hand after uninstalling"
         };
-        string vault = Resolve(config.Response.QuarantineVaultPath);
         if (Directory.Exists(vault))
         {
             if (includeVault) Folder("the quarantine vault, with every file containment moved into it", vault);
             else kept.Add($"the quarantine vault {vault}, which holds the files containment moved (add --include-vault to delete it too)");
         }
+        // While the vault is off, or cannot be opened, containment moves files to this folder, wherever the vault is.
+        string plain = Path.Combine(install, "quarantine");
+        if (!Same(plain, vault) && HasEntries(plain))
+        {
+            if (includeVault) Folder("files containment moved while the vault was off", plain);
+            else kept.Add($"the folder {plain}, where containment puts files while the vault is off (add --include-vault to delete it too)");
+        }
         return (items, notDeleted, kept);
     }
 
-    /// <summary>Why a folder the config names is not deleted, or null when it may be.</summary>
-    private static string? FolderProblem(string path, string install, string[] roots, string configFull)
+    /// <summary>Why a folder the config names is not deleted, or null when it may be. <paramref name="stays"/> is what this command keeps.</summary>
+    private static string? FolderProblem(string path, string install, string[] roots, IReadOnlyList<string> stays)
     {
         if (!roots.Any(r => Under(path, r)))
             return "it is outside BruceEDR's own folders; delete it yourself if it holds only BruceEDR's files";
@@ -320,8 +356,8 @@ public static class PurgeCommandLine
             string top = Path.GetRelativePath(install, path).Split(Path.DirectorySeparatorChar)[0];
             if (Shipped.Contains(top, StringComparer.OrdinalIgnoreCase)) return "it is part of the program files";
         }
-        if (Under(configFull, path) || File.Exists(Path.Combine(path, "BruceEDR.exe")))
-            return "it holds the config or the program";
+        if (File.Exists(Path.Combine(path, "BruceEDR.exe")) || stays.Any(s => Same(s, path) || Under(s, path)))
+            return "it holds the config, the program or the quarantine vault, which this command keeps";
         return null;
     }
 
@@ -353,14 +389,24 @@ public static class PurgeCommandLine
         catch { return Array.Empty<string>(); }
     }
 
+    /// <summary>True for a folder with something in it, and for one that cannot be listed: that is said rather than taken for empty.</summary>
+    private static bool HasEntries(string folder)
+    {
+        try { return Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any(); }
+        catch { return true; }
+    }
+
     private static long Length(string file)
     {
         try { return new FileInfo(file).Length; } catch { return 0; }
     }
 
-    /// <summary>The size of a folder, every file in it; a folder that cannot be read counts what could be.</summary>
-    private static string Size(string folder)
+    private static string Size(string folder) => Size(SizeOf(folder));
+
+    /// <summary>The size of a file, or of a folder with every file in it; a folder that cannot be read counts what could be.</summary>
+    private static long SizeOf(string folder)
     {
+        if (File.Exists(folder)) return Length(folder);
         long bytes = 0;
         try
         {
@@ -368,7 +414,7 @@ public static class PurgeCommandLine
                 bytes += f.Length;
         }
         catch { }
-        return Size(bytes);
+        return bytes;
     }
 
     private static string Size(long bytes)

@@ -153,7 +153,8 @@ public class GuiAlertThrottleTests
         string settings = Gui("Views", "SettingsView.xaml");
         Assert.Contains("IsChecked=\"{Binding ShowDetectionNotifications}\" AutomationProperties.Name=\"Show a notification for new detections\"", settings);
         Assert.DoesNotContain("Containments raise a notification while the window is hidden", settings);
-        Assert.Contains("public bool ShowDetectionNotifications { get; set; } = true;", Gui("Services", "UiState.cs"));
+        // On by default, and kept where only administrators can write (GuiReviewStoreTests): a program must not be able to turn it off.
+        Assert.Contains("public bool ShowDetectionNotifications { get; private set; } = true;", Gui("ViewModels", "Exceptions", "ReviewStore.cs"));
 
         // Every alert says what it is about, so the throttle can count programs.
         string vm = Gui("ViewModels", "MainViewModel.cs");

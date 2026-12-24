@@ -135,7 +135,9 @@ public static class LaunchModes
     private static readonly string[] CommandsWithTwoValues = { "--convert-replay" };
     /// <summary>Commands whose value may be left out: --exercise alone plays the whole set, --exercise 3 one incident.</summary>
     private static readonly string[] CommandsWithOptionalValue = { "--exercise", "--lessons", "--rule-challenge" };
-    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset", "--events", "--reveal", "--include-vault", "--force" };
+    private static readonly string[] Switches = { "--help", "-h", "--console", "--no-pause", "--allow-empty", "--verbose", "--yes", "--json", "--progress", "--reset", "--events", "--reveal", "--include-vault", "--force",
+        // The installer's own words: beside --uninstall and --install, they carry the service's config through an upgrade or a repair (ServiceConfigRecord).
+        "--remember-for-upgrade", "--after-upgrade" };
     /// <summary>The vault command: a verb, and for restore the item's id.</summary>
     private const string VaultCommand = "--vault";
     private static readonly string[] OptionsWithValue = { "--config", "--rules", "--scenarios", "--sigma", "--speed", "--learner", "--out", "--service", "--module", "--answers", "--hint", "--rule" };

@@ -28,8 +28,12 @@ public static class SigmaLoader
     /// A file it objects to is not loaded: a rule a standard user can write would let them score, and in enforce mode
     /// contain, any process they like. Pass null to skip the check (the self-test and the report read a source tree).
     /// </param>
-    public static SigmaLoadResult LoadDirectory(string dir, Func<string, string?>? writeRisk = null)
+    public static SigmaLoadResult LoadDirectory(string dir, Func<string, string?>? writeRisk = null) => LoadDirectory(dir, writeRisk, null);
+
+    /// <param name="held">Reads the files, and knows afterwards which ones another program held. Null does not wait for any.</param>
+    internal static SigmaLoadResult LoadDirectory(string dir, Func<string, string?>? writeRisk, BruceEDR.Security.HeldFiles? held)
     {
+        held ??= new BruceEDR.Security.HeldFiles(TimeSpan.Zero);
         var outcomes = new List<SigmaOutcome>();
         var unreadable = new List<SigmaFileProblem>();
         var untrusted = new List<SigmaFileProblem>();
@@ -44,7 +48,7 @@ public static class SigmaLoader
         string[] files;
         try
         {
-            files = Directory.GetFiles(dir, "*.*", SearchOption.AllDirectories)
+            files = held.GetFiles(dir, "*.*", SearchOption.AllDirectories)
                 .Where(f => f.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
                 .Where(f => !Path.GetFileName(f).StartsWith('_'))
                 .ToArray();
@@ -76,7 +80,7 @@ public static class SigmaLoader
                     unreadable.Add(new SigmaFileProblem(name, $"it is {info.Length} bytes; a Sigma rule file over {MaxFileBytes} bytes is not read"));
                     continue;
                 }
-                text = File.ReadAllText(path);
+                text = held.ReadAllText(path);
             }
             catch (Exception ex)
             {

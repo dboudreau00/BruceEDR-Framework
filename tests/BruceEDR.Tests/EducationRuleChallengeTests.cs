@@ -709,6 +709,33 @@ public sealed class EducationRuleChallengeTests : IDisposable
         Assert.False(wrong.Single().Passed);
     }
 
+    [Fact]
+    public void The_command_says_when_a_pass_could_not_be_saved_and_the_guide_names_what_must_pass()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "bruce-rc-progress-" + System.Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string rule = Path.Combine(dir, "rule.json");
+            File.WriteAllText(rule, RuleChallengeChecker.Reveal(Challenge("rc-03")).RuleJson);
+            string[] args = { "--rule-challenge", "rc-03", "--rule", rule };
+            var saved = new StringWriter();
+            RuleChallengeCommandLine.Run(args, saved, Env(new ProgressStore(dir)));
+            Assert.Contains("Progress saved", saved.ToString());
+
+            using (new FileStream(Path.Combine(dir, ProgressStore.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var held = new StringWriter();
+                RuleChallengeCommandLine.Run(args, held, Env(new ProgressStore(dir)));
+                Assert.Contains("Your progress could not be saved", held.ToString());
+            }
+        }
+        finally { Directory.Delete(dir, true); }
+
+        Assert.Contains("flag the attack, leave the look-alikes alone and stay quiet on the normal day",
+            File.ReadAllText(TeachingFixtures.RepoFile("docs", "EDUCATION.md")));
+    }
+
     private sealed class Recorder : IChallengeProgress
     {
         private readonly List<ChallengeResult> _list;

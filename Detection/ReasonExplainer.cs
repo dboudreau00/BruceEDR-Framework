@@ -117,7 +117,7 @@ public static class BuiltinRuleText
         ["builtin-cmdline-ioc"] = E(
             "Command line contains a known indicator",
             "The command line holds a fragment that attacker tooling uses a lot: -enc (an encoded command), -nop (skip the profile), -w hidden (no window), a download call, or -executionpolicy bypass. One fragment is weak evidence on its own; it is the company it keeps that matters. Decode anything encoded before you judge it.",
-            "-NoProfile is what most administrators and build jobs type, and it contains -nop, so ordinary scripts match. A deployment tool may send encoded commands on purpose."),
+            "Switches are matched as whole words, so -NoProfile, which administrators and build jobs type, does not match; only the short -nop does. A deployment tool may send encoded commands on purpose."),
 
         ["builtin-rat-module"] = E(
             "Remote-control module loaded",
@@ -141,7 +141,7 @@ public static class BuiltinRuleText
 
         ["builtin-archive-correlation"] = E(
             "Archive staged near flagged activity",
-            "An archive appeared while a process was already flagged, and the monitor could not say which process made it, so the engine charged the flagged process that was most recently active (one archive has one author). That is a guess about authorship: check who really created the file before you rely on it.",
+            "An archive appeared while a process was already flagged, and the monitor could not say which process made it, so the engine charged the flagged process that was most recently active (one archive has one author). That is a guess about authorship: check who really created the file before you rely on it. It counts once per process, it never takes a process to contain, and the archive is not moved to the vault for it.",
             "An unrelated program that happened to write an archive at the same moment takes the blame."),
 
         ["builtin-exfil-chain"] = E(
@@ -220,8 +220,8 @@ public static class BuiltinRuleText
             "Some commercial installers and minified scripts look scrambled."),
 
         ["builtin-script-download"] = E(
-            "Script downloads and runs remote code",
-            "The script text calls a download function (DownloadString, Invoke-WebRequest, Net.WebClient or Start-BitsTransfer). Download-and-run is how a small first-stage script brings in the real payload. Check where it downloads from.",
+            "Script downloads from the network",
+            "The script text calls a download function (DownloadString, Invoke-WebRequest, Net.WebClient or Start-BitsTransfer). It does not say that what was fetched was run; a script that downloads and runs in one go has a rule of its own. Check where it downloads from.",
             "Administrators' scripts and package managers download things all the time."),
 
         ["builtin-c2-pipe"] = E(
@@ -271,7 +271,12 @@ public static class BuiltinRuleText
 
         ["intel-hash"] = E(
             "File hash on an indicator feed",
-            "The SHA-256 of the program's file matched an entry in a feed you loaded. A hash match is the strongest kind of indicator because it names the exact file.",
+            "The SHA-256 or MD5 of the program's file matched an entry in a feed you loaded. A hash match is the strongest kind of indicator because it names the exact file.",
             "A tool listed by name in a feed for research or red-team use can match a copy a colleague is running on purpose."),
+
+        ["intel-url"] = E(
+            "URL part on an indicator feed",
+            "The program's command line or a script it ran contains a url: entry of a feed you loaded into intel/feeds. The text is compared, not the network traffic.",
+            "A short entry can also be part of an ordinary address, and a script that lists bad addresses in order to block them contains them too."),
     };
 }

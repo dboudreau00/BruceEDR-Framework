@@ -131,8 +131,9 @@ syslog-ng relay (above) in front of Graylog and let it forward plain lines.
 - `native`: property names are in [samples/native.jsonl](samples/native.jsonl). `Level`, `Category`,
   `TimeUtc`, `Pid`, `Process`, `Image`, `Score`, `Trigger`, `Reasons`, `StagedArchives`, `Message`,
   `IncidentId`, `Techniques`, `RuleIds`, `ParentPid`, `CommandLine`, `User`, `Ancestry`,
-  `RemoteEndpoints`, `Domains` and `Sha256` are always present (empty when unknown);
-  `ProcessStartUtc` only when the start of the process was seen, `TrustDiscount` only when a trusted publisher
+  `RemoteEndpoints`, `Domains` and `Sha256` are always present (empty when unknown;
+  `User` is filled only in Microsoft Defender findings the antivirus bridge passes on, although the samples show it
+  in others; at most 32 addresses and domains and 50 staged archives are listed); `ProcessStartUtc` only when the start of the process was seen, `TrustDiscount` only when a trusted publisher
   signed the program (the points the verdict took off `Score`: the usual 30 of the reason `[-30] Signed by a
   trusted publisher`, less when part of the score is one a signature does not excuse, or 0), and `Source` only
   when a companion program (`scout`, `forwarder` or `avbridge`) sent the event to the core, which names it there.

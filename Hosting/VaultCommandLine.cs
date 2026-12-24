@@ -36,12 +36,17 @@ public static class VaultCommandLine
             output.WriteLine(ConfigPreflight.Describe(configPath, ex));
             return 1;
         }
+        string folder = Path.GetFullPath(Composition.ResolvePath(config.Response.QuarantineVaultPath));
+        // What the vault took while it was on stays in it, and switching it off is what one does after a false positive.
         if (!config.Response.UseEncryptedVault)
         {
-            output.WriteLine("The encrypted quarantine vault is off in the config (response.useEncryptedVault), so containment keeps nothing in it.");
-            return restore ? 1 : 0;
+            if (!Directory.Exists(folder))
+            {
+                output.WriteLine("The encrypted quarantine vault is off in the config (response.useEncryptedVault), so containment keeps nothing in it.");
+                return restore ? 1 : 0;
+            }
+            output.WriteLine("The encrypted quarantine vault is switched off now (response.useEncryptedVault): no new file is put into it.");
         }
-        string folder = Path.GetFullPath(Composition.ResolvePath(config.Response.QuarantineVaultPath));
 
         using var guard = EngineGuard.TryAcquire(EngineHolder.Cleanup, out _, guardName);
         if (guard is null)

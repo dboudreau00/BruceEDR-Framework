@@ -468,9 +468,15 @@ public sealed class RegistryMonitor : IDisposable, IMonitorHealth
         if (_disposed) Dispose();
     }
 
+    private readonly EventClock _eventClock = new();
+
     private void Guard(Action action)
     {
-        try { action(); }
+        try
+        {
+            EtwSessionSupport.KeepInStep(_eventClock, _session);
+            action();
+        }
         catch (Exception ex) { _log.Error("registry ETW event handler", ex); }
     }
 

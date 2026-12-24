@@ -164,7 +164,7 @@ public static class PlatformImages
         try
         {
             var live = Response.ContainmentGuard.Describe(pid);
-            return live is not null && IsInstallerService(live, Roots.Current(), KernelPolicy.WriteRisk);
+            return live is not null && IsInstallerService(live, Roots.Current(), Response.ContainmentGuard.RiskInTime);
         }
         catch { return false; }
     }
@@ -228,7 +228,10 @@ public static class PlatformImages
     public static IReadOnlyList<string> WritersOf(RegistryAreas area)
         => Table.Where(c => (c.Writes & area) != 0).Select(c => c.Name).ToArray();
 
-    /// <summary>The canonical name of the Windows component running as <paramref name="pid"/>, or null.</summary>
+    /// <summary>
+    /// The canonical name of the Windows component running as <paramref name="pid"/>, or null. Throws <see cref="TimeoutException"/> when
+    /// the file could not be read in time (<see cref="BoundedRead"/>), here and in <see cref="IdentifyUserSessionImage"/>: ask again.
+    /// </summary>
     public static string? Identify(int pid)
     {
         // The System process is always pid 4 and has no image file to check.
@@ -240,7 +243,7 @@ public static class PlatformImages
             string? name = live?.ImagePath is null ? null : IdentifyCached(live.ImagePath);
             return name is not null && IsWindowsInstance(name, live!) ? name : null;
         }
-        catch { return null; }
+        catch (Exception ex) when (ex is not TimeoutException) { return null; }
     }
 
     /// <summary>
@@ -258,7 +261,7 @@ public static class PlatformImages
             string? name = IdentifyCached(imagePath);
             return name is not null && UserSession.Contains(name) ? name : null;
         }
-        catch { return null; }
+        catch (Exception ex) when (ex is not TimeoutException) { return null; }
     }
 
     /// <summary>
@@ -294,7 +297,9 @@ public static class PlatformImages
     {
         long now = Environment.TickCount64;
         if (Cache.TryGetValue(path, out var hit) && now - hit.Tick < CacheTtlMs) return hit.Name;
-        string? name = Identify(path, Roots.Current(), KernelPolicy.WriteRisk);
+        string? name = Identify(path, Roots.Current(), file =>
+            BoundedRead.Try("risk|" + file, () => KernelPolicy.WriteRisk(file), out string? risk)
+                ? risk : throw new TimeoutException($"{file} could not be read in time"));
         if (Cache.Count >= CacheLimit) Cache.Clear();
         Cache[path] = (name, now);
         return name;

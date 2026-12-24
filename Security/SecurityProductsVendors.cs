@@ -66,8 +66,12 @@ public sealed class SecurityVendors
     /// upgrade never replaces). <paramref name="writeRisk"/> is null for a file only administrators can change; any
     /// other file is skipped and noted.
     /// </summary>
-    public static SecurityVendors Load(string file, Func<string, string?> writeRisk, Action<string> note)
+    public static SecurityVendors Load(string file, Func<string, string?> writeRisk, Action<string> note) => Load(file, writeRisk, note, null);
+
+    /// <param name="held">Reads the files, and knows afterwards which ones another program held. Null does not wait for any.</param>
+    internal static SecurityVendors Load(string file, Func<string, string?> writeRisk, Action<string> note, HeldFiles? held)
     {
+        held ??= new HeldFiles(TimeSpan.Zero);
         var files = new List<string>();
         if (File.Exists(file)) files.Add(file);
         else note($"{Path.GetFileName(file)} not found at {file}");
@@ -75,7 +79,7 @@ public sealed class SecurityVendors
         {
             string? dir = Path.GetDirectoryName(Path.GetFullPath(file));
             if (dir is not null && Directory.Exists(dir))
-                files.AddRange(Directory.GetFiles(dir, "security-vendors.*.json")
+                files.AddRange(held.GetFiles(dir, "security-vendors.*.json")
                     .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(file), StringComparison.OrdinalIgnoreCase))
                     .Order(StringComparer.OrdinalIgnoreCase));
         }
@@ -93,7 +97,7 @@ public sealed class SecurityVendors
                 note($"{name} not loaded: {risk}");
                 continue;
             }
-            try { vendors.AddRange(Parse(name, File.ReadAllText(path), note)); }
+            try { vendors.AddRange(Parse(name, held.ReadAllText(path), note)); }
             catch (IOException ex) { note($"{name} not loaded: {ex.Message}"); }
             catch (UnauthorizedAccessException ex) { note($"{name} not loaded: {ex.Message}"); }
         }

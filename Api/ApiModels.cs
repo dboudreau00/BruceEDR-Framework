@@ -41,6 +41,8 @@ public sealed record ApiAuth
     public static readonly ApiAuth None = new();
 
     public ApiAuthKind Kind { get; init; } = ApiAuthKind.None;
+    /// <summary>With <see cref="ApiAuthKind.None"/>: "send no credentials" was chosen, so the collection's auth is not inherited.</summary>
+    public bool NoneOnPurpose { get; init; }
     public string Username { get; init; } = "";
     public string Password { get; init; } = "";
     public string Token { get; init; } = "";
@@ -298,6 +300,8 @@ public sealed record TlsInfo
     public string Thumbprint { get; init; } = "";
     public string SignatureAlgorithm { get; init; } = "";
     public int KeySizeBits { get; init; }
+    /// <summary>OID of the certificate's own public key; the signature algorithm describes the issuer's key instead.</summary>
+    public string KeyAlgorithm { get; init; } = "";
     public bool ChainValid { get; init; }
     public IReadOnlyList<string> ChainErrors { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> SubjectAltNames { get; init; } = Array.Empty<string>();
@@ -332,6 +336,8 @@ public sealed record ApiResponse
     public DateTime StartedUtc { get; init; }
 
     public bool Completed => string.IsNullOrEmpty(Error);
+    /// <summary>True when the request got no answer from the server (no connection, or a timeout), rather than being refused before it was sent.</summary>
+    internal bool NoAnswer { get; init; }
     public bool IsSuccess => Completed && StatusCode >= 200 && StatusCode < 300;
 
     /// <summary>First value of a header, case-insensitively. Null when absent.</summary>

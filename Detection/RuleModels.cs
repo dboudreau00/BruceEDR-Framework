@@ -313,13 +313,28 @@ public sealed record RuleContext
 
     /// <summary>Context for a signal with no known process history.</summary>
     public static readonly RuleContext Empty = new();
+
+    /// <summary>
+    /// How long the lookups above took while rules were evaluated, in <see cref="System.Diagnostics.Stopwatch"/> ticks. They read
+    /// files (a signature check reads the whole image), which has nothing to do with how costly the rules are, so the evaluation
+    /// budget leaves it out: the first Windows program started after a start of the agent used to spend the budget on its own
+    /// signature, and the packs after the rule that asked were skipped for it.
+    /// </summary>
+    internal long LookupTicks;
+
+    internal T Timed<T>(Func<T> lookup)
+    {
+        long from = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { return lookup(); }
+        finally { LookupTicks += System.Diagnostics.Stopwatch.GetTimestamp() - from; }
+    }
 }
 
 /// <summary>Identifies one resolvable rule field. Kept as an enum so matching is a jump table.</summary>
 internal enum RuleField
 {
     Kind, Pid, ParentPid, TargetPid, ProcessName, ImagePath, CommandLine, FilePath,
-    FileName, FileExtension, RemoteAddress, RemotePort, Domain, RegistryKey, RegistryValue,
+    FileName, FileExtension, RemoteAddress, RemotePort, Domain, RegistryKey, RegistryTarget, RegistryValue,
     PipeName, ScriptText, User, Detail, PrimaryTarget, ParentName, Ancestry, Score,
     DesiredAccess, Trusted, Platform, OwnStore, Browser, SignedProgram, InstalledProgram,
     ParentPath, ParentSigned, ParentInstalled
@@ -404,6 +419,7 @@ internal static class RuleFields
         ["remotePort"] = RuleField.RemotePort,
         ["domain"] = RuleField.Domain,
         ["registryKey"] = RuleField.RegistryKey,
+        ["registryTarget"] = RuleField.RegistryTarget,
         ["registryValue"] = RuleField.RegistryValue,
         ["pipeName"] = RuleField.PipeName,
         ["scriptText"] = RuleField.ScriptText,
@@ -444,6 +460,23 @@ internal static class RuleFields
         return field.ToString();
     }
 
+    private const string MachineControlSet = @"HKLM\SYSTEM\ControlSet";
+
+    /// <summary>
+    /// The key as Sysmon writes it, for rules written against Sysmon. The live monitor reports what the kernel names: the numbered
+    /// control set, and nothing for a key's unnamed value. Sysmon writes CurrentControlSet and (Default).
+    /// </summary>
+    private static string? RegistryTarget(Signal s)
+    {
+        string? key = s.RegistryKey;
+        if (string.IsNullOrEmpty(key)) return key;
+        int end = MachineControlSet.Length + 3;
+        if (key.StartsWith(MachineControlSet, StringComparison.OrdinalIgnoreCase) && key.Length >= end && (key.Length == end || key[end] == '\\') &&
+            char.IsAsciiDigit(key[end - 3]) && char.IsAsciiDigit(key[end - 2]) && char.IsAsciiDigit(key[end - 1]))
+            key = @"HKLM\SYSTEM\CurrentControlSet" + key[end..];
+        return string.IsNullOrEmpty(s.RegistryValue) && s.Detail is "set-value" or "delete-value" ? key + @"\(Default)" : key;
+    }
+
     /// <summary>
     /// Resolve a field against a signal plus its process context. Never throws and never
     /// returns null for a present-but-empty field: absent (Count 0) and empty (Count 1, "")
@@ -464,7 +497,7 @@ internal static class RuleFields
             case RuleField.ImagePath:
             {
                 string image = string.IsNullOrEmpty(s.ImagePath) ? ctx.ImagePath : s.ImagePath;
-                if (image.Length > 0 && !Path.IsPathFullyQualified(image) && ctx.ImagePathLookup?.Invoke() is { Length: > 0 } full)
+                if (image.Length > 0 && !Path.IsPathFullyQualified(image) && ctx.ImagePathLookup is { } find && ctx.Timed(find) is { Length: > 0 } full)
                     image = full;
                 return FieldValues.One(image);
             }
@@ -477,6 +510,7 @@ internal static class RuleFields
             case RuleField.RemotePort: return FieldValues.One(s.RemotePort.ToString(CultureInfo.InvariantCulture));
             case RuleField.Domain: return FieldValues.One(s.Domain);
             case RuleField.RegistryKey: return FieldValues.One(s.RegistryKey);
+            case RuleField.RegistryTarget: return FieldValues.One(RegistryTarget(s));
             case RuleField.RegistryValue: return FieldValues.One(s.RegistryValue);
             case RuleField.PipeName: return FieldValues.One(s.PipeName);
             case RuleField.ScriptText: return FieldValues.One(s.ScriptText);
@@ -489,21 +523,25 @@ internal static class RuleFields
             case RuleField.DesiredAccess: return FieldValues.Many(ExpandAccessMask(s.DesiredAccess));
             case RuleField.Trusted: return FieldValues.One(ctx.Trusted ? "true" : "false");
             case RuleField.Platform:
-                return FieldValues.One(ctx.Platform.Length > 0 ? ctx.Platform : ctx.PlatformLookup?.Invoke() ?? "");
+                return FieldValues.One(ctx.Platform.Length > 0 ? ctx.Platform : ctx.PlatformLookup is { } platform ? ctx.Timed(platform) : "");
             case RuleField.OwnStore:
                 bool own = ctx.OwnStoreLookup is { } lookup
-                    ? lookup(s.FilePath)
+                    ? ctx.Timed(() => lookup(s.FilePath))
                     : ctx.OwnStoreExemption && OwnStores.IsOwn(ctx.ProcessName, ctx.ImagePath, s.FilePath);
                 return FieldValues.One(own ? "true" : "false");
-            case RuleField.Browser: return FieldValues.One(ctx.BrowserLookup?.Invoke() == true ? "true" : "false");
-            case RuleField.SignedProgram: return FieldValues.One(ctx.SignedProgramLookup?.Invoke() == true ? "true" : "false");
-            case RuleField.InstalledProgram: return FieldValues.One(ctx.InstalledProgramLookup?.Invoke() == true ? "true" : "false");
-            case RuleField.ParentPath: return FieldValues.One(ctx.ParentPathLookup?.Invoke() ?? "");
-            case RuleField.ParentSigned: return FieldValues.One(ctx.ParentSignedLookup?.Invoke() == true ? "true" : "false");
-            case RuleField.ParentInstalled: return FieldValues.One(ctx.ParentInstalledLookup?.Invoke() == true ? "true" : "false");
+            case RuleField.Browser: return YesNo(ctx.BrowserLookup, ctx);
+            case RuleField.SignedProgram: return YesNo(ctx.SignedProgramLookup, ctx);
+            case RuleField.InstalledProgram: return YesNo(ctx.InstalledProgramLookup, ctx);
+            case RuleField.ParentPath: return FieldValues.One(ctx.ParentPathLookup is { } parent ? ctx.Timed(parent) : "");
+            case RuleField.ParentSigned: return YesNo(ctx.ParentSignedLookup, ctx);
+            case RuleField.ParentInstalled: return YesNo(ctx.ParentInstalledLookup, ctx);
             default: return FieldValues.None;
         }
     }
+
+    /// <summary>"true" only when the lookup is there and says so.</summary>
+    private static FieldValues YesNo(Func<bool>? lookup, RuleContext ctx)
+        => FieldValues.One(lookup is not null && ctx.Timed(lookup) ? "true" : "false");
 
     /// <summary>
     /// Numeric view of a field for <c>greaterThan</c>/<c>lessThan</c>. Fields that are

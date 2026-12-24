@@ -107,7 +107,8 @@ public static class InsightsData
         }
 
         return snap.Processes
-            .OrderByDescending(p => p.Flagged).ThenByDescending(p => ((p.ExitUtc ?? end) - p.StartUtc).TotalSeconds)
+            // Then what started during the run: processes older than monitoring are always the longest lived and would fill the chart.
+            .OrderByDescending(p => p.Flagged).ThenBy(p => p.PreExisting).ThenByDescending(p => ((p.ExitUtc ?? end) - p.StartUtc).TotalSeconds)
             .Take(Math.Max(1, max))
             .OrderBy(p => p.StartUtc).ThenBy(p => p.Id)
             .Select(p => new Lifetime(p, Math.Max(0, (p.StartUtc - origin).TotalSeconds),

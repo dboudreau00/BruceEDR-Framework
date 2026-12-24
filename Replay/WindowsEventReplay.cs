@@ -1,6 +1,7 @@
 using System.Diagnostics.Eventing.Reader;
 using System.Globalization;
 using System.IO.Compression;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Xml;
@@ -40,6 +41,12 @@ public sealed record WindowsEventImport
     public int InferredStops { get; init; }
 
     /// <summary>
+    /// Processes that ran before the recording began (or whose start it left out) and are known only because a process start names
+    /// them as its parent. Each is replayed as the live agent is told of a process that was already running: who it is, never scored.
+    /// </summary>
+    public int RunningParents { get; init; }
+
+    /// <summary>
     /// How far the export's own event times (TimeCreated, <c>@timestamp</c>) were found off Sysmon's UtcTime and taken off
     /// the events timed only by them; zero when they agree. See <see cref="WindowsEventReplay"/>.
     /// </summary>
@@ -62,6 +69,9 @@ public sealed record WindowsEventImport
         if (InferredStops > 0)
             lines.Add($"{InferredStops} process stop(s) inferred: a pid passed to another process (a new Sysmon ProcessGuid) " +
                       "and the recording has no stop for the first one");
+        if (RunningParents > 0)
+            lines.Add($"{RunningParents} parent process(es) that ran before the recording began, or whose start it left out, named by the process " +
+                      "starts they made: replayed as already running, never scored");
         if (ClockCorrection != TimeSpan.Zero)
             lines.Add($"the export's event times are {Hours(ClockCorrection)} off Sysmon's UtcTime; events timed only by them " +
                       "(such as Security events) were moved back by that much");
@@ -84,6 +94,8 @@ public sealed record WindowsEventImport
 /// otherwise the event's <c>TimeCreated</c>, or <c>@timestamp</c> in a JSON export), truncated to the millisecond.
 /// Events are put in time order, ties broken by channel, record id and position in the file, so the same file always
 /// replays in the same order and gives the same verdicts. Offset 0 is the first event.</para>
+/// <para>One replay is one computer and at most 30 days (<see cref="OneComputer"/>, <see cref="OneStretch"/>). What that leaves
+/// out is counted with the other skipped events.</para>
 /// </remarks>
 public static class WindowsEventReplay
 {
@@ -94,13 +106,22 @@ public static class WindowsEventReplay
     /// <summary>Most events read from one file. A larger recording is read up to here, with a warning.</summary>
     public const int MaxEvents = 1_000_000;
 
-    /// <summary>Largest file read out of a <c>.zip</c>, uncompressed. A bigger entry is refused, not read in part.</summary>
-    public const long MaxZipEntryBytes = 512L * 1024 * 1024;
+    /// <summary>
+    /// Most bytes unpacked from one <c>.zip</c>, all its files together: what was read is kept in memory, and a small archive can
+    /// hold any number of files that unpack to gigabytes. A file that does not fit in what is left is refused, not read in part.
+    /// </summary>
+    public const long MaxZipBytes = 512L * 1024 * 1024;
+
+    /// <summary>Longest JSON line read, in characters. A Windows event is 64 KB at most, so a longer line is not one.</summary>
+    private const int MaxJsonLine = 16 * 1024 * 1024;
 
     /// <summary>The detail of a stop that was inferred rather than recorded.</summary>
     public const string InferredStopDetail = "inferred: the pid passed to another process and the recording has no stop for this one";
 
     private const int MaxWarnings = 50;
+
+    /// <summary>How deep the elements inside one event may nest. Windows' own events use a handful of levels.</summary>
+    private const int MaxEventDepth = 32;
 
     private static readonly XmlReaderSettings XmlSettings = new()
     {
@@ -135,7 +156,7 @@ public static class WindowsEventReplay
                 if (Has(o, "kind") || Has(o, "meta") || Has(o, "#")) return false;
                 return EventIdOf(o) is not null;
             }
-            catch (JsonException) { return false; }
+            catch (Exception ex) when (IsBadJson(ex)) { return false; }
         }
         return false;
     }
@@ -248,7 +269,7 @@ public static class WindowsEventReplay
             while (!reader.EOF && c.Room())
             {
                 if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "Event")
-                    c.Add(XNode.ReadFrom(reader) as XElement);
+                    c.Add(ReadEvent(reader));
                 else
                     reader.Read();
             }
@@ -256,6 +277,51 @@ public static class WindowsEventReplay
         catch (XmlException ex)
         {
             c.Warn($"the XML could not be read past line {ex.LineNumber} ({ex.Message.Trim()}); the {c.Count} event(s) before it were read");
+        }
+    }
+
+    /// <summary>
+    /// The event the reader stands on, as a tree, with the reader moved past it. Not XNode.ReadFrom, which keeps any depth: the
+    /// text of a deep tree (XElement.Value) is gathered by a method that calls itself once per level, and a stack overflow ends the
+    /// whole process, the engine that monitors this PC included, with nothing to catch. A .zip of 1 KB was enough. This walks the
+    /// event with a loop and refuses it past <see cref="MaxEventDepth"/> levels, as any other XML that cannot be read.
+    /// </summary>
+    private static XElement ReadEvent(XmlReader reader)
+    {
+        int top = reader.Depth;
+        XElement? root = null, open = null;
+        while (true)
+        {
+            switch (reader.NodeType)
+            {
+                case XmlNodeType.Element:
+                {
+                    if (reader.Depth - top > MaxEventDepth)
+                    {
+                        var at = reader as IXmlLineInfo;
+                        throw new XmlException($"the elements of an event nest more than {MaxEventDepth} levels deep", null, at?.LineNumber ?? 0, at?.LinePosition ?? 0);
+                    }
+                    bool empty = reader.IsEmptyElement;
+                    // Names without their namespace: every lookup in an event is by local name.
+                    var element = new XElement(reader.LocalName);
+                    while (reader.MoveToNextAttribute())
+                        if (reader.Prefix.Length == 0 && reader.LocalName != "xmlns") element.Add(new XAttribute(reader.LocalName, reader.Value));
+                    root ??= element;
+                    open?.Add(element);
+                    if (!empty) open = element;
+                    break;
+                }
+                case XmlNodeType.EndElement:
+                    open = open?.Parent;
+                    break;
+                case XmlNodeType.Text:
+                case XmlNodeType.CDATA:
+                case XmlNodeType.SignificantWhitespace:
+                    open?.Add(new XText(reader.Value));   // a node each: joining them to one string again and again is quadratic
+                    break;
+            }
+            if (!reader.Read() && open is not null) throw new XmlException("the event ends before its last element is closed");
+            if (open is null) return root!;
         }
     }
 
@@ -288,10 +354,13 @@ public static class WindowsEventReplay
             try
             {
                 using var doc = JsonDocument.Parse(reader.ReadToEnd());
+                int n = 0;
                 foreach (var item in doc.RootElement.EnumerateArray())
                 {
                     if (!c.Room()) break;
-                    c.AddJson(item, where);
+                    n++;
+                    try { c.AddJson(item, where); }
+                    catch (Exception ex) when (IsBadJson(ex)) { c.Warn($"{where}event {n} of the JSON array could not be read ({ex.Message.Trim()}); skipped"); }
                 }
             }
             catch (JsonException ex) { c.Warn($"{where}the JSON array could not be read ({ex.Message.Trim()})"); }
@@ -300,9 +369,11 @@ public static class WindowsEventReplay
 
         int lineNo = 0;
         string? line;
-        while (c.Room() && (line = reader.ReadLine()) is not null)
+        var text = new StringBuilder();
+        while (c.Room() && (line = ReadLine(reader, text)) is not null)
         {
             lineNo++;
+            if (line.Length > MaxJsonLine) { c.Warn($"{where}line {lineNo} is longer than {MaxJsonLine / (1024 * 1024)} MB, which no event is; skipped"); continue; }
             line = line.Trim();
             if (line.Length == 0) continue;
             try
@@ -310,16 +381,42 @@ public static class WindowsEventReplay
                 using var doc = JsonDocument.Parse(line);
                 c.AddJson(doc.RootElement, where);
             }
-            catch (JsonException ex) { c.Warn($"{where}line {lineNo} is not valid JSON ({ex.Message.Trim()}); skipped"); }
+            catch (Exception ex) when (IsBadJson(ex)) { c.Warn($"{where}line {lineNo} is not valid JSON ({ex.Message.Trim()}); skipped"); }
         }
     }
 
     /// <summary>
-    /// Reads the JSON (and XML) files inside a <c>.zip</c> in memory, in name order, as one recording. Nothing is written
-    /// to disk. An entry larger than <see cref="MaxZipEntryBytes"/> is refused; an <c>.evtx</c> inside is reported, not read,
-    /// because Windows' reader needs a file on disk.
+    /// What reading one event's JSON can throw for its content. A text cut in the middle of an emoji holds half a surrogate pair:
+    /// the parser accepts it, and reading the value throws InvalidOperationException. It costs that event, not the recording.
     /// </summary>
-    public static WindowsEventImport LoadZip(string path)
+    private static bool IsBadJson(Exception ex) => ex is JsonException or InvalidOperationException;
+
+    /// <summary>
+    /// The next line, or null at the end. Of a line longer than <see cref="MaxJsonLine"/> one character more than that is kept, which
+    /// tells the caller, and the rest is read past: TextReader.ReadLine would hold all of it, a gigabyte from a 500 KB archive.
+    /// </summary>
+    private static string? ReadLine(StreamReader reader, StringBuilder line)
+    {
+        line.Clear();
+        int ch = reader.Read();
+        if (ch < 0) return null;
+        for (; ch >= 0 && ch != '\n'; ch = reader.Read())
+        {
+            if (ch == '\r' && reader.Peek() != '\n') break;   // a lone carriage return ends a line too
+            if (line.Length <= MaxJsonLine) line.Append((char)ch);
+        }
+        return line.ToString();
+    }
+
+    /// <summary>
+    /// Reads the JSON (and XML) files inside a <c>.zip</c> in memory, in name order, as one recording. Nothing is written
+    /// to disk. Files that together unpack to more than <see cref="MaxZipBytes"/> are refused; an <c>.evtx</c> inside is reported,
+    /// not read, because Windows' reader needs a file on disk.
+    /// </summary>
+    public static WindowsEventImport LoadZip(string path) => LoadZip(path, MaxZipBytes);
+
+    /// <param name="limit">Bytes to unpack at most; tests pass a small one.</param>
+    internal static WindowsEventImport LoadZip(string path, long limit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var c = new Collector();
@@ -335,6 +432,7 @@ public static class WindowsEventReplay
             using (zip)
             {
                 bool any = false;
+                var budget = new Budget(limit);
                 foreach (var entry in zip.Entries.OrderBy(e => e.FullName, StringComparer.Ordinal))
                 {
                     if (entry.FullName.EndsWith('/')) continue;   // a folder
@@ -346,22 +444,24 @@ public static class WindowsEventReplay
                             : $"'{entry.FullName}' in the .zip is not a JSON or XML recording; not read");
                         continue;
                     }
-                    if (entry.Length > MaxZipEntryBytes)
+                    if (entry.Length > budget.Left)
                     {
-                        c.Warn($"'{entry.FullName}' in the .zip is {entry.Length / (1024 * 1024)} MB unpacked, over the {MaxZipEntryBytes / (1024 * 1024)} MB BruceEDR reads from an archive; not read");
+                        c.Warn($"'{entry.FullName}' in the .zip is {entry.Length / (1024 * 1024)} MB unpacked, more than is left of the {limit / (1024 * 1024)} MB BruceEDR reads from one archive; not read");
                         continue;
                     }
                     any = true;
                     try
                     {
-                        // ZIP streams cannot rewind. Keep the same decompression limit on both passes.
+                        // ZIP streams cannot rewind, so an XML file is unpacked twice, under the same limit; the first look keeps
+                        // nothing, so what it used is given back.
                         bool legacy = false;
                         if (ext == ".xml")
                         {
-                            using var probe = new BoundedStream(entry.Open(), MaxZipEntryBytes);
+                            using var probe = new BoundedStream(entry.Open(), budget);
                             legacy = IsLegacyEventXml(probe);
+                            budget.Left += probe.Position;
                         }
-                        using var inner = new BoundedStream(entry.Open(), MaxZipEntryBytes);
+                        using var inner = new BoundedStream(entry.Open(), budget);
                         if (ext == ".xml") ReadXmlInto(inner, c, legacy);
                         else ReadJsonInto(inner, c, entry.FullName + ": ");
                     }
@@ -374,18 +474,27 @@ public static class WindowsEventReplay
         return Build(c, Path.GetFileNameWithoutExtension(path), "a .zip of Windows events");
     }
 
-    /// <summary>Stops a decompression stream that grows past the size its header promised.</summary>
+    /// <summary>The bytes one archive may still unpack.</summary>
+    private sealed class Budget
+    {
+        public Budget(long limit) => Limit = Left = limit;
+        public readonly long Limit;
+        public long Left;
+    }
+
+    /// <summary>Stops a decompression stream that grows past what is left of the archive's budget, whatever size its header promised.</summary>
     private sealed class BoundedStream : Stream
     {
         private readonly Stream _inner;
-        private readonly long _limit;
+        private readonly Budget _budget;
         private long _read;
-        public BoundedStream(Stream inner, long limit) { _inner = inner; _limit = limit; }
+        public BoundedStream(Stream inner, Budget budget) { _inner = inner; _budget = budget; }
         public override int Read(byte[] buffer, int offset, int count)
         {
             int n = _inner.Read(buffer, offset, count);
             _read += n;
-            if (_read > _limit) throw new InvalidDataException($"it unpacks to more than {_limit / (1024 * 1024)} MB");
+            _budget.Left -= n;
+            if (_budget.Left < 0) throw new InvalidDataException($"the archive unpacks to more than {_budget.Limit / (1024 * 1024)} MB");
             return n;
         }
         public override bool CanRead => true;
@@ -451,7 +560,9 @@ public static class WindowsEventReplay
             else _moreWarnings++;
         }
 
-        public void Skip(string reason) => Skipped[reason] = Skipped.GetValueOrDefault(reason) + 1;
+        public void Skip(string reason) => Skip(reason, 1);
+
+        public void Skip(string reason, int events) => Skipped[reason] = Skipped.GetValueOrDefault(reason) + events;
 
         public IReadOnlyList<string> AllWarnings()
             => _moreWarnings == 0 ? Warnings : Warnings.Append($"... and {_moreWarnings} more warning(s)").ToList();
@@ -461,15 +572,13 @@ public static class WindowsEventReplay
             try
             {
                 using var reader = XmlReader.Create(new StringReader(xml), XmlSettings);
-                reader.MoveToContent();
-                Add(XNode.ReadFrom(reader) as XElement);
+                if (reader.MoveToContent() == XmlNodeType.Element) Add(ReadEvent(reader));
             }
             catch (XmlException ex) { Warn($"an event's XML could not be read ({ex.Message.Trim()})"); }
         }
 
-        public void Add(XElement? ev)
+        public void Add(XElement ev)
         {
-            if (ev is null) return;
             var sys = Child(ev, "System");
             string idText = Child(sys, "EventID")?.Value.Trim() ?? "";
             if (!int.TryParse(idText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id))
@@ -573,16 +682,16 @@ public static class WindowsEventReplay
 
     private static WindowsEventImport Build(Collector c, string name, string sourceLabel)
     {
-        bool sysmonStarts = c.Events.Any(e => e.IsSysmon && e.Id == 1);
-        int eventsRead = c.Count;   // before the mapper adds its own skips to the same count
+        int eventsRead = c.Count;   // before the steps below add their own skips to the same count
+        var events = OneComputer(c);
 
-        TimeSpan skew = ExporterSkew(c.Events);
-        var timed = new List<(DateTime At, WinEvent E)>(c.Events.Count);
-        foreach (var e in c.Events)
+        TimeSpan skew = ExporterSkew(events);
+        var timed = new List<(DateTime At, WinEvent E)>(events.Count);
+        foreach (var e in events)
         {
             DateTime? sysmonTime = e.IsSysmon ? ParseSysmonTime(e.Get("UtcTime")) : null;
             DateTime? t = sysmonTime ?? (e.CreatedUtc is { } created ? created - skew : null);
-            if (t is null) { c.Warn($"{e.Where} says no time it happened; skipped"); continue; }
+            if (t is null) { c.Warn($"{e.Where} has no usable time; skipped"); continue; }
             timed.Add((Millisecond(t.Value), e));
         }
         timed.Sort((a, b) =>
@@ -592,6 +701,8 @@ public static class WindowsEventReplay
             if (x == 0) x = a.E.RecordId.CompareTo(b.E.RecordId);
             return x != 0 ? x : a.E.Index.CompareTo(b.E.Index);
         });
+        OneStretch(timed, c);
+        bool sysmonStarts = timed.Any(t => t.E.IsSysmon && t.E.Id == 1);
 
         // Every recorded start, looked up by Sysmon 10 in both directions of time: Sysmon can stamp the handles Windows hands
         // out while it creates a process a few milliseconds before the process creation event itself.
@@ -611,21 +722,16 @@ public static class WindowsEventReplay
         foreach (var (at, e) in timed) mapper.Map(e, at, signals);
 
         DateTime start = signals.Count == 0 ? TraceFormat.DefaultStartUtc : signals[0].TimestampUtc;
-        long maxMs = (long)TraceFormat.MaxOffset.TotalMilliseconds;
         var steps = new List<TraceStep>(signals.Count);
         long prev = 0;
-        bool clamped = false;
         foreach (var s in signals)
         {
             long ms = (s.TimestampUtc - start).Ticks / TimeSpan.TicksPerMillisecond;
-            if (ms > maxMs) { ms = maxMs; clamped = true; }
             if (ms < prev) ms = prev;
             prev = ms;
             var at = TimeSpan.FromMilliseconds(ms);
             steps.Add(new TraceStep(at, s with { TimestampUtc = start + at }));
         }
-        if (clamped)
-            c.Warn($"the recording is longer than {TraceFormat.MaxOffset.TotalDays:0} days; the events after that were placed at the {TraceFormat.MaxOffset.TotalDays:0}-day mark");
         if (steps.Count == 0)
             c.Warn(eventsRead == 0
                 ? "the file holds no Windows event BruceEDR could read"
@@ -647,9 +753,63 @@ public static class WindowsEventReplay
             Skipped = new SortedDictionary<string, int>(c.Skipped, StringComparer.Ordinal),
             Warnings = c.AllWarnings(),
             InferredStops = mapper.InferredStops,
+            RunningParents = mapper.RunningParents,
             ClockCorrection = skew,
             UsedWindows1252 = c.UsedWindows1252
         };
+    }
+
+    /// <summary>True for an event the mapper can turn into a signal, by its kind alone.</summary>
+    private static bool Replayable(WinEvent e)
+        => e.IsSysmon ? e.Id is 1 or 3 or 5 or 7 or (>= 10 and <= 14) or 22 or 23 or 26 : e.IsSecurity && e.Id == 4688;
+
+    /// <summary>
+    /// The events of one computer. A pid names a process only on the PC it ran on: a collected log or a dataset that holds several PCs
+    /// was replayed as one, and PowerShell on one PC was charged to the Word that had its parent's pid on another. The computer with
+    /// the most events BruceEDR replays is kept, a tie by name so the same file always gives the same replay; the others are counted.
+    /// </summary>
+    private static List<WinEvent> OneComputer(Collector c)
+    {
+        // LAB-PC and LAB-PC.example.test are one computer; 10.0.0.5 and 10.0.0.6 are two.
+        static string NameOf(WinEvent e) => IPAddress.TryParse(e.Computer, out _) ? e.Computer : e.Computer.Split('.')[0];
+
+        var computers = c.Events.Where(e => e.Computer.Length > 0).GroupBy(NameOf, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count(Replayable)).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase).ToList();
+        if (computers.Count < 2) return c.Events;
+
+        string kept = computers[0].Key;
+        var others = computers.Skip(1).Select(g => g.Key).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        string names = string.Join(", ", others.Take(5)) + (others.Count > 5 ? $" and {others.Count - 5} more" : "");
+        c.Skip($"an event of another computer ({names}): a replay plays one computer, here {kept}, because a pid names a process only there",
+               computers.Skip(1).Sum(g => g.Count()));
+        // An event that names no computer is not known to be another's.
+        return c.Events.Where(e => e.Computer.Length == 0 || string.Equals(NameOf(e), kept, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>With fewer events than this, a stretch of a long log is taken for events with a wrong date rather than a recording.</summary>
+    private const int FewEvents = 10;
+
+    /// <summary>
+    /// Leaves the events of one stretch of at most 30 days, the most a scenario holds. A whole Sysmon log can go back further (to the
+    /// snapshot a VM was put back to), and everything more than 30 days after its first event was put at the same instant: beacons
+    /// lost their rhythm, and all of it fell inside every time window. The newest stretch is kept, because the log is exported right
+    /// after what was recorded; one that holds only a few events (a clock that was wrong for a moment) is passed over for the next.
+    /// </summary>
+    private static void OneStretch(List<(DateTime At, WinEvent E)> timed, Collector c)
+    {
+        var at = timed.Where(t => Replayable(t.E)).Select(t => t.At).ToList();
+        if (at.Count == 0 || at[^1] - at[0] <= TraceFormat.MaxOffset) return;
+
+        int from = 0, to = 0, most = 0;
+        for (int last = at.Count - 1, first = last; last >= 0 && most < FewEvents; last--)
+        {
+            first = Math.Min(first, last);
+            while (first > 0 && at[last] - at[first - 1] <= TraceFormat.MaxOffset) first--;
+            if (last - first + 1 > most) (from, to, most) = (first, last, last - first + 1);
+        }
+        DateTime start = at[from], end = at[to];
+        int left = timed.RemoveAll(t => t.At < start || t.At > end);
+        c.Skip($"an event outside the part that is replayed ({start:yyyy-MM-dd} to {end:yyyy-MM-dd}): the recording covers more than {TraceFormat.MaxOffset.TotalDays:0} days, the most one replay does", left);
     }
 
     /// <summary>
@@ -686,11 +846,17 @@ public static class WindowsEventReplay
         if (string.IsNullOrWhiteSpace(s)) return null;
         if (DateTime.TryParseExact(s.Trim(), new[] { "yyyy-MM-dd HH:mm:ss.fff", "yyyy-MM-dd HH:mm:ss" }, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t))
-            return DateTime.SpecifyKind(t, DateTimeKind.Utc);
+            return Possible(t);
         return ParseIsoUtc(s);
     }
 
-    /// <summary>An ISO 8601 time such as TimeCreated's SystemTime, which carries up to nine fraction digits; UTC when no zone is given.</summary>
+    private static DateTime? Possible(DateTime t) => t.Year is >= 1990 and <= 2100 ? DateTime.SpecifyKind(t, DateTimeKind.Utc) : null;
+
+    /// <summary>
+    /// An ISO 8601 time such as TimeCreated's SystemTime, which carries up to nine fraction digits; UTC when no zone is given. Null
+    /// for a date no recording has (an empty date is written as the year 1 or 1601): it says nothing about when the event happened,
+    /// and one at the end of the calendar overflowed where the two clocks are compared.
+    /// </summary>
     internal static DateTime? ParseIsoUtc(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
@@ -703,7 +869,7 @@ public static class WindowsEventReplay
             if (end - dot - 1 > 7) s = s[..(dot + 8)] + s[end..];   // DateTime keeps seven
         }
         return DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t)
-            ? DateTime.SpecifyKind(t, DateTimeKind.Utc)
+            ? Possible(t)
             : null;
     }
 
@@ -712,7 +878,9 @@ public static class WindowsEventReplay
     /// <summary>
     /// Turns Windows events into the signals the live monitors produce, in the order they are given.
     /// <list type="bullet">
-    ///   <item><description>Sysmon 1 (process create): ProcessStart. ProcessId, ParentProcessId, Image, CommandLine, User.</description></item>
+    ///   <item><description>Sysmon 1 (process create): ProcessStart. ProcessId, ParentProcessId, Image, CommandLine, User. A parent
+    ///   the recording has not shown starting is named first, from ParentImage and ParentCommandLine, as a process that was already
+    ///   running (<see cref="ProcessRundown"/>).</description></item>
     ///   <item><description>Sysmon 3 (network connection), when Initiated is true: NetworkConnect to DestinationIp:DestinationPort.
     ///   An inbound connection is skipped: BruceEDR's network signal is a connection this machine opened.</description></item>
     ///   <item><description>Sysmon 5 (process terminated): ProcessStop.</description></item>
@@ -727,8 +895,8 @@ public static class WindowsEventReplay
     ///   A local or background name the live monitor ignores is skipped too.</description></item>
     ///   <item><description>Sysmon 23 and 26 (file delete): FileDelete of TargetFilename, detail <c>delete</c>.</description></item>
     ///   <item><description>Security 4688 (process creation): ProcessStart. NewProcessId and ProcessId are hexadecimal;
-    ///   NewProcessName, CommandLine (empty unless the policy that adds it is on). Skipped when the recording also has
-    ///   Sysmon process creation, which describes the same start.</description></item>
+    ///   NewProcessName, CommandLine (empty unless the policy that adds it is on), and the parent from ParentProcessName as for
+    ///   Sysmon 1. Skipped when the recording also has Sysmon process creation, which describes the same start.</description></item>
     /// </list>
     /// Pid identity: Sysmon names each process by ProcessGuid as well as pid. When an event's ProcessGuid differs from the
     /// one that last held its pid, and that one neither stopped nor was replaced by a recorded start, a ProcessStop is
@@ -743,7 +911,11 @@ public static class WindowsEventReplay
         private readonly Dictionary<int, string> _owner = new();
         // Every recorded start by pid: when, and its parent. For Sysmon 10's creation handles.
         private readonly IReadOnlyDictionary<int, List<(DateTime At, int Parent)>> _starts;
+        // The process the engine has been told of under each pid, by a recorded start or by a child that named it: its ProcessGuid,
+        // or "" when the event carried none.
+        private readonly Dictionary<int, string> _told = new();
         public int InferredStops;
+        public int RunningParents;
 
         private sealed class Proc
         {
@@ -780,6 +952,8 @@ public static class WindowsEventReplay
             string image = e.Get("NewProcessName");
             // A new process holds the pid; Security events carry no ProcessGuid, so whatever held it before is over.
             if (_owner.Remove(pid, out var held) && _procs.TryGetValue(held, out var old)) old.Stopped = true;
+            Running(parent, "", e.Get("ParentProcessName"), "", at, output);
+            _told[pid] = "";
             Emit(output, at, new Signal
             {
                 Kind = SignalKind.ProcessStart, Pid = pid, ParentPid = parent, ProcessName = FileName(image), ImagePath = image,
@@ -797,7 +971,8 @@ public static class WindowsEventReplay
                 {
                     if (!TryPid(e.Get("ProcessId"), out int pid)) { Missing(e, "ProcessId"); return; }
                     TryPid(e.Get("ParentProcessId"), out int parent);
-                    Started(e.Get("ProcessGuid"), pid, image);
+                    Running(parent, GuidOf(e, "ParentProcessGuid"), e.Get("ParentImage"), e.Get("ParentCommandLine"), at, output);
+                    Started(GuidOf(e, "ProcessGuid"), pid, image);
                     Emit(output, at, new Signal
                     {
                         Kind = SignalKind.ProcessStart, Pid = pid, ParentPid = parent, ProcessName = FileName(image), ImagePath = image,
@@ -808,7 +983,7 @@ public static class WindowsEventReplay
                 case 5:
                 {
                     if (!Actor(e, at, output, out int pid)) return;
-                    if (_procs.TryGetValue(e.Get("ProcessGuid"), out var me)) me.Stopped = true;
+                    if (_procs.TryGetValue(GuidOf(e, "ProcessGuid"), out var me)) me.Stopped = true;
                     Emit(output, at, new Signal { Kind = SignalKind.ProcessStop, Pid = pid, ProcessName = FileName(image), ImagePath = image });
                     return;
                 }
@@ -866,7 +1041,7 @@ public static class WindowsEventReplay
                         return;
                     }
                     string sourceImage = e.Get("SourceImage");
-                    Track(e.Get("SourceProcessGuid"), source, sourceImage, at, output);
+                    Track(GuidOf(e, "SourceProcessGuid"), source, sourceImage, at, output);
                     string targetName = FileName(e.Get("TargetImage")).ToLowerInvariant();
                     string rights = MonitorSupport.DescribeAccessMask(access);
                     Emit(output, at, new Signal
@@ -978,12 +1153,41 @@ public static class WindowsEventReplay
         private bool Actor(WinEvent e, DateTime at, List<Signal> output, out int pid)
         {
             if (!TryPid(e.Get("ProcessId"), out pid)) { Missing(e, "ProcessId"); return false; }
-            Track(e.Get("ProcessGuid"), pid, e.Get("Image"), at, output);
+            Track(GuidOf(e, "ProcessGuid"), pid, e.Get("Image"), at, output);
             return true;
+        }
+
+        /// <summary>A ProcessGuid, or "" when the event has none: Sysmon writes zeros for a process it could not look up, which names nobody.</summary>
+        private static string GuidOf(WinEvent e, string field)
+        {
+            string guid = e.Get(field);
+            return guid.Any(c => c is not ('0' or '-' or '{' or '}')) ? guid : "";
+        }
+
+        /// <summary>
+        /// The parent a start event names, told to the engine before the child when the recording does not hold that process's own
+        /// start: it ran before the recording began, or the config that recorded it left it out. The rules that read a parent saw
+        /// nothing there, so "Word starts PowerShell" was silent in every recording made while Word was open. The live agent is told of
+        /// a running process the same way (<see cref="ProcessRundown"/>): who it is, never scored.
+        /// </summary>
+        private void Running(int pid, string guid, string image, string commandLine, DateTime at, List<Signal> output)
+        {
+            if (pid <= 0 || Nullable(image) is null) return;
+            Track(guid, pid, image, at, output);   // the event says who holds the parent's pid now
+            if (_told.TryGetValue(pid, out var known) &&
+                (known.Length == 0 || guid.Length == 0 || string.Equals(known, guid, StringComparison.OrdinalIgnoreCase))) return;
+            _told[pid] = guid;
+            RunningParents++;
+            Emit(output, at, new Signal
+            {
+                Kind = SignalKind.ProcessStart, Detail = ProcessRundown.Detail, Pid = pid, ProcessName = FileName(image), ImagePath = image,
+                CommandLine = Nullable(commandLine) ?? ""
+            });
         }
 
         private void Started(string guid, int pid, string image)
         {
+            _told[pid] = guid;
             // The start tells the engine the pid has a new process; whatever held it before is over.
             if (_owner.TryGetValue(pid, out var held) && _procs.TryGetValue(held, out var old)) old.Stopped = true;
             if (guid.Length == 0) { _owner.Remove(pid); return; }

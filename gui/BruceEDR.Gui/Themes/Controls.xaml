@@ -74,6 +74,18 @@
         </Style.Triggers>
     </Style>
 
+    <!-- "Set up and start" while nothing monitors this PC. While the service or another engine does, Start would be refused, so the same
+         button only says "Set up" and is not drawn as the one lit action. -->
+    <Style x:Key="Btn.SetUp" TargetType="Button" BasedOn="{StaticResource Btn.Primary}">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding ServiceWatch.EngineElsewhere}" Value="True">
+                <Setter Property="Background" Value="{StaticResource Brush.Control}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource Brush.ControlLine}"/>
+                <Setter Property="Foreground" Value="{StaticResource Brush.Paper}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Secondary action: outlined on a filled well, primary text -->
     <Style x:Key="Btn.Secondary" TargetType="Button" BasedOn="{StaticResource Btn.Base}">
         <Setter Property="Background" Value="{StaticResource Brush.Control}"/>
@@ -1344,7 +1356,11 @@
                                 <Border.Effect>
                                     <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.5" Color="Black"/>
                                 </Border.Effect>
-                                <StackPanel IsItemsHost="True"/>
+                                <!-- Scrolls: a popup is cut at three quarters of the screen, and a long list lost its last lines there -->
+                                <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel IsItemsHost="True"/>
+                                </ScrollViewer>
                             </Border>
                         </Popup>
                     </Grid>

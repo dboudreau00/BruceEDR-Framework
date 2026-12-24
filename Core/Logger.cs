@@ -137,7 +137,7 @@ public sealed class Logger
     {
         var s = d.Snapshot;
         WriteLine(ConsoleColor.Yellow, $"[WARN] pid {s.Pid} {s.ProcessName} score={ScoreText(s)} :: {d.Trigger}");
-        Emit(ToEvent("WARN", d));
+        Emit(EventOf("WARN", d));
     }
 
     public void Quarantine(DetectionResult d)
@@ -153,13 +153,18 @@ public sealed class Logger
                 ResetColor();
             }
         }
-        Emit(ToEvent("QUARANTINE", d));
+        Emit(EventOf("QUARANTINE", d));
     }
 
     /// <summary>Longest command line an event carries, after redaction. A script host's can run to megabytes.</summary>
     internal const int MaxEventCommandLine = 4096;
-    /// <summary>Most rule ids an event lists.</summary>
+    /// <summary>Most rule ids, remote addresses and domains an event lists (of each).</summary>
     internal const int MaxEventRuleIds = 32;
+    /// <summary>
+    /// Most staged archives an event lists. A program that made thousands of empty archives first used to make its own verdict too large
+    /// for syslog, the companions and the desktop app, and pushed older incidents out of both logs. Containment works from the full list.
+    /// </summary>
+    internal const int MaxEventArchives = 50;
 
     /// <summary>
     /// What a detection tells every sink (the event log, syslog, webhook, audit, the GUI feed): enough for a SOC to pivot
@@ -170,6 +175,33 @@ public sealed class Logger
     /// <summary>The counted score, and the score the verdict used when a trusted-signer discount made them differ.</summary>
     internal static string ScoreText(ProfileSnapshot s)
         => s.TrustDiscount > 0 ? $"{s.Score} (verdict {s.VerdictScore}, after the trusted-signer discount of {s.TrustDiscount})" : s.Score.ToString();
+
+    /// <summary>
+    /// <see cref="ToEvent"/>, and when that fails, the verdict with what needs no reading of the program's own text. A verdict is
+    /// always written: what a program puts on its command line must not decide whether it is reported.
+    /// </summary>
+    private static BruceEvent EventOf(string level, DetectionResult d)
+    {
+        try { return ToEvent(level, d); }
+        catch (Exception ex)
+        {
+            var s = d.Snapshot;
+            return new BruceEvent
+            {
+                Level = level, Category = "detection", Pid = s.Pid, Process = s.ProcessName, Image = s.ImagePath, Score = s.Score,
+                Trigger = d.Trigger, Reasons = EventReasons(s), IncidentId = s.IncidentId, ParentPid = s.ParentPid,
+                Message = $"the rest of this event could not be prepared ({ex.GetType().Name})"
+            };
+        }
+    }
+
+    /// <summary>The reasons as they leave this PC: with the secrets a reason quotes removed, and file paths whole (the app reads them back).</summary>
+    private static string[] EventReasons(ProfileSnapshot s) => s.Reasons.Select(r =>
+    {
+        try { return IncidentDigest.Reason(r, s.CommandLine); }
+        // Never in clear when it could not be checked: the points and the rule's title stay, what it quoted does not.
+        catch (Exception) { return r.IndexOf(" [", StringComparison.Ordinal) is var at and >= 0 ? r[..at] : r; }
+    }).ToArray();
 
     internal static BruceEvent ToEvent(string level, DetectionResult d)
     {
@@ -183,8 +215,10 @@ public sealed class Logger
             Image = s.ImagePath,
             Score = s.Score,
             Trigger = d.Trigger,
-            Reasons = s.Reasons,
-            StagedArchives = s.StagedArchives,
+            Reasons = EventReasons(s),
+            StagedArchives = EventArchives(s.StagedArchives),
+            Message = s.StagedArchives.Count <= MaxEventArchives ? "" : FormattableString.Invariant(
+                $"{s.StagedArchives.Count:N0} staged archives; the first {MaxEventArchives / 2} and the last {MaxEventArchives / 2} are listed"),
             IncidentId = s.IncidentId,
             ParentPid = s.ParentPid,
             CommandLine = EventCommandLine(s.CommandLine),
@@ -192,16 +226,25 @@ public sealed class Logger
             Techniques = s.Techniques,
             RuleIds = s.ReasonLog.Select(r => r.RuleId).Where(id => !string.IsNullOrEmpty(id))
                                  .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxEventRuleIds).ToArray(),
+            RemoteEndpoints = s.RemoteEndpoints.Take(MaxEventRuleIds).ToArray(),
+            Domains = s.Domains.Take(MaxEventRuleIds).ToArray(),
             Sha256 = s.Sha256,
             ProcessStartUtc = s.StartSeen ? s.StartedUtc : null,
             TrustDiscount = s.Trusted ? s.TrustDiscount : null,
         };
     }
 
+    /// <summary>Both ends of a long list, so archives made only to fill it do not hide the one that came after them.</summary>
+    private static IReadOnlyList<string> EventArchives(IReadOnlyList<string> all)
+        => all.Count <= MaxEventArchives ? all : all.Take(MaxEventArchives / 2).Concat(all.TakeLast(MaxEventArchives / 2)).ToArray();
+
     /// <summary>The command line with secrets, user names, the machine name and long encoded runs removed, and capped.</summary>
     internal static string EventCommandLine(string? commandLine)
     {
-        string redacted = IncidentDigest.Redact(commandLine, redact: true);
+        string redacted;
+        try { redacted = IncidentDigest.Redact(commandLine, redact: true); }
+        // Never in clear when it could not be checked, and never a reason to lose the event.
+        catch (Exception ex) { return $"[not shown: it could not be checked for secrets ({ex.GetType().Name}); {commandLine?.Length ?? 0} characters]"; }
         return redacted.Length <= MaxEventCommandLine
             ? redacted
             : redacted[..MaxEventCommandLine] + $"...[cut, {redacted.Length} chars]";

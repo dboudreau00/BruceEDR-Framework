@@ -30,6 +30,30 @@ public class GuiConfigPagesTests
         new object[] { "ScoutView", "ViewModels/ScoutEditor/ScoutViewModel.cs" },
     };
 
+    [Fact]
+    public void A_long_drop_down_list_scrolls()
+    {
+        var host = XDocument.Parse(Gui("Themes", "Controls.xaml")).Descendants(Wpf + "Popup").Descendants(Wpf + "StackPanel")
+            .Single(e => (string?)e.Attribute("IsItemsHost") == "True");
+        Assert.Equal(Wpf + "ScrollViewer", host.Parent!.Name);
+        Assert.Equal("{TemplateBinding MaxDropDownHeight}", (string?)host.Parent.Attribute("MaxHeight"));
+    }
+
+    /// <summary>A horizontal stack gives its children unlimited width, so a wrapping line beside an icon is cut off instead.</summary>
+    [Theory]
+    [InlineData("IntegrationsView")]
+    [InlineData("WatchlistView")]
+    [InlineData("LearnView")]
+    public void No_wrapping_line_sits_in_a_horizontal_stack(string view)
+    {
+        var cut = XDocument.Parse(Gui("Views", view + ".xaml")).Descendants(Wpf + "TextBlock").Where(t =>
+            ((string?)t.Attribute("Text"))?.StartsWith("{Binding", StringComparison.Ordinal) == true
+            && (((string?)t.Attribute("Style"))?.Contains("Caption}") == true || (string?)t.Attribute("TextWrapping") == "Wrap"
+                || ((string?)t.Attribute("Style"))?.Contains("CertificateText") == true)
+            && t.Parent!.Name == Wpf + "StackPanel" && (string?)t.Parent.Attribute("Orientation") == "Horizontal");
+        Assert.Empty(cut.Select(t => (string?)t.Attribute("Text")));
+    }
+
     // ---------------------------------------------------------------- the wrapping row
     private static double[][] Widths(double width, double gap, params (double Basis, double Grow)[] items)
         => FlowLayout.Plan(items.Select(i => new FlowItem(i.Basis, i.Grow)).ToList(), width, gap)
@@ -197,7 +221,8 @@ public class GuiConfigPagesTests
         Assert.Contains("SelectedItem=\"{Binding Match, Mode=TwoWay}\"", xaml);
         Assert.Contains("SelectedItem=\"{Binding Action, Mode=TwoWay}\"", xaml);
         Assert.Contains("Text=\"{Binding Value, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}\"", xaml);
-        Assert.Contains("Text=\"{Binding Score, Mode=TwoWay}\"", xaml);
+        // Through PointsText, so Save can refuse text that is not a number instead of writing the old points.
+        Assert.Contains("Text=\"{Binding PointsText, Mode=TwoWay}\"", xaml);
         Assert.Contains("Text=\"{Binding Note, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}\"", xaml);
         Assert.Contains("IsChecked=\"{Binding Enabled}\"", xaml);
         Assert.Contains("IsChecked=\"{Binding AlertOnEveryHit}\"", xaml);

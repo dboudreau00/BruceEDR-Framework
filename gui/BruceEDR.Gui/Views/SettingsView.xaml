@@ -384,22 +384,22 @@
                                 <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,18">
                                     <TextBlock Text="WARN AT SCORE" Style="{StaticResource Field.Label}"/>
                                     <TextBox Style="{StaticResource Field.Number}" AutomationProperties.Name="Warn at score"
-                                             Text="{Binding WarnThreshold, ValidatesOnExceptions=True}"/>
+                                             Text="{Binding WarnThresholdText}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,18">
                                     <TextBlock Text="CONTAIN AT SCORE" Style="{StaticResource Field.Label}"/>
                                     <TextBox Style="{StaticResource Field.Number}" AutomationProperties.Name="Contain at score"
-                                             Text="{Binding QuarantineThreshold, ValidatesOnExceptions=True}"/>
+                                             Text="{Binding QuarantineThresholdText}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Row="1" Grid.Column="0">
                                     <TextBlock Text="TRUSTED-SIGNER DISCOUNT" Style="{StaticResource Field.Label}"/>
                                     <TextBox Style="{StaticResource Field.Number}" AutomationProperties.Name="Trusted-signer discount"
-                                             Text="{Binding TrustDiscount, ValidatesOnExceptions=True}"/>
+                                             Text="{Binding TrustDiscountText}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Row="1" Grid.Column="2">
                                     <TextBlock Text="CORRELATION WINDOW (SECONDS)" Style="{StaticResource Field.Label}"/>
                                     <TextBox Style="{StaticResource Field.Number}" AutomationProperties.Name="Correlation window in seconds"
-                                             Text="{Binding CorrelationWindowSeconds, ValidatesOnExceptions=True}"/>
+                                             Text="{Binding CorrelationWindowSecondsText}"/>
                                 </StackPanel>
                             </Grid>
                         </HeaderedContentControl>
@@ -522,7 +522,7 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Text="PORT" Style="{StaticResource Field.Label}"/>
-                                        <TextBox Style="{StaticResource Field.Number}" Text="{Binding Outputs.SyslogPort, ValidatesOnExceptions=True}"
+                                        <TextBox Style="{StaticResource Field.Number}" Text="{Binding Outputs.SyslogPortText}"
                                                  AutomationProperties.Name="Syslog port"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="4">

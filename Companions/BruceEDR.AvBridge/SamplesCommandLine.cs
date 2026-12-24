@@ -343,7 +343,8 @@ public static class SamplesCommandLine
         var t = config.Telemetry;
         var formatter = EventFormatters.Resolve(t.Format);
         bool native = string.Equals(formatter.Name, "native", StringComparison.OrdinalIgnoreCase);
-        string jsonl = Composition.ResolvePath(t.JsonlPath);
+        // The agent's log, so a relative path is beside BruceEDR.exe and not beside this program in companions\.
+        string jsonl = Path.Combine(BruceEDR.Scout.ScoutShared.InstallDirectory(), t.JsonlPath ?? "");
         try
         {
             JsonlSink.CheckWritable(jsonl);

@@ -484,7 +484,7 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse Style="{StaticResource FeedDot}" Margin="0,0,9,0"/>
                             <TextBlock Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Faint}" VerticalAlignment="Center">
-                                <Run Text="{Binding TotalEvents, Mode=OneWay}"/><Run Text=" events since monitoring started"/>
+                                <Run Text="{Binding TotalEvents, Mode=OneWay}"/><Run Text=" events "/><Run Text="{Binding Idle.EventsCounted, Mode=OneWay}"/>
                             </TextBlock>
                             <Border Style="{StaticResource Tag.Watch}" Margin="12,0,0,0"
                                     Visibility="{Binding IsPaused, Converter={StaticResource BoolToVis}}">

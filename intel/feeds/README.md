@@ -24,6 +24,9 @@ Everything after a `;` is a free-text label carried into the alert.
 
 - Domain entries match the domain **and every subdomain of it**. `evil.example` therefore
   matches `a.b.evil.example`. It does *not* match `notevil.example`.
+- Hash entries (SHA-256 or MD5) are compared with the file each program runs from.
+- `url:` entries are looked for in the command line of each program as it starts and in the scripts Windows hands over
+  through AMSI. BruceEDR does not read network traffic, so a program that keeps the address to itself is not matched.
 - CIDR entries are matched by byte-wise prefix comparison, for both IPv4 and IPv6.
 - Lookups are hash-set based, so a feed with a million entries costs the same per event as
   one with ten.

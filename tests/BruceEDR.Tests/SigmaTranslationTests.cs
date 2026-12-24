@@ -384,6 +384,45 @@ public class SigmaTranslationTests
     public void A_condition_that_does_not_translate_leaves_the_rule_out(string condition, string why)
         => Assert.Contains(why, SigmaText.LeftOut(Proc("sel:\n  CommandLine|contains: 'x'\ncondition: " + condition)));
 
+    [Fact]
+    public void A_condition_that_nests_too_deep_is_left_out_instead_of_overflowing_the_stack()
+    {
+        const string sel = "sel:\n  CommandLine|contains: 'x'\ncondition: ";
+        Assert.Contains("deeper than 64", SigmaText.LeftOut(Proc(sel + new string('(', 2000) + "sel" + new string(')', 2000))));
+        Assert.Contains("deeper than 64", SigmaText.LeftOut(Proc(sel + string.Concat(Enumerable.Repeat("not ", 60_000)) + "sel")));
+        Assert.True(SigmaText.Fires(SigmaText.Loaded(Proc(sel + new string('(', 10) + "not not sel" + new string(')', 10))), Cmd("x")));
+        // Beside each other is not inside each other: a long flat condition still loads.
+        Assert.True(SigmaText.Fires(SigmaText.Loaded(Proc(sel + string.Join(" or ", Enumerable.Repeat("(not not sel)", 100)))), Cmd("x")));
+    }
+
+    [Fact]
+    public void A_filter_on_the_folder_or_the_user_stays_silent_when_the_signal_does_not_carry_it()
+    {
+        var folder = SigmaText.Loaded(Proc("sel:\n  Image|endswith: '\\schtasks.exe'\nfilter:\n  Image|startswith: 'C:\\Windows\\System32\\'\ncondition: sel and not filter"));
+        Assert.False(SigmaText.Fires(folder, SigmaText.Start("schtasks.exe")));
+        Assert.False(SigmaText.Fires(folder, SigmaText.Start(@"C:\Windows\System32\schtasks.exe")));
+        Assert.True(SigmaText.Fires(folder, SigmaText.Start(@"C:\Users\a\AppData\Local\Temp\schtasks.exe")));
+        Assert.True(SigmaText.Fires(folder, SigmaText.Start(@"\\srv\share\schtasks.exe")));
+
+        var user = SigmaText.Loaded(Proc("sel:\n  CommandLine|contains: 'x'\nfilter:\n  User|contains: 'AUTHORI'\ncondition: sel and not filter"));
+        Assert.False(SigmaText.Fires(user, Cmd("x")));
+        Assert.False(SigmaText.Fires(user, Cmd("x") with { User = @"NT AUTHORITY\SYSTEM" }));
+        Assert.True(SigmaText.Fires(user, Cmd("x") with { User = @"CORP\amy" }));
+    }
+
+    [Theory]
+    [InlineData("contains: '\\CurrentControlSet\\Services\\'", @"HKLM\SYSTEM\ControlSet001\Services\Upd", "ImagePath", true)]
+    [InlineData("startswith: 'HKLM\\System\\CurrentControlSet\\Control\\Lsa'", @"HKLM\SYSTEM\ControlSet002\Control\Lsa", "RunAsPPL", true)]
+    [InlineData("endswith: '\\command\\(Default)'", @"HKU\S-1-5-21-1-2-3-1001\Software\Classes\ms-settings\shell\open\command", null, true)]
+    [InlineData("contains: '\\CurrentControlSet\\'", @"HKLM\SYSTEM\ControlSet001x\Services\Upd", "ImagePath", false)]
+    [InlineData("endswith: '\\(Default)'", @"HKLM\SOFTWARE\X", "Named", false)]
+    public void A_registry_rule_written_for_Sysmon_matches_the_key_as_the_live_monitor_names_it(string test, string key, string? value, bool fires)
+    {
+        var rule = SigmaText.Loaded(SigmaText.Rule("registry_set", $"sel:\n  TargetObject|{test}\ncondition: sel"));
+        var live = new Signal { Kind = SignalKind.RegistryWrite, Pid = 7, RegistryKey = value is null ? key : key + "\\" + value, RegistryValue = value, Detail = "set-value" };
+        Assert.Equal(fires, SigmaText.Fires(rule, live));
+    }
+
     // ------------------------------------------------------------------ fields per log source
 
     [Theory]

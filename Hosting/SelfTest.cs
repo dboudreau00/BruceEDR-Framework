@@ -56,17 +56,34 @@ public static class SelfTest
         w.WriteLine();
         failures += CheckScout(configFile, ResolveFile(null, Path.Combine("scout", "starter-rules.json")), w, allow);
 
+        // The folders the config names, where the command line names none: the agent reads those, not the shipped ones beside it.
+        BruceConfig? own = null;
+        try { if (configFile is not null) own = ConfigLoader.Load(configFile); }
+        catch { /* [1] has said why */ }
+        rulesPath ??= Configured(own?.Detection.RulesPath, "rules/detection", "detection.rulesPath", w, ref failures);
+        sigmaPath ??= Configured(own?.Detection.SigmaRulesPath, SigmaLoader.DefaultFolder, "detection.sigmaRulesPath", w, ref failures);
+        safeProcessesPath ??= Configured(own?.Response.SafeProcessesPath, "safe-processes", "response.safeProcessesPath", w, ref failures);
+
         w.WriteLine();
         var rulesDir = Resolve(rulesPath, "rules/detection");
         failures += CheckRules(rulesDir, w, allow);
 
         w.WriteLine();
-        var sigmaDir = Resolve(sigmaPath, SigmaLoader.DefaultFolder);
-        var sigma = sigmaDir is null ? null : SigmaLoader.LoadDirectory(sigmaDir);
-        failures += CheckSigma(sigmaPath, sigmaDir, sigma, w, allow);
+        SigmaLoadResult? sigma = null;
+        if (own is not null && string.IsNullOrWhiteSpace(sigmaPath) && string.IsNullOrWhiteSpace(own.Detection.SigmaRulesPath))
+            w.WriteLine("[2b] Sigma rules" + Environment.NewLine + "    switched off: detection.sigmaRulesPath is empty.");
+        else
+        {
+            var sigmaDir = Resolve(sigmaPath, SigmaLoader.DefaultFolder);
+            sigma = sigmaDir is null ? null : SigmaLoader.LoadDirectory(sigmaDir);
+            failures += CheckSigma(sigmaPath, sigmaDir, sigma, w, allow);
+        }
 
         w.WriteLine();
-        failures += CheckSafeProcesses(Resolve(safeProcessesPath, "safe-processes"), w, allow);
+        if (own is not null && safeProcessesPath is null && string.IsNullOrWhiteSpace(own.Response.SafeProcessesPath))
+            w.WriteLine("[3] Safe-process lists" + Environment.NewLine + "    switched off: response.safeProcessesPath is empty.");
+        else
+            failures += CheckSafeProcesses(Resolve(safeProcessesPath, "safe-processes"), w, allow);
 
         w.WriteLine();
         var scenarioDir = Resolve(scenariosPath, "Replay/scenarios");
@@ -98,7 +115,7 @@ public static class SelfTest
     /// warning as much as an error: this is the check that a shipped or an operator's file is clean, and a
     /// mistyped key that "only" warns is exactly what it exists to catch.
     /// </summary>
-    private static int CheckConfig(string? explicitPath, string? file, TextWriter w, bool allowEmpty)
+    internal static int CheckConfig(string? explicitPath, string? file, TextWriter w, bool allowEmpty)
     {
         w.WriteLine("[1] configuration");
         if (file is null)
@@ -132,9 +149,29 @@ public static class SelfTest
         foreach (var issue in cfg.Issues.Take(25))
             w.WriteLine($"      - {(issue.IsError ? "error" : "warning")}: {issue.Message}");
         if (cfg.Issues.Count > 25) w.WriteLine($"      ... and {cfg.Issues.Count - 25} more");
+        // What loads and is thrown away when the engine is built. Who can write the named files is not asked here.
+        var refused = PolicyRefusals.Of(cfg, AppContext.BaseDirectory, _ => true);
+        foreach (var (text, _) in refused) w.WriteLine("    FAIL: " + text);
         // The custom commands warning and the PowerOff override line say a switch the operator turned on is on: they are
         // repeated at every start on purpose, and they do not fail the check (an error would refuse every reload).
-        return cfg.Issues.Count(i => !IsScoutNotice(i));
+        return cfg.Issues.Count(i => !IsScoutNotice(i)) + refused.Count;
+    }
+
+    /// <summary>
+    /// The folder the config names, as the agent would resolve it, or null when it names the shipped one (or none), so that the
+    /// default is looked up as before.
+    /// </summary>
+    private static string? Configured(string? value, string shipped, string setting, TextWriter w, ref int failures)
+    {
+        if (string.IsNullOrWhiteSpace(value) ||
+            string.Equals(value.Replace('\\', '/').TrimEnd('/'), shipped.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)) return null;
+        if (PolicyRefusals.LeavesFolder(AppContext.BaseDirectory, value))
+        {
+            w.WriteLine();
+            w.WriteLine($"    FAIL: {setting} '{value}' resolves outside the agent directory, so the agent refuses it.");
+            failures++;
+        }
+        return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, value));
     }
 
     private static bool IsScoutNotice(ConfigIssue i)

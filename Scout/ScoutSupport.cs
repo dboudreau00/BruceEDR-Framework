@@ -86,6 +86,24 @@ public static class ScoutShared
         catch (Exception ex) { problem = $"{path}: {ex.GetType().Name}: {ex.Message}"; return Array.Empty<ScoutRuleConfig>(); }
     }
 
+    /// <summary>
+    /// The rules Scout runs for a config: its own, and the starter rules when <c>loadStarterRules</c> is on. A rule in the config wins over a
+    /// starter rule with the same id, as in the engine. Every program that counts or tests the rules asks here, so none leaves the starters out.
+    /// </summary>
+    public static ScoutConfig WithStarterRules(ScoutConfig scout, string installDirectory)
+    {
+        if (!scout.LoadStarterRules) return scout;
+        var rules = scout.Rules.ToList();
+        foreach (var s in LoadStarterRules(Path.Combine(installDirectory, "scout", "starter-rules.json"), out _))
+            if (!rules.Any(r => string.Equals(r.Id?.Trim(), s.Id?.Trim(), StringComparison.OrdinalIgnoreCase))) rules.Add(s);
+        return new ScoutConfig
+        {
+            Mode = scout.Mode, AllowHostActions = scout.AllowHostActions, AllowCustomCommands = scout.AllowCustomCommands,
+            CooldownSeconds = scout.CooldownSeconds, MaxHostActionRunsPerHour = scout.MaxHostActionRunsPerHour,
+            LoadStarterRules = true, Rules = rules.ToArray()
+        };
+    }
+
     /// <summary>The lockdown as the screens show it, from the state file; null when none is recorded.</summary>
     public static ScoutLockdown? LockdownOf(ScoutLockdownStore store, IReadOnlyList<string> drift)
     {
