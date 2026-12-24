@@ -411,7 +411,7 @@ public sealed class QuietFirstInstallTests
     {
         string tg = Alex + @"\AppData\Roaming\Telegram Desktop\Telegram.exe";
         var sim = new Sim(Neutral);
-        sim.Start(1000, 900, "telegram.exe", tg, Unsigned(false, tg));
+        sim.Start(1000, 900, "telegram.exe", tg, SignedUser("Telegram FZ-LLC", tg));   // as Telegram ships it; the name alone excuses nothing
         sim.Dns(1000, "api.telegram.org");
         Assert.Equal(0, PointsOf(sim, 1000, "webhook-messaging-c2"));
     }

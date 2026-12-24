@@ -151,7 +151,7 @@ public class GuiMonitorW3Tests
         string detail = Body(xaml, "<!-- Details / actions", "</UserControl>");
         foreach (var label in new[] { "Text=\"Signature\"", "Text=\"Parent\"", "Text=\"Started\"", "Text=\"Response\"", "PROCESS CONTROLS", "WHY IT FLAGGED", "FILE REPUTATION" })
             Assert.Contains(label, detail);
-        Assert.Contains("AutomationProperties.Name=\"Score used for the verdict\"", detail);
+        Assert.Contains("AutomationProperties.Name=\"{Binding Score, StringFormat='Score used for the verdict: {0}'}\"", detail);
     }
 
     // ------------------------------------------------------------------------------------------ Live events

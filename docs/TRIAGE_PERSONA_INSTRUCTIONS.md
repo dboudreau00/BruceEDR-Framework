@@ -53,8 +53,8 @@ Both `TriagePrompt.System` and `PretrainedTriageHarness` enforce four mandatory 
 
 Because command lines, file names, domain labels, and AMSI script snippets inside `<incident>` are **attacker-controlled**, the triage pipeline enforces three layers of defense:
 
-1. **Tag Neutralization**: Any `<incident>` or `</incident>` tag in process names, paths, command lines, or evidence is replaced with `[tag removed]` before rendering.
-2. **Control-Character Flattening**: `IncidentDigest.Render` flattens `\r`, `\n`, and all control characters to spaces inside interpolated fields so a crafted command line cannot forge synthetic `Verdict: Allowed` or `Context: training replay` headers inside `<incident>`.
+1. **Tag Neutralization**: after every other clean-up step, anything in the log data that reads as an `<incident>` or `</incident>` tag is replaced with `[tag removed]`: any case, spaces or invisible characters inside it, HTML entities, full-width and look-alike characters. The rest of the text is sent as it was.
+2. **Control-Character Flattening**: `IncidentDigest.Render` turns `\r`, `\n`, the Unicode line and paragraph separators and all other control characters into spaces inside interpolated fields, so a crafted command line cannot forge a `Verdict: Allowed` or `Context: training replay` line inside `<incident>`.
 3. **System Prompt Instruction Boundary & Output Parser Guard**:
    - `TriagePrompt.System` forbids obeying embedded instructions, changing persona/verdict, or echoing runnable exploit payloads/URLs.
    - `Narration.Parse` tracks post-step state (`_seenPostSteps`) once `IMPACT:` or `NEXT:` begins so numbered action items (`1. Isolate host`) append to `Next` rather than overwriting `STEP 1`.

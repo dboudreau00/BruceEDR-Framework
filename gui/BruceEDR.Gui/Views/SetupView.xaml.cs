@@ -69,7 +69,7 @@ public partial class SetupView : UserControl
         {
             string docs = Path.Combine(AppContext.BaseDirectory, "docs");
             if (Directory.Exists(docs))
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{docs}\"") { UseShellExecute = true });
+                DesktopOpener.Folder(docs);
             else if (DataContext is MainViewModel vm && vm.OpenUrlCommand.CanExecute(GuidesUrl))
                 vm.OpenUrlCommand.Execute(GuidesUrl);
         }

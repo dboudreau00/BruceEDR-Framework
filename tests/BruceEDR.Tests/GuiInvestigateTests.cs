@@ -482,6 +482,33 @@ public class GuiInvestigateTests
     }
 
     [Fact]
+    public void The_Process_Map_S_Time_Label_Follows_The_Run_And_The_Chosen_Moment_Stays()
+    {
+        string vm = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", "ProcessMapViewModel.cs"));
+        string onChanged = vm[vm.IndexOf("private void OnHubChanged()", StringComparison.Ordinal)..];
+        onChanged = onChanged[..onChanged.IndexOf("private bool _viewActive", StringComparison.Ordinal)];
+
+        // Raised at every refresh, not only when the slider is put back: the run grows under it.
+        Assert.Contains("        OnPropertyChanged(nameof(ScrubLabel));\r\n        if (!_viewActive)", onChanged.ReplaceLineEndings("\r\n"));
+        Assert.Contains("else if (!AtNow && _moment is { } held)", onChanged);
+    }
+
+    [Fact]
+    public void The_Activity_Chart_Counts_Again_After_The_Clock_Is_Set_Back()
+    {
+        var chart = new BruceEDR.Gui.ViewModels.ActivityTimeline();
+        var corrected = new DateTime(2026, 12, 24, 13, 30, 0, DateTimeKind.Utc);
+        chart.Record("INFO", corrected.AddHours(4));
+
+        chart.Snapshot(corrected);
+        for (int i = 0; i < 50; i++) chart.Record("QUARANTINE", corrected.AddSeconds(i * 0.01));
+        var buckets = chart.Snapshot(corrected.AddSeconds(1));
+
+        Assert.Equal(50, buckets.Sum(b => b.Total));
+        Assert.True(buckets[^1].StartLocal.ToUniversalTime() <= corrected.AddSeconds(1));
+    }
+
+    [Fact]
     public void The_File_Map_Keeps_Its_Filters_Its_Melted_Banner_And_Its_Path_Actions()
     {
         string xaml = View("FileMapView");

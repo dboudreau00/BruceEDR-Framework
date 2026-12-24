@@ -375,6 +375,7 @@ public static class ExceptionFile
     {
         if (DetectionExceptionList.Problem(entry, isAdminOnly) is { } why) return (false, "Not saved: " + why + ".", false);
         var onDisk = ConfigLoader.Load(configPath);
+        if (ConfigLoader.EditProblem(onDisk, configPath) is { } problem) return (false, "Not saved: " + problem, false);
         var list = (onDisk.Detection.Exceptions ?? Array.Empty<DetectionExceptionConfig>()).Where(e => e is not null).ToList();
         string rule = entry.Rule.Trim();
         if (list.Any(e => e.Enabled && Same(e, entry)))
@@ -388,7 +389,7 @@ public static class ExceptionFile
     /// <summary>Removes the first entry that names the same rule and program the same way. False when none does.</summary>
     public static bool Remove(string configPath, DetectionExceptionConfig entry)
     {
-        var onDisk = ConfigLoader.Load(configPath);
+        var onDisk = ConfigLoader.LoadToEdit(configPath);
         var list = (onDisk.Detection.Exceptions ?? Array.Empty<DetectionExceptionConfig>()).Where(e => e is not null).ToList();
         int at = list.FindIndex(e => Same(e, entry) && e.Enabled == entry.Enabled);
         if (at < 0) return false;

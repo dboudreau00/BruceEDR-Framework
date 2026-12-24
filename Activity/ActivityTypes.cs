@@ -180,6 +180,12 @@ public sealed record ActivitySnapshot
     public IReadOnlyList<SeriesPoint> Series { get; init; } = Array.Empty<SeriesPoint>();
     public IReadOnlyList<Destination> Destinations { get; init; } = Array.Empty<Destination>();
     public IReadOnlyList<Destination> Domains { get; init; } = Array.Empty<Destination>();
+    /// <summary>
+    /// How many different destinations and names there were; the two lists above hold only the busiest. More than the model's
+    /// table holds means it had to drop some. 0 in a file saved before this was kept: then the list is all there is to count.
+    /// </summary>
+    public int DestinationCount { get; init; }
+    public int DomainCount { get; init; }
     /// <summary>Signals seen per kind over the whole session, including what the caps dropped from the lists.</summary>
     public IReadOnlyList<long> Totals { get; init; } = Array.Empty<long>();
 

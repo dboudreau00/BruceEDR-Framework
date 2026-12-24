@@ -91,6 +91,8 @@ public sealed class SinkHealth
     private DateTime? _failingSinceUtc;
     private long _failures;
     private (int Waiting, long Lost)? _backlog;
+    // What had failed and been given up before this outage began: the message speaks of this one, the totals of the whole run.
+    private long _failuresBefore, _lostBefore;
 
     public SinkHealth(string name) => Name = name;
 
@@ -117,8 +119,8 @@ public sealed class SinkHealth
 
     // A log keeps what it could not write and tries again, so it says how many wait and how many were given up.
     private string Count() => _backlog is { } b
-        ? (b.Waiting > 0 ? $"{b.Waiting} event(s) waiting, " : "") + $"{Math.Max(b.Lost, b.Waiting > 0 ? 0 : Failures)} event(s) lost"
-        : $"{Failures} event(s) lost";
+        ? (b.Waiting > 0 ? $"{b.Waiting} event(s) waiting, " : "") + $"{Math.Max(b.Lost - _lostBefore, b.Waiting > 0 ? 0 : Failures - _failuresBefore)} event(s) lost"
+        : $"{Failures - _failuresBefore} event(s) lost";
 
     public void Ok()
     {
@@ -139,14 +141,16 @@ public sealed class SinkHealth
     /// <param name="counts">False for a repeated try, which is not another event that failed.</param>
     internal void Fail(string error, int waiting, long lost, bool counts) => Fail(error, (waiting, lost), counts);
 
-    private void Fail(string error, (int, long)? backlog, bool counts)
+    private void Fail(string error, (int Waiting, long Lost)? backlog, bool counts)
     {
-        if (counts) Interlocked.Increment(ref _failures);
         bool started;
         lock (_gate)
         {
-            _backlog = backlog;
             started = !_failing;
+            // A backlog's count is the total its log or queue keeps; the first failure of an outage has lost nothing yet.
+            if (started) (_failuresBefore, _lostBefore) = (Failures, backlog?.Lost ?? Failures);
+            if (counts) Interlocked.Increment(ref _failures);
+            _backlog = backlog;
             _failing = true;
             _lastError = error;
             if (started) _failingSinceUtc = DateTime.UtcNow;
@@ -519,6 +523,17 @@ public abstract class AsyncSinkBase : IEventSink, IHasSinkHealth
     }
 }
 
+/// <summary>What a check of the audit chain found. Only <see cref="Intact"/> is good news; the other two must never look like it, or like each other.</summary>
+public enum AuditState
+{
+    /// <summary>The whole chain was read and every record is as it was written.</summary>
+    Intact,
+    /// <summary>Something is missing or was changed.</summary>
+    Broken,
+    /// <summary>The log could not be read, so nothing is known.</summary>
+    NotChecked
+}
+
 /// <summary>
 /// Tamper-EVIDENT audit log. Each record's Hash is an HMAC-SHA256, keyed by a
 /// per-install secret, over (prevHash || seq || timeUtc || canonical-event), forming a
@@ -561,6 +576,8 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     // for good; the tail is cut back to this length before anything else is written.
     private long _validLength;
     private bool _tornTail;
+    // The last record is whole and only its line break is missing: it is closed by the next record, not cut off.
+    private bool _openLine;
     private volatile bool _closed;
     private readonly string _anchorPath;
     private readonly byte[] _key;
@@ -591,6 +608,12 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     /// here on would only finish the job the attacker started.
     /// </summary>
     public string? IntegrityWarning { get; }
+
+    /// <summary>
+    /// What was put right in the last line at the start, or null: a crash in the middle of a write leaves half a record, which was never
+    /// committed. The host logs it, so the repair itself is a record of the chain.
+    /// </summary>
+    public string? RecoveryNote { get; }
 
     /// <summary>
     /// The trigger of the record that opens a rolled-over audit file (<see cref="LogRotation"/>): it carries the chain on from the last
@@ -640,7 +663,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             _anchorHash = "";
         }
 
-        var recovered = RecoverTail(path);
+        var recovered = RecoverTail(path, _key);
         // A file that was just rolled over and is still empty, or not there yet (a stop between the rename and the next record),
         // continues the chain of the file before it, which ends with whole records: the next record written opens with the one that
         // carries the chain on. Read only; the rolled-over file is never changed.
@@ -648,7 +671,13 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             LastRecord(LogRotation.Numbered(path, 1)) is { } before)
             recovered = recovered with { Seq = before.Seq + 1, PrevHash = before.Hash };
         (_seq, _prevHash) = (recovered.Seq, recovered.PrevHash);
-        try { _validLength = File.Exists(path) ? new FileInfo(path).Length : 0; } catch { _validLength = 0; }
+        (_validLength, _tornTail, _openLine) = (recovered.ValidLength, recovered.TailToCut, recovered.OpenLine);
+        if (recovered.HalfRecordBytes > 0)
+            RecoveryNote = $"the audit log '{path}' ended in an incomplete record of {recovered.HalfRecordBytes} byte(s) after record {recovered.Seq - 1}, " +
+                           "which an interrupted write leaves behind. It was never part of the chain and " +
+                           (recovered.TailToCut ? "is cut off before the next record is written." : "was cut off.");
+        else if (recovered.OpenLine)
+            RecoveryNote = $"the last record of the audit log '{path}' (record {recovered.Seq - 1}) is whole and only its line break was missing; the next record closes the line.";
 
         // _seq is the NEXT seq to write, so the last committed record is _seq - 1.
         long lastSeq = _seq - 1;
@@ -668,15 +697,16 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         else if (anchorPresent && _anchorSeq < 0)
         {
             warning = $"audit head anchor '{_anchorPath}' exists but failed its MAC check; it was corrupted, " +
-                      "rewritten, or written under a different key. Truncation before this point cannot be proven.";
+                      "rewritten, or written under a different key. Truncation before this point cannot be proven. " +
+                      "No replacement anchor will be written until an administrator acknowledges it: " + AcknowledgeHint;
             _anchorLocked = true;
         }
         else if (!anchorPresent && lastSeq >= 0)
         {
             warning = $"audit head anchor '{_anchorPath}' is MISSING but the chain at '{path}' has {lastSeq + 1} " +
                       "committed record(s). Deleting the anchor is how a tail truncation is hidden, so this is " +
-                      "treated as an integrity failure: no replacement anchor will be written until an operator " +
-                      "acknowledges it (console: 'audit ack').";
+                      "treated as an integrity failure: no replacement anchor will be written until an administrator " +
+                      "acknowledges it: " + AcknowledgeHint;
             _anchorLocked = true;
         }
 
@@ -697,6 +727,8 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
                            "will not verify until it is repaired.";
             warning = warning is null ? stuck : stuck + " " + warning;
         }
+
+        if (_anchorLocked) _requestTimer = new Timer(_ => TakeAcknowledgement(), null, RequestEvery, RequestEvery);
 
         IntegrityWarning = warning;
         if (warning is not null)
@@ -736,7 +768,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
                 // Rolled over on this thread, under this lock, between two whole records. The size is the file's whole records and
                 // this one (its frame adds the sequence, the time and two hashes to the event).
                 if (_roller.Rotation.Enabled && _roller.RollIfDue(_path, _validLength, Encoding.UTF8.GetByteCount(canonical) + 256))
-                    _validLength = 0;
+                    (_validLength, _openLine) = (0, false);
                 // A new file part-way through the chain opens with the record that carries it on.
                 if (_validLength == 0 && _seq > 0)
                     Commit(new BruceEvent
@@ -774,10 +806,11 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             Hash = mac,
             Event = e
         };
-        string text = JsonSerializer.Serialize(record, Json.Compact) + Environment.NewLine;
+        string text = (_openLine ? Environment.NewLine : "") + JsonSerializer.Serialize(record, Json.Compact) + Environment.NewLine;
         PrivateLog.CreateMissing(_path);
         File.AppendAllText(_path, text);
         _validLength += Encoding.UTF8.GetByteCount(text);
+        _openLine = false;
         _prevHash = mac;
         _seq++;
         WriteAnchor(record.Seq, mac);   // best-effort truncation anchor
@@ -791,7 +824,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     {
         // Nothing reached the disk of a file that is not there (a write into a file that had just rolled over).
         if (!File.Exists(_path)) { _tornTail = false; return; }
-        using (var fs = new FileStream(_path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+        using (var fs = new FileStream(_path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
         {
             // Never extend: a file SHORTER than expected was truncated by someone else, and
             // that is evidence for Verify and the anchor, not something to paper over.
@@ -812,6 +845,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         {
             if (_closed) return;
             _closed = true;
+            _requestTimer?.Dispose();
             if (!entered) return;
             if (_waiting.Count > 0) WriteWaiting(counts: false);
             _waiting.Dispose();
@@ -819,26 +853,81 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         finally { if (entered) Monitor.Exit(_gate); }
     }
 
-    /// <summary>Recomputes the chain and returns true only if every link is intact AND the
-    /// on-disk chain reaches (or exceeds) the keyed head anchor. Loads the key + anchor from
-    /// sibling files next to <paramref name="path"/>. A chain that rolled over runs through the
-    /// numbered files kept (audit.N.log, the oldest, to audit.1.log) and then the file itself:
-    /// each later file must open with the record that carries the chain on from the one before
-    /// (<see cref="ContinuedTrigger"/>), and only the oldest one kept may start part-way through.</summary>
-    public static bool Verify(string path, out string error)
+    /// <summary>True only when <see cref="Check"/> read the whole chain and found it intact. <paramref name="error"/> says why not, or a note.</summary>
+    public static bool Verify(string path, out string error) => Check(path, out error) == AuditState.Intact;
+
+    /// <summary>
+    /// Recomputes the chain. <see cref="AuditState.Intact"/> only if every link is intact AND the on-disk chain reaches (or exceeds) the
+    /// keyed head anchor. Loads the key + anchor from sibling files next to <paramref name="path"/>. A chain that rolled over runs through
+    /// the numbered files kept (audit.N.log, the oldest, to audit.1.log) and then the file itself: each later file must open with the
+    /// record that carries the chain on from the one before (<see cref="ContinuedTrigger"/>), and only the oldest one kept may start
+    /// part-way through.
+    /// A no is asked again, twice at most, when the files changed meanwhile or could not be read: the check may have met a write or a
+    /// roll-over of an intact log. A record whose MAC is wrong is final at once.
+    /// </summary>
+    public static AuditState Check(string path, out string note)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            string before = Stamp(path);
+            var state = CheckOnce(path, out note, out bool final);
+            if (final || attempt == 3 || (state == AuditState.Intact && note.Length == 0)) return state;
+            Thread.Sleep(50);
+            if (state != AuditState.NotChecked && Stamp(path) == before) return state;
+        }
+    }
+
+    /// <summary>Size and write time of every file of the chain: the same twice means nothing was written or rolled over in between.</summary>
+    private static string Stamp(string path)
+    {
+        var text = new StringBuilder();
+        for (int n = -1; n <= LogRotation.MaxKeep + 1; n++)
+        {
+            try
+            {
+                var file = new FileInfo(n < 0 ? path + ".anchor" : n == 0 ? path : LogRotation.Numbered(path, n));
+                text.Append(file.Exists ? $"{file.Length}@{file.LastWriteTimeUtc.Ticks}|" : "|");
+            }
+            catch { text.Append("?|"); }
+        }
+        return text.ToString();
+    }
+
+    private static AuditState CheckOnce(string path, out string error, out bool final)
     {
         error = "";
+        final = false;
+        var open = new List<FileStream>();
         try
         {
+            // The anchor first: it says how far the chain had come before the files are opened, so what is written meanwhile only adds to it.
+            var anchor = ReadAnchorFile(path + ".anchor", out string anchorText);
+
             var rolled = LogRotation.RolledFiles(path, out string? missing);
-            if (missing is not null) { error = $"the rolled-over file {Path.GetFileName(missing)} is missing, so the chain has a hole"; return false; }
+            // A roll-over renames the files one after the other, so for a moment one number is free. A file that was taken away stays away.
+            for (int look = 0; missing is not null && look < 20; look++)
+            {
+                Thread.Sleep(20);
+                rolled = LogRotation.RolledFiles(path, out missing);
+            }
+            if (missing is not null) { error = $"the rolled-over file {Path.GetFileName(missing)} is missing, so the chain has a hole"; return AuditState.Broken; }
             var files = rolled.Reverse().ToList();
             if (File.Exists(path)) files.Add(path);
-            if (files.Count == 0) { error = "file not found"; return false; }
+            if (files.Count == 0)
+            {
+                error = "file not found";
+                // Its anchor or key without the log: there was one, and it was taken away.
+                if (anchor != AnchorFile.Missing || File.Exists(path + ".key")) return AuditState.Broken;
+                error = "there is no audit log at " + path + " (file not found)";
+                return AuditState.NotChecked;
+            }
 
             byte[] key;
             try { key = LoadKey(path + ".key"); }
-            catch { error = "audit key missing or unreadable; cannot verify integrity"; return false; }
+            catch (Exception ex) when (IsNoAnswer(ex)) { error = "the audit key could not be read, so nothing was checked: " + ex.Message; return AuditState.NotChecked; }
+            catch { error = "audit key missing or damaged; cannot verify integrity"; return AuditState.Broken; }
+
+            foreach (var file in files) open.Add(OpenShared(file));
 
             string prev = Genesis;
             long expectedSeq = 0;
@@ -853,14 +942,13 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
             for (int f = 0; f < files.Count; f++)
             {
                 bool opening = true;
-                foreach (var line in Lines(files[f]))
+                var lines = new LogLines(open[f], open[f].Length);
+                while (lines.Next())
                 {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    if (tornAt is { } torn) { error = $"unparsable record at seq {torn}"; return false; }
-                    AuditRecord? rec;
-                    try { rec = JsonSerializer.Deserialize<AuditRecord>(line); }
-                    catch { tornAt = expectedSeq; continue; }
-                    if (rec is null) { tornAt = expectedSeq; continue; }
+                    var bytes = Trimmed(lines.Line);
+                    if (bytes.IsEmpty) continue;
+                    if (tornAt is { } torn) { error = $"unparsable record at seq {torn}"; return AuditState.Broken; }
+                    if (Parse(bytes) is not { } rec) { tornAt = expectedSeq; continue; }
 
                     if (opening)
                     {
@@ -873,7 +961,7 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
                             if (rolled.Count == 0)
                             {
                                 error = $"{Path.GetFileName(files[f])} carries the chain on from {Path.GetFileName(LogRotation.Numbered(path, 1))}, which is missing";
-                                return false;
+                                return AuditState.Broken;
                             }
                             // The oldest file kept: the files before it were rolled away. Its opening record is checked by its MAC.
                             prev = rec.PrevHash;
@@ -882,15 +970,13 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
                         else if (f > 0 && !carriesOn)
                         {
                             error = $"{Path.GetFileName(files[f])} does not open with the record that carries the chain on from the file before it";
-                            return false;
+                            return AuditState.Broken;
                         }
                     }
-                    if (rec.Seq != expectedSeq) { error = $"seq gap: expected {expectedSeq}, got {rec.Seq}"; return false; }
-                    if (rec.PrevHash != prev) { error = $"broken link at seq {rec.Seq}"; return false; }
+                    if (rec.Seq != expectedSeq) { error = $"seq gap: expected {expectedSeq}, got {rec.Seq}"; return AuditState.Broken; }
+                    if (rec.PrevHash != prev) { error = $"broken link at seq {rec.Seq}"; return AuditState.Broken; }
 
-                    string canonical = Json.Event(rec.Event);
-                    string mac = MacHex(key, ChainInput(rec.PrevHash, rec.Seq, rec.TimeUtc, canonical));
-                    if (!HexEquals(mac, rec.Hash)) { error = $"tampered record at seq {rec.Seq}"; return false; }
+                    if (!MacFits(rec, key)) { error = $"tampered record at seq {rec.Seq}"; final = true; return AuditState.Broken; }
 
                     prev = rec.Hash;
                     lastHash = rec.Hash;
@@ -900,49 +986,150 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
                 }
             }
 
-            if (count == 0) { error = "audit log is present but empty (all records removed)"; return false; }
+            if (count == 0) { error = "audit log is present but empty (all records removed)"; return AuditState.Broken; }
 
             // Truncation / deletion check against the keyed head anchor.
-            if (!TryReadAnchor(path + ".anchor", key, out long anchorSeq, out string anchorHash))
+            if (anchor == AnchorFile.Unreadable)
             {
-                error = "head anchor missing or invalid (possible truncation/deletion)";
-                return false;
+                error = "every record is in order, but the head anchor could not be read, so records missing from the end would not be noticed";
+                return AuditState.NotChecked;
+            }
+            if (anchor == AnchorFile.Missing || !TryParseAnchor(anchorText, key, out long anchorSeq, out string anchorHash))
+            {
+                error = "head anchor missing or invalid (possible truncation/deletion). If you know why, an administrator can acknowledge it: " + AcknowledgeHint;
+                return AuditState.Broken;
             }
             if (lastSeq < anchorSeq)
             {
                 error = $"tail truncated: chain ends at seq {lastSeq} but anchor expects seq {anchorSeq}";
-                return false;
+                return AuditState.Broken;
             }
             if (lastSeq == anchorSeq && !HexEquals(lastHash, anchorHash))
             {
                 error = $"head hash mismatch at seq {lastSeq}";
-                return false;
+                return AuditState.Broken;
             }
             // lastSeq > anchorSeq is tolerated: a concurrent Emit appended records after the
             // anchor was last written; each is HMAC-verified above, so it is not forged.
             if (tornAt is { } incomplete)
                 error = $"the last line (seq {incomplete}) is an incomplete write, for example from a full disk or a " +
                         "crash, and was not counted; this is not tampering, the head anchor confirms every committed record";
-            return true;
+            return AuditState.Intact;
         }
-        catch (Exception ex) { error = ex.Message; return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = "the audit log could not be read, so it was not checked: " + ex.Message;
+            return AuditState.NotChecked;
+        }
+        // It was read, and what it holds broke the check: this log writes nothing that does.
+        catch (Exception ex) { error = $"the audit log holds something that is no record of it ({ex.GetType().Name}: {ex.Message})"; return AuditState.Broken; }
+        finally { foreach (var file in open) file.Dispose(); }
     }
 
-    /// <summary>
-    /// The lines of a log that may be written to meanwhile. File.ReadLines lets nobody write while it reads, so checking the chain
-    /// kept every event of that time out of it.
-    /// </summary>
-    private static IEnumerable<string> Lines(string path)
+    /// <summary>Windows gave no answer about a file that may well be there: held by another program, or access denied.</summary>
+    private static bool IsNoAnswer(Exception ex)
+        => ex is UnauthorizedAccessException || (ex is IOException and not FileNotFoundException and not DirectoryNotFoundException);
+
+    /// <summary>Opened so that the writer can go on writing, renaming and replacing meanwhile.</summary>
+    private static FileStream OpenShared(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+
+    private static ReadOnlySpan<byte> Trimmed(ReadOnlySpan<byte> line) => line.Trim(" \t\r\n"u8);
+
+    /// <summary>The record on a line, or null when it is none: also one whose hash, link or event is null, which this log never writes.</summary>
+    private static AuditRecord? Parse(ReadOnlySpan<byte> line)
     {
-        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-        while (reader.ReadLine() is { } line) yield return line;
+        try
+        {
+            var rec = JsonSerializer.Deserialize<AuditRecord>(Encoding.UTF8.GetString(line));
+            // The JSON decides what these hold, whatever the class says.
+            return rec is { Hash: not null, PrevHash: not null, Event: not null } ? rec : null;
+        }
+        catch { return null; }
     }
+
+    /// <summary>Whether the key's holder wrote this record as it is. A record that cannot even be put into its canonical form was not.</summary>
+    private static bool MacFits(AuditRecord rec, byte[] key)
+    {
+        try { return HexEquals(MacOf(rec, key), rec.Hash); }
+        catch { return false; }
+    }
+
+    private static string MacOf(AuditRecord rec, byte[] key) => MacHex(key, ChainInput(rec.PrevHash, rec.Seq, rec.TimeUtc, Json.Event(rec.Event)));
 
     // Bytes covered by the per-record MAC. TimeUtc is included so a logged timestamp
     // cannot be altered without breaking the MAC; Seq binds position defence-in-depth.
     private static string ChainInput(string prevHash, long seq, DateTime timeUtc, string canonical)
         => prevHash + "|" + seq.ToString(CultureInfo.InvariantCulture) + "|" +
            timeUtc.ToString("O", CultureInfo.InvariantCulture) + "|" + canonical;
+
+    /// <summary>What an administrator runs to accept a lost or damaged anchor.</summary>
+    internal const string AcknowledgeHint = "run BruceEDR.exe --audit-ack from an administrator prompt.";
+
+    /// <summary>The trigger of the record that says an administrator accepted a lost or damaged anchor.</summary>
+    public const string AcknowledgedTrigger = "audit anchor acknowledged";
+
+    private static readonly TimeSpan RequestEvery = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RequestAge = TimeSpan.FromMinutes(10);
+    private readonly Timer? _requestTimer;
+
+    /// <summary>
+    /// Operator acknowledgement of a missing/corrupt anchor: re-anchors the chain at its
+    /// current head, and records that. Until this is called the loss stays visible on every restart.
+    /// </summary>
+    public void AcknowledgeIntegrityWarning()
+    {
+        lock (_gate)
+        {
+            if (_closed) return;
+            _requestTimer?.Dispose();
+            bool wasLocked = _anchorLocked;
+            _anchorLocked = false;
+            _anchorSeq = -1;   // allow the write even though the old anchor may have been higher
+            if (_seq > 0) WriteAnchor(_seq - 1, _prevHash);
+            if (!wasLocked) return;
+            Emit(new BruceEvent
+            {
+                Level = "WARN", Category = "system", Trigger = AcknowledgedTrigger,
+                Message = $"an administrator acknowledged that the audit log's head anchor was missing or damaged. The chain is anchored again after record {_seq - 1}; " +
+                          "records removed from the end before this point would not be noticed"
+            });
+        }
+    }
+
+    /// <summary>Where <see cref="RequestAcknowledgement"/> leaves its request for the engine that writes the log.</summary>
+    internal static string RequestPath(string path) => path + ".ack";
+
+    /// <summary>
+    /// Asks the engine that is writing <paramref name="path"/> now to accept the lost anchor. The request carries a MAC under the audit
+    /// key, which only SYSTEM and Administrators can read: whoever can write one is an administrator already. It is good for ten minutes.
+    /// </summary>
+    internal static void RequestAcknowledgement(string path)
+    {
+        byte[] key = LoadKey(path + ".key");
+        long ticks = DateTime.UtcNow.Ticks;
+        var request = new AnchorRecord { Seq = ticks, Hash = "", Mac = MacHex(key, RequestInput(ticks)) };
+        File.Delete(RequestPath(path));
+        BruceEDR.Security.SecretFiles.CreateProtected(RequestPath(path), Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request, Json.Compact)));
+    }
+
+    private static string RequestInput(long ticks) => "acknowledge|" + ticks.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Takes a request left by <c>--audit-ack</c>. Looked for only while the anchor is locked, which is the rare case.</summary>
+    internal void TakeAcknowledgement()
+    {
+        try
+        {
+            lock (_gate) if (_closed || !_anchorLocked) return;
+            string file = RequestPath(_path);
+            if (!File.Exists(file)) return;
+            var request = JsonSerializer.Deserialize<AnchorRecord>(File.ReadAllText(file));
+            File.Delete(file);   // once, whatever it holds; one that cannot be taken away is not honoured
+            if (request is null || !HexEquals(MacHex(_key, RequestInput(request.Seq)), request.Mac)) return;
+            if ((DateTime.UtcNow - new DateTime(request.Seq, DateTimeKind.Utc)).Duration() > RequestAge) return;
+            AcknowledgeIntegrityWarning();
+        }
+        catch { /* half written, or held: the next look takes it */ }
+    }
 
     /// <summary>
     /// Commits the new head to the anchor sidecar. MONOTONIC BY CONTRACT: the anchor is a
@@ -951,21 +1138,6 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
     /// anchor with the lower value on the very next Emit and destroy the truncation evidence.
     /// Callers hold <c>_gate</c>, so the compare-then-write is not racy.
     /// </summary>
-    /// <summary>
-    /// Operator acknowledgement of a missing/corrupt anchor: re-anchors the chain at its
-    /// current head. Until this is called the loss stays visible on every restart.
-    /// </summary>
-    public void AcknowledgeIntegrityWarning()
-    {
-        lock (_gate)
-        {
-            if (_closed) return;
-            _anchorLocked = false;
-            _anchorSeq = -1;   // allow the write even though the old anchor may have been higher
-            if (_seq > 0) WriteAnchor(_seq - 1, _prevHash);
-        }
-    }
-
     private void WriteAnchor(long seq, string hash)
     {
         if (_anchorLocked) return;
@@ -989,13 +1161,68 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         catch { /* best effort; the next successful Emit re-establishes the anchor */ }
     }
 
+    private enum AnchorFile { Read, Missing, Unreadable }
+
+    /// <summary>The anchor's text, and whether it is not there or only could not be read.</summary>
+    private static AnchorFile ReadAnchorFile(string anchorPath, out string text)
+    {
+        text = "";
+        try
+        {
+            using var reader = new StreamReader(OpenShared(anchorPath));
+            text = reader.ReadToEnd();
+            return AnchorFile.Read;
+        }
+        catch (Exception ex) { return IsNoAnswer(ex) ? AnchorFile.Unreadable : AnchorFile.Missing; }
+    }
+
+    /// <summary>The number of the last record that says an administrator accepted a lost anchor, in the log or the file before it; -1 when there is none.</summary>
+    internal static long LastAcknowledgement(string path)
+    {
+        long last = -1;
+        foreach (var name in new[] { LogRotation.Numbered(path, 1), path })
+        {
+            try
+            {
+                if (!File.Exists(name)) continue;
+                using var file = OpenShared(name);
+                var lines = new LogLines(file, file.Length);
+                while (lines.Next())
+                    if (lines.Line.IndexOf("acknowledged"u8) >= 0 && Parse(Trimmed(lines.Line)) is { Event.Trigger: AcknowledgedTrigger } rec) last = Math.Max(last, rec.Seq);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* asked again by the caller */ }
+        }
+        return last;
+    }
+
+    /// <summary>
+    /// Whether the anchor beside <paramref name="path"/> can be relied on: true or false, or null when it or the key could not be read.
+    /// </summary>
+    internal static bool? AnchorInOrder(string path)
+    {
+        byte[] key;
+        try { key = LoadKey(path + ".key"); }
+        catch { return null; }
+        return ReadAnchorFile(path + ".anchor", out string text) switch
+        {
+            AnchorFile.Unreadable => null,
+            AnchorFile.Missing => false,
+            _ => TryParseAnchor(text, key, out _, out _)
+        };
+    }
+
     private static bool TryReadAnchor(string anchorPath, byte[] key, out long seq, out string hash)
+    {
+        seq = -1; hash = "";
+        return ReadAnchorFile(anchorPath, out string text) == AnchorFile.Read && TryParseAnchor(text, key, out seq, out hash);
+    }
+
+    private static bool TryParseAnchor(string text, byte[] key, out long seq, out string hash)
     {
         seq = -1; hash = "";
         try
         {
-            if (!File.Exists(anchorPath)) return false;
-            var a = JsonSerializer.Deserialize<AnchorRecord>(File.ReadAllText(anchorPath));
+            var a = JsonSerializer.Deserialize<AnchorRecord>(text);
             if (a is null) return false;
             if (!HexEquals(MacHex(key, AnchorInput(a.Seq, a.Hash)), a.Mac)) return false;
             seq = a.Seq; hash = a.Hash; return true;
@@ -1007,11 +1234,12 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         => "anchor|" + seq.ToString(CultureInfo.InvariantCulture) + "|" + hash;
 
     /// <summary>
-    /// Where recovery left the chain. <see cref="SetAside"/> is the file the unreadable remainder went to, when
+    /// Where recovery left the chain. <see cref="ValidLength"/> is where the whole records end; with <see cref="TailToCut"/> there is
+    /// something after them that could not be cut off yet. <see cref="SetAside"/> is the file the unreadable remainder went to, when
     /// there was one; <see cref="SetAsideFailure"/> is why it could not, in which case nothing was cut.
     /// </summary>
     private sealed record Recovery(long Seq, string PrevHash, string? SetAside = null, long SetAsideBytes = 0,
-        int SetAsideLines = 0, string? SetAsideFailure = null);
+        int SetAsideLines = 0, string? SetAsideFailure = null, long ValidLength = 0, bool TailToCut = false, bool OpenLine = false, long HalfRecordBytes = 0);
 
     /// <summary>The last whole record of <paramref name="path"/>, or null when it has none or cannot be read. Reads only.</summary>
     private static AuditRecord? LastRecord(string path)
@@ -1019,13 +1247,14 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         try
         {
             if (!File.Exists(path)) return null;
+            using var file = OpenShared(path);
+            var lines = new LogLines(file);
             AuditRecord? last = null;
-            foreach (var line in Lines(path))
+            while (lines.Next())
             {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                AuditRecord? rec = null;
-                try { rec = JsonSerializer.Deserialize<AuditRecord>(line); } catch { }
-                if (rec is null) break;
+                var line = Trimmed(lines.Line);
+                if (line.IsEmpty) continue;
+                if (Parse(line) is not { } rec) break;
                 last = rec;
             }
             return last;
@@ -1033,7 +1262,82 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         catch { return null; }
     }
 
-    private static Recovery RecoverTail(string path)
+    /// <summary>
+    /// How a log ends. <see cref="ValidEnd"/> is the offset after the last whole record, <see cref="Length"/> the end of the file. What
+    /// lies between is nothing but blanks, half a record (<see cref="HalfRecord"/>), or damage of <see cref="DamagedLines"/> lines.
+    /// </summary>
+    internal readonly record struct ChainEnd(long LastSeq, string LastHash, long ValidEnd, long Length, bool OpenLine, bool HalfRecord, int DamagedLines);
+
+    /// <summary>Reads a log from its start, one line at a time, to its last whole record and on to its end.</summary>
+    internal static ChainEnd ReadChainEnd(Stream log, byte[] key)
+    {
+        var lines = new LogLines(log);
+        AuditRecord? last = null;
+        long validEnd = 0;
+        int damaged = 0;
+        bool openLine = false, half = false, stopped = false;
+        while (lines.Next())
+        {
+            if (!stopped)
+            {
+                var line = Trimmed(lines.Line);
+                if (line.IsEmpty)
+                {
+                    if (lines.Terminated) validEnd = lines.End;
+                    continue;
+                }
+                var rec = lines.TooLong ? null : Parse(line);
+                if (rec is not null && lines.Terminated)
+                {
+                    last = rec;
+                    validEnd = lines.End;
+                    continue;
+                }
+                if (rec is not null && rec.Seq == (last is null ? rec.Seq : last.Seq + 1) && rec.PrevHash == (last?.Hash ?? rec.PrevHash) &&
+                    MacFits(rec, key))
+                {
+                    // Whole, and the key's holder wrote it: only the line break is missing.
+                    last = rec;
+                    validEnd = lines.End - (lines.Line.Length - lines.Line.TrimEnd(" \t\r"u8).Length);
+                    openLine = true;
+                    continue;
+                }
+                stopped = true;
+                half = rec is null && !lines.Terminated && !lines.TooLong && !IsWholeJson(line) && IsHalfRecord(line, last is null ? null : last.Seq + 1);
+            }
+            if (!lines.Line.IsEmpty) damaged++;
+        }
+        return new ChainEnd(last?.Seq ?? -1, last?.Hash ?? Genesis, validEnd, lines.End, openLine, half, half ? 0 : damaged);
+    }
+
+    /// <summary>A write that was cut short never ends in a complete object: a line that is one was made that way, and is evidence.</summary>
+    private static bool IsWholeJson(ReadOnlySpan<byte> line)
+    {
+        try
+        {
+            using var _ = JsonDocument.Parse(line.ToArray());
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    /// <summary>
+    /// Whether an unterminated last line that does not parse is the beginning of the record that was due: only that is what an
+    /// interrupted write leaves, and only that may be cut off. Anything else is kept as evidence.
+    /// </summary>
+    private static bool IsHalfRecord(ReadOnlySpan<byte> line, long? due)
+    {
+        const string open = "{\"Seq\":", next = ",\"TimeUtc\":\"";
+        string text = Encoding.UTF8.GetString(line[..Math.Min(line.Length, 64)]);
+        if (text.Length <= open.Length) return open.StartsWith(text, StringComparison.Ordinal);
+        if (!text.StartsWith(open, StringComparison.Ordinal)) return false;
+        string rest = text[open.Length..];
+        string number = due is { } seq ? seq.ToString(CultureInfo.InvariantCulture) : new string(rest.TakeWhile(char.IsAsciiDigit).ToArray());
+        string expected = number + next;
+        return number.Length > 0 && (rest.Length <= expected.Length ? expected.StartsWith(rest, StringComparison.Ordinal) : rest.StartsWith(expected, StringComparison.Ordinal));
+    }
+
+    private static Recovery RecoverTail(string path, byte[] key)
     {
         // Robust recovery: a crash/power-loss can leave a truncated final line, and a
         // transient read error must NOT silently reset an existing chain to (0, Genesis)
@@ -1042,76 +1346,52 @@ public sealed class AuditLogSink : IEventSink, IHasSinkHealth
         // the next append stays clean and verifiable. A genuine IO error propagates (the
         // ctor's caller, BuildSink, disables the audit sink loudly rather than resetting).
         if (!File.Exists(path)) return new Recovery(0, Genesis);
-        byte[] all = File.ReadAllBytes(path);
-        if (all.Length == 0) return new Recovery(0, Genesis);
-
-        string text = Encoding.UTF8.GetString(all);
-        AuditRecord? last = null;
-        int i = 0, validEnd = 0;
-        while (i < text.Length)
-        {
-            int nl = text.IndexOf('\n', i);
-            bool hasNl = nl >= 0;
-            int end = hasNl ? nl + 1 : text.Length;
-            string line = text.Substring(i, end - i).Trim('\r', '\n', ' ', '\t');
-            i = end;
-            if (line.Length == 0) { if (hasNl) validEnd = i; continue; }
-
-            AuditRecord? rec = null;
-            try { rec = JsonSerializer.Deserialize<AuditRecord>(line); } catch { }
-            if (rec is null || !hasNl) break;   // corrupt OR unterminated final line = partial write; stop
-            last = rec;
-            validEnd = i;
-        }
-
+        ChainEnd end;
         string? asidePath = null;
         string? asideFailure = null;
-        long asideBytes = 0;
-        int asideLines = 0;
-        if (validEnd < text.Length)
+        using (var file = OpenShared(path))
         {
-            long keep = Math.Min(Encoding.UTF8.GetByteCount(text[..validEnd]), all.Length);
-            string dropped = text[validEnd..];
-
-            // One unterminated line that starts like a record is what a crash mid-write leaves: it is dropped
+            end = ReadChainEnd(file, key);
+            // One unterminated line that starts like the record that was due is what a crash mid-write leaves: it is dropped
             // and nothing was lost. Anything else, a complete line that does not parse or text that is not a
             // record at all, is damage, and is kept.
-            bool halfWrittenRecord = dropped.IndexOf('\n') < 0 && dropped.TrimStart().StartsWith('{');
-            bool cut = true;
-            if (!halfWrittenRecord && dropped.Trim().Length > 0)
+            if (end.DamagedLines > 0)
             {
                 string aside = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
                 for (int n = 2; File.Exists(aside); n++) aside = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMdd'T'HHmmss'Z'}-{n}";
                 try
                 {
-                    try { BruceEDR.Security.SecretFiles.CreateProtected(aside, all[(int)keep..]); }
-                    catch when (!File.Exists(aside)) { File.WriteAllBytes(aside, all[(int)keep..]); }
+                    try { BruceEDR.Security.SecretFiles.CreateProtected(aside, Array.Empty<byte>()); }
+                    catch when (!File.Exists(aside)) { File.WriteAllBytes(aside, Array.Empty<byte>()); }
+                    using var copy = new FileStream(aside, FileMode.Append, FileAccess.Write, FileShare.Read);
+                    file.Position = end.ValidEnd;
+                    file.CopyTo(copy, 1024 * 1024);
+                    copy.Flush(flushToDisk: true);
                     asidePath = aside;
-                    asideBytes = all.Length - keep;
-                    asideLines = dropped.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
                 }
                 catch (Exception ex)
                 {
                     // Cutting without a copy would destroy the evidence, so the file is left exactly as it was.
                     asideFailure = ex.Message;
-                    cut = false;
+                    try { File.Delete(aside); } catch { }
                 }
-            }
-
-            if (cut)
-            {
-                try
-                {
-                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
-                    fs.SetLength(keep);
-                }
-                catch { /* keep monotonic seq even if truncation fails; never reset to 0 */ }
             }
         }
 
-        return last is null
-            ? new Recovery(0, Genesis, asidePath, asideBytes, asideLines, asideFailure)
-            : new Recovery(last.Seq + 1, last.Hash, asidePath, asideBytes, asideLines, asideFailure);
+        bool toCut = asideFailure is null && end.Length > end.ValidEnd;
+        if (toCut)
+        {
+            try
+            {
+                // A log shipper that has the file open keeps it open; it only must not keep the half record in the chain.
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                fs.SetLength(end.ValidEnd);
+                toCut = false;
+            }
+            catch { /* cut before the next record is written (CutTornTail); never glued to it */ }
+        }
+        return new Recovery(end.LastSeq + 1, end.LastHash, asidePath, end.Length - end.ValidEnd, end.DamagedLines, asideFailure,
+            asideFailure is null ? end.ValidEnd : end.Length, toCut, end.OpenLine, end.HalfRecord ? end.Length - end.ValidEnd : 0);
     }
 
     /// <summary>

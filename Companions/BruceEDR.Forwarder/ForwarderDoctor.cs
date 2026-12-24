@@ -114,6 +114,11 @@ internal static class ForwarderDoctor
         else
             ok($"The webhook is on and sends to {uri.Host}.");
 
+        if (uri.UserInfo.Length > 0)
+            warn("telemetry.webhook.url holds a user name or password. Every user of this PC can read the config file." +
+                 (uri.Scheme != Uri.UriSchemeHttps && !uri.IsLoopback && !w.AllowSecretOverHttp ? " It is not sent, because the address is plain http." : ""),
+                "Take it out of the address. Set telemetry.webhook.secretHeader to Authorization and telemetry.webhook.secretPrefix to \"Basic \", then store the base64 form of user:password with BruceEDR.Forwarder.exe --set-webhook-secret as administrator.");
+
         string header = (w.SecretHeader ?? "").Trim();
         if (header.Length == 0)
         {

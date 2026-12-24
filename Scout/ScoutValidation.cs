@@ -98,8 +98,15 @@ public static class ScoutValidation
     public static string RuleLabel(ScoutRuleConfig? rule, int index)
         => rule is not null && !string.IsNullOrWhiteSpace(rule.Id) ? rule.Id.Trim() : $"#{index + 1}";
 
-    /// <summary>Fields whose error does not keep the rule from loading: the rule runs with that switch off.</summary>
-    public static readonly IReadOnlyList<string> FallbackFields = new[] { "powerOffOnRunningMatch", "immediate" };
+    /// <summary>
+    /// Fields whose error does not keep the rule from loading: the rule runs with that switch off, and one whose mode is not a mode runs as a
+    /// dry run (<see cref="ScoutPlanner.EffectiveMode"/>), never for real.
+    /// </summary>
+    public static readonly IReadOnlyList<string> FallbackFields = new[] { "powerOffOnRunningMatch", "immediate", "mode" };
+
+    /// <summary>The rules that run as a dry run only because their mode is not a mode, in the words of the finding, for the status.</summary>
+    public static IEnumerable<string> ModeFallbacks(IEnumerable<ScoutIssue> issues)
+        => issues.Where(i => i.Severity == ScoutIssueSeverity.Error && i.RuleId.Length > 0 && i.Field == "mode").Select(i => i.Message);
 
     /// <summary>The ids of the rules an error keeps from loading.</summary>
     public static ISet<string> InvalidRuleIds(IEnumerable<ScoutIssue> issues)
@@ -422,7 +429,8 @@ public static class ScoutValidation
         if (valid.Any(v => string.Equals(v, typed, StringComparison.OrdinalIgnoreCase))) return;
         string? near = Configuration.ConfigKeyCheck.Nearest(typed, valid);
         issues.Add(Error(rule, step, field, $"'{setting}' is '{typed}', which is not {string.Join(", ", valid.Select(v => $"'{v}'"))}" +
-                                            (near is null ? "" : $" (did you mean '{near}'?)") + $"; using '{fallback}'{consequence}"));
+                                            (near is null ? "" : $" (did you mean '{near}'?)") +
+                                            (FallbackFields.Contains(field) ? $"; using '{fallback}'{consequence}" : "; the rule does not load")));
     }
 
     private static void CheckRange(List<ScoutIssue> issues, string rule, string step, string field, string setting, int value,
@@ -430,7 +438,8 @@ public static class ScoutValidation
     {
         if (value >= range.Min && value <= range.Max) return;
         issues.Add(Error(rule, step, field,
-            $"'{setting}' is {value}, outside the supported range {range.Min} to {range.Max}; using {Math.Clamp(value, range.Min, range.Max)}"));
+            $"'{setting}' is {value}, outside the supported range {range.Min} to {range.Max}; " +
+            (rule.Length > 0 ? "the rule does not load" : $"using {Math.Clamp(value, range.Min, range.Max)}")));
     }
 
     private static string Shown(string s) => s.Length > 60 ? s[..60] + "..." : new string(s.Select(c => char.IsControl(c) ? '?' : c).ToArray());

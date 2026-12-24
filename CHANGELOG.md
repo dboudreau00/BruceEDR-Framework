@@ -2,6 +2,77 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.11.4] - 2026-12-24
+
+The follow-ups of the 3.11.3 audit: about 130 smaller findings, issues #136 to #141. The ones to know about: a failed or cancelled upgrade puts the old version back, links in the app no longer open with administrator rights, and the kernel driver lets other programs start a protected browser again.
+
+### Security
+
+- **Links and folders open with your rights, not the app's.** The app runs as administrator and opened them through the user's own registry settings, so a program without rights could choose what started as administrator. When they cannot be opened safely, the address is offered for copying and nothing starts.
+- **A typing mistake can no longer switch enforcement off.** When a setting in `bruce.config.json` was mistyped, any save in the app wrote the default over it. The save is refused now and names the setting.
+- A website on your API Studio allowlist could redirect the console to a service on this PC or on the internal network. Read-only mode refuses every verb that is not known to only read, `PURGE` and `MOVE` included.
+- Malware named `telegram.exe`, `ntdsutil.exe`, `mmc.exe` or like another Windows program is no longer excused for its name when it runs outside the Windows folder, and an unsigned `Brave-Browser.exe` cannot read that browser's passwords unscored. Rules find the Windows folder with `%win%`; a `Windows` folder made on a data drive does not count.
+- A program that swaps its file while its signature is read is not judged by the other file.
+- The profiles routes of the control API no longer return passwords and tokens from command lines and reasons, and the user name and password in a webhook address stay out of logs, status files and events.
+- Nothing in a log can close or imitate the evidence block of an Explain request.
+
+### Detection
+
+- **Large programs.** Allow, Stop one rule, contain on sight and indicator feeds by SHA-256 silently did nothing for a program file over 64 MB. They work up to 1 GB, and count a moment after that version first starts.
+- **Short names.** A file opened by its 8.3 name (`USERDA~1`) is scored like the same file under its long name. A program that tries to bury one among many made-up names is named in the log and scored for it.
+- **More spellings.** `wmic path win32_shadowcopy delete`, `mshta` and `regsvr32` with a script on a network share, WebDAV on another port, a moved Startup folder, Docker logins, the Atera agent, 32-bit COM hijacks, `InprocHandler32`, Discord's versioned webhook address, and `regedit /e` of SAM, SECURITY and SYSTEM.
+- **Fewer false alerts.** Links with PowerShell or administration words opened in a browser, `cmd /c certutil`, Event Viewer from a 32-bit program, C++ Debug builds, Windows' own default computer names, domain names in other alphabets, and OneDrive updating itself.
+- A program that opens several connections at each check-in is recognised as a beacon.
+- The memory scan covered about 70 MB in its time. It searches several hundred MB a second, looks at injected code first, and the log says when a process was read only in part.
+- Events that Windows throws away under a flood are counted, shown and warned about. The app says so when the registry monitor runs on its weaker fallback.
+- A program that opens very many registry keys can no longer make BruceEDR forget who had the Run key open. After the clock was put back, repeated events are reported at once and not hours later.
+- A program that took over the process id of an ended one no longer inherits its name, trust or connections.
+- Watchlist paths may use forward slashes and machine-wide variables such as `%ProgramFiles%`. An entry that can never match is refused with the reason. **Exceptions, watchlist and safe-process entries with `%LOCALAPPDATA%`, `%TEMP%` and other per-user variables are no longer used.** The service never matched them, but the app did when it was the engine: write the full path. Indicator feeds take names in any alphabet.
+- A rule whose pattern runs out of time is named in the log. A rule with two `none` lists is refused, because the first was silently lost.
+- Releasing a program no longer holds up detection while the firewall is asked.
+
+### Service, logs and companions
+
+- **The audit check has a third answer.** It said TAMPERED when it could not read the log or after `telemetry.auditPath` was changed. It says "could not be checked" now, and `/api/v1/audit/verify` has a field `state`. A lost anchor can be accepted with `BruceEDR.exe --audit-ack` beside the running service.
+- A crash in the middle of an audit record no longer makes the log read as tampered for good, and an audit log over 1 GB can be opened again. After a failed `--install`, the Application log says whether the service or only its watchdog task failed.
+- `/api/v1/profiles/{pid}` answers for every followed process, and for a reused id with the program that runs now.
+- **Companions.** A second copy of a companion no longer pushes the running one off the core or sends every event twice. After a wrong PC clock or a reinstall they get every event from the core's start, without a false warning about missed ones. Windows starts a companion again that could not start.
+- **Forwarder.** Saving an unrelated setting no longer closes its connections or writes a false "unconfirmed at shutdown" warning. A login in the webhook address is used to sign in. Syslog without a server name sends nothing and says so; it used to send to this PC and count the events as sent. The core no longer says at every boot that an installed Forwarder is missing.
+- **Scout.** Lowering a rule to a dry run also stops matches that were still waiting. A changed PC clock no longer stretches the cooldown and the hourly cap, or hides a power-off loop. A second match during a lockdown says what already holds. A mistyped rule mode is a dry run, as documented.
+- The antivirus bridge sends a detection again when the core was too busy to score it.
+
+### Installer
+
+- **A failed or cancelled upgrade puts the old version back**, with its files, services, watchdog and settings. It used to leave the PC without BruceEDR. The same goes for a cancelled first install, repair or uninstall. The last page no longer says "Your system has not been modified".
+- A missing or damaged companion program no longer blocks repair, uninstall and upgrade. An upgrade from 3.11.3 or older still runs that version's own steps; if it fails for this reason, copy the `companions` folder back from the zip of the installed version first.
+- Installing the MSI over an unzipped copy stops its service first, so no restart is needed. A service with a name of its own comes back after an upgrade, from this version on.
+- Uninstalling closes the desktop app first, so programs it had blocked or frozen are released.
+
+### Kernel driver (optional, lab only)
+
+- With kernel blocking on, no other program could start a protected browser. The driver now leaves alone the two handles Windows needs for a start.
+- A refused program could still empty a guarded file by opening it by its file id. Any folder called Google, Microsoft or Discord could not be renamed. Both are fixed.
+- A driver loaded after the service started is found within five minutes, and `--doctor` says only what it can see.
+- The driver passes every row of the lab again, also under Driver Verifier.
+
+### App
+
+- The activity chart, the maps and Insights count correctly after a clock change, on long runs and with many processes. Browser cache churn no longer pushes deleted and renamed files out of the File map.
+- Practice replays no longer push live detections out of the incident library, which keeps 100.
+- A cut-off answer from a provider is shown as cut off and not saved. A Refresh that fails leaves the saved explanation on screen. The built-in explainer covers ransomware and says only what the rule saw.
+- With the service monitoring, a process that ended or was released says so, and the row of a frozen one is never pushed off the list.
+- "Monitor even when this app is closed" checks first and stops monitoring only when the install can go ahead.
+- Integrations says "Not sent" while the Forwarder is stopped.
+- **Keyboard and screen readers.** Buttons, chosen filters, results and status messages are named and announced, the session menu works from the keyboard, and Enter in the page finder opens the page you chose.
+
+### API Studio
+
+- Commands copied from Chrome and Edge (cmd and bash), short option groups such as `curl -sX POST`, HAR forms, Postman path variables and OpenAPI files with a relative server import as the request they describe. What cannot be imported is named in a warning, and a file that an import names is never read.
+- A path parameter called `token` no longer receives your live token, and a recording that holds only a session cookie is marked as sensitive.
+- Exports encode values, name the right key header, and are written as comments when running them would read a local file or send a second request.
+- Version numbers and image names are no longer reported as e-mail addresses, nor host names such as `aurora-0` as database errors.
+- `api analyze` after a failed send gives no grade. Short passwords and secrets in addresses are masked on screen. `api import` keeps the variables you set and loads Postman environments.
+
 ## [3.11.3] - 2026-12-24
 
 A full audit of 3.11.2 with about 270 fixes. The ones to know about: ways in which a program could keep itself from being contained or reported, ways in which a standard user could silence or stop BruceEDR, ordinary software that enforce mode could have contained, and an app that looked dead while the service did the monitoring. **Update if you run 3.11.2 or older.**

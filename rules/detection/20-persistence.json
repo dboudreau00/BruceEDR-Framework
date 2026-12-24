@@ -5,7 +5,7 @@
     {
       "id": "run-key-write",
       "title": "Autostart Run key written",
-      "description": "A value was written under a CurrentVersion\\Run, RunOnce or RunServices key, or under the policy key that does the same (Policies\\Explorer\\Run). This is the single most common persistence mechanism, used by malware and by half the software on a normal machine, so the score is deliberately modest and the value data is what matters.",
+      "description": "A value was written under a CurrentVersion\\Run, RunOnce or RunServices key, or under the policy key that does the same (Policies\\Explorer\\Run), or the Startup folder was pointed somewhere else (Explorer\\User Shell Folders, value Startup or Common Startup). This is the single most common persistence mechanism, used by malware and by half the software on a normal machine, so the score is deliberately modest and the value data is what matters.",
       "author": "BruceEDR",
       "severity": "medium",
       "score": 25,
@@ -32,11 +32,21 @@
             { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] },
             { "field": "platform", "op": "in", "values": ["svchost.exe", "tiworker.exe", "trustedinstaller.exe"] }
           ]
+        },
+        {
+          "all": [
+            { "field": "registryKey", "op": "regex", "value": "(?i)\\\\explorer\\\\user shell folders(?:\\\\|$)" },
+            { "field": "registryValue", "op": "in", "values": ["Startup", "Common Startup"] }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] },
+            { "field": "platform", "op": "in", "values": ["svchost.exe", "tiworker.exe", "trustedinstaller.exe"] }
+          ]
         }
       ],
       "falsePositives": [
         "Installers, updaters, sync clients and OEM utilities write Run keys as a matter of course. On a freshly imaged machine this rule fires dozens of times before the user logs in for the first time.",
-        "Group Policy writes Policies\\Explorer\\Run on managed PCs, through the services host: the genuine svchost.exe is left out there as a verified component, and a program with its name is not.",
+        "Group Policy writes Policies\\Explorer\\Run and, when it redirects folders, User Shell Folders on managed PCs, through the services host: the genuine svchost.exe is left out there as a verified component, and a program with its name is not.",
         "Only a value written into the key matches. The registry monitor also reports create-key, which is how RegCreateKeyEx opens a key that already exists, and sihost, Explorer and the driver installer do that to the Run keys all day.",
         "Windows servicing (TrustedInstaller and its worker TiWorker) registers the autostart entries of the Windows components it installs. A verified instance of either, the genuine file at its own place under a service account, is left out by the platform field and not by name: a copy of either anywhere else is scored."
       ]
@@ -58,6 +68,16 @@
         {
           "all": [
             { "field": "registryKey", "op": "regex", "value": "(?i)\\\\currentversion\\\\(?:run(?:once|services|servicesonce)?(?:ex)?|policies\\\\explorer\\\\run)(?:\\\\|$)" },
+            { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "reg.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "wmic.exe"] }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] }
+          ]
+        },
+        {
+          "all": [
+            { "field": "registryKey", "op": "regex", "value": "(?i)\\\\explorer\\\\user shell folders(?:\\\\|$)" },
+            { "field": "registryValue", "op": "in", "values": ["Startup", "Common Startup"] },
             { "field": "processName", "op": "in", "values": ["powershell.exe", "pwsh.exe", "cmd.exe", "reg.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "wmic.exe"] }
           ],
           "none": [
@@ -268,10 +288,22 @@
             { "field": "processName", "op": "in", "values": ["svchost.exe", "taskhostw.exe", "taskeng.exe", "schtasks.exe", "mmc.exe", "trustedinstaller.exe", "tiworker.exe", "msiexec.exe"] },
             { "field": "platform", "op": "in", "values": ["searchindexer.exe", "svchost.exe"] }
           ]
+        },
+        {
+          "all": [
+            { "field": "filePath", "op": "regex", "value": "(?i)\\\\windows\\\\system32\\\\tasks\\\\" },
+            { "field": "processName", "op": "in", "values": ["taskhostw.exe", "taskeng.exe", "schtasks.exe", "mmc.exe", "trustedinstaller.exe", "tiworker.exe", "msiexec.exe"] },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:[a-z]:\\\\|\\\\\\\\)" },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?!%win%\\\\(?:(?:system32|syswow64)\\\\[^\\\\]+$|servicing\\\\|winsxs\\\\))" }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["open", "dir"] }
+          ]
         }
       ],
       "falsePositives": [
-        "Some management agents and imaging tools write task XML directly rather than calling the API; those need a name exclusion.",
+        "Some management agents and imaging tools write task XML directly rather than calling the API; those need an exception of their own, by path and signer.",
+        "Windows' own task and servicing programs are left out by name, and a second clause scores one of those names when it runs from anywhere but the Windows folders.",
         "The monitor reports opens as well as writes, so anything that reads the Tasks directory matches. The Windows Search indexer and the Task Scheduler's svchost do so constantly and are excluded by verified image (the platform field), not by name; backup software is not and needs an exclusion."
       ]
     },
@@ -356,7 +388,7 @@
       "detection": [
         {
           "all": [
-            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32|treatas)" }
+            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\(?:wow6432node\\\\)?clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32|treatas)" }
           ],
           "none": [
             { "field": "detail", "op": "in", "values": ["create-key", "delete-key", "delete-value"] },
@@ -365,7 +397,7 @@
         },
         {
           "all": [
-            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32|treatas)" },
+            { "field": "registryKey", "op": "regex", "value": "(?i)^(?:hk(?:cu|ey_current_user)|hku\\\\[^\\\\]+)\\\\software\\\\classes\\\\(?:wow6432node\\\\)?clsid\\\\\\{[0-9a-f-]{36}\\}\\\\(?:inproc(?:server|handler)32|localserver32|treatas)" },
             { "field": "processName", "op": "in", "values": ["reg.exe", "regedit.exe", "regini.exe"] }
           ],
           "none": [
@@ -419,7 +451,7 @@
       "oncePerProcess": true,
       "kinds": ["ProcessStart", "ScriptContent"],
       "detection": [
-        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)(?:__eventfilter|commandlineeventconsumer|activescripteventconsumer|__filtertoconsumerbinding)" }] },
+        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)(?:__eventfilter|commandlineeventconsumer|activescripteventconsumer|__filtertoconsumerbinding)" }], "none": [{ "field": "browser", "op": "equals", "value": "true" }] },
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)(?:__eventfilter|commandlineeventconsumer|activescripteventconsumer|__filtertoconsumerbinding)" }] }
       ],
       "falsePositives": [
@@ -443,6 +475,9 @@
         {
           "all": [
             { "field": "commandLine", "op": "regex", "value": "(?i)setnotifycmdline|-setnotifyflags" }
+          ],
+          "none": [
+            { "field": "browser", "op": "equals", "value": "true" }
           ]
         }
       ],
@@ -464,7 +499,7 @@
       "oncePerProcess": true,
       "kinds": ["ProcessStart", "RegistryWrite", "ScriptContent"],
       "detection": [
-        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)(?:add-mppreference[^\\r\\n]{0,120}exclusion|set-mppreference[^\\r\\n]{0,120}[^a-z]exclusion|\\bmsft_mppreference\\b[^\\r\\n]{0,200}(?:\\bcall\\s+|-methodname\\s+)[\"']?(?:add|set)\\b[^\\r\\n]{0,200}\\bexclusion(?:path|process|extension))" }] },
+        { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)(?:add-mppreference[^\\r\\n]{0,120}exclusion|set-mppreference[^\\r\\n]{0,120}[^a-z]exclusion|\\bmsft_mppreference\\b[^\\r\\n]{0,200}(?:\\bcall\\s+|-methodname\\s+)[\"']?(?:add|set)\\b[^\\r\\n]{0,200}\\bexclusion(?:path|process|extension))" }], "none": [{ "field": "browser", "op": "equals", "value": "true" }] },
         { "all": [{ "field": "commandLine", "op": "regex", "value": "(?i)set-mppreference[^\\r\\n]{0,120}(?:disablerealtimemonitoring|disablescriptscanning|disableioavprotection)(?:\\s+|:)(?:\\$?true|1)\\b" }] },
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)(?:add-mppreference[^\\r\\n]{0,120}exclusion|set-mppreference[^\\r\\n]{0,120}[^a-z]exclusion|\\bmsft_mppreference\\b[^\\r\\n]{0,200}(?:\\bcall\\s+|-methodname\\s+)[\"']?(?:add|set)\\b[^\\r\\n]{0,200}\\bexclusion(?:path|process|extension))" }] },
         { "all": [{ "field": "scriptText", "op": "regex", "value": "(?i)set-mppreference[^\\r\\n]{0,120}(?:disablerealtimemonitoring|disablescriptscanning|disableioavprotection)(?:\\s+|:)(?:\\$?true|1)\\b" }] },

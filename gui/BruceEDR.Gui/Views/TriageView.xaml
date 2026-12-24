@@ -322,6 +322,7 @@
                     <Setter Property="Background" Value="{StaticResource Brush.Selection}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.AccentLine}"/>
                     <Setter Property="Foreground" Value="{StaticResource Brush.SelectionText}"/>
+                    <Setter Property="AutomationProperties.ItemStatus" Value="Selected"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -1054,7 +1055,7 @@
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0"
                                                        Foreground="{StaticResource Brush.Threat}"/>
-                                            <TextBlock Text="No answer" Style="{StaticResource Text.Title}" Foreground="{StaticResource Brush.Threat}"/>
+                                            <TextBlock Text="{Binding NarrationErrorTitle}" Style="{StaticResource Text.Title}" Foreground="{StaticResource Brush.Threat}"/>
                                         </StackPanel>
                                         <TextBlock Text="{Binding NarrationError}" Style="{StaticResource Narr.Text}" Margin="0,7,0,0"
                                                    Foreground="{StaticResource Brush.Paper}"/>

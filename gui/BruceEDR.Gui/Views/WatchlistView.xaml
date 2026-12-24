@@ -134,7 +134,7 @@
                         </TextBlock.Style>
                     </TextBlock>
                     <TextBlock Grid.Column="1" Text="{Binding Message}" Style="{StaticResource Notice.Text}" Margin="0"
-                               AutomationProperties.LiveSetting="Polite"/>
+                               AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                 </Grid>
             </Border>
 
@@ -357,7 +357,7 @@
                                    Style="{StaticResource Text.Caption}" Margin="0,4,0,0"/>
                     </StackPanel>
                     <TextBlock Text="{Binding Exceptions.Message}" Style="{StaticResource Text.Caption}" Margin="20,0,20,12"
-                               AutomationProperties.LiveSetting="Polite"
+                               AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"
                                Visibility="{Binding Exceptions.HasMessage, Converter={StaticResource BoolToVis}}"/>
                     <TextBlock Text="No exceptions yet." Style="{StaticResource Text.Muted}" FontSize="{StaticResource Size.Control}" Margin="20,0,20,18"
                                Visibility="{Binding Exceptions.IsEmpty, Converter={StaticResource BoolToVis}}"/>

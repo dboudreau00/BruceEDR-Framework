@@ -190,6 +190,7 @@ public sealed class ProcessMapViewModel : ViewModelBase
         set
         {
             if (!Set(ref _scrub, Math.Clamp(value, 0, ScrubMax))) return;
+            _moment = AtNow || !CanScrub ? null : MomentOf(_scrub);
             OnPropertyChanged(nameof(AtNow));
             OnPropertyChanged(nameof(ScrubLabel));
             _debounce.Stop();
@@ -202,14 +203,13 @@ public sealed class ProcessMapViewModel : ViewModelBase
     public bool AtNow => _scrub >= ScrubMax;
     public bool CanScrub => _snap.Span.TotalSeconds >= 2 && !IsEmpty;
 
-    private DateTime? AtUtc
-    {
-        get
-        {
-            if (AtNow || !CanScrub) return null;
-            return _snap.StartedUtc + TimeSpan.FromTicks((long)(_snap.Span.Ticks * (_scrub / ScrubMax)));
-        }
-    }
+    // The moment the slider was put on. The slider holds a fraction of the run and a live run goes on, so the moment is what is
+    // kept and the fraction moves: the tree then stands still under an unchanged label.
+    private DateTime? _moment;
+
+    private DateTime MomentOf(double scrub) => _snap.StartedUtc + TimeSpan.FromTicks((long)(_snap.Span.Ticks * (scrub / ScrubMax)));
+
+    private DateTime? AtUtc => AtNow || !CanScrub ? null : _moment ?? MomentOf(_scrub);
 
     public string ScrubLabel => AtUtc is { } at
         ? $"{at.ToLocalTime():HH:mm:ss}  ·  {ProcessMapBuilder.Duration(at - _snap.StartedUtc)} in"
@@ -218,7 +218,7 @@ public sealed class ProcessMapViewModel : ViewModelBase
     private void TogglePlay()
     {
         if (_play.IsEnabled) { StopPlay(); return; }
-        if (AtNow) _scrub = 0;
+        if (AtNow) { _scrub = 0; _moment = null; }
         _play.Start();
         OnPropertyChanged(nameof(IsPlaying));
     }
@@ -249,7 +249,20 @@ public sealed class ProcessMapViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanScrub));
         bool otherRun = _source.Changed(_hub.SourceId);
         if (otherRun) { _collapsed.Clear(); _expanded.Clear(); SelectedKey = null; }
-        if ((otherRun || !CanScrub) && !AtNow) { StopPlay(); _scrub = ScrubMax; OnPropertyChanged(nameof(ScrubValue)); OnPropertyChanged(nameof(AtNow)); OnPropertyChanged(nameof(ScrubLabel)); }
+        if ((otherRun || !CanScrub) && !AtNow)
+        {
+            StopPlay();
+            _scrub = ScrubMax;
+            _moment = null;
+            OnPropertyChanged(nameof(ScrubValue));
+            OnPropertyChanged(nameof(AtNow));
+        }
+        else if (!AtNow && _moment is { } held)
+        {
+            _scrub = Math.Clamp((held - _snap.StartedUtc).Ticks * ScrubMax / _snap.Span.Ticks, 0, ScrubMax);
+            OnPropertyChanged(nameof(ScrubValue));
+        }
+        OnPropertyChanged(nameof(ScrubLabel));
         if (!_viewActive) { _dirty = true; return; }
         Rebuild();
     }

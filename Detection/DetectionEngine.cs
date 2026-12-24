@@ -237,9 +237,13 @@ public sealed class EngineDependencies
     /// <summary>
     /// Resolves an image path to a SHA-256 so hash indicators can match. Hashing is slow
     /// and touches disk, so the host supplies a cached implementation and the engine
-    /// treats a null result as "not known yet" rather than blocking.
+    /// treats a null result as "not known yet" rather than blocking. For a large file it answers <see cref="HashIsComing"/>
+    /// and has <see cref="DetectionEngine.ApplyLateHashes"/> called once the hash is there.
     /// </summary>
     public Func<string, string?>? ImageHash { get; init; }
+
+    /// <summary>What a hasher answers instead of a hash while a large file is read in the background.</summary>
+    internal const string HashIsComing = "coming";
 
     /// <summary>
     /// The same, always read from the file. The cached answer goes by path, size and write time, all three of which a standard
@@ -503,6 +507,7 @@ public sealed class DetectionEngine
             {
                 Retire(s.Pid);
                 _deps.Beacons?.Forget(s.Pid);
+                _deps.Surface?.Retire(s.Pid);   // or the dead program's connections take the next one's name and trust
                 _bursts.Forget(s.Pid);
             }
             bool made = !_profiles.ContainsKey(s.Pid);
@@ -533,7 +538,7 @@ public sealed class DetectionEngine
             p.NameLookedUp = true;
             // Only from the process that holds the pid now if it existed when this event happened; a younger one got
             // the pid after this process exited, and its name is not this process's.
-            p.ProcessName = LiveIsThisProcess(s.Pid, s.TimestampUtc) ? ResolveTargetName(s.Pid) : "";
+            p.ProcessName = LiveIsThisProcess(s.Pid, s.TimestampUtc) ? ResolveTargetName(s.Pid, running: !p.Exited) : "";
             p.NameFromLookup = p.ProcessName.Length > 0;
         }
         if (!string.IsNullOrEmpty(s.ImagePath) && MayRefinePath(p.ImagePath, s.ImagePath)) p.ImagePath = Longer(p.ImagePath, s.ImagePath);
@@ -620,13 +625,28 @@ public sealed class DetectionEngine
     /// A process that was already running when monitoring began, as the kernel session listed it. Its lineage goes in the
     /// tree (a process that started since keeps its own node), and a profile its events already made gets its identity,
     /// parent, command line and, when it could be read, its real start. Nothing is scored: it did not just start.
+    /// The list comes again when the session restarts, and a pid can have passed to another program while it was down. Only a
+    /// creation time later than the start BruceEDR saw proves that; without one nothing is replaced and nothing is given away.
     /// </summary>
     private void ApplyRundown(Signal s)
     {
         var start = s.ProcessCreatedUtc ?? DateTime.MinValue;
-        if (_deps.Tree is { } tree && tree.Get(s.Pid) is null)
+        if (_deps.Tree is { } tree && (tree.Get(s.Pid) is not { } node ||
+            s.ProcessCreatedUtc is { } later && node.StartUtc != DateTime.MinValue && later > node.StartUtc + CreationSlack))
             tree.OnStart(s.Pid, s.ParentPid, s.ProcessName, s.ImagePath, s.CommandLine, start);
-        if (!_profiles.TryGetValue(s.Pid, out var p) || p.StartSeen || p.Exited) return;
+        if (!_profiles.TryGetValue(s.Pid, out var p)) return;
+        if (p.StartSeen && s.ProcessCreatedUtc is { } next && next > p.StartedUtc + CreationSlack)
+        {
+            // Its end was not seen. It ended before the next one was created, so it is kept as an ended process, with what it did.
+            p.ExitUtc ??= next;
+            Retire(s.Pid);
+            _deps.Beacons?.Forget(s.Pid);
+            _deps.Surface?.Retire(s.Pid);
+            _bursts.Forget(s.Pid);
+            _targetNames.Remove(s.Pid);
+            p = GetOrAdd(s.Pid, next);
+        }
+        if (p.StartSeen || p.Exited) return;
         if (s.ProcessCreatedUtc is { } created && created > p.StartedUtc + CreationSlack) return;   // another process's
         FillIdentity(p, s.ProcessName, s.ImagePath, s.CommandLine, s.ParentPid, s.ProcessCreatedUtc);
     }
@@ -709,6 +729,10 @@ public sealed class DetectionEngine
     public ProfileSnapshot? SnapshotOne(int pid)
         => _profiles.TryGetValue(pid, out var p) ? ToSnapshot(p) : null;
 
+    /// <summary>The process that holds <paramref name="pid"/> now, else the last flagged one that held it and has exited; null when neither is known.</summary>
+    internal ProfileSnapshot? SnapshotByPid(int pid)
+        => SnapshotOne(pid) ?? (_tombstones.TryGetValue(pid, out var gone) && gone.FindLast(t => t.IncidentId.Length > 0) is { } last ? ToSnapshot(last) : null);
+
     /// <summary>
     /// The process that held <paramref name="pid"/> as profile <paramref name="generation"/>, whether it
     /// still holds the pid or has exited and been displaced; null when BruceEDR no longer keeps it.
@@ -757,7 +781,11 @@ public sealed class DetectionEngine
         if (version == _appliedExceptions) return;
         _appliedExceptions = version;
         if (list is null || list.Count == 0) return;
-        foreach (var p in _profiles.Values) TakeBackExcepted(p, list, now);
+        foreach (var p in _profiles.Values)
+        {
+            p.HashAttempts = 0;   // a new exception that names a hash is worth another look at the file
+            TakeBackExcepted(p, list, now);
+        }
     }
 
     private void TakeBackExcepted(ThreatProfile p, DetectionExceptionList list, DateTime now)
@@ -935,9 +963,17 @@ public sealed class DetectionEngine
     {
         if (hasher is null) return null;
         var now = _clock.UtcNow;
+        // Not asked again for every signal: ApplyLateHashes does it when the hash is there. The pause covers a call that got lost.
+        if (p.HashComing && (now - p.HashTriedUtc).Duration() < HashRetryAfter) return null;
         if (p.HashAttempts >= 3 && (now - p.HashTriedUtc).Duration() < HashRetryAfter) return null;
         string? sha;
         try { sha = FromItsFile(p, file => Path.IsPathFullyQualified(file) ? hasher(file) : null); } catch { sha = null; }
+        p.HashComing = sha == EngineDependencies.HashIsComing;
+        if (p.HashComing)
+        {
+            p.HashTriedUtc = now;
+            return null;
+        }
         if (string.IsNullOrEmpty(sha))
         {
             p.HashAttempts++;
@@ -950,6 +986,27 @@ public sealed class DetectionEngine
     }
 
     private static readonly TimeSpan HashRetryAfter = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The hash of a large program file has arrived: whatever names a program by its hash is asked again for each process that was waiting,
+    /// so a program contained on sight is contained although it does nothing more, an allowed one leaves the list, and what an excepted
+    /// rule gave meanwhile is taken back. Owner thread only.
+    /// </summary>
+    internal IReadOnlyList<DetectionResult> ApplyLateHashes()
+    {
+        var results = new List<DetectionResult>();
+        var now = _clock.UtcNow;
+        foreach (var p in _profiles.Values.Where(p => p.HashComing).ToList())
+        {
+            p.HashComing = false;
+            EvaluateWatchlist(p, now);
+            if (p.Allowed) continue;
+            if (_deps.CurrentExceptions() is { Count: > 0 } exceptions) TakeBackExcepted(p, exceptions, now);
+            if (_deps.CurrentIntel() is { Count: > 0 } feed && !ReferenceEquals(p.HashComparedWith, feed)) CompareHash(p, feed, now);
+            if (Decide(p, "ImageHash", now) is { } r) results.Add(r);
+        }
+        return results;
+    }
 
     // Keep the verdict latch so the next signal does not immediately contain the process again.
     /// <remarks>
@@ -1098,8 +1155,11 @@ public sealed class DetectionEngine
                     Tech("T1059", "T1204.002"), s.TimestampUtc);
         }
 
+        // Windows puts a clicked link on the browser's command line, so a search for these words is not a command. Only the words: a
+        // switch stands apart from the address, and only for a browser that verifiably is one, asked once a word was found.
+        bool? browser = null;
         foreach (var ioc in IocDatabase.CommandLineIocs)
-            if (CommandLineContains(cmd, ioc))
+            if (CommandLineContains(cmd, ioc) && (ioc[0] is '-' or '/' || !(browser ??= IsBrowser(p) && !Security.ProgramHosts.StartsAnother(s.CommandLine))))
                 Observe(p, 15, $"Command-line IOC '{ioc}'", "builtin-cmdline-ioc",
                         CommandLineTechniques(ioc), s.TimestampUtc);
     }
@@ -1124,6 +1184,14 @@ public sealed class DetectionEngine
 
     private void RuleFileCreate(ThreatProfile p, Signal s)
     {
+        if (s.Detail == Monitoring.ShortNames.FloodDetail)
+        {
+            // Below the warn score on its own: an old tool can do this too. Beside anything else it did, it counts.
+            if (p.FiredOnce.Add("builtin-short-name-flood"))
+                Observe(p, 20, "Opened so many made-up or short (8.3) file names that some could not be looked up",
+                        "builtin-short-name-flood", Tech("T1036"), s.TimestampUtc);
+            return;
+        }
         string file = (s.FilePath ?? "").ToLowerInvariant();
         if (file.Length == 0) return;
 
@@ -1329,7 +1397,8 @@ public sealed class DetectionEngine
         if (!NetworkUtil.IsRoutableRemote(s.RemoteAddress)) return;
 
         string endpoint = $"{s.RemoteAddress}:{s.RemotePort}";
-        p.RemoteEndpoints.Add(endpoint);
+        if (p.RemoteEndpoints.Count < ThreatProfile.MaxKeptDestinations) p.RemoteEndpoints.Add(endpoint);
+        else if (!p.RemoteEndpoints.Contains(endpoint)) p.RemoteEndpointsNotKept++;
 
         if (p.ArchiveStagedUtc is { } t && s.TimestampUtc - t <= _window)
         {
@@ -1387,6 +1456,19 @@ public sealed class DetectionEngine
 
     // ------------------------------------------------------- builtin rules (v2)
 
+    /// <summary>
+    /// The value that says where Windows looks for the Startup folder: whoever writes it chooses what starts at the next logon. Group
+    /// Policy writes it through the services host when it redirects folders, so the verified svchost.exe is left out, as in the pack rule.
+    /// </summary>
+    private bool MovesStartupFolder(ThreatProfile p, string key, string? value)
+    {
+        const string folders = @"\explorer\user shell folders";
+        string name = (value ?? "").Trim();
+        bool startup = key.EndsWith(folders + @"\startup", StringComparison.Ordinal) || key.EndsWith(folders + @"\common startup", StringComparison.Ordinal) ||
+                       (key.EndsWith(folders, StringComparison.Ordinal) && (name.Equals("Startup", StringComparison.OrdinalIgnoreCase) || name.Equals("Common Startup", StringComparison.OrdinalIgnoreCase)));
+        return startup && PlatformOf(p) != "svchost.exe";
+    }
+
     private void RuleRegistry(ThreatProfile p, Signal s)
     {
         string key = (s.RegistryKey ?? "").ToLowerInvariant();
@@ -1397,7 +1479,7 @@ public sealed class DetectionEngine
         // per key and value, for a few of them: a program rewriting its own Run value at every start
         // persisted once.
         string target = key + "|" + (s.RegistryValue ?? "").ToLowerInvariant();
-        if (Monitoring.MonitorSupport.IsRunKeyPath(key) || key.Contains(@"\explorer\shell folders\startup"))
+        if (Monitoring.MonitorSupport.IsRunKeyPath(key) || key.Contains(@"\explorer\shell folders\startup") || MovesStartupFolder(p, key, s.RegistryValue))
         {
             // Opening or deleting the key is not persistence; a value written into it is. Every per-user app that starts
             // with Windows writes its own Run value, so a signed program that is not a shell, script engine or proxy program
@@ -1522,7 +1604,11 @@ public sealed class DetectionEngine
     {
         string domain = (s.Domain ?? "").Trim().ToLowerInvariant();
         if (domain.Length == 0) return;
-        if (!p.Domains.Add(domain)) return;   // score each distinct name once per process
+        // Score each distinct name once per process. Past the limit a name is looked at each time it is asked for, and each rule still
+        // counts it once, for three names at most (Repeats).
+        if (p.Domains.Count < ThreatProfile.MaxKeptDestinations) { if (!p.Domains.Add(domain)) return; }
+        else if (p.Domains.Contains(domain)) return;
+        else p.DomainsNotKept++;
 
         if (!_opt.EnableDomainAnalysis) return;
 
@@ -1998,6 +2084,13 @@ public sealed class DetectionEngine
     };
 
     /// <summary>
+    /// A Run key written, as the pack and the built-in check say it. For a signed program that is no shell or script host they count once:
+    /// OneDrive's own updater leaves two RunOnce entries that tidy up after it, and was warned about at every update. The second entry
+    /// stays in the reasons. Any other program is scored for each entry, three at most.
+    /// </summary>
+    private static readonly HashSet<string> AutostartRules = new(StringComparer.OrdinalIgnoreCase) { "run-key-write", "builtin-run-key" };
+
+    /// <summary>
     /// The most <see cref="EverydayScriptRules"/> add to one process when they were read in script text: about what one of them
     /// is worth. A window with a relaxed execution policy (15) in which a tool was installed with "irm ... | iex" (55, never
     /// discounted) then stays below the contain line whatever else of this kind is typed into it. Rules for explicit abuse, and
@@ -2183,7 +2276,8 @@ public sealed class DetectionEngine
             OwnStoreExemption = _deps.OwnStoreExemption?.Invoke() == true,
             OwnStoreLookup = path => OwnsStore(p, path),
             PlatformLookup = () => PlatformTokenOf(p),
-            BrowserLookup = () => IsBrowser(p),
+            // A browser told to start another program with its command line is let off for the domains it visits, not for that line.
+            BrowserLookup = () => IsBrowser(p) && (s.Kind == SignalKind.DnsQuery || !Security.ProgramHosts.StartsAnother(p.CommandLine)),
             ImagePathLookup = () => FullImagePathOf(p),
             SignedProgramLookup = () => SignedProgram(p),
             InstalledProgramLookup = () => InstalledProgram(p),
@@ -2257,13 +2351,17 @@ public sealed class DetectionEngine
         // Once per process and feed: a hash added while the program runs is compared at its next signal of any kind. The file is
         // read only when the process starts or loads something, which is when its path becomes known.
         if (!ReferenceEquals(p.HashComparedWith, feed) &&
-            (p.Sha256.Length > 0 || s.Kind is SignalKind.ProcessStart or SignalKind.ImageLoad) && ImageSha256(p) is { } sha)
-        {
-            p.HashComparedWith = feed;
-            if ((feed.MatchHash(sha) ?? (feed.HasMd5 ? feed.MatchHash(Md5Of(p)) : null)) is { } hit && p.FiredOnce.Add("intel-hash"))
-                Score(p, _opt.IntelHitScore, $"Indicator feed match on image hash ({hit.Label})",
-                      "intel-hash", Tech("T1204.002"), s.TimestampUtc);
-        }
+            (p.Sha256.Length > 0 || s.Kind is SignalKind.ProcessStart or SignalKind.ImageLoad))
+            CompareHash(p, feed, s.TimestampUtc);
+    }
+
+    private void CompareHash(ThreatProfile p, IocFeed feed, DateTime nowUtc)
+    {
+        if (ImageSha256(p) is not { } sha) return;
+        p.HashComparedWith = feed;
+        if ((feed.MatchHash(sha) ?? (feed.HasMd5 ? feed.MatchHash(Md5Of(p)) : null)) is { } hit && p.FiredOnce.Add("intel-hash"))
+            Score(p, _opt.IntelHitScore, $"Indicator feed match on image hash ({hit.Label})",
+                  "intel-hash", Tech("T1204.002"), nowUtc);
     }
 
     private string? Md5Of(ThreatProfile p)
@@ -2661,6 +2759,11 @@ public sealed class DetectionEngine
                   ruleId, Array.Empty<string>(), nowUtc);
             return;
         }
+        if (points > 0 && AutostartRules.Contains(ruleId) && p.ReasonLog.Any(r => r.Points > 0 && AutostartRules.Contains(r.RuleId)) && SignedProgram(p))
+        {
+            p.Add(0, "Noted, not added: one autostart entry of a signed program was counted already. " + reason, ruleId, Array.Empty<string>(), nowUtc);
+            return;
+        }
         if (points > 0 && scriptText && EverydayScriptRules.Contains(ruleId))
         {
             points = LeftForEverydayScript(p, points);
@@ -2736,11 +2839,15 @@ public sealed class DetectionEngine
     internal static string NormaliseProcessName(string? name)
         => string.IsNullOrEmpty(name) || name.Contains('.') ? name ?? "" : name + ".exe";
 
-    private string ResolveTargetName(int pid)
+    /// <param name="pid">The process asked about.</param>
+    /// <param name="running">It is known to run, so a name the tree keeps for a process of that pid that has ended is not its.</param>
+    private string ResolveTargetName(int pid, bool running = false)
     {
-        if (_targetNames.TryGetValue(pid, out var cached)) return cached;
+        var node = _deps.Tree?.Get(pid);
+        bool another = running && node?.ExitUtc is not null;
+        if (!another && _targetNames.TryGetValue(pid, out var cached)) return cached;
 
-        string name = _deps.Tree?.Get(pid)?.Name ?? "";
+        string name = another ? "" : node?.Name ?? "";
         if (name.Length == 0)
         {
             try { name = _deps.ResolveProcessName?.Invoke(pid) ?? ""; } catch { name = ""; }
@@ -3011,7 +3118,7 @@ public sealed class DetectionEngine
 
     /// <summary>
     /// The image's SHA-256 for the alert, so a SOC can look the file up. Once per flagged process, and only for a
-    /// full path: the host's hasher is cached and skips files over 64 MB.
+    /// full path: the host's hasher is cached, and reads a file over 64 MB only when an entry, exception or indicator names a hash.
     /// </summary>
     private void HashForVerdict(ThreatProfile p)
     {
@@ -3060,6 +3167,8 @@ public sealed class DetectionEngine
         ReasonLog = p.ReasonLog.ToArray(),
         RemoteEndpoints = p.RemoteEndpoints.ToArray(),
         Domains = p.Domains.ToArray(),
+        RemoteEndpointsNotKept = p.RemoteEndpointsNotKept,
+        DomainsNotKept = p.DomainsNotKept,
         PeakScore = p.PeakScore,
         ContainmentRequired = p.ForcedVerdict == Verdict.Quarantine,
         ForcedBy = p.WatchlistRuleId,

@@ -88,7 +88,9 @@ internal sealed class FakeScoutActuators : IScoutActuators
     public ScoutActResult Isolate(IReadOnlyList<string> allowlist) { var r = Call("Isolate", host: true); if (r.Ok) Isolated = true; return r; }
     public ScoutActResult ReleaseIsolation() { var r = Call("ReleaseIsolation"); if (r.Ok) Isolated = false; return r; }
     public bool? IsIsolated() => Isolated;
-    public IReadOnlyList<ScoutAdapter> Adapters() => AdapterList;
+    /// <summary>True: an adapter that is disabled is missing from the list, as Windows may do it.</summary>
+    public bool HideDisabledAdapters;
+    public IReadOnlyList<ScoutAdapter> Adapters() => HideDisabledAdapters ? AdapterList.Where(a => AdapterDisabled(a.InterfaceGuid) != true).ToList() : AdapterList;
     public ScoutActResult DisableAdapter(ScoutAdapter adapter) { var r = Call($"DisableAdapter {adapter.Alias}", host: true); if (r.Ok) lock (DisabledAdapters) DisabledAdapters.Add(adapter.InterfaceGuid); return r; }
     public ScoutActResult EnableAdapter(Guid g, string alias) { var r = Call($"EnableAdapter {alias}"); if (r.Ok) lock (DisabledAdapters) DisabledAdapters.Remove(g); return r; }
     public bool? AdapterDisabled(Guid g) { lock (DisabledAdapters) return DisabledAdapters.Contains(g); }
@@ -164,6 +166,8 @@ internal sealed class ScoutRig : IDisposable
     public ScoutPaths Paths;
     public ScoutEngine Engine;
     public Func<string, string?> FolderCheck = _ => null;
+    /// <summary>The PC's clock as the engine reads it; a test sets it wrong or right again.</summary>
+    public Func<DateTime> Clock = () => DateTime.UtcNow;
     /// <summary>Where the engine says it runs (ScoutEngineHosts); takes effect at the next Build or Restart.</summary>
     public string EngineHost = ScoutEngineHosts.Service;
     public string? CommandProblem;
@@ -185,7 +189,7 @@ internal sealed class ScoutRig : IDisposable
     public ScoutEngine Build() => new(new ScoutEngineOptions
     {
         Actuators = Act, Paths = Paths, Emit = Events.Enqueue, Processes = Reader, CommandFiles = Files, Background = false,
-        InstallDirectory = Dir, CommandFileProblem = _ => CommandProblem, Unlock = Password, EngineHost = EngineHost
+        InstallDirectory = Dir, CommandFileProblem = _ => CommandProblem, Unlock = Password, EngineHost = EngineHost, Now = () => Clock()
     }, _scout, _response);
 
     public void Restart() { Engine.Dispose(); Engine = Build(); }

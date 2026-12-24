@@ -14,12 +14,21 @@ public enum MonitorState { Running, Restarting, Down }
 public sealed record MonitorHealth(string Name, MonitorState State, string Problem, DateTime? SinceUtc, bool Core)
 {
     public bool Alive => State == MonitorState.Running;
+
+    /// <summary>Events Windows threw away before this source could read them, since it was started: what they said was never scored.</summary>
+    public long EventsLost { get; init; }
 }
 
 /// <summary>Implemented by every monitor that can stop on its own after a successful start.</summary>
 public interface IMonitorHealth
 {
     MonitorHealth Health { get; }
+
+    /// <summary>What this source does not see although it runs (its weaker fallback is in use), in one sentence; null when nothing is missing.</summary>
+    string? CoverageGap => null;
+
+    /// <summary>Asks Windows how many events were thrown away. The host calls it on a timer, never for an event.</summary>
+    void CheckLostEvents() { }
 }
 
 /// <summary>
@@ -46,6 +55,13 @@ public sealed class EtwPump
     private int _restarts;
     private volatile MonitorHealth _health;
 
+    /// <summary>After this many checks without a new loss the next one is a new episode and is said again.</summary>
+    internal const int QuietChecks = 10;
+
+    private long _lost, _lostSeen;      // all sessions of this pump, and what the present session said last
+    private int _lossyFor;              // checks left until the episode counts as over; 0 when none is open
+    private int _checkingLost;
+
     public EtwPump(string name, Logger log, bool core = false, int maxRestarts = 5,
         Func<int, TimeSpan>? delay = null, Action<TimeSpan>? sleep = null, Func<DateTime>? now = null)
     {
@@ -59,7 +75,7 @@ public sealed class EtwPump
         _health = new MonitorHealth(name, MonitorState.Running, "", null, core);
     }
 
-    public MonitorHealth Health => _health;
+    public MonitorHealth Health => Interlocked.Read(ref _lost) is > 0 and var lost ? _health with { EventsLost = lost } : _health;
 
     /// <summary>Restarts attempted since the last healthy run.</summary>
     internal int Restarts => Volatile.Read(ref _restarts);
@@ -69,6 +85,38 @@ public sealed class EtwPump
     {
         if (_health.State == MonitorState.Down) return;
         _health = new MonitorHealth(_name, MonitorState.Down, problem, _now(), _core);
+    }
+
+    /// <summary>
+    /// Adds what Windows threw away since the last check to the count, and warns once for each episode. A session's buffers fill when
+    /// events come faster than they are read, which a flood made on purpose does too, and until now the source read as healthy while
+    /// process starts or Run key writes were missing. <paramref name="read"/> gives the session's own total, which begins again at 0
+    /// with a new session.
+    /// </summary>
+    public void CheckLost(Func<long?> read)
+    {
+        if (Interlocked.Exchange(ref _checkingLost, 1) == 1) return;   // the last check still waits for Windows
+        try
+        {
+            long? now;
+            try { now = read(); }
+            catch { return; }   // the session is ending or restarting: the pump reports that
+            if (now is not { } total) return;
+            long more = total >= _lostSeen ? total - _lostSeen : total;
+            _lostSeen = total;
+            if (more <= 0)
+            {
+                if (_lossyFor > 0) _lossyFor--;
+                return;
+            }
+            long all = Interlocked.Add(ref _lost, more);
+            bool said = _lossyFor > 0;
+            _lossyFor = QuietChecks;
+            if (!said)
+                _log.Warn($"{_name}: Windows threw away {more} event(s) that came faster than they could be read ({all} since monitoring began). " +
+                          "What happened in that time may be missing. The status shows the count as it grows.");
+        }
+        finally { Volatile.Write(ref _checkingLost, 0); }
     }
 
     /// <summary>

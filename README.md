@@ -8,10 +8,10 @@
 recorded attacks, work incidents against the clock and write your own detections.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-8B7CF6.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-3.11.3-8B7CF6.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.11.4-8B7CF6.svg)](CHANGELOG.md)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-1B1A2E.svg)](#install)
-[![Tests](https://img.shields.io/badge/tests-7238%20passing-3FA9B8.svg)](#verifying-a-build)
+[![Tests](https://img.shields.io/badge/tests-7927%20passing-3FA9B8.svg)](#verifying-a-build)
 [![Build warnings](https://img.shields.io/badge/build%20warnings-0-3FA9B8.svg)](#verifying-a-build)
 [![Rules](https://img.shields.io/badge/rules-80%20%2B%203%20Sigma-3FA9B8.svg)](#writing-detections)
 [![Replays](https://img.shields.io/badge/replay%20scenarios-32-3FA9B8.svg)](#verifying-a-build)
@@ -55,7 +55,7 @@ width the sidebar folds to an icon column. Every screenshot here is a replay on 
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/incident-triage.png" alt="Incident triage: a list of replayed detections with their scores on the left, one detection's reasons, points and ATT&CK tactic on the right" /><br /><sub><b>Incident triage</b>: every detection kept in a library, with the reasons behind each point and a scene to play back step by step.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/incident-triage.png" alt="Incident triage: a list of replayed detections with their scores on the left, one detection's reasons, points and ATT&CK tactic on the right" /><br /><sub><b>Incident triage</b>: a library of the last 100 detections, with the reasons behind each point and a scene to play back step by step.</sub></td>
 <td width="50%" valign="top"><img src="docs/screenshots/process-map.png" alt="Process map in the Flow layout: winword.exe starts powershell.exe, which starts cmd.exe processes; flagged processes are outlined" /><br /><sub><b>Process map</b>: who started what, with flagged processes lit up and a slider back through time.</sub></td>
 </tr>
 <tr>
@@ -169,7 +169,7 @@ instance. The pages above say so where it matters.
 | **Ransomware** | A built-in mass-rename check, and rules for deleting shadow copies, the backup catalog or boot repair. Together they reach the contain score. Limits are under [Security model](#security-model--honest-limitations). |
 | **Watchlist and exceptions** | Name a process, path, SHA-256 or command line and contain it on sight, warn, score, or allow it; or stop one rule for one program and keep every other rule watching it. See [Or just name the thing](#or-just-name-the-thing). |
 | **Response** | Suspend first, then an outbound firewall block and an AES-256-GCM encrypted quarantine vault, with config-driven playbooks, host isolation and forensic triage packages. Monitor mode by default. |
-| **Incident triage** | Every detection kept in a library and played back as a scene, explained for the reader you pick (Teacher, SOC analyst, Network security engineer, Executive, Mom). The built-in explainer uses fixed text and works offline; a hosted language model is optional and needs your own key in Settings. |
+| **Incident triage** | A library of the last 100 detections (practice replays make room before live ones do), each played back as a scene, explained for the reader you pick (Teacher, SOC analyst, Network security engineer, Executive, Mom). The built-in explainer uses fixed text and works offline; a hosted language model is optional and needs your own key in Settings. |
 | **Maps and Insights** | Process map, file map (including programs that delete themselves after they run), Insights charts and a network map resolved offline. Every run is saved when monitoring stops and can be opened again. |
 | **Learn** | Four modules, 18 lessons, 23 timed incidents, module certificates and 5 graded rule challenges. See [Learn](#learn). |
 | **Detection lab** | Replay `.evtx`, Sysmon XML and Security-Datasets recordings against the packs and Sigma rules. See [Detection lab](#detection-lab). |
@@ -230,7 +230,7 @@ Every finding comes with its fix. Exit code 0 is ready, 1 is ready with warnings
   `bruce.config.json` that a standard user can change, because whoever can change it can switch the agent off.
   Copy the folder to `C:\Program Files\BruceEDR` from an administrator prompt (copy, not move) and run it from
   there. The MSI does this for you.
-- Uninstalling removes every firewall block BruceEDR added (and the service, if you installed it), and leaves your
+- Uninstalling closes the desktop app, removes every firewall block BruceEDR added (and the service, if you installed it), and leaves your
   config, logs and quarantine vault in the install folder, and your app data in `%LOCALAPPDATA%\BruceEDR` and
   `%ProgramData%\BruceEDR`. To remove those too, run `BruceEDR.exe --purge` from an administrator prompt before
   you uninstall, with monitoring and the companion services stopped (it names what still runs and how to stop it):
@@ -263,7 +263,7 @@ service already monitors the PC, it opens on the **Dashboard** instead.
   rule for that program, narrowed to what starts it, and keeps every other rule watching. A signed program in a folder you
   can write is allowed by its path and publisher, so its updates stay allowed; an unsigned one there by the SHA-256 of its file.
   A program whose folder carries a version number (Discord, Slack) needs allowing again after an update. An unsigned program over
-  64 MB in such a folder cannot be allowed, because BruceEDR does not hash files that large. **Mark reviewed (false positive)**
+  1 GB in such a folder cannot be allowed, because BruceEDR does not hash files that large. **Mark reviewed (false positive)**
   takes a row off the list without changing any rule. Everything you allow or except is listed, and can be undone,
   on the **Watchlist and exceptions** page.
 - **Set up again** puts the mode, profile, scores and trusted publishers back to a fresh install's, after copying
@@ -300,9 +300,12 @@ then, as Administrator:
 
 The service runs whatever `response.mode` the config says, so it is monitor-only unless you chose enforce.
 Upgrading or uninstalling with the MSI removes the service first. An upgrade of an install that had the service then puts it
-back, with its watchdog task, from the new files and starts it on your config; the finish page says so. A service installed with
+back, with its watchdog task, from the new files and starts it on your config; the finish page asks you to check that it monitors again. A service installed with
 `--install --config <path>` is put back on that file. An older version noted no such path, so after an upgrade from one, run that
-command once more; `--install` without `--config` then keeps the path the service is registered with. While the
+command once more; `--install` without `--config` then keeps the path the service is registered with. An upgrade that fails
+or that you cancel is undone: the old version, its services and the watchdog come back. A cancelled uninstall puts the service
+back on the config in the install folder. An `--install` that fails leaves a note in the Application log
+(source BruceEDR, event 1002), which says whether the service itself is affected or only its watchdog task. While the
 service runs, the app opens on the Dashboard, its own Start is refused (one engine per PC) and the set-up screen says
 so. The app then follows
 the service instead: its detections fill the Dashboard and Live events and raise notifications, and Allow, Stop one
@@ -381,6 +384,8 @@ the vault; in monitor mode, the default, it is only reported as *would contain*)
   A program in a folder a standard user can write also needs its `signer` or `sha256`, and a script host also needs
   its `parent` program or a `commandLineContains` part. A parent in a folder a standard user can write also needs its
   `parentSigner`. An entry that names too little is skipped, and the log says why.
+- **A path** may use `/` or `\`, and variables that are the same for every user (`%ProgramFiles%`, `%SystemRoot%`,
+  `%ProgramData%`). A per-user one (`%TEMP%`, `%LOCALAPPDATA%`) is refused: write the full path.
 
 Entries are validated one by one (a pattern matching everything is rejected) and hot-reloaded: saving arms them in
 about a second.
@@ -436,7 +441,7 @@ undo a lockdown.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every detection scenario.
 As of this commit:
 
-- **7,238 tests passing**, 0 skipped
+- **7,927 tests passing**, 0 skipped
 - **0 build warnings**
 - 80 pack rules and 3 example Sigma rules loaded
 - 32/32 replay scenarios passing: 23 education incidents, 5 rule challenge replays and 4 others

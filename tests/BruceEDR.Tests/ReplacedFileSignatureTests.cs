@@ -124,6 +124,6 @@ public sealed class ReplacedFileSignatureTests : IDisposable
     {
         string host = File.ReadAllText(TeachingFixtures.RepoFile("Hosting", "Hosting.cs"));
         Assert.Contains("FileSignature = path =>", host);
-        Assert.Contains("AuthenticodeVerifier.Inspect(path)", host);
+        Assert.Contains("AuthenticodeVerifier.Inspect(path, image)", host);
     }
 }

@@ -268,6 +268,8 @@ public sealed class AnalystConsole : IDisposable
             _log.Raw($"  {r.Id,-42} [{r.Severity,-13}] +{r.Score,-4} {string.Join(",", r.Techniques.Take(3))}");
         foreach (var e in set.Errors.Where(e => e.IsBlocking).Take(10))
             _log.Raw($"  REJECTED {e.RuleId}: {e.Message}");
+        foreach (var (id, times) in _composition.SlowRules().Take(10))
+            _log.Raw($"  SLOW {id}: skipped {times} time(s), its pattern did not finish in {RuleEngine.RegexBudget.TotalMilliseconds:F0} ms");
         _log.Raw("  (use 'rules <id>' for detail; edit rules/detection/*.json and 'reload')");
     }
 

@@ -42,8 +42,9 @@ a vendor on it is left alone wherever that vendor installs it.
 }
 ```
 
-- `image` is the full path of the program. Environment variables such as `%SystemRoot%`,
-  `%ProgramFiles%` and `%ProgramFiles(x86)%` expand. A bare name is ignored: anyone can name
+- `image` is the full path of the program. Variables that are the same for every user, such as `%SystemRoot%`,
+  `%ProgramFiles%` and `%ProgramFiles(x86)%`, expand. An entry with a per-user one (`%LOCALAPPDATA%`, `%TEMP%`) is
+  ignored and the log says so: write the full path. A bare name is ignored: anyone can name
   a program `WmiPrvSE.exe`.
 - `why` and `description` are for people; the agent ignores them.
 

@@ -56,6 +56,9 @@ public sealed class TriageCollector
 
     public TriageCollector(IClock? clock = null) => _clock = clock ?? SystemClock.Instance;
 
+    /// <summary>Test seam: the folder the package is put together in, each in a folder of its own. The account's temp folder otherwise.</summary>
+    internal string StagingRoot { get; init; } = Path.GetTempPath();
+
     /// <summary>
     /// Collects triage for <paramref name="pid"/> into a zip under
     /// <paramref name="outputDir"/>. Pass the detection <paramref name="snapshot"/> when
@@ -80,7 +83,7 @@ public sealed class TriageCollector
             return new TriageResult { Error = $"cannot prepare output directory: {ex.GetType().Name}: {ex.Message}" };
         }
 
-        string stagingDir = Path.Combine(Path.GetTempPath(),
+        string stagingDir = Path.Combine(StagingRoot,
             "BruceEDR-triage-" + Guid.NewGuid().ToString("n"));
 
         try

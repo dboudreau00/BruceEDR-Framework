@@ -145,6 +145,11 @@ public static class OutputSettings
                   "never the secret itself); it is ignored");
             w.SecretEnv = "";
         }
+        // A warning, not an error: an error would refuse every later change of the config on a PC where such an address works today.
+        if (Uri.TryCreate(w.Url, UriKind.Absolute, out var address) && address.UserInfo.Length > 0)
+            Warn("'telemetry.webhook.url' holds a user name or password, and every user of this PC can read the config file. Take it out of the " +
+                 "address: name the header in 'telemetry.webhook.secretHeader' (Authorization) and keep its value in 'secretFile' " +
+                 "(BruceEDR.exe --set-webhook-secret)");
         if (w.AllowSecretOverHttp && w.Enabled && w.SecretHeader.Length > 0 &&
             w.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
             Warn("'telemetry.webhook.allowSecretOverHttp' is true and the URL is http://: the secret header crosses the network " +

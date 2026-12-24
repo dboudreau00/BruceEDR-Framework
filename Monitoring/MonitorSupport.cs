@@ -194,6 +194,7 @@ public static class MonitorSupport
         // whole class with TreatAs. HKCU wins over HKLM for per-user hijacks.
         if (HasFragment(p, @"\clsid\") &&
             (p.Contains(@"\inprocserver", StringComparison.OrdinalIgnoreCase) ||
+             p.Contains(@"\inprochandler", StringComparison.OrdinalIgnoreCase) ||
              p.Contains(@"\localserver", StringComparison.OrdinalIgnoreCase) ||
              p.Contains(@"\treatas", StringComparison.OrdinalIgnoreCase))) return true;
 
@@ -354,7 +355,8 @@ public static class MonitorSupport
         return IsLocalSuffix(d[(m.Length + 1)..]);
     }
 
-    private static bool IsLocalSuffix(string tail)
+    /// <summary>True for a parent zone nobody can register: see <see cref="LocalHostSuffixes"/>.</summary>
+    internal static bool IsLocalSuffix(string tail)
     {
         foreach (string suffix in LocalHostSuffixes)
             if (string.Equals(tail, suffix, StringComparison.Ordinal)) return true;
@@ -948,7 +950,8 @@ internal sealed class SignalDeduplicator
     {
         DateTime now = _clock.UtcNow;
 
-        if (_seen.TryGetValue(key, out DateTime last) && now - last < _window) return false;
+        // An admission later than now was stamped before the clock was put back: it says nothing about the last seconds.
+        if (_seen.TryGetValue(key, out DateTime last) && now >= last && now - last < _window) return false;
 
         if (_seen.Count >= _capacity && !_seen.ContainsKey(key))
         {
@@ -964,7 +967,7 @@ internal sealed class SignalDeduplicator
     {
         var expired = new List<string>();
         foreach (var kv in _seen)
-            if (now - kv.Value >= _window) expired.Add(kv.Key);
+            if (now < kv.Value || now - kv.Value >= _window) expired.Add(kv.Key);
         foreach (string k in expired) _seen.Remove(k);
     }
 }

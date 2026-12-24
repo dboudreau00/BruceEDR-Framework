@@ -337,7 +337,8 @@ public sealed class WebhookSink : AsyncSinkBase
     private static readonly IReadOnlyDictionary<string, string> NoVariables = new Dictionary<string, string>();
     private static readonly TimeSpan PinFor = TimeSpan.FromMinutes(5);
 
-    private readonly string _url;
+    private readonly string _url;            // without the login an address may carry
+    private readonly string _loginHeader = "";
     private readonly Uri? _uri;
     private readonly Func<BruceEvent, string> _render;
     private readonly string _contentType;
@@ -360,7 +361,6 @@ public sealed class WebhookSink : AsyncSinkBase
         WebhookOptions? options = null)
         : base("Webhook", "webhook " + Origin(url))
     {
-        _url = url;
         _uri = Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) ? u : null;
         _render = render ?? Json.Event;
         _contentType = contentType;
@@ -370,8 +370,22 @@ public sealed class WebhookSink : AsyncSinkBase
         var headers = _options.Headers.Select(h => BruceEDR.Api.ApiKeyValue.Of(h.Key, h.Value)).ToList();
         if (_options.SecretHeader.Length > 0 && _options.SecretValue.Length > 0)
             headers.Add(BruceEDR.Api.ApiKeyValue.Of(_options.SecretHeader, _options.SecretValue));
+        // A login written in the address: the HTTP client leaves it out, so it goes as the header it stands for, and the address without it.
+        // A header the config names itself wins. Over plain http to another machine it follows the rule of the secret header.
+        _url = url;
+        if (_uri is { UserInfo.Length: > 0 })
+        {
+            _url = _uri.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped);
+            string login = Uri.UnescapeDataString(_uri.UserInfo);
+            if (!headers.Any(h => string.Equals(h.Name, "Authorization", StringComparison.OrdinalIgnoreCase)) && !_options.SecretHeader.Equals("Authorization", StringComparison.OrdinalIgnoreCase) &&
+                (_uri.Scheme == Uri.UriSchemeHttps || _uri.IsLoopback || _options.AllowSecretOverHttp))
+                headers.Add(BruceEDR.Api.ApiKeyValue.Of("Authorization", _loginHeader = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(login.Contains(':') ? login : login + ":"))));
+        }
         _headers = headers.ToArray();
     }
+
+    /// <summary>True when the secret could not be read, so the sink sends nothing: it is worth making again at the next look at the config.</summary>
+    internal bool LacksSecret => _options.SecretProblem is not null;
 
     /// <summary>What this sink sends beside the event, for a status line: never a header value.</summary>
     public string Describe()
@@ -399,17 +413,24 @@ public sealed class WebhookSink : AsyncSinkBase
         return null;
     }
 
-    /// <summary>Removes the secret from text that is about to be logged, should a server ever echo it back.</summary>
+    /// <summary>Removes the secret from text that is about to be logged, should a server ever echo it back, and every login and key an address in it carries.</summary>
     private string Scrub(string text)
     {
+        if (_uri is { UserInfo.Length: > 0 })
+        {
+            string written = _uri.UserInfo[(_uri.UserInfo.IndexOf(':') + 1)..], password = Uri.UnescapeDataString(written);
+            if (_loginHeader.Length > 0) text = text.Replace(_loginHeader["Basic ".Length..], "[secret]", StringComparison.Ordinal);
+            if (password.Length >= 4) text = text.Replace(password, "[secret]", StringComparison.Ordinal).Replace(written, "[secret]", StringComparison.Ordinal);
+        }
+        text = BruceEDR.Api.ApiReports.RedactUrlsIn(text);
         if (_options.SecretValue.Length > 0) text = text.Replace(_options.SecretValue, "[secret]", StringComparison.Ordinal);
         if (_options.Secret.Length >= 6) text = text.Replace(_options.Secret, "[secret]", StringComparison.Ordinal);
         return text;
     }
 
-    /// <summary>The URL's origin only: a webhook URL often carries a token in its path or query.</summary>
+    /// <summary>The URL's origin only, without a login: a webhook URL often carries a token in its path or query, or a password before the host.</summary>
     private static string Origin(string url)
-        => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "(not a valid URL)";
+        => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) : "(not a valid URL)";
 
     /// <summary>
     /// Only the configured host. Its own addresses are allowed even when internal (a SIEM on the

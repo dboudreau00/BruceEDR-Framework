@@ -1,6 +1,7 @@
 <UserControl x:Class="BruceEDR.Gui.Views.RuleExceptionDialog"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BruceEDR.Gui.Views"
              Width="580" FontFamily="{StaticResource Font.Ui}"
              AutomationProperties.Name="Stop one rule for this program">
     <!-- Shown in the window's dialog layer (DialogHost). DataContext: a RuleExceptionEditor. Cancel takes the focus, so Enter alone
@@ -43,7 +44,7 @@
                           ItemsSource="{Binding Rules}" SelectedItem="{Binding SelectedRule, Mode=TwoWay}" DisplayMemberPath="Label"
                           AutomationProperties.Name="Rule to stop"/>
                 <TextBlock Text="{Binding Outcome}" Style="{StaticResource Text.Caption}" Margin="0,8,0,0"
-                           AutomationProperties.LiveSetting="Polite"/>
+                           AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
 
                 <TextBlock Text="PROGRAM" Style="{StaticResource Field.Label}"/>
                 <TextBlock Text="{Binding ImagePath}" TextWrapping="Wrap"
@@ -90,7 +91,7 @@
                         <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
                         <StackPanel Grid.Column="1">
                             <TextBlock Text="Not ready to save" Style="{StaticResource Notice.Title}"/>
-                            <TextBlock Text="{Binding Problem}" Style="{StaticResource Notice.Text}" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock Text="{Binding Problem}" Style="{StaticResource Notice.Text}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                         </StackPanel>
                     </Grid>
                 </Border>

@@ -103,7 +103,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Style="{StaticResource Learn.NoticeIcon}" Tag="{TemplateBinding Tag}"/>
                                 <TextBlock Grid.Column="1" Text="{TemplateBinding Header}" Style="{StaticResource Notice.Text}" Margin="0"
-                                           AutomationProperties.LiveSetting="Polite"/>
+                                           AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                             </Grid>
                         </Border>
                     </ControlTemplate>
@@ -752,7 +752,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Style="{StaticResource Learn.NoticeIcon}" Tag="{Binding LoadLevel}"/>
                         <TextBlock Grid.Column="1" Text="{Binding LoadLine}" Style="{StaticResource Notice.Text}" Margin="0"
-                                   AutomationProperties.LiveSetting="Polite"/>
+                                   AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                         <Button Grid.Column="2" Content="Read again" Style="{StaticResource Learn.ReadAgain}" Command="{Binding ReloadCommand}"
                                 Margin="14,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Read the lessons and incidents again"/>
                     </Grid>
@@ -802,7 +802,7 @@
                         <StackPanel Margin="28,24" MaxWidth="560" HorizontalAlignment="Left" VerticalAlignment="Center">
                             <TextBlock Text="YOUR PROGRESS" Style="{StaticResource Learn.Eyebrow}"/>
                             <TextBlock Text="{Binding Home.OverallLine}" Style="{StaticResource Text.Title}" FontSize="19" TextWrapping="Wrap" LineHeight="27"
-                                       Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                       Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                             <TextBlock Text="{Binding Home.ProgressNote}" Style="{StaticResource Text.Caption}" Margin="0,12,0,0"/>
                         </StackPanel>
                     </Grid>
@@ -1025,7 +1025,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Style="{StaticResource Learn.NoticeIcon}" Tag="{Binding ResultLevel}"/>
                                     <StackPanel Grid.Column="1">
-                                        <TextBlock Text="{Binding ResultHeadline}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite"/>
+                                        <TextBlock Text="{Binding ResultHeadline}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                                         <Border Style="{StaticResource Learn.Tag}" Tag="{Binding SaveLevel}" Margin="0,10,0,0"
                                                 Visibility="{Binding SaveLine, Converter={StaticResource NonEmptyToVis}}">
                                             <TextBlock Text="{Binding SaveLine}" Style="{StaticResource Tag.Text}" TextWrapping="Wrap"/>
@@ -1214,7 +1214,7 @@
                                         <TextBlock Text="{Binding Verdict}" Style="{StaticResource Tag.Text}"/>
                                     </Border>
                                     <TextBlock Text="{Binding TotalLine}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" Margin="0,0,0,4"
-                                               AutomationProperties.LiveSetting="Polite"/>
+                                               AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                                 </WrapPanel>
                                 <ProgressBar Style="{StaticResource Learn.TotalMeter}" Value="{Binding Total, Mode=OneWay}" Margin="0,6,0,0"
                                              AutomationProperties.Name="Score out of 100"/>
@@ -1299,7 +1299,7 @@
                         <TextBlock Style="{StaticResource Learn.Small}"
                                    Text="Stuck? The hints and the replay's events help without giving the answer. The reference rule is the answer, so you are asked to confirm before it shows."/>
                         <Button Content="Reveal the solution" Style="{StaticResource Learn.RevealButton}" Command="{Binding RevealSolutionCommand}" Margin="0,12,0,0"/>
-                        <TextBlock Text="{Binding RevealLine}" Style="{StaticResource Text.Caption}" Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding RevealLine}" Style="{StaticResource Text.Caption}" Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                         <StackPanel Visibility="{Binding SolutionRevealed, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
                             <TextBlock Text="{Binding SolutionNote}" Style="{StaticResource Learn.Small}" Margin="0,0,0,12"/>
                             <TextBox Style="{StaticResource Learn.CodeBox}" Text="{Binding SolutionRule, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="True"

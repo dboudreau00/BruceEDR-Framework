@@ -191,7 +191,7 @@
                 <StackPanel>
                     <TextBlock Text="No detection rules are loaded" Style="{StaticResource Notice.Title}"/>
                     <TextBlock Text="{Binding Setup.RulesSummary}" Style="{StaticResource Notice.Text}"
-                               AutomationProperties.Name="No detection rules loaded"/>
+                               AutomationProperties.Name="{Binding Setup.RulesSummary, StringFormat='No detection rules loaded: {0}'}"/>
                 </StackPanel>
             </Border>
 

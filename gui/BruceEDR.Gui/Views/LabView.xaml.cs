@@ -74,7 +74,7 @@ public partial class LabView : UserControl
         {
             if (File.Exists(path))
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+                DesktopOpener.ShowFile(path);
                 return;
             }
         }

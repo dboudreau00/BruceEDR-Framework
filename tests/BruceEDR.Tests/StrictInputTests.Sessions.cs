@@ -42,6 +42,17 @@ public sealed partial class StrictInputTests
         InsightsData.Heatmap(snap, 40);
     }
 
+    [Fact]
+    public void A_side_file_that_is_far_too_large_is_not_read_and_the_run_is_listed_by_its_file_name()
+    {
+        string path = WriteSession("{}");
+        File.WriteAllText(path + ".meta.json", "{\"name\":\"from the side file\"}");
+        Assert.Equal("from the side file", Assert.Single(SessionStore.List(Path.GetDirectoryName(path)!)).Name);
+
+        File.WriteAllText(path + ".meta.json", "{\"name\":\"from the side file\"" + new string(' ', SessionStore.MaxMetaBytes) + "}");
+        Assert.StartsWith("s.", Assert.Single(SessionStore.List(Path.GetDirectoryName(path)!)).Name);
+    }
+
     [Theory]
     [InlineData("{\"name\":null}")]
     [InlineData("{\"processes\":null}")]

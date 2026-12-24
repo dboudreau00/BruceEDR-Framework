@@ -114,6 +114,8 @@ public sealed class BruceHost : IDisposable
         /// <summary>The profile the caller saw (its row, listing or API answer); 0 when the caller named a bare pid.</summary>
         public long Generation { get; init; }
         public required TaskCompletionSource<ActionResult> Result { get; init; }
+        /// <summary>What is already done and what still waits, for a caller that stops waiting before the rest is finished.</summary>
+        public volatile Tuple<ActionResult>? Meanwhile;
     }
 
     /// <summary>A Scout step asks to suspend or end the process it matched, by the identity it captured at the match.</summary>
@@ -142,6 +144,9 @@ public sealed class BruceHost : IDisposable
         public required ExternalDetection Detection { get; init; }
     }
 
+    /// <summary>The hash of a large program file has arrived.</summary>
+    private sealed class LateHashCommand : Command { }
+
     /// <summary>Enforcement was switched on: re-arm processes monitor mode only reported.</summary>
     private sealed class RearmSkippedCommand : Command { }
 
@@ -162,6 +167,15 @@ public sealed class BruceHost : IDisposable
         public long Generation { get; init; }
         public required TaskCompletionSource<ActionResult> Result { get; init; }
         public required ActionResult Outcome { get; init; }
+    }
+
+    /// <summary>The firewall half of a release is done: the owner thread puts the two halves together and answers.</summary>
+    private sealed class ReleaseDoneCommand : Command
+    {
+        public required ActionCommand Asked { get; init; }
+        public required ActionResult Resumed { get; init; }
+        public required ActionResult Unblocked { get; init; }
+        public required ProfileSnapshot Subject { get; init; }
     }
 
     private sealed class MemScanResultCommand : Command
@@ -303,7 +317,7 @@ public sealed class BruceHost : IDisposable
 
     /// <summary>
     /// How long the detection thread may take over one event, with others waiting, before the engine counts as stuck. Its own slow
-    /// steps (a signature, a release that waits for the firewall) take seconds, so a busy PC stays far below it.
+    /// steps (a signature that is read slowly) take seconds, so a busy PC stays far below it.
     /// </summary>
     private static readonly TimeSpan StuckAfter = TimeSpan.FromSeconds(60);
     private long _busySince;   // Environment.TickCount64 when the detection thread took the event it works on; 0 between events
@@ -320,14 +334,32 @@ public sealed class BruceHost : IDisposable
     public IReadOnlyList<MonitorHealth> GetMonitorHealth()
     {
         var list = new List<MonitorHealth>();
-        foreach (IMonitorHealth? m in new IMonitorHealth?[] { _etw, _wmi, _registry, _dns, _amsi, _procAccess })
-        {
-            if (m is null) continue;
+        foreach (IMonitorHealth m in LiveMonitors())
             try { list.Add(m.Health); } catch { }
-        }
-        lock (_extraHealth) list.AddRange(_extraHealth.Select(m => m.Health));
         return list;
     }
+
+    private List<IMonitorHealth> LiveMonitors()
+    {
+        var list = new List<IMonitorHealth>();
+        foreach (IMonitorHealth? m in new IMonitorHealth?[] { _etw, _wmi, _registry, _dns, _amsi, _procAccess })
+            if (m is not null) list.Add(m);
+        lock (_extraHealth) list.AddRange(_extraHealth);
+        return list;
+    }
+
+    private static readonly TimeSpan LostEventsEvery = TimeSpan.FromSeconds(30);
+    private Timer? _lostEvents;
+
+    /// <summary>Has every monitor ask Windows how many of its events were thrown away: a count read twice a minute, never for an event.</summary>
+    internal void CheckLostEvents()
+    {
+        foreach (IMonitorHealth m in LiveMonitors())
+            try { m.CheckLostEvents(); } catch { }
+    }
+
+    /// <summary>Events Windows threw away before the monitors could read them, over all sessions.</summary>
+    internal long EventsLost() => GetMonitorHealth().Sum(h => h.EventsLost);
 
     /// <summary>Test seam: a monitor whose health the host reports as if it had started it.</summary>
     internal void AddMonitorForHealth(IMonitorHealth monitor)
@@ -382,7 +414,13 @@ public sealed class BruceHost : IDisposable
     /// </summary>
     public IReadOnlyList<string> CoverageGaps
     {
-        get => MissingContent?.Invoke() is { Count: > 0 } missing ? _coverageGaps.Concat(missing).ToArray() : _coverageGaps;
+        get
+        {
+            // A monitor can fall back to a weaker source at a restart, long after the start: it is asked each time.
+            var weaker = LiveMonitors().Select(m => m.CoverageGap).OfType<string>().ToArray();
+            var gaps = weaker.Length > 0 ? _coverageGaps.Concat(weaker).ToArray() : _coverageGaps;
+            return MissingContent?.Invoke() is { Count: > 0 } missing ? gaps.Concat(missing).ToArray() : gaps;
+        }
         private set => _coverageGaps = value;
     }
     private IReadOnlyList<string> _coverageGaps = Array.Empty<string>();
@@ -630,6 +668,7 @@ public sealed class BruceHost : IDisposable
             return false;
         }
         foreach (var gap in gaps) _log.Warn("limited monitoring: " + gap);
+        _lostEvents = new Timer(_ => CheckLostEvents(), null, LostEventsEvery, LostEventsEvery);
         try { MonitorsStarted?.Invoke(); }
         catch (Exception ex) { _log.Error("after the monitors started", ex); }
         return true;
@@ -653,16 +692,28 @@ public sealed class BruceHost : IDisposable
 
     /// <summary>
     /// Queues a detection another security product reported, behind the signals already waiting, so the events of the
-    /// process it is about are scored first. Dropped, and counted as dropped, when the queue is full.
+    /// process it is about are scored first. False when it was not queued: the queue stayed full for two seconds (it is counted as
+    /// dropped), or the engine is stopping. The caller must not say that it was scored then.
     /// </summary>
-    internal void ReportExternalDetection(ExternalDetection detection)
+    internal bool ReportExternalDetection(ExternalDetection detection)
     {
         try
         {
-            if (!_signalQueue.TryAdd(new ExternalDetectionCommand { Detection = detection })) CountDropped();
+            if (_signalQueue.TryAdd(new ExternalDetectionCommand { Detection = detection }, ExternalDetectionWait)) return true;
+            CountDropped();
         }
         catch (InvalidOperationException) { /* shutting down */ }
+        return false;
     }
+
+    /// <summary>How long a companion's detection waits for room: a burst of file events is over sooner, and only that companion waits.</summary>
+    private static readonly TimeSpan ExternalDetectionWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Has the detection thread look again at the processes that wait for the hash of a large file. Called on the hasher's thread. When the
+    /// queue is full the processes are looked at with their next event after half a minute.
+    /// </summary>
+    internal void LookAtLateHashes() => TryPost(new LateHashCommand());
 
     private int _dropReportDue;
     private long _dropsReported, _dropsReportedAt;
@@ -714,6 +765,7 @@ public sealed class BruceHost : IDisposable
     {
         if (Interlocked.Exchange(ref _stopped, 1) == 1) return;
 
+        SafeDispose(ref _lostEvents);
         SafeDispose(ref _etw);
         SafeDispose(ref _wmi);
         SafeDispose(ref _files);
@@ -876,6 +928,13 @@ public sealed class BruceHost : IDisposable
                             Message = !r.Ok ? $"analyst end of pid {kd.Pid} FAILED: {r.Message}" : $"analyst end of pid {kd.Pid}: {r.Message}"
                         }));
                         kd.Result.TrySetResult(r);
+                        break;
+                    }
+                    case ReleaseDoneCommand rd:
+                    {
+                        var r = ReleaseAnswer(rd.Resumed, rd.Unblocked);
+                        lateReports.Add(() => WriteAnalystAction(ActionKind.Resume, rd.Asked.Pid, r, rd.Subject));
+                        rd.Asked.Result.TrySetResult(r);
                         break;
                     }
                     case ScoutKillDoneCommand sk:
@@ -1051,6 +1110,7 @@ public sealed class BruceHost : IDisposable
         {
             SignalsProcessed = Interlocked.Read(ref _signalsProcessed),
             SignalsDropped = Interlocked.Read(ref _signalsDropped),
+            EventsLost = EventsLost(),
             SignalsQueued = _signalQueue.Count + _lifecycleQueue.Count,
             ResponsesRun = Interlocked.Read(ref _responsesRun),
             ResponseErrors = Interlocked.Read(ref _responseErrors),
@@ -1125,6 +1185,19 @@ public sealed class BruceHost : IDisposable
                 ? snap.Generation : (long?)null;
         }, null);
 
+    /// <summary>
+    /// What the engine follows under <paramref name="pid"/> and its lineage, asked in one go: the process that holds the pid now whatever
+    /// its score, else the last one BruceEDR flagged under it, marked as exited; null when there is neither. False when the engine did not
+    /// answer. Costs one lookup, where the listing copies every flagged profile.
+    /// </summary>
+    internal bool TryProfileOf(int pid, out ProfileSnapshot? profile, out string lineage)
+    {
+        bool answered = TryQuery(() => _engine.SnapshotByPid(pid) is { } p
+            ? (p, p.Generation == _engine.SnapshotOne(pid)?.Generation ? _options.Tree?.Lineage(pid) ?? "" : "") : ((ProfileSnapshot?)null, ""), out (ProfileSnapshot? Profile, string Lineage) found);
+        (profile, lineage) = (found.Profile, found.Lineage ?? "");
+        return answered;
+    }
+
     /// <summary>The engine's profile of <paramref name="pid"/> when it is the process <paramref name="expected"/> names, else null.</summary>
     private ProfileSnapshot? ScoutSubject(int pid, ProcessIdentity expected)
     {
@@ -1190,6 +1263,7 @@ public sealed class BruceHost : IDisposable
         var m = Metrics.Snapshot();
         return $"processed={Interlocked.Read(ref _signalsProcessed)} " +
                $"dropped={Interlocked.Read(ref _signalsDropped)} " +
+               $"eventsLost={EventsLost()} " +
                $"queued={_signalQueue.Count} " +
                $"responsesRun={Interlocked.Read(ref _responsesRun)} " +
                $"responseErrors={Interlocked.Read(ref _responseErrors)} " +
@@ -1286,11 +1360,13 @@ public sealed class BruceHost : IDisposable
     private ActionResult PostAction(ActionKind kind, int pid, long generation)
     {
         var tcs = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!TryPost(new ActionCommand { Kind = kind, Pid = pid, Generation = generation, Result = tcs }))
+        var asked = new ActionCommand { Kind = kind, Pid = pid, Generation = generation, Result = tcs };
+        if (!TryPost(asked))
             return ActionResult.Fail("agent is busy or shutting down; command not queued");
-        return Wait(tcs.Task, ActionResult.Fail(
-            "The engine did not answer within 10 s (it may be busy containing something). The action may still " +
-            "finish: refresh in a few seconds to see the result."));
+        var late = ActionResult.Fail("The engine did not answer within 10 s (it may be busy containing something). The action may still " +
+                                     "finish: refresh in a few seconds to see the result.");
+        var answer = Wait(tcs.Task, late);
+        return tcs.Task.IsCompletedSuccessfully ? tcs.Task.Result : asked.Meanwhile?.Item1 ?? answer;
     }
 
     /// <summary>
@@ -1448,6 +1524,10 @@ public sealed class BruceHost : IDisposable
                 kd.Result.TrySetResult(kd.Outcome);
                 break;
 
+            case ReleaseDoneCommand rd:
+                FinishRelease(rd);
+                break;
+
             case ImageAnalysisCommand ia:
                 foreach (var verdict in _engine.ApplyImageAnalysis(ia.Pid, ia.Analysis, ia.Generation))
                     OnVerdict(verdict);
@@ -1465,6 +1545,11 @@ public sealed class BruceHost : IDisposable
 
             case AntivirusDetectionCommand av:
                 foreach (var verdict in _engine.ApplyAntivirusDetection(av.Pid, av.Generation, av.Scanner, av.ThreatName, av.Points))
+                    OnVerdict(verdict);
+                break;
+
+            case LateHashCommand:
+                foreach (var verdict in _engine.ApplyLateHashes())
                     OnVerdict(verdict);
                 break;
 
@@ -1490,6 +1575,7 @@ public sealed class BruceHost : IDisposable
     // owner thread via a KillDoneCommand, keeping all engine mutation single-threaded.
     private void DispatchAction(ActionCommand ac)
     {
+        if (ac.Kind == ActionKind.Resume) { DispatchRelease(ac); return; }
         if (ac.Kind != ActionKind.Kill)
         {
             var result = ExecuteAction(ac.Kind, ac.Pid, ac.Generation);
@@ -1538,6 +1624,114 @@ public sealed class BruceHost : IDisposable
         }
     }
 
+    // Processes whose release waits for the firewall, by profile generation: true once one was contained again. Owner thread only.
+    private readonly Dictionary<long, bool> _releasing = new();
+
+    /// <summary>
+    /// "Release a false positive" undoes BOTH halves of containment. Un-suspending alone left the binary permanently blocked by the
+    /// outbound firewall rule with no route to remove it: the analyst got a running process that silently could not reach the network,
+    /// which looks exactly like the app being broken. The process is let go here, at once. The firewall is asked on the response worker,
+    /// because listing every rule can take seconds and detection stood still for every program meanwhile. The worker does one thing after
+    /// the other, so this runs after a containment that was queued before the release and before one that comes after it, and never takes
+    /// away the block of a later one. The caller's answer waits for both halves.
+    /// </summary>
+    private void DispatchRelease(ActionCommand ac)
+    {
+        int pid = ac.Pid;
+        long generation = ac.Generation;
+        void Answer(ActionResult result)
+        {
+            ReportAnalystAction(ActionKind.Resume, pid, generation, result);
+            ac.Result.TrySetResult(result);
+        }
+
+        var stale = ResolveTarget(pid, generation, "resume", out var snap);
+        // A process that exited while frozen has nothing left to resume, but its firewall block
+        // stays on its program until it is removed here.
+        bool ended = stale is not null && snap is { Exited: true } && (generation == 0 || snap.Generation == generation);
+        // The row of a contained process can outlive it, and its pid may be another's by now. Its block is on the program all the same.
+        bool displaced = false;
+        if (stale is not null && !ended && generation != 0 &&
+            _engine.SnapshotOf(pid, generation) is { Contained: true, ContainmentSkipped: false } gone)
+        {
+            snap = gone;
+            ended = displaced = true;
+        }
+        if (stale is { } refused && !ended) { Answer(refused); return; }
+        // First, so that nothing still queued for it acts after the process is let go.
+        if (snap is not null && _containments.TryGetValue(snap.Generation, out var waiting)) waiting.CalledOff = "it was released";
+        var r = ended
+            ? ActionResult.Success($"pid {pid} ({snap!.ProcessName}) had already exited; nothing to resume")
+            : ResponseManager.ResumeProcess(pid, ProcessIdentity.Of(snap));
+        if (r.Ok && !displaced) _engine.SetSuspendedByAnalyst(pid, false);
+        if (r.Ok && !ended) _engine.MarkReleased(pid);
+
+        string program = !string.IsNullOrEmpty(snap?.ImagePath) ? snap.ImagePath
+            : snap is not null && !ended ? ContainmentGuard.RunningImage(pid)?.ImagePath ?? "" : "";
+        if (program.Length == 0 || snap is null)
+        {
+            // Nothing of it is held now: also said for a process that has ended, and in enforce mode for a verdict only logged.
+            if (r.Ok && snap is not null) _engine.MarkReleased(pid, !_monitorOnly, snap.Generation);
+            Answer(r);
+            return;
+        }
+
+        const string Open = "an outbound firewall block on the program may still be there";
+        ActionResult Unfinished(string why)
+        {
+            string text = $"{r.Message}; {why}, so {Open} and it may have no network access";
+            return r.Ok ? ActionResult.Partial(text) : ActionResult.Fail(text);
+        }
+        _releasing[snap.Generation] = false;
+        ac.Meanwhile = Tuple.Create(Unfinished("the firewall was not dealt with yet (it is slow, or other response work is ahead)"));
+        bool scheduled = EnqueueResponse(() =>
+        {
+            ActionResult unblock;
+            try { unblock = (_options.ReleaseBlock ?? ((p, file) => ResponseManager.ReleaseOutboundBlock(p, file)))(pid, program); }
+            catch (Exception ex) { unblock = ActionResult.Fail(ex.Message); }
+            _log.Action(unblock.Ok
+                ? $"pid {pid}: {unblock.Message}"
+                : $"pid {pid}: firewall block NOT removed -- {unblock.Message}");
+            if (!TryPost(new ReleaseDoneCommand { Asked = ac, Resumed = r, Unblocked = unblock, Subject = snap }))
+            {
+                WriteAnalystAction(ActionKind.Resume, pid, ReleaseAnswer(r, unblock), snap);
+                ac.Result.TrySetResult(ReleaseAnswer(r, unblock));
+            }
+        }, Note(SubjectOf(snap), "the removal of the firewall block of a released process",
+            ifNotRun: $"The release itself was done, and {Open} (BruceEDR.exe --cleanup removes it).",
+            ifRunning: $"The release itself was done. Whether the block was removed was not seen (BruceEDR.exe --cleanup removes it).",
+            abandoned: () => ac.Result.TrySetResult(Unfinished("BruceEDR stopped before it could ask the firewall"))));
+        if (scheduled) return;
+        _releasing.Remove(snap.Generation);
+        Answer(Unfinished("too much response work is waiting (or BruceEDR is stopping) and the firewall was not asked: release it again"));
+    }
+
+    /// <summary>What the analyst hears of the two halves of a release together.</summary>
+    private static ActionResult ReleaseAnswer(ActionResult resumed, ActionResult unblocked)
+    {
+        if (!resumed.Ok) return resumed;
+        if (!unblocked.Ok)
+            return ActionResult.Partial(
+                resumed.Message + "; WARNING: the outbound firewall block could not be " +
+                "removed, so this binary still has no network access");
+        return unblocked.Incomplete ? ActionResult.Partial($"{resumed.Message}; {unblocked.Message}") : resumed;
+    }
+
+    private void FinishRelease(ReleaseDoneCommand done)
+    {
+        int pid = done.Asked.Pid;
+        var answer = ReleaseAnswer(done.Resumed, done.Unblocked);
+        var now = _engine.SnapshotOf(pid, done.Subject.Generation);
+        _releasing.Remove(done.Subject.Generation, out bool containedAgain);
+        // Suspended or contained again while the firewall was asked: that is the later word, and the row must not say "released".
+        if (answer.Ok && (containedAgain || now is { SuspendedByAnalyst: true, Exited: false }))
+            answer = ActionResult.Partial($"{answer.Message}; it was {(now?.SuspendedByAnalyst == true ? "suspended" : "contained")} again since");
+        // Nothing of it is held now: also said for a process that has ended, and in enforce mode for a verdict only logged.
+        else if (answer.Ok && done.Unblocked.Ok) _engine.MarkReleased(pid, !_monitorOnly, done.Subject.Generation);
+        ReportAnalystAction(ActionKind.Resume, pid, done.Asked.Generation, answer, now ?? done.Subject);
+        done.Asked.Result.TrySetResult(answer);
+    }
+
     /// <summary>Trigger of the ACTION event for an analyst action that did what was asked.</summary>
     public const string AnalystActionTrigger = "Analyst action";
     /// <summary>Trigger of the ACTION event for an analyst action that did part of what was asked: show it as a warning.</summary>
@@ -1555,7 +1749,16 @@ public sealed class BruceHost : IDisposable
     {
         try
         {
-            subject ??= generation != 0 ? _engine.SnapshotOf(pid, generation) : _engine.SnapshotOne(pid);
+            WriteAnalystAction(kind, pid, r, subject ?? (generation != 0 ? _engine.SnapshotOf(pid, generation) : _engine.SnapshotOne(pid)));
+        }
+        catch (Exception ex) { _log.Error("report analyst action", ex); }
+    }
+
+    /// <summary>The event itself, for a thread that may not read the engine.</summary>
+    private void WriteAnalystAction(ActionKind kind, int pid, ActionResult r, ProfileSnapshot? subject)
+    {
+        try
+        {
             string verb = kind switch { ActionKind.Resume => "release", ActionKind.Suspend => "suspend", _ => "end" };
             string who = subject is null || subject.ProcessName.Length == 0 ? $"pid {pid}" : $"pid {pid} ({subject.ProcessName})";
             _log.Action(new BruceEvent
@@ -1631,8 +1834,11 @@ public sealed class BruceHost : IDisposable
         return EnqueueScan(() =>
         {
             IReadOnlyList<string> hits;
-            try { hits = _scanner.Scan(pid); }
+            string? cutShort;
+            try { hits = _scanner.Scan(pid, out cutShort); }
             catch { return; }
+            // A process is scanned once, so this is one line for each process at most.
+            if (cutShort is not null) _log.Info($"pid {pid}: the memory scan was cut short: {cutShort}");
             if (hits.Count > 0 && !TryPost(new MemScanResultCommand { Pid = pid, Hits = hits, Generation = generation }))
                 _log.Info($"pid {pid}: memory scan hits discarded; control queue full");
         });
@@ -1650,6 +1856,7 @@ public sealed class BruceHost : IDisposable
             case ScoutActionCommand sa: sa.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
             case ScoutKillDoneCommand sk: sk.Result.TrySetResult(sk.Outcome); break;
             case KillDoneCommand kd: kd.Result.TrySetResult(ActionResult.Fail(EngineFailedOnRequest)); break;
+            case ReleaseDoneCommand rd: rd.Asked.Result.TrySetResult(ReleaseAnswer(rd.Resumed, rd.Unblocked)); break;
             case QueryCommand qc: qc.Result.TrySetResult(null); break;
         }
     }
@@ -1893,6 +2100,7 @@ public sealed class BruceHost : IDisposable
                 : "The process was not suspended and may still be running.",
             ifRunning: "Some of the steps may have been done: check the process, and any firewall rule BruceEDR added for it, before acting on it again.");
 
+        if (_releasing.ContainsKey(snap.Generation)) _releasing[snap.Generation] = true;
         var ticket = new QueuedContainment();
         _containments[snap.Generation] = ticket;
         bool queued = EnqueueResponse(() =>
@@ -2042,57 +2250,6 @@ public sealed class BruceHost : IDisposable
                     ? ActionResult.Fail($"no tracked process with pid {pid}")
                     : ActionResult.Success(RenderInfo(snap));
             }
-            case ActionKind.Resume:
-            {
-                // The console advertises resume as "release a false positive", so it has to
-                // undo BOTH halves of containment. Un-suspending alone left the binary
-                // permanently blocked by the outbound firewall rule with no route to remove
-                // it -- the analyst got a running process that silently could not reach the
-                // network, which looks exactly like the app being broken.
-                var stale = ResolveTarget(pid, generation, "resume", out var snap);
-                // A process that exited while frozen has nothing left to resume, but its firewall block
-                // stays on its program until it is removed here.
-                bool ended = stale is not null && snap is { Exited: true } && (generation == 0 || snap.Generation == generation);
-                // The row of a contained process can outlive it, and its pid may be another's by now. Its block is on the program all the same.
-                bool displaced = false;
-                if (stale is not null && !ended && generation != 0 &&
-                    _engine.SnapshotOf(pid, generation) is { Contained: true, ContainmentSkipped: false } gone)
-                {
-                    snap = gone;
-                    ended = displaced = true;
-                }
-                if (stale is { } refused && !ended) return refused;
-                // First, so that nothing still queued for it acts after the process is let go.
-                if (snap is not null && _containments.TryGetValue(snap.Generation, out var waiting)) waiting.CalledOff = "it was released";
-                var r = ended
-                    ? ActionResult.Success($"pid {pid} ({snap!.ProcessName}) had already exited; nothing to resume")
-                    : ResponseManager.ResumeProcess(pid, ProcessIdentity.Of(snap));
-                if (r.Ok && !displaced) _engine.SetSuspendedByAnalyst(pid, false);
-                if (r.Ok && !ended) _engine.MarkReleased(pid);
-
-                string program = !string.IsNullOrEmpty(snap?.ImagePath) ? snap.ImagePath
-                    : snap is not null && !ended ? ContainmentGuard.RunningImage(pid)?.ImagePath ?? "" : "";
-                if (program.Length > 0)
-                {
-                    var unblock = (_options.ReleaseBlock ?? ((p, file) => ResponseManager.ReleaseOutboundBlock(p, file)))(pid, program);
-                    _log.Action(unblock.Ok
-                        ? $"pid {pid}: {unblock.Message}"
-                        : $"pid {pid}: firewall block NOT removed -- {unblock.Message}");
-                    if (r.Ok && !unblock.Ok)
-                        return ActionResult.Partial(
-                            r.Message + "; WARNING: the outbound firewall block could not be " +
-                            "removed, so this binary still has no network access");
-                    if (!unblock.Ok) return r;
-                    if (r.Ok && unblock.Incomplete)
-                    {
-                        if (snap is not null) _engine.MarkReleased(pid, !_monitorOnly, snap.Generation);
-                        return ActionResult.Partial($"{r.Message}; {unblock.Message}");
-                    }
-                }
-                // Nothing of it is held now: also said for a process that has ended, and in enforce mode for a verdict only logged.
-                if (r.Ok && snap is not null) _engine.MarkReleased(pid, !_monitorOnly, snap.Generation);
-                return r;
-            }
             case ActionKind.Suspend:
             {
                 if (ResolveTarget(pid, generation, "suspend", out var snap) is { } stale) return stale;
@@ -2108,8 +2265,8 @@ public sealed class BruceHost : IDisposable
                 if (r.Ok) _engine.SetSuspendedByAnalyst(pid, true);
                 return r;
             }
-            // ActionKind.Kill is handled asynchronously in DispatchAction (offloaded to
-            // the response worker), so it never reaches here.
+            // ActionKind.Kill and ActionKind.Resume are handled in DispatchAction (their slow part
+            // goes to the response worker), so they never reach here.
             default:
                 return ActionResult.Fail("unknown action");
         }
@@ -2148,7 +2305,8 @@ public sealed class BruceHost : IDisposable
             long dropped = Interlocked.Increment(ref _responsesDropped);
             Metrics.IncResponses(false);
             Metrics.SetGauge("response_containment_dropped", dropped);
-            _log.Error("response backlog", new InvalidOperationException("queue full; dropped a containment task"));
+            _log.Error("response backlog", new InvalidOperationException(
+                $"queue full; dropped {note.What} (pid {note.Subject.Pid})"));
             return false;
         }
         catch (InvalidOperationException)
@@ -2254,6 +2412,8 @@ public sealed record HostStats
 {
     public long SignalsProcessed { get; init; }
     public long SignalsDropped { get; init; }
+    /// <summary>Events Windows threw away before BruceEDR could read them (<see cref="Monitoring.MonitorHealth.EventsLost"/>), not part of <see cref="SignalsDropped"/>.</summary>
+    public long EventsLost { get; init; }
     public int SignalsQueued { get; init; }
     public long ResponsesRun { get; init; }
     public long ResponseErrors { get; init; }

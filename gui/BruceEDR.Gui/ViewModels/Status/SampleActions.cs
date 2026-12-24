@@ -8,7 +8,7 @@ namespace BruceEDR.Gui.ViewModels;
 // file sends anything: the source does, and only from LookUpAsync and SubmitAsync, which the dashboard's two menu items
 // call. SubmitAsync is only reached with a prompt the person confirmed in the dialog.
 
-/// <summary>One sample service on the Integrations page: its state, today's use against the limits, and the upload switch.</summary>
+/// <summary>One sample service on the Integrations page: its state, its limits and who counts them, and the upload switch.</summary>
 public sealed class SampleServiceRow
 {
     /// <summary>What a screen reader says for a row of this kind: its content, not the type name.</summary>
@@ -38,8 +38,8 @@ public sealed class SampleServiceRow
         {
             var vt = c.VirusTotal;
             Usage = f.UsedToday is { } used
-                ? $"{used} of {vt.DailyLimit} requests today (UTC), at most {vt.MinutelyLimit} a minute. Counted by the engine running in this app."
-                : $"At most {vt.DailyLimit} requests a day and {vt.MinutelyLimit} a minute. The running engine counts them; none runs in this app now.";
+                ? $"{used} of {vt.DailyLimit} requests today (UTC), at most {vt.MinutelyLimit} a minute. Counted by the AvBridge companion."
+                : $"At most {vt.DailyLimit} requests a day and {vt.MinutelyLimit} a minute. The AvBridge companion counts them and refuses a request over the limit.";
         }
         Uploads = SampleServices.AllowUpload(c, f.Service)
             ? "Uploads are ALLOWED: Submit sample... sends a file you confirm. It is shared and cannot be taken back."
@@ -53,7 +53,7 @@ public sealed class SampleServiceRow
     public string State { get; }
     public string Level { get; }
     public string Detail { get; }
-    /// <summary>Today's use against the limits; "" for a service without limits here.</summary>
+    /// <summary>The limits, and today's use when it is known; "" for a service without limits here.</summary>
     public string Usage { get; } = "";
     public bool HasUsage => Usage.Length > 0;
     public string Uploads { get; }
@@ -74,8 +74,11 @@ public sealed record SubmitPrompt(SampleService Service, SampleTarget Target, Sa
 /// </summary>
 public interface ISampleSource
 {
-    /// <summary>The engine's <c>integrations.samples</c>, or null when no engine runs in this app (the actions are then off).</summary>
+    /// <summary>The engine's <c>integrations.samples</c>, or null when no engine runs in this app or the bridge is not installed (the actions are then off).</summary>
     SamplesConfig? Config();
+    /// <summary>Why <see cref="Config"/> is null, for the tooltip: no engine here, or no antivirus bridge to ask.</summary>
+    string WhyNoConfig => NoEngine;
+    public const string NoEngine = "Sample lookup works while monitoring runs in this app.";
     /// <summary>SHA-256 and size of a file, read now; null when it cannot be read or is larger than <paramref name="maxBytes"/>.</summary>
     (string Sha256, long Bytes)? Inspect(string path, long maxBytes);
     Task<SampleReport> LookupAsync(SampleSubject subject, Action<string> say);
@@ -132,7 +135,7 @@ public sealed class SampleActionsViewModel : ScoutObservable
         get
         {
             var c = _source.Config();
-            if (c is null) return "Sample lookup works while monitoring runs in this app.";
+            if (c is null) return _source.WhyNoConfig;
             if (!c.VirusTotal.Enabled) return "VirusTotal is off. Turn it on in bruce.config.json under integrations.samples.virusTotal (docs/SAMPLE_SUBMISSION.md).";
             if (!HasFile(_selected)) return "This row has no full path to a program file yet, so there is nothing to look up.";
             return c.VirusTotal.AllowUpload

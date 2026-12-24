@@ -69,6 +69,9 @@ public sealed record BeaconVerdict
 ///  * A long-sleep beacon (24h check-ins) never accumulates <c>minConnections</c>
 ///    samples inside the window, so it is invisible by construction. Widening the
 ///    window trades detection latency and memory for that coverage.
+///  * An implant that opens several connections at each check-in is judged on its check-ins, but
+///    asks for more of them and a steadier rhythm (<see cref="GroupedJitterThreshold"/>): with a
+///    jitter much above 30% it is not called a beacon.
 ///  * Domain fronting, CDN reuse and pooled proxies mean many implants never present
 ///    a stable endpoint string at all. Series are keyed on the endpoint as the caller
 ///    reports it; if the caller reports a rotating IP, nothing here correlates them.
@@ -100,6 +103,26 @@ public sealed class BeaconAnalyzer
 
     /// <summary>Longest median cadence that can be a beacon within a practical window.</summary>
     public static readonly TimeSpan MaxBeaconInterval = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Connections closer together than this belong to one check-in: an implant fetches its orders and reports on a second
+    /// connection. Measured from the connection before, so a steady stream is one long check-in and never a schedule.
+    /// </summary>
+    private static readonly TimeSpan CheckInGap = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Shortest median cadence between check-ins of several connections. Nearer to <see cref="CheckInGap"/> the pauses in ordinary
+    /// traffic would be taken for a schedule.
+    /// </summary>
+    private static readonly TimeSpan MinGroupedInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Jitter ceiling for check-ins of several connections, together with twice the usual number of them. Browsers, chat programs
+    /// and updaters open several connections at once whenever they are used, and a verdict is asked for after every connection, so
+    /// the ordinary limits would call one visit pattern in five a beacon by chance; these call fewer than one in a hundred, and
+    /// still see the 20 to 30% sleep jitter that implants ship with.
+    /// </summary>
+    private const double GroupedJitterThreshold = 0.15;
 
     /// <summary>Upper bound reported for <see cref="BeaconVerdict.JitterRatio"/>, keeping it finite.</summary>
     public const double MaxReportedJitter = 10.0;
@@ -263,6 +286,55 @@ public sealed class BeaconAnalyzer
     private BeaconVerdict Judge(string endpoint, Series s)
     {
         long[] ticks = s.SortedCopy();
+        var single = JudgeEach(endpoint, ticks);
+        return single.IsBeaconing ? single : JudgeCheckIns(ticks, single) ?? single;
+    }
+
+    /// <summary>
+    /// The verdict when connections that follow each other within a second are taken as one check-in, or null when that shows no
+    /// schedule. Two connections per check-in make every second gap a fraction of a second, and the median of all gaps then says
+    /// "burst" however regular the check-ins are.
+    /// </summary>
+    private BeaconVerdict? JudgeCheckIns(long[] ticks, BeaconVerdict single)
+    {
+        var starts = new List<long>();
+        long previous = long.MinValue;
+        foreach (long t in ticks)
+        {
+            if (t < single.FirstUtc.Ticks) continue;   // before the window
+            if (previous == long.MinValue || t - previous >= CheckInGap.Ticks) starts.Add(t);
+            previous = t;
+        }
+        if (starts.Count == single.Connections || starts.Count < 2 * _minConnections) return null;
+
+        var gaps = new long[starts.Count - 1];
+        for (int i = 0; i < gaps.Length; i++) gaps[i] = starts[i + 1] - starts[i];
+        var deviations = (long[])gaps.Clone();
+        long medianTicks = Median(gaps);
+        for (int i = 0; i < deviations.Length; i++) deviations[i] = Math.Abs(deviations[i] - medianTicks);
+        double jitter = (double)Median(deviations) / medianTicks;   // every gap is at least CheckInGap
+
+        var median = TimeSpan.FromTicks(medianTicks);
+        if (median < MinGroupedInterval || median > MaxBeaconInterval || jitter >= GroupedJitterThreshold) return null;
+
+        double sampleTerm = Clamp01((starts.Count - _minConnections + 1) / SampleSaturation);
+        double regularity = Clamp01(1.0 - (jitter / JitterThreshold));
+        return single with
+        {
+            MedianInterval = median,
+            JitterRatio = Math.Round(jitter, 4),
+            Confidence = Math.Round(Clamp01((0.35 * sampleTerm) + (0.65 * regularity)), 3),
+            IsBeaconing = true,
+            Explanation =
+                $"{starts.Count} check-ins to {single.Endpoint} ({single.Connections} connections, several at a time) on a " +
+                $"{Describe(median)} median cadence with {Pct(jitter)} jitter (MAD/median), spanning " +
+                $"{Describe(single.LastUtc - single.FirstUtc)}; consistent with an automated check-in. Benign updaters and " +
+                "telemetry agents look identical, so correlate with process and destination reputation."
+        };
+    }
+
+    private BeaconVerdict JudgeEach(string endpoint, long[] ticks)
+    {
         // Monitors deliver events from buffered ETW sessions and from several providers,
         // so a handful of out-of-order timestamps per second is normal. Sorting before
         // differencing avoids negative gaps that would otherwise poison the median.

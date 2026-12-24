@@ -112,8 +112,8 @@ public sealed class GuiLearnViewTextTests
         Assert.Contains("OverwritePrompt = false", code);
         Assert.Contains("_ = vm.ExportAsync(dialog.FileName);", code);
         Assert.Contains("ConsoleWindow.ShowFor(vm.Feed, Window.GetWindow(this))", code);
-        Assert.Single(Regex.Matches(code, @"Process\.Start"));          // the guide, shown in File Explorer; nothing else is run
-        Assert.Contains("\"explorer.exe\", $\"/select,\\\"{path}\\\"\"", code);
+        Assert.DoesNotContain("Process.Start", code);          // the guide is shown in File Explorer; nothing is run
+        Assert.Contains("DesktopOpener.ShowFile(path)", code);
 
         foreach (var ext in ReplayLoaderExtensions())
             Assert.Contains("*" + ext, LabViewModel.FileFilter);

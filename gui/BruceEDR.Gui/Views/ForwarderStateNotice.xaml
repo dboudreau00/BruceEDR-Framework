@@ -1,6 +1,7 @@
 <UserControl x:Class="BruceEDR.Gui.Views.ForwarderStateNotice"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BruceEDR.Gui.Views">
     <!-- Settings, Alert forwarding: syslog and the webhook are sent by the Forwarder companion, so its state is said above them
          (usage review U11): running, installed but not running, or not installed and how to add it.
          DataContext: MainViewModel.Companions (ViewModels/Status/CompanionStates.cs). -->
@@ -28,7 +29,7 @@
             </Grid.ColumnDefinitions>
             <TextBlock Text="&#xE724;" Style="{StaticResource Icon}" FontSize="16" Margin="0,2,12,0" VerticalAlignment="Top"/>
             <StackPanel Grid.Column="1">
-                <TextBlock Text="{Binding ForwarderTitle}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock Text="{Binding ForwarderTitle}" Style="{StaticResource Notice.Title}" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"/>
                 <TextBlock Text="{Binding ForwarderText}" Style="{StaticResource Notice.Text}"/>
             </StackPanel>
         </Grid>

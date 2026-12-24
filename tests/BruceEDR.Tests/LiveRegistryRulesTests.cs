@@ -437,7 +437,9 @@ public sealed class LiveRegistryRulesTests
         Assert.Equal(Sorted(PlatformImages.WritersOf(RegistryAreas.Autostart)), PlatformNone("run-key-write"));
         // The policy key (Policies\Explorer\Run) is Group Policy's to write, through the services host; the Run key itself is not.
         Assert.Equal(Sorted(PlatformImages.WritersOf(RegistryAreas.Autostart).Append("svchost.exe")), PlatformNone("run-key-write", clause: 1));
-        Assert.Equal(2, ShippedRules().Rules.Single(r => r.Id == "run-key-write").Detection.Count);
+        // So is a Startup folder pointed somewhere else (User Shell Folders): folder redirection writes it.
+        Assert.Equal(Sorted(PlatformImages.WritersOf(RegistryAreas.Autostart).Append("svchost.exe")), PlatformNone("run-key-write", clause: 2));
+        Assert.Equal(3, ShippedRules().Rules.Single(r => r.Id == "run-key-write").Detection.Count);
         Assert.Single(ShippedRules().Rules.Single(r => r.Id == "service-imagepath-write").Detection);
         Assert.DoesNotContain("msiexec.exe", PlatformNone("service-imagepath-write"), StringComparer.OrdinalIgnoreCase);
     }

@@ -2,6 +2,7 @@ using System.Text;
 using BruceEDR.Api;
 using BruceEDR.Core;
 using BruceEDR.Hosting;
+using BruceEDR.Intel;
 
 namespace BruceEDR.ConsoleUi;
 
@@ -22,6 +23,10 @@ public sealed class ApiStudioConsole : IDisposable
 
     private ApiCollection _collection = new();
     private readonly Dictionary<string, string> _variables = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Variables the user chose, with 'env set' or by loading an environment: a later import does not overwrite them.</summary>
+    private readonly HashSet<string> _userSet = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Variables a loaded environment declares secret, whatever their names say.</summary>
+    private readonly HashSet<string> _secretNames = new(StringComparer.OrdinalIgnoreCase);
     private ApiRunResult? _lastRun;
     private ApiEnvironment? _lastEnvironment;
     private ApiResponse? _lastResponse;
@@ -83,32 +88,65 @@ public sealed class ApiStudioConsole : IDisposable
         var result = ApiImporters.Auto(content, Path.GetFileName(full));
         if (!result.Ok || result.Collection is null)
         {
+            var environments = ApiImporters.PostmanEnvironments(content);
+            if (environments.Count > 0) { foreach (var e in environments) Load(e); return; }
             Write("import failed: " + (result.Error ?? "unrecognised format"));
             return;
         }
 
         _collection = result.Collection;
-        foreach (var kv in _collection.Variables) _variables[kv.Key] = kv.Value;
+        // A collection's own values, often empty placeholders, never replace what the user chose.
+        var kept = new List<string>();
+        foreach (var kv in _collection.Variables)
+        {
+            if (!_userSet.Contains(kv.Key)) _variables[kv.Key] = kv.Value;
+            else if (_variables[kv.Key] != kv.Value) kept.Add(kv.Key);
+        }
 
         Write($"imported '{_collection.Name}': {_collection.RequestCount} request(s), " +
               $"{_collection.Variables.Count} variable(s)");
+        SayKept(kept);
         foreach (var w in result.Warnings.Take(10)) Write("  warning: " + w);
         if (result.Warnings.Count > 10) Write($"  ... and {result.Warnings.Count - 10} more warnings");
         ListRequests();
     }
 
+    /// <summary>Loads a Postman environment into the session variables. An empty value in it replaces nothing the user chose.</summary>
+    private void Load(ApiEnvironment environment)
+    {
+        var kept = new List<string>();
+        foreach (var kv in environment.Variables)
+        {
+            if (kv.Value.Length == 0 && _userSet.Contains(kv.Key)) { kept.Add(kv.Key); continue; }
+            _variables[kv.Key] = kv.Value;
+            _userSet.Add(kv.Key);
+        }
+        _secretNames.UnionWith(environment.Secrets);
+
+        Write($"loaded Postman environment '{environment.Name}': {environment.Variables.Count - kept.Count} variable(s) " +
+              "(see 'api env')");
+        SayKept(kept);
+    }
+
+    private void SayKept(IReadOnlyCollection<string> names)
+    {
+        if (names.Count > 0) Write("  kept your value for: " + string.Join(", ", names) + "  ('api env unset NAME' drops it)");
+    }
+
     private void ImportCurl(string command)
     {
         if (string.IsNullOrWhiteSpace(command)) { Write("usage: api curl <curl command line>"); return; }
-        var request = ApiImporters.FromCurl(command);
-        if (request is null) { Write("could not parse that curl command"); return; }
+        var result = ApiImporters.ImportCurl(command);
+        var request = result.Collection?.Root.Requests.FirstOrDefault();
+        if (request is null) { Write(result.Error ?? "could not parse that curl command"); return; }
 
         var folder = _collection.Root;
         _collection = _collection with
         {
             Root = folder with { Requests = folder.Requests.Append(request).ToArray() }
         };
-        Write($"added: {request.Method} {request.Url}");
+        Write($"added: {request.Method} {Shown(request.Url)}");
+        foreach (var w in result.Warnings) Write("  warning: " + w);
     }
 
     /// <summary>
@@ -152,7 +190,7 @@ public sealed class ApiStudioConsole : IDisposable
         {
             var r = reqs[i];
             string flag = r.Disabled ? " (disabled)" : "";
-            Write($"  {i + 1,-4} {r.Method,-7} {r.Assertions.Count,-8} {Truncate(r.DisplayName, 90)}{flag}");
+            Write($"  {i + 1,-4} {r.Method,-7} {r.Assertions.Count,-8} {Truncate(Shown(r.DisplayName), 90)}{flag}");
         }
         Write("  (api show N | api send N | api run)");
     }
@@ -162,12 +200,16 @@ public sealed class ApiStudioConsole : IDisposable
         var r = Pick(arg);
         if (r is null) return;
 
-        Write($"{r.Method} {r.Url}");
-        if (!string.IsNullOrWhiteSpace(r.Description)) Write("  " + Truncate(r.Description, 200));
+        Write($"{r.Method} {Shown(r.Url)}");
+        if (!string.IsNullOrWhiteSpace(r.Description)) Write("  " + Truncate(ApiReports.RedactUrlsIn(r.Description), 200));
         foreach (var h in r.Headers.Where(h => h.Enabled))
-            Write($"  header  {h.Name}: {Redact(h.Name, h.Value)}");
+            Write($"  header  {h.Name}: {ShownHeader(h.Name, h.Value)}");
         foreach (var q in r.Query.Where(q => q.Enabled))
-            Write($"  query   {q.Name}={Redact(q.Name, q.Value)}");
+        {
+            // A query row is part of the address, so a name the address would mask is masked here too.
+            bool plain = ApiReports.RedactUrl("?" + Uri.EscapeDataString(q.Name) + "=v").EndsWith("=v", StringComparison.Ordinal);
+            Write($"  query   {q.Name}={(plain ? Redact(q.Name, q.Value) : SecretScanner.Redact(q.Value))}");
+        }
         if (r.Auth.Kind != ApiAuthKind.None) Write($"  auth    {r.Auth.Kind}");
         if (r.Body.Kind != ApiBodyKind.None)
             Write($"  body    {r.Body.Kind} ({r.Body.EffectiveContentType()}), {r.Body.Text.Length} char(s)");
@@ -195,20 +237,20 @@ public sealed class ApiStudioConsole : IDisposable
 
         if (!response.Completed)
         {
-            Write($"  ERROR  {response.Error}");
+            Write($"  ERROR  {ShownText(response.Error, r)}");
             return;
         }
 
         Write($"  {response.StatusCode} {response.ReasonPhrase}   {response.Elapsed.TotalMilliseconds:F0} ms   " +
               $"{response.BodyBytes} byte(s)");
         if (response.RedirectChain.Count > 0)
-            Write("  redirects: " + string.Join(" -> ", response.RedirectChain));
+            Write("  redirects: " + string.Join(" -> ", response.RedirectChain.Select(u => Shown(u, r.Auth.KeyName))));
         if (response.Tls is { } tls)
             Write($"  tls: {tls.Subject} issued by {tls.Issuer}, expires {tls.NotAfterUtc:yyyy-MM-dd} " +
                   $"({tls.DaysUntilExpiry(DateTime.UtcNow)}d), chain {(tls.ChainValid ? "valid" : "INVALID")}");
 
         foreach (var h in response.Headers.Take(20))
-            Write($"  < {h.Name}: {Truncate(Redact(h.Name, h.Value), 120)}");
+            Write($"  < {h.Name}: {Truncate(ShownHeader(h.Name, h.Value), 120)}");
 
         string body = response.ContentType.Contains("json", StringComparison.OrdinalIgnoreCase)
             ? JsonQuery.Pretty(response.BodyText)
@@ -219,7 +261,7 @@ public sealed class ApiStudioConsole : IDisposable
 
         var outcomes = AssertionEvaluator.Evaluate(r.Assertions, response);
         foreach (var o in outcomes)
-            Write($"  {(o.Passed ? "PASS" : "FAIL")}  {o.Name}{(o.Passed ? "" : " -- " + o.Detail)}");
+            Write($"  {(o.Passed ? "PASS" : "FAIL")}  {o.Name}{(o.Passed ? "" : " -- " + ShownText(o.Detail, r))}");
 
         AnalyzeLast();
     }
@@ -233,15 +275,23 @@ public sealed class ApiStudioConsole : IDisposable
         }
 
         var findings = EndpointAnalyzer.Analyze(_lastRequest, _lastResponse, DateTime.UtcNow);
-        var (grade, score) = EndpointAnalyzer.Grade(findings);
-        Write($"  --- endpoint analysis: grade {grade} ({score}/100), {findings.Count} finding(s) ---");
+        if (_lastResponse.Completed)
+        {
+            var (grade, score) = EndpointAnalyzer.Grade(findings);
+            Write($"  --- endpoint analysis: grade {grade} ({score}/100), {findings.Count} finding(s) ---");
+        }
+        else
+        {
+            // No findings about a response that never came is not a clean bill; a refused certificate is still listed.
+            Write($"  the last request got no response ({ShownText(_lastResponse.Error, _lastRequest)}), so there is nothing to grade");
+        }
         foreach (var f in findings)
         {
             Write($"  [{f.Severity,-8}] {f.Title}");
             if (!string.IsNullOrWhiteSpace(f.Detail)) Write("             " + Truncate(f.Detail, 160));
             if (!string.IsNullOrWhiteSpace(f.Owasp)) Write("             " + f.Owasp);
         }
-        if (findings.Count == 0) Write("  no issues found in this response");
+        if (findings.Count == 0 && _lastResponse.Completed) Write("  no issues found in this response");
     }
 
     // --------------------------------------------------------------------- run
@@ -257,7 +307,7 @@ public sealed class ApiStudioConsole : IDisposable
         {
             Name = "console",
             Variables = new Dictionary<string, string>(_variables),
-            Secrets = _variables.Keys.Where(ApiExporters.IsSecretName).ToArray()
+            Secrets = _variables.Keys.Where(IsSecret).ToArray()
         };
 
         var runner = new CollectionRunner(SharedClient());
@@ -321,7 +371,10 @@ public sealed class ApiStudioConsole : IDisposable
         if (format == "curl")
         {
             var r = Pick(parts[1]);
-            if (r is not null) Write(ApiExporters.ToCurl(r, Variables()));
+            // Secrets stay {{name}} in the command; the export itself only knows them by their names.
+            if (r is not null)
+                Write(ApiExporters.ToCurl(r, Variables().Where(kv => !_secretNames.Contains(kv.Key))
+                                                        .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase)));
             return;
         }
 
@@ -356,13 +409,18 @@ public sealed class ApiStudioConsole : IDisposable
         {
             case "set" when parts.Length >= 3:
                 _variables[parts[1]] = parts[2];
+                _userSet.Add(parts[1]);
                 Write($"{parts[1]} = {Redact(parts[1], parts[2])}");
                 return;
             case "unset" when parts.Length >= 2:
+                _userSet.Remove(parts[1]);
+                _secretNames.Remove(parts[1]);
                 Write(_variables.Remove(parts[1]) ? $"removed {parts[1]}" : $"{parts[1]} was not set");
                 return;
             case "clear":
                 _variables.Clear();
+                _userSet.Clear();
+                _secretNames.Clear();
                 Write("cleared all variables");
                 return;
             default:
@@ -386,7 +444,8 @@ public sealed class ApiStudioConsole : IDisposable
         var p = Policy;
         Write("API Studio safety policy (edit api.studio in bruce.config.json):");
         Write("  allowed hosts        : " + (p.AllowedHosts.Count == 0 ? "(none -- nothing can be sent)" : string.Join(", ", p.AllowedHosts)));
-        Write("  mutating methods     : " + (p.AllowMutatingMethods ? "allowed" : "blocked (POST/PUT/PATCH/DELETE)"));
+        Write("  mutating methods     : " + (p.AllowMutatingMethods
+            ? "allowed" : "blocked (only " + string.Join(", ", ApiSafetyPolicy.ReadingMethods) + " are sent)"));
         Write("  plain http           : " + (p.AllowInsecureHttp ? "allowed" : "blocked outside loopback"));
         Write($"  rate limit           : {p.MaxRequestsPerSecond:F1} request(s)/second");
         Write($"  max response         : {p.MaxResponseBytes / 1024} KiB");
@@ -424,23 +483,35 @@ public sealed class ApiStudioConsole : IDisposable
     private static string[] Split(string s, int max)
         => s.Split(' ', max, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+    private bool IsSecret(string name) =>
+        _secretNames.Contains(name) ||
+        // The CORS headers have "credential" and "auth" in their names and carry none.
+        (ApiExporters.IsSecretName(name) && !name.StartsWith("Access-Control-", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Masks anything whose name suggests a credential. The console is frequently
     /// screen-shared during an investigation; a bearer token scrolling past is a real
     /// leak, so redaction is the default and there is deliberately no flag to disable it.
     /// </summary>
-    private static string Redact(string name, string value)
+    private string Redact(string name, string value) => IsSecret(name) ? SecretScanner.Redact(value) : value;
+
+    private string ShownHeader(string name, string value) =>
+        name.ToLowerInvariant() is "location" or "content-location" or "referer" or "refresh" or "link"
+            ? ApiReports.RedactHeaderValue(name, value)
+            : Redact(name, value);
+
+    /// <summary>An address, or a name made of one, without its login and its secret query values.</summary>
+    private string Shown(string url, string? keyName = null) => Secrets().Scrub(ApiReports.RedactUrl(url, keyName));
+
+    /// <summary>An error or assertion text, with the addresses inside it masked as <see cref="Shown"/> masks one.</summary>
+    private string ShownText(string text, ApiRequest request) =>
+        Secrets().Scrub(ApiReports.RedactUrlsIn(text, request.Auth.KeyName));
+
+    private ApiReports.SecretMask Secrets() => new(new ApiEnvironment
     {
-        if (value.Length == 0) return value;
-        bool secret = name.Contains("auth", StringComparison.OrdinalIgnoreCase)
-                   || name.Contains("token", StringComparison.OrdinalIgnoreCase)
-                   || name.Contains("key", StringComparison.OrdinalIgnoreCase)
-                   || name.Contains("secret", StringComparison.OrdinalIgnoreCase)
-                   || name.Contains("password", StringComparison.OrdinalIgnoreCase)
-                   || name.Contains("cookie", StringComparison.OrdinalIgnoreCase);
-        if (!secret) return value;
-        return value.Length <= 6 ? "***" : value[..4] + "***" + value[^2..];
-    }
+        Variables = _variables,
+        Secrets = _variables.Keys.Where(IsSecret).ToArray()
+    });
 
     private static string Truncate(string s, int max)
         => s.Length <= max ? s : s[..max] + $"... [{s.Length} chars total]";
@@ -452,7 +523,7 @@ public sealed class ApiStudioConsole : IDisposable
         .AppendLine("  API Studio -- inspect and test HTTP APIs from inside the agent")
         .AppendLine("  ---------------------------------------------------------------")
         .AppendLine("  api surface [filter]      build a collection from endpoints this host was seen using")
-        .AppendLine("  api import <file>         load a Postman v2.1 / OpenAPI / Swagger / HAR file")
+        .AppendLine("  api import <file>         load a Postman v2.1 / OpenAPI / Swagger / HAR file, or a Postman environment")
         .AppendLine("  api curl <command>        add one request from a curl command line")
         .AppendLine("  api list                  list loaded requests")
         .AppendLine("  api show N                show request N in full")

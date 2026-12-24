@@ -178,6 +178,17 @@ public sealed class ScoutHistoryStore
     }
 
     /// <summary>
+    /// How long ago a run that counts against the hourly cap began, or null when it no longer counts. One dated after now (the clock was
+    /// ahead when it ran) counts as just now: for an hour at most, not until the clock has caught up with it.
+    /// </summary>
+    public static TimeSpan? AgeInCap(ScoutRun run, DateTime nowUtc)
+    {
+        if (!CountsAgainstCap(run)) return null;
+        var age = nowUtc - run.TriggeredUtc;
+        return age >= TimeSpan.FromHours(1) ? null : age < TimeSpan.Zero ? TimeSpan.Zero : age;
+    }
+
+    /// <summary>
     /// True when a run counts against the hourly cap: at least one host-level step was meant to run for real (it ran,
     /// failed, was waiting or was cancelled), not one that was skipped or only shown as a dry run.
     /// </summary>

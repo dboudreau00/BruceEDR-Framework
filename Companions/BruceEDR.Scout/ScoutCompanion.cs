@@ -170,9 +170,10 @@ public sealed class ScoutCompanion : ICompanion
                 Background = _parts.Background,
                 NotWatchingReason = NotWatching
             }, cfg.Scout, cfg.Response);
-            UpdateWatcher(cfg.Scout);
-            // Lockdown recovery and status must remain available even with process rules off.
-            _engine.StartWatching();
+            // Lockdown recovery and status must remain available even with process rules off. This comes before the watcher: the boot loop
+            // breaker decides here, and the watcher's first report (what runs already) can power the PC off.
+            try { _engine.StartWatching(); }
+            finally { UpdateWatcher(cfg.Scout); }
         }
     }
 

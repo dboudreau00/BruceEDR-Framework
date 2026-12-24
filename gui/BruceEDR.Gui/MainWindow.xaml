@@ -143,8 +143,7 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Brush.Threat}" Margin="0,1,10,0" VerticalAlignment="Top"/>
-                            <TextBlock Grid.Column="1" Text="{Binding Scout.LockdownTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
-                                       AutomationProperties.Name="Lockdown"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Scout.LockdownTitle}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                         </Grid>
 
                         <!-- Partly undone: what was changed back by hand, how often Scout put it back, and what it gave up on -->
@@ -232,7 +231,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="&#xE7E8;" Style="{StaticResource Icon}" FontSize="15" Foreground="{StaticResource Brush.Threat}" Margin="0,1,10,0" VerticalAlignment="Top"/>
                                     <TextBlock Grid.Column="1" Text="{Binding Text}" Style="{StaticResource Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap"
-                                               AutomationProperties.Name="Power-off held back"/>
+                                               AutomationProperties.Name="{Binding Text, StringFormat='Power-off held back: {0}'}"/>
                                 </Grid>
                                 <Button Grid.Column="1" Content="Re-arm" Style="{StaticResource Btn.Danger}" Padding="14,9" Margin="16,0,0,0" VerticalAlignment="Center"
                                         Command="{Binding DataContext.Scout.RearmCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"
@@ -429,7 +428,7 @@
                                 ToolTip="{Binding Scout.StatusTooltip}">
                             <TextBlock Text="{Binding Scout.StatusBarText, Converter={StaticResource SentenceCase}}" Style="{StaticResource Pill.Text}"
                                        Foreground="{Binding Scout.StatusLevel, Converter={StaticResource LevelBrush}}"
-                                       AutomationProperties.Name="Scout status"/>
+                                       AutomationProperties.Name="{Binding Scout.StatusBarText, Converter={StaticResource SentenceCase}, StringFormat='Scout status: {0}'}"/>
                         </Border>
                     </StackPanel>
                 </Grid>
@@ -475,14 +474,12 @@
                 <Border Style="{StaticResource Pill}" Margin="0,2,10,2" Padding="8,2" Background="{StaticResource Brush.ThreatDim}" BorderBrush="{StaticResource Brush.Threat}"
                         Visibility="{Binding Scout.ShowCustomChip, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding Scout.CustomChipText}" Style="{StaticResource Pill.Text}" FontSize="10.5" Foreground="{StaticResource Brush.Threat}"
-                               ToolTip="Custom commands are on: a RunCommand step runs a program or script with this agent's full rights. If you did not turn this on, treat it as an intrusion."
-                               AutomationProperties.Name="Custom commands are on"/>
+                               ToolTip="Custom commands are on: a RunCommand step runs a program or script with this agent's full rights. If you did not turn this on, treat it as an intrusion."/>
                 </Border>
                 <Border Style="{StaticResource Pill}" Margin="0,2,10,2" Padding="8,2" Background="{StaticResource Brush.ThreatDim}" BorderBrush="{StaticResource Brush.Threat}"
                         Visibility="{Binding Scout.ShowPowerOffChip, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding Scout.PowerOffChipText}" Style="{StaticResource Pill.Text}" FontSize="10.5" Foreground="{StaticResource Brush.Threat}"
-                               ToolTip="{Binding Scout.PowerOffChipTooltip}"
-                               AutomationProperties.Name="Power off on a running match is on"/>
+                               ToolTip="{Binding Scout.PowerOffChipTooltip}"/>
                 </Border>
                 <TextBlock Text="{Binding Scout.HostActionsText}" Margin="0,2,10,2" VerticalAlignment="Center"
                            Visibility="{Binding Scout.ShowHostActions, Converter={StaticResource BoolToVis}}">

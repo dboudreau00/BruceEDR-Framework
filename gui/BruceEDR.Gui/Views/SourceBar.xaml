@@ -61,12 +61,12 @@
             <Popup x:Name="Menu" PlacementTarget="{Binding ElementName=Picker}" Placement="Bottom" VerticalOffset="6"
                    StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
                    IsOpen="{Binding IsChecked, ElementName=Picker, Mode=TwoWay}">
-                <Border x:Name="MenuBody" Style="{StaticResource Card}" Width="440" Padding="8" Margin="0,0,16,16" Background="{StaticResource Brush.Panel}">
+                <Border x:Name="MenuBody" KeyboardNavigation.TabNavigation="Cycle" Style="{StaticResource Card}" Width="440" Padding="8" Margin="0,0,16,16" Background="{StaticResource Brush.Panel}">
                     <Border.Effect>
                         <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.55" Color="Black"/>
                     </Border.Effect>
                     <StackPanel>
-                        <Button Command="{Binding UseLiveCommand}" Style="{StaticResource MenuRow}" Padding="12,9" Margin="0,0,0,2">
+                        <Button Command="{Binding UseLiveCommand}" AutomationProperties.Name="This session" Style="{StaticResource MenuRow}" Padding="12,9" Margin="0,0,0,2">
                             <StackPanel>
                                 <TextBlock Text="This session" Style="{StaticResource Text.Body}" FontSize="13" FontWeight="SemiBold"/>
                                 <TextBlock Text="What is being monitored now, or the run that just ended" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Faint}" Margin="0,2,0,0"/>
@@ -77,8 +77,8 @@
                         <TextBlock Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Faint}" Margin="12,0,12,10"
                                    Text="None yet. One is saved each time monitoring stops."
                                    Visibility="{Binding HasSessions, Converter={StaticResource NotToVis}}"/>
-                        <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding Sessions}">
+                        <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" Focusable="False">
+                            <ItemsControl ItemsSource="{Binding Sessions}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Margin="0,0,0,2">
@@ -88,7 +88,8 @@
                                             </Grid.ColumnDefinitions>
                                             <Button Style="{StaticResource MenuRow}" Padding="12,8"
                                                     Command="{Binding DataContext.OpenSessionCommand, ElementName=Root}"
-                                                    CommandParameter="{Binding}">
+                                                    CommandParameter="{Binding}"
+                                                    AutomationProperties.Name="{Binding Name, StringFormat='Open the saved session {0}'}">
                                                 <StackPanel>
                                                     <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Body}" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
                                                     <TextBlock Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Faint}" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
@@ -109,7 +110,7 @@
                         </ScrollViewer>
 
                         <Border Height="1" Background="{StaticResource Brush.Line}" Margin="0,8"/>
-                        <Button Command="{Binding OpenFileCommand}" Style="{StaticResource MenuRow}" Padding="12,9">
+                        <Button Command="{Binding OpenFileCommand}" AutomationProperties.Name="Open a session or trace file..." Style="{StaticResource MenuRow}" Padding="12,9">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE838;" Style="{StaticResource Icon}" Margin="0,0,10,0" FontSize="13"/>
                                 <TextBlock Text="Open a session or trace file..." Style="{StaticResource Text.Body}" FontSize="13"/>

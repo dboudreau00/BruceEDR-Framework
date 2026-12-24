@@ -194,6 +194,15 @@ public sealed record WelcomeMessage
     public int Ring { get; init; }
     /// <summary>The oldest event still in the ring; 0 when it is empty.</summary>
     public long First { get; init; }
+    /// <summary>
+    /// Names this run of the core. The numbers start from the clock, so after a clock that was wrong they cannot tell two runs apart; this
+    /// can. Null from a core before 3.11.4.
+    /// </summary>
+    public string? Run { get; init; }
+    /// <summary>The number before the run's first event: where a companion that was not there from the start begins. Null from a core before 3.11.4.</summary>
+    public long? RunStart { get; init; }
+    /// <summary>The run before this one on this PC, so a companion learns of a run it never met; null when the core does not know.</summary>
+    public string? PreviousRun { get; init; }
 }
 
 /// <summary>An event of the core, numbered. <see cref="Event"/> is the BruceEvent in its native JSON form.</summary>
@@ -247,6 +256,8 @@ public sealed record ByeMessage
     public string Reason { get; init; } = "";
     /// <summary>The number of the run's last event, when the core is stopping and this companion was handed every one of them; else 0.</summary>
     public long Last { get; init; }
+    /// <summary>True when another running copy of this companion holds the place; that copy stays connected.</summary>
+    public bool Taken { get; init; }
 }
 
 public sealed record RefusedMessage
@@ -255,6 +266,11 @@ public sealed record RefusedMessage
     /// <summary>The type of the message that was refused.</summary>
     public string For { get; init; } = "";
     public string Reason { get; init; } = "";
+    /// <summary>
+    /// The detection itself, when it was sound and only the engine's queue was full: nothing was scored, and it is taken when it is sent
+    /// again. Null for every other refusal, which is final.
+    /// </summary>
+    public IngestDetectionMessage? Again { get; init; }
 }
 
 // ------------------------------------------------------------------------------------------ framing and JSON

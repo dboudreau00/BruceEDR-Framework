@@ -24,6 +24,75 @@ public class ScoutGuiViewModelTests
         Assert.Equal("Save and arm", vm.SaveLabel);
     }
 
+    [Fact]
+    public void A_new_lockdown_does_not_stand_beside_the_answer_to_an_earlier_unlock()
+    {
+        using var env = new Env();
+        var one = new ScoutLockdown { SinceUtc = new DateTime(2026, 12, 24, 6, 0, 0, DateTimeKind.Utc), RuleId = "r1", Changes = new[] { "network adapter disabled" } };
+        env.Service.StatusValue = env.Service.StatusValue with { Lockdown = one };
+        env.Vm.RefreshStatus();
+        env.Vm.Unlock("wrong");
+        env.Vm.RefreshStatus();
+        Assert.True(env.Vm.UnlockMessageIsError);                       // the same lockdown: its answer stays
+        Assert.NotEqual("", env.Vm.UnlockMessage);
+
+        env.Vm.Unlock(FakeScoutService.GoodPassword);
+        Assert.False(env.Vm.ShowLockdown);
+        Assert.StartsWith("Unlocked", env.Vm.UnlockMessage);
+
+        env.Service.StatusValue = env.Service.StatusValue with { Lockdown = one with { SinceUtc = one.SinceUtc.AddHours(3) } };
+        env.Vm.RefreshStatus();
+        Assert.True(env.Vm.ShowLockdown);
+        Assert.Equal("", env.Vm.UnlockMessage);
+    }
+
+    [Fact]
+    public void A_script_put_in_the_folder_while_the_page_is_open_is_found_without_a_reload()
+    {
+        var scout = Scout(Rule("one", ScoutModes.DryRun, new[] { "a.exe" }, Step("s1", ScoutActions.Log)));
+        scout.AllowHostActions = scout.AllowCustomCommands = true;
+        using var env = new Env(scout, attach: false);
+        var files = new FakeCommandFileSource();
+        env.Vm.CommandSource = files;
+        env.Service.CustomAcknowledged = true;
+        env.Vm.AttachService(env.Service);
+        ScoutCommandFile File(string name) => new(name, @"C:\Program Files\BruceEDR\scout\commands\" + name, true, "Only administrators can change " + name + ".");
+
+        files.Files.Add(File("collect.ps1"));
+        var step = env.Vm.AddStepOf(ScoutActions.RunCommand)!;
+        Assert.Equal("collect.ps1", Assert.Single(step.CommandFiles).Name);             // listed when the block is added
+
+        files.Files.Add(File("second.ps1"));
+        step.CommandText = "second.ps1";
+        Assert.Equal("Only administrators can change second.ps1.", step.CommandVerdict);   // and when a name is typed
+
+        step.CommandText = "third.ps1";
+        Assert.StartsWith("Not in the scout\\commands folder", step.CommandVerdict);
+        files.Files.Add(File("third.ps1"));
+        env.Vm.RefreshStatus();
+        Assert.Equal("Only administrators can change third.ps1.", step.CommandVerdict);    // the name first, then the file
+        Assert.True(step.CommandVerdictSafe);
+        Assert.Equal(2, env.Vm.SelectedRule!.Steps.Count);                              // the unsaved step is still there
+    }
+
+    [Theory]
+    [InlineData("-Quick\r\n", new[] { "-Quick" })]
+    [InlineData("-Quick\n\n\n", new[] { "-Quick" })]
+    [InlineData("-Name\r\n\r\n-Quick\r\n", new[] { "-Name", "", "-Quick" })]
+    [InlineData("\r\n", null)]
+    public void Enter_after_the_last_argument_is_not_an_argument(string typed, string[]? kept)
+    {
+        var step = Step("s1", ScoutActions.RunCommand);
+        step.Command = "x.ps1";
+        step.Arguments = new[] { "-Old", "" };
+        using var env = new Env(Scout(Rule("one", ScoutModes.DryRun, new[] { "a.exe" }, step)));
+        var row = env.Vm.Rules[0].Steps[0];
+        row.ArgumentsText = row.ArgumentsText;
+        Assert.Equal(new[] { "-Old", "" }, row.ToConfig().Arguments);                    // the file's own empty argument stays
+        row.ArgumentsText = typed;
+        Assert.Equal(kept, row.ToConfig().Arguments);
+    }
+
     // -------------------------------------------------------------- helpers
     private static ScoutStepConfig Step(string id, string action, int after = 0) => new() { Id = id, Action = action, AfterSeconds = after };
 

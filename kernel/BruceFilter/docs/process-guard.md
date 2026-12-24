@@ -2,9 +2,11 @@
 
 Closes the main residual of BruceFilter's file guard: the file guard trusts a program by image
 path, so code running as the same user can reach a trusted browser through its process instead
-of through its files. It ran in the lab VMs (Windows 10 21H2 under Driver Verifier, Windows 11
-22H2): lab rows 43 to 49 pass and the driver unloads clean after them. Section 9 lists what is
-still unproven.
+of through its files. Lab rows 43 to 49 passed in two VMs (Windows 10 21H2 under Driver Verifier,
+Windows 11 22H2) with the 3.4.0 driver. From 3.4.3 to 3.11.3 the guard also took rights from the
+handles of a process start, and row 43 failed in the lab runs on 3.11.1 and 3.11.2: with blocking on, no
+other program could start a trusted browser. The rule described here replaces that one and has not
+been run in a VM yet. Section 9 lists what is still unproven.
 
 ## 1. Threats addressed
 
@@ -33,10 +35,11 @@ While blocking is on, when a request holds a right in the strip mask, the callba
 target process (a thread's owning process) and the process that would receive the handle. If the
 target's mask is not zero, and the receiver is not the target itself, not exempt (section 4), and
 its mask does not contain every bit of the target's, the callback removes the strip mask from
-`DesiredAccess` and queues a report. The target's creator loses a narrower mask that leaves it able
-to resume the first thread, and is not reported (section 4).
+`DesiredAccess` and queues a report. The two handles the system makes for the thread that starts the
+target are let through whole, once each (section 4).
 
-The pure decisions are `BrucePolicyTrustMask`, `BruceGuardCares` and `BruceGuardAccess` in
+The pure decisions are `BrucePolicyTrustMask`, `BruceGuardCares`, `BruceGuardIsStartHandle` and
+`BruceGuardAccess` in
 `BruceFilterPolicy.c`, compiled into the driver and into `test\PolicyTests.c`.
 
 ## 3. The masks, and why
@@ -88,7 +91,7 @@ UNVERIFIED in a VM (scenario P7).
 | A receiver trusted for every store the target is trusted for | `(TargetTrust & ~ReceiverTrust) == 0` | Chrome's browser and its renderers, GPU and utility processes are one image, so they trust each other; Edge is not trusted by Chrome's mask, nor a backup agent trusted for one store by a browser trusted for another |
 | System (`PsInitialSystemProcess`) and every protected process (PP or PPL) | `PsIsProtectedProcess`, `PsIsProtectedProcessLight` | csrss, services, wininit, lsass when protected, and the antimalware engine run as PPL; user-mode code cannot start or inject one, and Windows needs their handles whole |
 | The agent's service process | the process that sent the last message on the SYSTEM-only port | containment suspends and kills through handles to the processes it responds to, and its memory scan reads them |
-| The process that created the target: **partly** | recorded, and referenced, by the process notify routine, which runs in the creating thread; `ReceiverIsCreator` | the thread handle `CreateProcess` gets back is made after the notify routine ran; stripped of `THREAD_SUSPEND_RESUME`, the creator cannot resume the first thread, so Explorer, Task Scheduler or a browser's updater could not start a trusted program (the lab saw Task Scheduler fail with access denied). It keeps that right and loses `BRUCE_CREATOR_PROCESS_STRIP` (the whole process strip) and `BRUCE_CREATOR_THREAD_STRIP` (`SET_CONTEXT`, `SET_INFORMATION`, `DIRECT_IMPERSONATION`). Its strips are not reported: every start makes them. See residual 1 |
+| The two handles of the target's own start | the process notify routine runs in the creating thread and records it, with one process handle and one thread handle to come (`BRUCE_START_*`), if the target is protected and blocking is on at that moment. `BruceGuardIsStartHandle` lets the first of each kind through when that thread asks for it as a new handle, not a duplicate | both handles are made after the notify routine ran. `CreateProcess` allocates and writes memory in the new process through the first and resumes its first thread through the second, and fails the start if it cannot, so Explorer, Task Scheduler or a browser's updater could not start a trusted program. The starter's other threads, its later handles and any copy given to another process are stripped and reported like anyone's. See residual 1 |
 | Blocking off | `gLive.Blocking` | debuggers, installers and diagnostics work as before; this is the switch for debugging a trusted browser |
 
 For a duplicate, the receiver is `DuplicateHandleInformation.TargetProcess`, the process that ends
@@ -158,8 +161,8 @@ Decided against:
   The connect callback's context is not documented, so it is not used.
 - **Reports.** Operation 5 (process handle) and 6 (thread handle). `ProcessId` and `Image` are the
   receiver; `Path` is the trusted target's image; `PrefixIndex` the first store it is trusted for.
-  At most 64 are queued; more are dropped and counted. The count in `BRUCE_STATUS.Denied` now includes
-  them.
+  At most 64 are queued; more are dropped, and count in both `BRUCE_STATUS.Denied` and
+  `BRUCE_STATUS.NotifyDropped`, like a file refusal no reader was waiting for.
 
 ## 7. Failure policy
 
@@ -185,24 +188,21 @@ connect log line), `Hosting/Hosting.cs` (the ACTION event text), and `Minifilter
 
 Residuals:
 
-1. **The creator of a trusted process: narrowed, UNVERIFIED on Windows.** The creator used to be
-   wholly exempt, so a program could start its own `chrome.exe` suspended, write into it and resume
-   it (lab row 44). It now keeps only what a start needs: `THREAD_SUSPEND_RESUME` and the rights
-   nobody loses. Memory writes, remote threads, handle copies, process information (instrumentation
-   callbacks) and the first thread's context are stripped as for anyone else. What still needs a VM:
-   - **The order of the creator's process handle.** The thread handle is known to be made after the
-     notify routine. If Windows makes the process handle before it, the target is not in the table
-     yet, the handle keeps all access, and this closes only the thread half (APCs and context
-     hijack through the first thread); writing the entry point, or a remote thread, through the
-     process handle would still work. Lab row P13 tells: `WriteProcessMemory` with the handle
-     `CreateProcess` returned must fail. If it succeeds, the signal in the old text is still the
-     way: a minifilter pre-operation on the image section of a trusted image
-     (`IRP_MJ_ACQUIRE_FOR_SECTION_SYNCHRONIZATION`), remembered for the creating thread.
-   - **Compatibility of starts.** A launcher that writes into the process it starts (application
-     compatibility shim data, some launchers and sandboxes), duplicates handles into it, sets its
-     priority or affinity through the returned handle, or starts it under a debugger
-     (`DEBUG_PROCESS`), loses those rights while blocking is on. Row P17 (Chrome and Edge started
-     from Explorer, a pinned taskbar icon, a protocol link and Task Scheduler) must be rerun.
+1. **A program can write into a trusted program it starts itself.** The handles `CreateProcess` gets
+   back keep all access, so an untrusted program can start its own `chrome.exe` suspended, write into
+   it and resume it (lab row 44, allowed). Versions 3.4.3 to 3.11.3 stripped those handles to close
+   this, and stopped every start of a trusted program by one that is not (lab row 43): the two rights
+   `CreateProcess` needs, `PROCESS_VM_OPERATION` and `PROCESS_VM_WRITE`, are all an injector needs, so
+   no part of the strip can stay. What is kept closed: the starter's later handles, its other
+   threads, and copies of the handle in other processes, so code that gets into Explorer afterwards
+   has no more access to the user's browser than any other program (lab row 55). Closing the rest
+   needs another signal, such as not trusting a process for the stores when a program that is not
+   trusted started it suspended.
+   - UNVERIFIED: that Windows makes exactly one process handle and one thread handle through the
+     callback during a start. The lab runs on 3.11.1 and 3.11.2 show that both come after the notify
+     routine. If there were more, row 43 would fail.
+   - Row P17 (Chrome and Edge started from Explorer, a pinned taskbar icon, a protocol link and
+     Task Scheduler) must be run.
    - `NtCreateProcessEx`, which makes a process with no thread, is unchanged (P14).
 2. **`PROCESS_VM_READ` is kept.** Reading a browser's memory (infostealers do it for cookies held
    decrypted in memory) is not stopped. The documented list of rights a callback can remove does not
@@ -222,7 +222,7 @@ Residuals:
    (accessibility or capture add-ons that use `CreateRemoteThread`), and Windows Error Reporting's
    dump handle data lose rights on a trusted browser. Turn blocking off to debug one.
 
-Shown in the lab VMs (Windows 10 21H2 under Driver Verifier, Windows 11 22H2):
+Shown in the lab VMs with the 3.4.0 driver (Windows 10 21H2 under Driver Verifier, Windows 11 22H2):
 
 - the driver loads with `/INTEGRITYCHECK` under test signing, and both registrations succeed
   (`process guard on` in `BruceLab.exe status`);
@@ -236,6 +236,8 @@ Shown in the lab VMs (Windows 10 21H2 under Driver Verifier, Windows 11 22H2):
 - the agent service runs end to end with the guard on.
 
 Still to show:
+
+- the whole lab on the current source, rows 43, 44 and 55 above all;
 
 - the real access a handle gets for each mask in section 3 (an `access` verb that reads the
   granted mask);
@@ -253,9 +255,9 @@ image carries `FORCE_INTEGRITY`, so it only loads signed: the lab's test signing
 `BruceLab.exe status`: it prints `process guard on`. The file guard's scenarios must still pass
 with the guard on during them.
 
-BruceLab runs part of the table below as rows 43 to 49. The harness keeps a trusted copy running
-(`probe hold <seconds>`) and the rows use the probe verbs `spawn` and `spawnwrite` (start the
-trusted copy, P13), `vmwrite` (P1, P8, P9), `dup` (P3 for `PROCESS_DUP_HANDLE`) and `suspend` (P5).
+BruceLab runs part of the table below as rows 43 to 49 and 55. The harness keeps a trusted copy running
+(`probe hold <seconds>`) and the rows use the probe verbs `spawn`, `spawnwrite` and `spawnreopen`
+(start the trusted copy, P13), `vmwrite` (P1, P8, P9), `dup` (P3 for `PROCESS_DUP_HANDLE`) and `suspend` (P5).
 The other rows are still proposals. They need one more verb:
 
 - `access <pid|tid> <p|t> <hex mask> [maximum]`: `NtOpenProcess` or `OpenThread` with the mask (or
@@ -279,10 +281,10 @@ The lab policy trusts the trusted copy for the lab store.
 | P10 | a copy trusted for another store only | P1 | stripped (its mask does not contain the target's) |
 | P11 | the harness (the port client) from a copy that is trusted for nothing | open the held trusted process fully | granted: the agent exemption |
 | P12 | the harness | start with an empty policy: full access to the held process; commit a policy trusting its image; open again; commit an empty one; open again | full, stripped, full: the re-evaluation, including for a process started before the commit |
-| P13 | untrusted copy | `CreateProcess` of the trusted image, plainly and `CREATE_SUSPENDED`; with the returned handles `WriteProcessMemory`, `QueueUserAPC` and `ResumeThread` | the start and `ResumeThread` succeed; `WriteProcessMemory` and `QueueUserAPC` fail with access denied; no report (residual 1) |
+| P13 | untrusted copy | `CreateProcess` of the trusted image, plainly and `CREATE_SUSPENDED`; with the returned handles `WriteProcessMemory`, `QueueUserAPC` and `ResumeThread`; then `OpenProcess` on the new process id and `WriteProcessMemory` | the start and everything through the returned handles succeed, with no report (residual 1); the write through the second handle fails with access denied and one report |
 | P14 | untrusted copy | `NtCreateProcessEx` from the trusted image's section | records the residual: expected full access |
 | P15 | load the driver while a trusted copy is already running | `lab.ps1 install` with a `hold` process alive first; then P1 against it | stripped, and status shows `process guard on` without the "not covered" note |
-| P16 | untrusted copy | 5,000 opens of the trusted process with `PROCESS_VM_WRITE` in a loop | no stall; reports capped at 64 queued, the rest counted in `Denied`/dropped; machine responsive |
+| P16 | untrusted copy | 5,000 opens of the trusted process with `PROCESS_VM_WRITE` in a loop | no stall; reports capped at 64 queued, the rest counted in `Denied` and in `NotifyDropped` ("reports dropped" in `BruceLab.exe status`); machine responsive |
 | P17 | whole machine | start Chrome or Edge with blocking on; browse, open a second tab and a download, End task in Task Manager, `fltmc unload BruceFilter` under Verifier | no hang, no refused start, unload clean |
 
 ## 11. Files
@@ -290,10 +292,10 @@ The lab policy trusts the trusted copy for the lab store.
 | File | Change |
 |------|--------|
 | `BruceProcessGuard.c`, `.h` | new: the table, the notify routine, the handle callback, the report worker, start and stop |
-| `BruceFilterPolicy.c`, `.h` | `BrucePolicyTrustMask`, `BruceGuardCares`, `BruceGuardAccess`, the strip masks |
+| `BruceFilterPolicy.c`, `.h` | `BrucePolicyTrustMask`, `BruceGuardCares`, `BruceGuardIsStartHandle`, `BruceGuardAccess`, the strip masks |
 | `BruceFilter.c` | starts and stops the guard, `BruceSendNotification`, calls the policy hook after a commit, records the agent, reports `ProcessGuard` in the status |
 | `BruceFilter.h` | `ProcessGuard` status field, flags, operations 5 and 6 |
 | `build.ps1`, `BruceFilter.vcxproj` | the new source, `/INTEGRITYCHECK`; `build.ps1` also fails a build with a Filter Manager release compiled as a tail call |
 | `test\PolicyTests.c` | 145 more checks (masks against the SDK, trust masks, every branch of the access decision) |
-| `lab\BruceLab.c` | `status` prints the process guard state; rows 43 to 49 and their probe verbs |
+| `lab\BruceLab.c` | `status` prints the process guard state; rows 43 to 49 and 55 and their probe verbs |
 | `Driver/MinifilterClient.cs`, `Hosting/Hosting.cs`, `tests/BruceEDR.Tests/MinifilterClientTests.cs` | the two operations, the status field, the event text |

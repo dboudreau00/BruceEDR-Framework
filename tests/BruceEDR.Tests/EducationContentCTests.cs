@@ -152,7 +152,7 @@ public sealed class MasteryRuleTests
 
     [Theory]
     [InlineData(@"C:\Windows\SysWOW64\dllhost.exe")]
-    [InlineData(@"D:\Windows\System32\svchost.exe")]
+    [InlineData(@"C:\Windows\System32\svchost.exe")]
     [InlineData(@"C:\Windows\WinSxS\amd64_microsoft-windows-services-svchost_31bf3856ad364e35_10.0.22621.1_none_0000000000000000\svchost.exe")]
     public void System_files_in_the_places_windows_keeps_them_do_not_warn(string image)
     {

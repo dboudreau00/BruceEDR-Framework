@@ -158,7 +158,8 @@ into range and said, as everywhere else in the config.
   shared, with **Submit** and **Cancel** (Cancel is the default). The answer appears under the row's
   details and in the incident. Both are off during a replay.
 - **Integrations** page, "Sample lookup and submission": each service's state (off, on without a
-  usable key, ready), today's use against the limits, whether uploads are allowed, and **Set key**.
+  usable key, ready), the limits (the antivirus bridge counts the requests and refuses one over them),
+  whether uploads are allowed, and **Set key**.
 
 **At the command line** (none of these starts monitoring):
 

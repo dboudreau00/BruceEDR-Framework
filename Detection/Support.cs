@@ -6,6 +6,16 @@ namespace BruceEDR.Detection;
 public interface IMemoryScanner
 {
     IReadOnlyList<string> Scan(int pid);
+
+    /// <summary>
+    /// The same scan. <paramref name="cutShort"/> says how much of the process was read when a limit ended the scan early, so that
+    /// "nothing found" is not taken for "looked everywhere"; it is null when everything worth reading was read.
+    /// </summary>
+    IReadOnlyList<string> Scan(int pid, out string? cutShort)
+    {
+        cutShort = null;
+        return Scan(pid);
+    }
 }
 
 internal static class NetworkUtil

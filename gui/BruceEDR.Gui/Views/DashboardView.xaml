@@ -213,7 +213,8 @@
                                Foreground="{StaticResource Brush.Safe}" Margin="0,2,9,0" VerticalAlignment="Top"/>
                     <TextBlock Grid.Column="1" Text="{Binding ActionNoticeText}" TextWrapping="Wrap" FontSize="{StaticResource Size.Small}"
                                Foreground="{StaticResource Brush.Paper}"
-                               AutomationProperties.Name="Result of the last action"/>
+                               AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"
+                               AutomationProperties.Name="{Binding ActionNoticeText, StringFormat='Result of the last action: {0}'}"/>
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
@@ -349,7 +350,7 @@
                         <TextBlock Text="Monitoring needs attention" Style="{StaticResource Notice.Title}"/>
                         <ScrollViewer MaxHeight="88" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                       PreviewMouseWheel="Inner_PreviewMouseWheel">
-                            <TextBlock Text="{Binding ProblemText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                            <TextBlock Text="{Binding ProblemText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" v:LiveRegion.Announce="True"
                                        Style="{StaticResource Notice.Text}"/>
                         </ScrollViewer>
                     </StackPanel>
@@ -1104,7 +1105,8 @@
                                         <Button Grid.Column="0" Style="{StaticResource Btn.Suspend}" Padding="4,9"
                                                 ToolTip="{Binding DataContext.SuspendTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 ToolTipService.ShowOnDisabled="True"
-                                                Command="{Binding DataContext.SuspendCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                                Command="{Binding DataContext.SuspendCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                AutomationProperties.Name="Suspend">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE769;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,5,0"/>
                                                 <TextBlock Text="Suspend"/>
@@ -1113,7 +1115,8 @@
                                         <Button Grid.Column="2" Style="{StaticResource Btn.Release}" Padding="4,9"
                                                 ToolTip="{Binding DataContext.ReleaseTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 ToolTipService.ShowOnDisabled="True"
-                                                Command="{Binding DataContext.ReleaseCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                                Command="{Binding DataContext.ReleaseCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                AutomationProperties.Name="Release">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,5,0"/>
                                                 <TextBlock Text="Release"/>
@@ -1122,7 +1125,8 @@
                                         <Button Grid.Column="4" Style="{StaticResource Btn.Danger}" Padding="4,9"
                                                 ToolTip="{Binding DataContext.EndTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 ToolTipService.ShowOnDisabled="True"
-                                                Command="{Binding DataContext.EndCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                                Command="{Binding DataContext.EndCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                AutomationProperties.Name="End">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,5,0"/>
                                                 <TextBlock Text="End"/>
@@ -1229,7 +1233,7 @@
                                                    ToolTip="Click a reason to see why it is suspicious and what a harmless program doing the same thing looks like."/>
                                         <TextBlock Text="{Binding Score}" Style="{StaticResource SeverityFg}" HorizontalAlignment="Right"
                                                    FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}" FontWeight="SemiBold"
-                                                   AutomationProperties.Name="Score used for the verdict"/>
+                                                   AutomationProperties.Name="{Binding Score, StringFormat='Score used for the verdict: {0}'}"/>
                                     </Grid>
                                     <TextBlock Text="Click a reason to see why it is suspicious."
                                                Style="{StaticResource Text.Caption}" Margin="0,2,0,10"/>

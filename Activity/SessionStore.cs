@@ -52,12 +52,18 @@ public static class SessionStore
 {
     public const string Extension = ".bruce-session.gz";
     private const string MetaExtension = ".meta.json";
+    /// <summary>The side file holds a name, a few times and counts. The list is read at every visit, so a larger file is not read at all.</summary>
+    internal const int MaxMetaBytes = 64 * 1024;
 
     /// <summary>
     /// The most a session may unpack to. A real one is a few megabytes (the model caps what it keeps); a small file
     /// that unpacks to gigabytes is a decompression bomb, and the desktop app that opens it is elevated.
     /// </summary>
     internal const long MaxUnpackedBytes = 128L * 1024 * 1024;
+
+    /// <summary>The most of one command line a saved run keeps, and the mark that says it was cut.</summary>
+    internal const int MaxSavedCommandLine = 4096;
+    internal const string CutMark = " ... [cut when saved]";
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -75,7 +81,7 @@ public static class SessionStore
     /// user ahead of the agent looks.
     /// </summary>
     public static string Save(string directory, ActivitySnapshot snapshot, int keep = 30, string? label = null,
-        bool requireAdministrativeOwner = false, bool allowCurrentUserOwner = false)
+        bool requireAdministrativeOwner = false, bool allowCurrentUserOwner = false, long maxUnpackedBytes = MaxUnpackedBytes)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -87,14 +93,9 @@ public static class SessionStore
         for (int n = 2; File.Exists(path); n++) path = System.IO.Path.Combine(directory, $"{stem}-{n}{Extension}");
 
         var saved = snapshot with { Source = "session", Name = string.IsNullOrWhiteSpace(label) ? snapshot.Name : label!.Trim() };
-        using (var buffer = new MemoryStream())
-        {
-            using (var gz = new GZipStream(buffer, CompressionLevel.Optimal, leaveOpen: true))
-                JsonSerializer.Serialize(gz, saved, Json);
-            // Written in place under its unique name: a temp file renamed over the target was
-            // a second path-based step a swapped folder could redirect.
-            SecretFiles.CreateProtected(path, buffer.ToArray());
-        }
+        // Written in place under its unique name: a temp file renamed over the target was
+        // a second path-based step a swapped folder could redirect.
+        SecretFiles.CreateProtected(path, Pack(ref saved, maxUnpackedBytes));
 
         var meta = new SessionEntry
         {
@@ -107,6 +108,55 @@ public static class SessionStore
 
         Prune(directory, keep);
         return path;
+    }
+
+    /// <summary>
+    /// The run as the bytes of its file, never more than <see cref="Load(string)"/> will unpack: thousands of very long command
+    /// lines used to be saved and listed and then refused when opened. A long one is cut and marked, shorter still if the run
+    /// as a whole would not fit.
+    /// </summary>
+    private static byte[] Pack(ref ActivitySnapshot snapshot, long maxUnpackedBytes)
+    {
+        foreach (int longest in new[] { MaxSavedCommandLine, 512, 64 })
+        {
+            var cut = snapshot with { Processes = snapshot.Processes.Select(p => Cut(p, longest)).ToArray() };
+            using var buffer = new MemoryStream();
+            long unpacked;
+            using (var gz = new GZipStream(buffer, CompressionLevel.Optimal, leaveOpen: true))
+            using (var counting = new CountingStream(gz))
+            {
+                JsonSerializer.Serialize(counting, cut, Json);
+                unpacked = counting.Written;
+            }
+            if (unpacked <= maxUnpackedBytes) { snapshot = cut; return buffer.ToArray(); }
+        }
+        throw new InvalidDataException("the run is too large to be saved as a session that could be opened again");
+    }
+
+    private static ProcessInfo Cut(ProcessInfo p, int longest)
+    {
+        if (p.CommandLine.Length <= longest) return p;
+        int at = char.IsHighSurrogate(p.CommandLine[longest - 1]) ? longest - 1 : longest;
+        return p with { CommandLine = p.CommandLine[..at] + CutMark };
+    }
+
+    /// <summary>Passes writes on and counts them, to know what a file will unpack to.</summary>
+    private sealed class CountingStream : Stream
+    {
+        private readonly Stream _inner;
+        public CountingStream(Stream inner) => _inner = inner;
+        public long Written { get; private set; }
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> buffer) { Written += buffer.Length; _inner.Write(buffer); }
+        public override void Flush() => _inner.Flush();
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
 
     /// <summary>
@@ -134,12 +184,37 @@ public static class SessionStore
     /// <summary>Fills what the file left null and refuses what cannot be drawn.</summary>
     private static ActivitySnapshot Checked(ActivitySnapshot s)
     {
+        Sized(s.Processes, 100_000, "processes");
+        Sized(s.Files, 200_000, "files");
+        Sized(s.Series, 1_000_000, "seconds of activity");
+        Sized(s.Destinations, 10_000, "destinations");
+        Sized(s.Domains, 10_000, "names");
+        Sized(s.Totals, 1_000, "totals");
+        Text(s.Name);
+        Text(s.Source);
+        Time(s.StartedUtc);
+        Time(s.EndedUtc);
+        Number(s.DestinationCount, MaxCount);
+        Number(s.DomainCount, MaxCount);
+        foreach (long total in s.Totals ?? Array.Empty<long>()) Number(total, MaxTotal);
+
         var processes = new List<ProcessInfo>();
         var processIds = new HashSet<int>();
         foreach (var p in s.Processes ?? Array.Empty<ProcessInfo>())
         {
             if (p is null) continue;
             if (!processIds.Add(p.Id)) throw new InvalidDataException($"the session is damaged: two processes have the id {p.Id}");
+            Time(p.StartUtc);
+            Time(p.ExitUtc ?? default);
+            Text(p.Name); Text(p.Image); Text(p.CommandLine); Text(p.User); Text(p.Level); Text(p.State); Text(p.Signature);
+            Sized(p.Reasons, 1_000, "reasons");
+            Sized(p.ReasonLog, 1_000, "reasons");
+            Sized(p.Techniques, 1_000, "techniques");
+            Sized(p.Counts, 1_000, "counts");
+            foreach (var reason in p.Reasons ?? Array.Empty<string>()) Text(reason);
+            foreach (var reason in p.ReasonLog ?? Array.Empty<BruceEDR.Core.ReasonEntry>()) { Text(reason?.Text); Time(reason?.TimeUtc ?? default); }
+            foreach (var technique in p.Techniques ?? Array.Empty<string>()) Text(technique);
+            foreach (int count in p.Counts ?? Array.Empty<int>()) Number(count, MaxProcessCount);
             processes.Add(p with
             {
                 Name = p.Name ?? "", Image = p.Image ?? "", CommandLine = p.CommandLine ?? "", User = p.User ?? "",
@@ -156,6 +231,11 @@ public static class SessionStore
         {
             if (f is null) continue;
             if (!fileIds.Add(f.Id)) throw new InvalidDataException($"the session is damaged: two files have the id {f.Id}");
+            Time(f.FirstUtc);
+            Time(f.LastUtc);
+            Text(f.Path); Text(f.Name); Text(f.Folder); Text(f.Ext); Text(f.MeltNote);
+            Sized(f.Events, 1_000, "events of one file");
+            foreach (var e in f.Events ?? Array.Empty<FileEvent>()) { Time(e?.AtUtc ?? default); Text(e?.Other); }
             files.Add(f with
             {
                 Path = f.Path ?? "", Name = f.Name ?? "", Folder = f.Folder ?? "", Ext = f.Ext ?? "", MeltNote = f.MeltNote ?? "",
@@ -163,8 +243,19 @@ public static class SessionStore
             });
         }
 
-        long maxSec = (DateTime.MaxValue.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerSecond;
-        long minSec = (DateTime.MinValue.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerSecond;
+        foreach (var point in s.Series ?? Array.Empty<SeriesPoint>())
+        {
+            if (point is null) continue;
+            if (point.Second < 0 || point.Second >= CeilingSecond) throw Damaged("it has activity at a time no run can have had");
+            Sized(point.Counts, 1_000, "counts");
+            foreach (int count in point.Counts ?? Array.Empty<int>()) Number(count, MaxCount);
+        }
+        foreach (var d in (s.Destinations ?? Array.Empty<Destination>()).Concat(s.Domains ?? Array.Empty<Destination>()))
+        {
+            if (d is null) continue;
+            Text(d.Name);
+            Number(d.Count, MaxCount);
+        }
 
         return s with
         {
@@ -172,7 +263,7 @@ public static class SessionStore
             Source = s.Source ?? "session",
             Processes = processes,
             Files = files,
-            Series = (s.Series ?? Array.Empty<SeriesPoint>()).Where(p => p is not null && p.Second >= minSec && p.Second <= maxSec)
+            Series = (s.Series ?? Array.Empty<SeriesPoint>()).Where(p => p is not null)
                 .OrderBy(p => p.Second)
                 .Select(p => p with { Counts = p.Counts ?? Array.Empty<int>() }).ToArray(),
             Destinations = (s.Destinations ?? Array.Empty<Destination>()).Where(d => d is not null)
@@ -181,6 +272,37 @@ public static class SessionStore
                 .Select(d => d with { Name = d.Name ?? "" }).ToArray(),
             Totals = s.Totals ?? Array.Empty<long>()
         };
+    }
+
+    // What a run can hold, well over what the model keeps: a file from somebody else is untrusted, and a value past these
+    // makes a view throw while it draws (and the app stops monitoring after a few such failures).
+    private const long MaxCount = 100_000_000;
+    private const long MaxProcessCount = 500_000_000;
+    private const long MaxTotal = 1_000_000_000_000_000;
+    private const int MaxText = 100_000;
+    private static readonly DateTime Ceiling = new(9999, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly long CeilingSecond = (Ceiling.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerSecond;
+
+    private static InvalidDataException Damaged(string why) => new("the session is damaged: " + why);
+
+    private static void Time(DateTime at)
+    {
+        if (at.Ticks >= Ceiling.Ticks) throw Damaged("it has a time no run can have had");
+    }
+
+    private static void Number(long value, long most)
+    {
+        if (value < 0 || value > most) throw Damaged("it has a count no run can reach");
+    }
+
+    private static void Text(string? text)
+    {
+        if (text?.Length > MaxText) throw Damaged($"a text in it is longer than {MaxText:N0} characters");
+    }
+
+    private static void Sized<T>(IReadOnlyList<T>? list, int most, string what)
+    {
+        if (list?.Count > most) throw Damaged($"it lists more than {most:N0} {what}");
     }
 
     private static IReadOnlyList<string> Strings(IReadOnlyList<string>? items)
@@ -229,7 +351,7 @@ public static class SessionStore
             {
                 var info = new System.IO.FileInfo(path);
                 SessionEntry? meta = null;
-                if (File.Exists(path + MetaExtension))
+                if (new System.IO.FileInfo(path + MetaExtension) is { Exists: true, Length: <= MaxMetaBytes })
                     meta = JsonSerializer.Deserialize<SessionEntry>(File.ReadAllBytes(path + MetaExtension), Json);
                 entries.Add((meta ?? new SessionEntry { Name = System.IO.Path.GetFileNameWithoutExtension(info.Name) }) with
                 {

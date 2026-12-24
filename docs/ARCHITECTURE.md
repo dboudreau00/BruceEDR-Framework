@@ -34,6 +34,12 @@ load, file and TCP events, IPv4 and IPv6), separate ETW sessions for DNS, AMSI s
 registry writes and process-to-process handle access, a WMI process monitor as a fallback, and
 a folder watcher for archives. Each one calls `BruceHost.EnqueueSignal` (`Core/BruceHost.cs`).
 Nothing below the level ETW reports is visible, and the named-pipe signal has no live monitor at all.
+A file opened by its short 8.3 name (`USERDA~1`) is looked up on a thread of its own, so that the rules see the long name. When
+the file is gone by then, or a program opens such names faster than they can be looked up, the rules see the path as far as it is
+known. In the second case the log names the program, a program that asked for more than its share gets a reason of its own
+(`builtin-short-name-flood`), and a name that fits a store the rules watch is filled in without asking. A short name on another computer, or one without a tilde that a program chose itself,
+is not looked up. While the registry monitor runs on the kernel's own events instead of the Windows registry provider, most writes
+into keys that already exist are not seen; that is stated as limited monitoring.
 
 **2. Three queues.** A process start or stop goes into its own queue, analyst and config commands
 into a control queue, and everything else into the signal queue. The owner thread (`OwnerLoop`)
@@ -41,7 +47,9 @@ drains the control queue first, then every pending start and stop, and only then
 The ordering matters: the start of a process is what tells the engine that a pid has a new owner,
 so it must not be lost behind a flood of file events. When a queue is full the signal is dropped
 and counted. The log says how many were lost, once a minute at most, and so does the status bar while
-the app runs the engine itself.
+the app runs the engine itself. Windows can throw events away too, before BruceEDR reads them, when a session's buffers are full.
+Every 30 seconds the host asks each session for that count: the first loss is a warning in the log, and the count is in the status
+(`eventsLost`) and in the status bar's dropped number.
 
 **3. One owner thread.** Exactly one thread reads and changes detection state, so nothing needs a
 lock. `BruceHost.Dispatch` hands the signal to `DetectionEngine.Ingest`

@@ -106,25 +106,70 @@ ULONG BrucePolicyMatch(_In_ const BRUCE_POLICY* Policy, _In_reads_(Chars) const 
     return BRUCE_NO_MATCH;
 }
 
-ULONG BrucePolicyMatchAncestor(_In_ const BRUCE_POLICY* Policy, _In_reads_(Chars) const WCHAR* Path, _In_ SIZE_T Chars)
+// TRUE when the last Count components of the path are the first Count of the fragment.
+static BOOLEAN BruceEndsWithComponents(_In_reads_(Chars) const WCHAR* Path, _In_ SIZE_T Chars,
+    _In_reads_(FragmentChars) const WCHAR* Fragment, _In_ SIZE_T FragmentChars, _In_ ULONG Count)
 {
+    for (SIZE_T i = 0; i < Chars; i++)
+    {
+        SIZE_T after;
+        if (Path[i] != L'\\') continue;
+        if (BruceMatchComponents(Path, Chars, i, Fragment, FragmentChars, Count, &after) &&
+            (after == Chars || (after + 1 == Chars && Path[after] == L'\\')))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+ULONG BrucePolicyNextAncestor(_In_ const BRUCE_POLICY* Policy, _In_reads_(Chars) const WCHAR* Path, _In_ SIZE_T Chars,
+    _Inout_ ULONG* Cursor, _Out_writes_(BRUCE_MAX_PATH) WCHAR* Rest, _Out_ USHORT* RestChars)
+{
+    // The cursor is fragment * BRUCE_MAX_PATH + matched components - 1; a fragment has fewer
+    // components than it has characters.
+    ULONG p = *Cursor / BRUCE_MAX_PATH;
+    ULONG k = *Cursor % BRUCE_MAX_PATH + 1;
+
+    Rest[0] = L'\0';
+    *RestChars = 0;
     if (Path == NULL) return BRUCE_NO_MATCH;
     // The directory carries a guarded tree when its trailing components are the leading
     // components of a fragment: renaming ...\Google\Chrome breaks \google\chrome\user data\.
+    for (; p < Policy->PrefixCount && p < BRUCE_MAX_ENTRIES; p++, k = 1)
+    {
+        const WCHAR* fragment = Policy->Prefix[p];
+        const SIZE_T chars = Policy->PrefixChars[p];
+        const ULONG components = BruceFragmentComponents(fragment, chars);
+        for (; k <= components; k++)
+        {
+            ULONG separators = 0;
+            SIZE_T start = 0;
+            SIZE_T rest = 0;
+            if (!BruceEndsWithComponents(Path, Chars, fragment, chars, k)) continue;
+            // What follows separator k + 1, up to the fragment's closing separator.
+            while (start < chars && separators <= k) if (fragment[start++] == L'\\') separators++;
+            while (start + rest + 1 < chars && rest + 1 < BRUCE_MAX_PATH)
+            {
+                Rest[rest] = fragment[start + rest];
+                rest++;
+            }
+            Rest[rest] = L'\0';
+            *RestChars = (USHORT)rest;
+            *Cursor = p * BRUCE_MAX_PATH + k;
+            return p;
+        }
+    }
+    *Cursor = BRUCE_MAX_ENTRIES * BRUCE_MAX_PATH;
+    return BRUCE_NO_MATCH;
+}
+
+ULONG BrucePolicyMatchAncestor(_In_ const BRUCE_POLICY* Policy, _In_reads_(Chars) const WCHAR* Path, _In_ SIZE_T Chars)
+{
+    if (Path == NULL) return BRUCE_NO_MATCH;
     for (ULONG p = 0; p < Policy->PrefixCount; p++)
     {
-        ULONG components = BruceFragmentComponents(Policy->Prefix[p], Policy->PrefixChars[p]);
+        const ULONG components = BruceFragmentComponents(Policy->Prefix[p], Policy->PrefixChars[p]);
         for (ULONG k = 1; k <= components; k++)
-        {
-            for (SIZE_T i = 0; i < Chars; i++)
-            {
-                SIZE_T after;
-                if (Path[i] != L'\\') continue;
-                if (BruceMatchComponents(Path, Chars, i, Policy->Prefix[p], Policy->PrefixChars[p], k, &after) &&
-                    (after == Chars || (after + 1 == Chars && Path[after] == L'\\')))
-                    return p;
-            }
-        }
+            if (BruceEndsWithComponents(Path, Chars, Policy->Prefix[p], Policy->PrefixChars[p], k)) return p;
     }
     return BRUCE_NO_MATCH;
 }
@@ -147,6 +192,13 @@ BOOLEAN BrucePolicyMayHaveShortName(_In_reads_(Chars) const WCHAR* Path, _In_ SI
     for (SIZE_T i = 0; i + 1 < Chars; i++)
         if (Path[i] == L'~' && Path[i + 1] >= L'0' && Path[i + 1] <= L'9') return TRUE;
     return FALSE;
+}
+
+BOOLEAN BrucePolicyOpenDestroys(_In_ ULONG CreateOptions)
+{
+    const ULONG disposition = CreateOptions >> 24;
+    return disposition == BRUCE_DISPOSITION_SUPERSEDE || disposition == BRUCE_DISPOSITION_OVERWRITE ||
+           disposition == BRUCE_DISPOSITION_OVERWRITE_IF || (CreateOptions & BRUCE_OPTION_DELETE_ON_CLOSE) != 0;
 }
 
 // \name\ or \a\b\: a separator at each end and at least two named characters between them,
@@ -259,6 +311,15 @@ ULONGLONG BrucePolicyTrustMask(_In_ const BRUCE_POLICY* Policy, _In_reads_(Chars
     return mask;
 }
 
+BOOLEAN BruceGuardIsStartHandle(_In_ ULONG Pending, _In_ BOOLEAN IsThread, _In_ BOOLEAN Duplicate,
+    _In_ BOOLEAN ByStartingThread, _Out_ ULONG* Used)
+{
+    *Used = 0;
+    if (Duplicate || !ByStartingThread) return FALSE;
+    *Used = Pending & (IsThread ? BRUCE_START_THREAD_HANDLE : BRUCE_START_PROCESS_HANDLE);
+    return *Used != 0;
+}
+
 ACCESS_MASK BruceGuardAccess(_In_ const BRUCE_HANDLE_REQUEST* Request)
 {
     ACCESS_MASK strip = Request->IsThread ? BRUCE_THREAD_STRIP : BRUCE_PROCESS_STRIP;
@@ -269,10 +330,9 @@ ACCESS_MASK BruceGuardAccess(_In_ const BRUCE_HANDLE_REQUEST* Request)
     // Trusted for every store the target is trusted for: Chrome's browser and its renderers
     // are one image; Edge, or a backup agent trusted for another store, is not.
     if ((Request->TargetTrust & ~Request->ReceiverTrust) == 0) return desired;
-    // An untrusted creator may start and resume what it created, not write into it: a whole
-    // exemption let any program start its own chrome.exe suspended, inject and resume it.
-    if (Request->ReceiverIsCreator)
-        strip = Request->IsThread ? BRUCE_CREATOR_THREAD_STRIP : BRUCE_CREATOR_PROCESS_STRIP;
+    // Windows starts a program by writing into it through this very handle, so taking anything
+    // from it fails every start by a program that is not trusted (Explorer, Task Scheduler).
+    if (Request->StartHandle) return desired;
 
     if ((desired & (BRUCE_ACCESS_GENERIC_ALL | BRUCE_ACCESS_MAXIMUM_ALLOWED)) != 0)
         desired = (desired & ~(BRUCE_ACCESS_GENERIC_ALL | BRUCE_ACCESS_MAXIMUM_ALLOWED)) | BRUCE_ACCESS_ALL;

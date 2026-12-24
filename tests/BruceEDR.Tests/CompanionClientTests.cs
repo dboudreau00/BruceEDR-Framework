@@ -603,6 +603,170 @@ public sealed class CompanionClientTests : IDisposable
         Assert.Equal((1004L, 500_000L), gaps[0]);
     }
 
+    [Theory]
+    [InlineData(9_000_000L, false)]     // the last run's clock was ahead
+    [InlineData(9_000_000L, true)]
+    [InlineData(1000L, false)]          // the same number as this run starts from: only the run's own name tells them apart
+    [InlineData(1002L, false)]
+    public async Task Events_of_a_run_that_began_before_the_companion_arrive_whatever_number_an_earlier_run_ended_on(long saved, bool handedOver)
+    {
+        string pipe = RandomPipe();
+        var cursor = Cursor();
+        var gaps = new List<(long From, long To)>();
+        var restarts = new List<(long, long)>();
+        var seen = new List<string>();
+        CompanionClient Watched()
+        {
+            var made = NewClient(pipe, cursor: cursor);
+            made.OnGap = (f, t) => { lock (gaps) gaps.Add((f, t)); };
+            made.OnCoreRestarted = (f, t) => { lock (gaps) restarts.Add((f, t)); };
+            made.OnEvent = (_, e) => { lock (seen) seen.Add(e.Message); };
+            return made;
+        }
+        // The earlier run, so what is saved is what a companion really saves.
+        using (var before = NewHub(pipe: pipe, tune: b => b.FirstSeq = saved - 1))
+        {
+            var first = Watched();
+            first.Start();
+            Assert.True(await WaitAsync(() => before.Status().Clients.Any(c => c.Subscribed), 30000));
+            before.Emit(Event("the earlier run"));
+            Assert.True(await WaitAsync(() => first.LastSeq == saved, 30000));
+            await first.StopAsync();
+        }
+        if (handedOver) Assert.True(cursor.TryWrite(saved, runEnded: true, out _));
+
+        using var hub = NewHub(pipe: pipe);
+        for (int i = 1; i <= 4; i++) hub.Emit(Event("boot " + i));                             // 1001 to 1004, before the companion starts
+        var client = Watched();
+        client.Start();
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Contains("boot 4"); }, 30000));
+        Assert.Equal(new[] { "the earlier run", "boot 1", "boot 2", "boot 3", "boot 4" }, seen);
+        // The core that went away without a word may have logged more: that is still said, once.
+        Assert.Equal(handedOver ? 0 : 1, gaps.Count);
+        Assert.Equal(handedOver ? 1 : 0, restarts.Count);
+        await client.StopAsync();
+
+        // Saved with the run it belongs to: the next start goes on from there and says nothing.
+        hub.Emit(Event("after"));
+        var again = Watched();
+        again.Start();
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Contains("after"); }, 30000));
+        Assert.Equal(6, seen.Count);
+        Assert.Equal(1, gaps.Count + restarts.Count);
+    }
+
+    [Fact]
+    public async Task A_run_name_that_could_not_be_saved_at_once_is_saved_later_and_a_restart_of_the_companion_repeats_nothing()
+    {
+        string pipe = RandomPipe();
+        var cursor = Cursor();
+        var seen = new List<string>();
+        int notes = 0;
+        CompanionClient Watched()
+        {
+            var made = NewClient(pipe, cursor: cursor);
+            made.OnGap = (_, _) => Interlocked.Increment(ref notes);
+            made.OnCoreRestarted = (_, _) => Interlocked.Increment(ref notes);
+            made.OnEvent = (_, e) => { lock (seen) seen.Add(e.Message); };
+            return made;
+        }
+        bool Saw(string message) { lock (seen) return seen.Contains(message); }
+        using (var before = NewHub(pipe: pipe))
+        {
+            var first = Watched();
+            first.Start();
+            Assert.True(await WaitAsync(() => before.Status().Clients.Any(c => c.Subscribed), 30000));
+            before.Emit(Event("old"));
+            Assert.True(await WaitAsync(() => Saw("old"), 30000));
+            await first.StopAsync();
+        }
+
+        using var hub = NewHub(pipe: pipe, tune: b => b.FirstSeq = 5000);
+        for (int i = 1; i <= 3; i++) hub.Emit(Event("new " + i));
+        // Another program reads the file at the moment the companion finds the new run, so it cannot be replaced then.
+        using (var reader = new FileStream(cursor.RunPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var second = Watched();
+            second.Start();
+            Assert.True(await WaitAsync(() => Saw("new 3") && second.Connected, 30000));
+            reader.Dispose();
+            await second.StopAsync();
+        }
+        int noted = notes, had = seen.Count;
+        var third = Watched();
+        third.Start();
+        hub.Emit(Event("new 4"));
+        Assert.True(await WaitAsync(() => Saw("new 4"), 30000));
+        Assert.Equal(new[] { "new 4" }, seen.Skip(had));
+        Assert.Equal(noted, notes);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]       // a core that keeps no name of its last run: nothing more can be known, as with an older one
+    public async Task A_run_of_the_core_that_came_and_went_without_the_companion_is_a_gap(bool runBetween, bool remembers)
+    {
+        string pipe = RandomPipe();
+        var cursor = Cursor();
+        var seen = new List<string>();
+        var gaps = new List<(long, long)>();
+        int restarts = 0;
+        CompanionHub Run(string name, long firstSeq)
+        {
+            var hub = new CompanionHub(new CompanionHubOptions { PipeName = name, FirstSeq = firstSeq, StopDrain = TimeSpan.FromSeconds(20) })
+            { RunMemory = remembers ? Cursor("core") : null };
+            Assert.True(hub.Start(), hub.Problem);
+            return hub;
+        }
+        CompanionClient Watched()
+        {
+            var made = NewClient(pipe, cursor: cursor);
+            made.OnGap = (f, t) => { lock (gaps) gaps.Add((f, t)); };
+            made.OnCoreRestarted = (_, _) => Interlocked.Increment(ref restarts);
+            made.OnEvent = (_, e) => { lock (seen) seen.Add(e.Message); };
+            return made;
+        }
+        var first = Watched();
+        using (var one = Run(pipe, 1000))
+        {
+            first.Start();
+            Assert.True(await WaitAsync(() => one.Status().Clients.Any(c => c.Subscribed), 30000));
+            one.Emit(Event("run 1"));
+            Assert.True(await WaitAsync(() => first.LastSeq == 1001, 30000));
+        }
+        Assert.True(await WaitAsync(() => !first.Connected, 30000));
+        await first.StopAsync();
+        Assert.Equal(1001, cursor.Read(out bool ended));
+        Assert.True(ended);
+        if (runBetween)
+            using (var two = Run(RandomPipe(), 5000)) two.Emit(Event("run 2"));
+
+        using var three = Run(pipe, 9000);
+        three.Emit(Event("run 3"));
+        var second = Watched();
+        second.Start();
+        Assert.True(await WaitAsync(() => { lock (seen) return seen.Contains("run 3"); }, 30000));
+        bool missed = runBetween && remembers;
+        Assert.Equal(missed ? new[] { (1002L, 9000L) } : Array.Empty<(long, long)>(), gaps);
+        Assert.Equal(missed ? 0 : 1, restarts);
+    }
+
+    [Fact]
+    public async Task What_the_ring_of_a_new_run_no_longer_holds_is_a_gap_of_its_own_even_after_a_clean_restart()
+    {
+        using var hub = NewHub(tune: b => b.EventBuffer = 16);
+        for (int i = 0; i < 40; i++) hub.Emit(Event("e"));                                     // the ring holds 1025 to 1040
+        var cursor = Cursor();
+        Assert.True(cursor.TryWrite(9_000_000, runEnded: true, out _));
+        var gaps = new List<(long, long)>();
+        var client = NewClient(hub.PipeName, cursor: cursor);
+        client.OnGap = (f, t) => { lock (gaps) gaps.Add((f, t)); };
+        client.Start();
+        Assert.True(await WaitAsync(() => client.LastSeq == 1040, 30000));
+        Assert.Equal(new[] { (1001L, 1024L) }, gaps);
+    }
+
     [Fact]
     public async Task Events_that_arrive_while_a_companion_stops_are_asked_for_again()
     {

@@ -66,7 +66,7 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
         catch { return new FileStamp(-2, 0, 0); }
     }
 
-    private static readonly ConcurrentDictionary<string, (string? Publisher, bool AdminOnly, bool Unverified, long Tick, FileStamp Stamp)> Cache =
+    private static readonly ConcurrentDictionary<string, (string? Publisher, bool AdminOnly, bool Unverified, long Tick, FileStamp Stamp, bool ForProcess)> Cache =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly long CacheTtlMs = (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
     private const int CacheLimit = 1024;
@@ -114,7 +114,8 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
                 return new ImageStanding(false, "", false, isProtected, path, true) { ProcessCreatedUtc = created, NotChecked = OnAShare };
             if (SafePaths.OpensAnotherFile(path))
                 return new ImageStanding(false, "", false, isProtected, path, true) { ProcessCreatedUtc = created, NotChecked = UnderAnotherName };
-            if (FileStanding(path) is not var (publisher, adminOnly, unverified))
+            var image = created is { } since ? new RunningImageFile(pid, since) : null;
+            if (FileStanding(path, image, $"{pid}@{created?.Ticks}") is not var (publisher, adminOnly, unverified))
                 return new ImageStanding(false, "", false, isProtected, path, true) { ProcessCreatedUtc = created, Pending = true };
             // Renamed while its file was read: what was read may be another file, put in its place.
             if (created is not null && publisher is not null && Response.ContainmentGuard.RunningImage(pid) is { ImagePath: { } now } &&
@@ -126,26 +127,43 @@ public sealed record ImageStanding(bool Signed, string Publisher, bool AdminOnly
     }
 
     /// <summary>Null when the file could not be read in time (<see cref="BoundedRead"/>); the read goes on, and a later ask picks its answer up.</summary>
-    private static (string? Publisher, bool AdminOnly, bool Unverified)? FileStanding(string path)
+    /// <param name="path">The file.</param>
+    /// <param name="image">The process it is judged for, when one runs: a signature counts for it only when its own file carries it.</param>
+    /// <param name="process">That process, for the key of the read: an answer that comes late must not reach another one.</param>
+    private static (string? Publisher, bool AdminOnly, bool Unverified)? FileStanding(string path, RunningImageFile? image, string process)
     {
         long now = Environment.TickCount64;
         // Taken before the file is read, so a file swapped while it is verified does not match the stamp at the next look.
         var stamp = StampOf(path);
-        if (Cache.TryGetValue(path, out var hit) && now - hit.Tick < CacheTtlMs && hit.Stamp == stamp)
-            return (hit.Publisher, hit.AdminOnly, hit.Unverified);
-        return BoundedRead.Try($"standing|{path}|{stamp}", () =>
+        if (Cache.TryGetValue(path, out var hit) && now - hit.Tick < CacheTtlMs && hit.Stamp == stamp &&
+            (hit.ForProcess || hit.Publisher is null || image is null))   // read by path alone, it says nothing about a running program
         {
-            var (state, publisher) = AuthenticodeVerifier.Inspect(path);
+            if (hit.Publisher is null || image is null) return (hit.Publisher, hit.AdminOnly, hit.Unverified);
+            // The answer is about the file with that stamp. It is this process's when that very file is the one it was started from.
+            if (!BoundedRead.Try($"image|{path}|{stamp}|{process}", () => IsImage(path, stamp, image), out bool own)) return null;
+            return own ? (hit.Publisher, hit.AdminOnly, hit.Unverified) : (null, false, true);
+        }
+        return BoundedRead.Try($"standing|{path}|{stamp}|{(image is null ? "" : process)}", () =>
+        {
+            var (state, publisher) = AuthenticodeVerifier.Inspect(path, image);
+            if (image?.WasAnother == true) return (Publisher: null, AdminOnly: false, Unverified: true, Own: false);
             bool unverified = state == SignatureState.Unverified;
             bool adminOnly = KernelPolicy.WriteRisk(path) is null;
-            return (Publisher: publisher, AdminOnly: adminOnly, Unverified: unverified);
-        }, out var read) ? Keep(read) : null;
+            return (Publisher: publisher, AdminOnly: adminOnly, Unverified: unverified, Own: true);
+        }, out var read) ? read.Own ? Keep((read.Publisher, read.AdminOnly, read.Unverified)) : (null, false, true) : null;
 
         (string? Publisher, bool AdminOnly, bool Unverified) Keep((string? Publisher, bool AdminOnly, bool Unverified) answer)
         {
             if (Cache.Count >= CacheLimit) Cache.Clear();
-            Cache[path] = (answer.Publisher, answer.AdminOnly, answer.Unverified, now, stamp);
+            Cache[path] = (answer.Publisher, answer.AdminOnly, answer.Unverified, now, stamp, image is not null);
             return answer;
         }
+    }
+
+    private static bool IsImage(string path, FileStamp stamp, RunningImageFile image)
+    {
+        using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return image.Allows(file, path) &&
+               stamp == new FileStamp(RandomAccess.GetLength(file), File.GetLastWriteTimeUtc(file).Ticks, File.GetCreationTimeUtc(file).Ticks);
     }
 }

@@ -19,5 +19,11 @@ public sealed record ConfigIssue(ConfigSeverity Severity, string Message)
 {
     public bool IsError => Severity == ConfigSeverity.Error;
 
+    /// <summary>The setting this is about ("response.mode"), or "" when the message alone says it.</summary>
+    public string Setting { get; init; } = "";
+
+    /// <summary>A setting's name is almost surely mistyped (a guess, as for a private note, is not enough). The file is used without it, and saving the config would drop what was typed.</summary>
+    public bool NameMistyped { get; init; }
+
     public override string ToString() => Message;
 }

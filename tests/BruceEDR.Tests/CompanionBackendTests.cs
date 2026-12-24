@@ -67,7 +67,7 @@ public sealed class CompanionBackendTests : IDisposable
         public BruceConfig Config { get; init; } = new();
     }
 
-    private Rig NewRig(Action<BruceConfig>? tune = null)
+    private Rig NewRig(Action<BruceConfig>? tune = null, Action<Signal>? observer = null)
     {
         var sink = new Sink();
         var log = new Logger(sink);
@@ -75,7 +75,7 @@ public sealed class CompanionBackendTests : IDisposable
         var engine = new DetectionEngine(new EngineOptions { WarnThreshold = 40, QuarantineThreshold = 70, TrustDiscount = 30 }, _ => false,
             new EngineDependencies { ResolveProcessName = null });
         var host = new BruceHost(engine, response, new NullScanner(), log,
-            new BruceHostOptions { StartMonitors = false, EnableExtendedMonitors = false, MonitorOnly = true });
+            new BruceHostOptions { StartMonitors = false, EnableExtendedMonitors = false, MonitorOnly = true, SignalObserver = observer });
         _hosts.Add(host);
         host.Start();
         var config = new BruceConfig();
@@ -168,6 +168,37 @@ public sealed class CompanionBackendTests : IDisposable
         var info = rig.Host.Info(child.Id).Message;
         Assert.Contains("Antivirus", info);
         Assert.Contains("Test.Threat", info);
+    }
+
+    [Fact]
+    public void A_detection_the_full_queue_could_not_take_is_said_as_dropped_and_can_be_sent_again()
+    {
+        using var hold = new ManualResetEventSlim(false);
+        var rig = NewRig(observer: s => { if (s.Pid == 77001) hold.Wait(TimeSpan.FromMinutes(2)); });
+        var child = StartChild();
+        var start = StartOf(child.Id);
+        Track(rig.Host, child.Id, "PING.EXE", start);
+        try
+        {
+            // The detection thread stands still, and a burst fills its queue.
+            for (int i = 0; i < 200_000 && rig.Host.StatsSnapshot().SignalsDropped == 0; i++)
+                rig.Host.Submit(new Signal { Kind = SignalKind.FileCreate, Pid = 77001, ProcessName = "burst.exe", FilePath = @"C:\t\a.txt", TimestampUtc = DateTime.UtcNow });
+            Assert.True(rig.Host.StatsSnapshot().SignalsDropped > 0);
+
+            var dropped = rig.Backend.IngestDetection("avbridge", Detection(child.Id, start));
+            Assert.False(dropped.Ok, dropped.Message);
+            Assert.Contains("not scored", dropped.Message);
+            Assert.Contains(rig.Sink.All(), e => e.Level == "WARN" && e.Message.Contains("could not be scored") && e.Message.Contains("r1"));
+            Assert.DoesNotContain(rig.Sink.All(), e => e.Message.Contains("passed to the engine"));
+        }
+        finally { hold.Set(); }
+
+        var clock = Stopwatch.StartNew();
+        CompanionResult again;
+        while (!(again = rig.Backend.IngestDetection("avbridge", Detection(child.Id, start))).Ok && clock.Elapsed < TimeSpan.FromSeconds(60)) Thread.Sleep(50);
+        Assert.True(again.Ok, again.Message);
+        while (ScoreOf(rig.Host, child.Id) <= 0 && clock.Elapsed < TimeSpan.FromSeconds(90)) Thread.Sleep(20);
+        Assert.True(ScoreOf(rig.Host, child.Id) > 0);
     }
 
     [Fact]

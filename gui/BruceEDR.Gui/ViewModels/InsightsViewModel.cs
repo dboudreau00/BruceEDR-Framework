@@ -60,7 +60,16 @@ public sealed class InsightsViewModel : ViewModelBase
         set { if (Set(ref _chart, value)) { OnPropertyChanged(nameof(Blurb)); OnPropertyChanged(nameof(Title)); } }
     }
     public string Title => Choices.FirstOrDefault(c => c.Key == _chart)?.Title ?? "";
-    public string Blurb => Choices.FirstOrDefault(c => c.Key == _chart)?.Blurb ?? "";
+    /// <summary>What the chart shows; for the lifetimes of a long run, also how many processes it left out.</summary>
+    public string Blurb
+    {
+        get
+        {
+            string blurb = Choices.FirstOrDefault(c => c.Key == _chart)?.Blurb ?? "";
+            string note = _chart == "Lifetimes" ? InsightsData.LifetimeNote(_lifetimes.Count, _snap.Processes.Count) : "";
+            return note.Length > 0 ? $"{blurb} {note}" : blurb;
+        }
+    }
 
     private ProcessMetric _measure = ProcessMetric.Events;
     public ProcessMetric Measure
@@ -129,6 +138,7 @@ public sealed class InsightsViewModel : ViewModelBase
         Timeline = InsightsData.Bin(_snap, 90);
         Heatmap = InsightsData.Heatmap(_snap, 72);
         Lifetimes = InsightsData.Lifetimes(_snap, 45);
+        OnPropertyChanged(nameof(Blurb));
         TopProcesses = InsightsData.TopProcesses(_snap, _measure, 15);
         FileMix = InsightsData.FileFates(_snap);
         Extensions = InsightsData.Extensions(_snap, 12);
@@ -146,11 +156,12 @@ public sealed class InsightsViewModel : ViewModelBase
         return new[]
         {
             new StatCard("Duration", s.Span.TotalSeconds >= 1 ? ProcessMapBuilder.Duration(s.Span) : "-", s.StartedUtc == default ? "" : "from " + s.StartedUtc.ToLocalTime().ToString("HH:mm:ss"), "info"),
-            new StatCard("Processes", s.Processes.Count.ToString("N0"), $"{s.Processes.Count(p => p.ExitUtc is null):N0} still running", "info"),
+            new StatCard("Processes", InsightsData.ProcessCount(s).ToString("N0"), $"{s.Processes.Count(p => p.ExitUtc is null):N0} still running", "info"),
             new StatCard("Flagged", flagged.ToString("N0"), threats > 0 ? $"{threats} over the contain threshold" : "none over the contain threshold", threats > 0 ? "threat" : flagged > 0 ? "watch" : "safe"),
             new StatCard("Files changed", (counts.Total).ToString("N0"), $"{counts.Deleted + counts.Melted + counts.AfterRun:N0} deleted", "created"),
             new StatCard("Melted", counts.Melted.ToString("N0"), counts.Melted == 0 ? "no program removed itself" : "removed themselves after they ran", counts.Melted > 0 ? "ember" : "safe"),
-            new StatCard("Network", net.ToString("N0"), s.Destinations.Count == 0 ? "no connections" : $"to {s.Destinations.Count:N0} destination{(s.Destinations.Count == 1 ? "" : "s")}", "watch")
+            new StatCard("Network", net.ToString("N0"), s.Destinations.Count == 0 ? "no connections"
+                : $"to {InsightsData.DistinctText(s.DestinationCount, s.Destinations.Count)} destination{(s.Destinations.Count == 1 ? "" : "s")}", "watch")
         };
     }
 }
