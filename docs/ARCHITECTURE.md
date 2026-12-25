@@ -49,7 +49,8 @@ so it must not be lost behind a flood of file events. When a queue is full the s
 and counted. The log says how many were lost, once a minute at most, and so does the status bar while
 the app runs the engine itself. Windows can throw events away too, before BruceEDR reads them, when a session's buffers are full.
 Every 30 seconds the host asks each session for that count: the first loss is a warning in the log, and the count is in the status
-(`eventsLost`) and in the status bar's dropped number.
+(`eventsLost`) and in the status bar's dropped number. When BruceEDR reads too slowly Windows drops whole buffers instead. Those are
+counted apart (`buffersLost`, and "+ N buffers" in the status bar), because nobody can say how many events were in them.
 
 **3. One owner thread.** Exactly one thread reads and changes detection state, so nothing needs a
 lock. `BruceHost.Dispatch` hands the signal to `DetectionEngine.Ingest`

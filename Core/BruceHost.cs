@@ -351,7 +351,7 @@ public sealed class BruceHost : IDisposable
     private static readonly TimeSpan LostEventsEvery = TimeSpan.FromSeconds(30);
     private Timer? _lostEvents;
 
-    /// <summary>Has every monitor ask Windows how many of its events were thrown away: a count read twice a minute, never for an event.</summary>
+    /// <summary>Has every monitor ask Windows how many of its events and buffers were thrown away: two counts read twice a minute, never for an event.</summary>
     internal void CheckLostEvents()
     {
         foreach (IMonitorHealth m in LiveMonitors())
@@ -360,6 +360,9 @@ public sealed class BruceHost : IDisposable
 
     /// <summary>Events Windows threw away before the monitors could read them, over all sessions.</summary>
     internal long EventsLost() => GetMonitorHealth().Sum(h => h.EventsLost);
+
+    /// <summary>Whole buffers of events Windows threw away because the monitors read too slowly, over all sessions.</summary>
+    internal long BuffersLost() => GetMonitorHealth().Sum(h => h.BuffersLost);
 
     /// <summary>Test seam: a monitor whose health the host reports as if it had started it.</summary>
     internal void AddMonitorForHealth(IMonitorHealth monitor)
@@ -1111,6 +1114,7 @@ public sealed class BruceHost : IDisposable
             SignalsProcessed = Interlocked.Read(ref _signalsProcessed),
             SignalsDropped = Interlocked.Read(ref _signalsDropped),
             EventsLost = EventsLost(),
+            BuffersLost = BuffersLost(),
             SignalsQueued = _signalQueue.Count + _lifecycleQueue.Count,
             ResponsesRun = Interlocked.Read(ref _responsesRun),
             ResponseErrors = Interlocked.Read(ref _responseErrors),
@@ -1264,6 +1268,7 @@ public sealed class BruceHost : IDisposable
         return $"processed={Interlocked.Read(ref _signalsProcessed)} " +
                $"dropped={Interlocked.Read(ref _signalsDropped)} " +
                $"eventsLost={EventsLost()} " +
+               $"buffersLost={BuffersLost()} " +
                $"queued={_signalQueue.Count} " +
                $"responsesRun={Interlocked.Read(ref _responsesRun)} " +
                $"responseErrors={Interlocked.Read(ref _responseErrors)} " +
@@ -2414,6 +2419,8 @@ public sealed record HostStats
     public long SignalsDropped { get; init; }
     /// <summary>Events Windows threw away before BruceEDR could read them (<see cref="Monitoring.MonitorHealth.EventsLost"/>), not part of <see cref="SignalsDropped"/>.</summary>
     public long EventsLost { get; init; }
+    /// <summary>Whole buffers of such events (<see cref="Monitoring.MonitorHealth.BuffersLost"/>). How many events were in them is not known.</summary>
+    public long BuffersLost { get; init; }
     public int SignalsQueued { get; init; }
     public long ResponsesRun { get; init; }
     public long ResponseErrors { get; init; }

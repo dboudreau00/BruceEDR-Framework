@@ -201,6 +201,13 @@ BOOLEAN BrucePolicyOpenDestroys(_In_ ULONG CreateOptions)
            disposition == BRUCE_DISPOSITION_OVERWRITE_IF || (CreateOptions & BRUCE_OPTION_DELETE_ON_CLOSE) != 0;
 }
 
+BOOLEAN BrucePolicyOpenCreates(_In_ ULONG CreateOptions)
+{
+    const ULONG disposition = CreateOptions >> 24;
+    return disposition == BRUCE_DISPOSITION_SUPERSEDE || disposition == BRUCE_DISPOSITION_CREATE ||
+           disposition == BRUCE_DISPOSITION_OPEN_IF || disposition == BRUCE_DISPOSITION_OVERWRITE_IF;
+}
+
 // \name\ or \a\b\: a separator at each end and at least two named characters between them,
 // because a bare word or a lone separator would match far too much.
 static BOOLEAN BruceIsFragment(_In_reads_(Chars) const WCHAR* Text, _In_ SIZE_T Chars)

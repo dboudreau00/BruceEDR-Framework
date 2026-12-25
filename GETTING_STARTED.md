@@ -224,6 +224,8 @@ reach the screens they always did (`Ctrl+1` is incident triage, `Ctrl+4` the das
   location** (reveals the image in Explorer). Allow is refused for a script host or interpreter
   (PowerShell, cmd, Python and the like), because it would cover every script on the PC; stop
   one rule for it instead, narrowed to the program that starts it or a part of its command line.
+  For a browser nobody signed, the same dialog offers `credential-stores`: every rule about stored
+  passwords and cookies stops for that program, only below its own profile folder.
   Both kinds of entry live in `bruce.config.json` and on the **Watchlist and exceptions** page,
   where each can be undone.
 - **Live events** - each row leads with the reason that scored it, and its process (with
@@ -276,7 +278,7 @@ detection walkthrough below works with either front-end.
 
 ## 4. Run the unit tests
 
-- In VS: **Test -> Run All Tests** (opens Test Explorer). All 7,927 tests should pass.
+- In VS: **Test -> Run All Tests** (opens Test Explorer). All 8,202 tests should pass.
   They cover the exfil-chain scoring, the JSON rule engine, ATT&CK mapping, beacon and
   DGA analytics, the process tree (including PID reuse and hostile parent cycles), PE
   parsing against malformed files, indicator feeds, the encrypted quarantine vault,
@@ -607,6 +609,14 @@ indicator feeds** live (the console prints one line, such as `config reloaded: w
 Control API changes apply at once. A setting that is only read at the start, such as the scan engine or the telemetry format, is
 named in that line as taking effect after a restart.
 
+The file may hold `//` and `/* */` comments, trailing commas and keys of your own. **A save from the app** (Settings,
+Watchlist, Allow, exceptions, Scout, set-up) changes only the values that changed: your comments, your own keys, the
+order and the layout stay. A comment goes with its list entry when the entry is removed, or replaced by one for
+another program. A mistyped value, such as `"mode": "enforse"`, refuses the save until you correct it; a mistyped name
+is kept, and the app tells you that it has no effect. If the file cannot be changed that way, for example because a setting
+is written twice, it is written anew without comments and unknown keys, and the app says so. If that would drop a mistyped
+name, nothing is saved.
+
 ### 10b. Writing your own detections
 
 Rules are JSON and need no rebuild. Copy one out of `rules\detection\`, edit it, and type
@@ -706,7 +716,7 @@ Two capabilities are intentionally not shippable here because they're gated behi
 Microsoft programs: **PPL/ELAM tamper protection** and **production driver
 signing**. See `README.md` -> "Security model & honest limitations".
 
-The verification script checks that the solution builds and runs 7,927 tests.
+The verification script checks that the solution builds and runs 8,202 tests.
 The release check loaded 80 pack rules and three Sigma rules. All 32 replay scenarios met their
 expectations, including the benign one that must produce no verdicts at all.
 

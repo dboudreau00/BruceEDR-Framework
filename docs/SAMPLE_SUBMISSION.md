@@ -158,7 +158,7 @@ into range and said, as everywhere else in the config.
   shared, with **Submit** and **Cancel** (Cancel is the default). The answer appears under the row's
   details and in the incident. Both are off during a replay.
 - **Integrations** page, "Sample lookup and submission": each service's state (off, on without a
-  usable key, ready), the limits (the antivirus bridge counts the requests and refuses one over them),
+  usable key, ready), the limits and today's number of requests, as the antivirus bridge reports it,
   whether uploads are allowed, and **Set key**.
 
 **At the command line** (none of these starts monitoring):
@@ -184,9 +184,19 @@ problem: nothing is sent), on and ready, and a warning whenever uploads are allo
 BruceEDR keeps to `minutelyLimit` and `dailyLimit` before anything leaves the PC. A request that
 would break the minute limit waits for a free slot and says how long; one that would break the day
 limit is not sent and says why. Every request counts: a lookup, an upload, and each poll of an
-upload's analysis (spaced at least 20 seconds apart). The count is kept per process (the agent, the
-desktop app and a command line run each count their own) and per UTC day, so VirusTotal's own quota
-is the one that finally decides; a refusal from it (HTTP 429) is reported as such.
+upload's analysis (spaced at least 20 seconds apart).
+
+The day's count (UTC day) is shared by the antivirus bridge and every command line run on this PC, the
+desktop app's lookups included, and survives a restart. It is kept in
+`%ProgramData%\BruceEDR\companions\avbridge.requests.json`, which holds a date and a number only. A
+window that is not an administrator's cannot write there and counts for itself. The minute limit is
+kept per process. Other PCs using the same key are not counted, so VirusTotal's own quota is the one
+that finally decides; a refusal from it (HTTP 429) is reported as such.
+
+While the bridge runs, today's number is on the Integrations page ("12 of 500 requests used today"),
+in `BruceEDR.exe --doctor` and in the bridge's status file (`virusTotalRequests`,
+`virusTotalRequestsDay`, `virusTotalDailyLimit`). A stopped bridge gives no number, and a number for
+another day is not shown.
 
 All calls go through BruceEDR's one HTTP client with a policy that allows only `www.virustotal.com`,
 over https, with no redirects followed and the size of an answer capped. There is no second HTTP

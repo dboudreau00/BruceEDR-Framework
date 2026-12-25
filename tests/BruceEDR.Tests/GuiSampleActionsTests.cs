@@ -161,7 +161,7 @@ public class GuiSampleActionsTests
         Assert.Equal(2, vm.SampleServiceRows.Count);
         var vt = vm.SampleServiceRows[0];
         Assert.Equal(("VirusTotal", "Ready", "safe"), (vt.Name, vt.State, vt.Level));
-        Assert.Contains("12 of 500 requests today", vt.Usage);
+        Assert.Contains("12 of 500 requests used today", vt.Usage);
         Assert.Contains("Uploads are ALLOWED", vt.Uploads);
         Assert.Equal("--set-virustotal-key", vt.KeyCommand);
         var um = vm.SampleServiceRows[1];
@@ -173,6 +173,13 @@ public class GuiSampleActionsTests
         Assert.Equal("On, no usable key", vm.SampleServiceRows[0].State);
         Assert.Contains("No VirusTotal key is set.", vm.SampleServiceRows[0].Detail);
         Assert.Contains("The AvBridge companion counts them", vm.SampleServiceRows[0].Usage);
+
+        src.Facts = src.Facts with
+        {
+            Samples = new[] { new SampleServiceFacts(SampleService.VirusTotal, SampleServiceState.Ready, "", null, "the antivirus bridge is not running") },
+        };
+        await vm.RefreshAsync();
+        Assert.Contains("Today's number of requests is not known: the antivirus bridge is not running.", vm.SampleServiceRows[0].Usage);
     }
 
     [Fact]

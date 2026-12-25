@@ -936,7 +936,7 @@ public sealed class ApiClient : IApiClient
 
     // A field name is placed inside a quoted string in a header. Quotes, backslashes and
     // control characters would either break the header or splice a new one in.
-    private static string SanitizeMultipartName(string name)
+    internal static string SanitizeMultipartName(string name)
     {
         var sb = new StringBuilder(name.Length);
         foreach (char c in name)

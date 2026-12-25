@@ -221,6 +221,31 @@ public class ScoutFollowUpTests
         finally { Links.Clean(dir); }
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(1)]
+    public void A_power_off_after_a_rearm_later_in_the_same_boot_counts_and_counts_once(int rearmedAtMinute)
+    {
+        string dir = Links.NewDir();
+        try
+        {
+            var paths = BootPaths(dir);
+            var first = new ScoutBootLoop(paths);
+            first.OnAgentStart(Noon.AddMinutes(1), TimeSpan.FromMinutes(1), TwoBoots);
+            first.RecordPowerOff("r1", Noon.AddSeconds(30), TimeSpan.FromSeconds(30));           // before the re-arm: forgotten
+            Assert.True(first.RearmRule("r1", Noon.AddMinutes(rearmedAtMinute)).Ok);
+            first.RecordPowerOff("r1", Noon.AddMinutes(rearmedAtMinute + 1), TimeSpan.FromMinutes(rearmedAtMinute + 1));
+
+            var second = new ScoutBootLoop(paths);
+            Assert.Empty(second.OnAgentStart(Noon.AddMinutes(21), TimeSpan.FromMinutes(1), TwoBoots));      // one boot so far
+            second.RecordPowerOff("r1", Noon.AddMinutes(22), TimeSpan.FromMinutes(2));
+
+            var hold = Assert.Single(new ScoutBootLoop(paths).OnAgentStart(Noon.AddMinutes(41), TimeSpan.FromMinutes(1), TwoBoots));
+            Assert.Equal(2, hold.Count);
+        }
+        finally { Links.Clean(dir); }
+    }
+
     [Fact]
     public async Task The_loop_breaker_decides_before_the_watcher_can_report_a_program()
     {

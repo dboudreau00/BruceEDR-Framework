@@ -893,6 +893,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             SignalsProcessed = "0";
             LatencyP95 = "n/a";
             DroppedSignals = 0;
+            DroppedBuffers = 0;
             DashboardHealth = null;
             Uptime = "0s";
             RateHistory = Array.Empty<double>();
@@ -1232,6 +1233,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 Score = row.Score,
                 WarnAt = WarnAt,
                 Reasons = row.ReasonRows.Select(r => (r.Detail.RuleId, r.Detail.Points, r.Detail.Text)).ToArray(),
+                StoreRules = row.ReasonRows.Where(r => DetectionExceptionList.IsAboutStores(r.Detail.RuleId, r.Detail.Text, r.Detail.Techniques))
+                                           .Select(r => r.Detail.RuleId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             };
             var editor = await Task.Run(() => new RuleExceptionEditor(target, _configPath, DiskProgramFacts.Instance, DateTime.Now));
             if (!editor.HasRules)
@@ -1988,6 +1991,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
             SignalsProcessed = s.SignalsProcessed.ToString("N0", CultureInfo.CurrentCulture);
             DroppedSignals = s.SignalsDropped + s.EventsLost;   // lost before or after the queue: neither was scored
+            DroppedBuffers = s.BuffersLost;
             LatencyP95 = s.LatencyP95Ms >= 100 ? $"{s.LatencyP95Ms:F0} ms" : $"{s.LatencyP95Ms:F1} ms";
 
             var up = now - _startedUtc;
@@ -2655,9 +2659,27 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public long DroppedSignals
     {
         get => _droppedSignals;
-        set { if (Set(ref _droppedSignals, value)) OnPropertyChanged(nameof(HasDroppedSignals)); }
+        set { if (Set(ref _droppedSignals, value)) DroppedChanged(); }
     }
-    public bool HasDroppedSignals => _droppedSignals > 0;
+
+    private long _droppedBuffers;
+    /// <summary>Whole buffers of events Windows threw away. Never added to the number of events: how many were in them is not known.</summary>
+    public long DroppedBuffers
+    {
+        get => _droppedBuffers;
+        set { if (Set(ref _droppedBuffers, value)) DroppedChanged(); }
+    }
+
+    public bool HasDroppedSignals => _droppedSignals > 0 || _droppedBuffers > 0;
+    public string DroppedText => DroppedEvents.Text(_droppedSignals, _droppedBuffers);
+    public string DroppedHint => DroppedEvents.Hint(_droppedBuffers);
+
+    private void DroppedChanged()
+    {
+        OnPropertyChanged(nameof(HasDroppedSignals));
+        OnPropertyChanged(nameof(DroppedText));
+        OnPropertyChanged(nameof(DroppedHint));
+    }
 
     private string _latencyP95 = "n/a";
     public string LatencyP95 { get => _latencyP95; set => Set(ref _latencyP95, value); }

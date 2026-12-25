@@ -1188,7 +1188,8 @@ internal sealed class AvBridgeCheck : IDoctorCheck
                 yield return DoctorFinding.Warning($"The antivirus bridge is running, but something that is switched on cannot be done. {Describe(s)}",
                     "BruceEDR.AvBridge.exe --doctor says why.");
             else
-                yield return DoctorFinding.Ok($"The antivirus bridge (version {s.Version}) is running and connected to the core. {Describe(s)}");
+                yield return DoctorFinding.Ok($"The antivirus bridge (version {s.Version}) is running and connected to the core. {Describe(s)}" +
+                    (virusTotal ? $". VirusTotal: {AvBridgeNotice.VirusTotalRequests(bridge, i.Samples.VirusTotal.DailyLimit, DateTime.UtcNow).Text}." : ""));
             yield break;
         }
 
@@ -1205,7 +1206,8 @@ internal sealed class AvBridgeCheck : IDoctorCheck
             CompanionFreshness.Unreadable => "has a status file this account cannot read (run the doctor as administrator to see it)",
             _ => "has a damaged status file",
         };
-        string text = $"The config asks for {what}, but the antivirus bridge companion {state}. Since 3.9 the core does none of it itself.";
+        string text = $"The config asks for {what}, but the antivirus bridge companion {state}. Since 3.9 the core does none of it itself." +
+                      (virusTotal ? " Today's number of VirusTotal requests is therefore not known." : "");
         if (bridge.Freshness == CompanionFreshness.Unreadable)
             yield return DoctorFinding.Info(text, "Run BruceEDR.exe --doctor from an administrator prompt.");
         else if (bridge.Freshness == CompanionFreshness.Missing && !virusTotal)

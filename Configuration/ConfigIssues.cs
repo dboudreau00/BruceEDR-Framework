@@ -22,7 +22,7 @@ public sealed record ConfigIssue(ConfigSeverity Severity, string Message)
     /// <summary>The setting this is about ("response.mode"), or "" when the message alone says it.</summary>
     public string Setting { get; init; } = "";
 
-    /// <summary>A setting's name is almost surely mistyped (a guess, as for a private note, is not enough). The file is used without it, and saving the config would drop what was typed.</summary>
+    /// <summary>A setting's name is almost surely mistyped (a guess, as for a private note, is not enough). The file is used without it; a save keeps it and says so.</summary>
     public bool NameMistyped { get; init; }
 
     public override string ToString() => Message;

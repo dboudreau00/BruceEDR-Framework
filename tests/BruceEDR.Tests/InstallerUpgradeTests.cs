@@ -65,7 +65,8 @@ public class InstallerUpgradeTests
         Assert.Equal(stop, Attr(undo, "Before"));
         Assert.Equal(Attr(pause, "Condition"), Attr(undo, "Condition"));
         Assert.Equal(Attr(undo, "Condition"), Attr(Command(rollback), "Condition"));
-        Assert.Equal(Attr(Command(restore), "Value"), Attr(Command(rollback), "Value"));
+        // The same command, but for the word that lets an install take a service of another folder over: an undo never does.
+        Assert.Equal(Attr(Command(restore), "Value").Replace(" --take-over [BruceNoUndoArg]", ""), Attr(Command(rollback), "Value"));
     }
 
     // ------------------------------------------------------------ D6: the antivirus bridge on a fresh install
@@ -102,7 +103,7 @@ public class InstallerUpgradeTests
         var actions = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").ToList();
         Assert.Equal("NOT (!AvBridge=3) AND &AvBridge=3", Attr(actions.Single(a => Attr(a, "Action") == "InstallAvBridgeService"), "Condition"));
         Assert.Equal("!AvBridge=3 AND &AvBridge=2", Attr(actions.Single(a => Attr(a, "Action") == "RemoveAvBridgeService"), "Condition"));
-        Assert.EndsWith("BruceEDR.AvBridge.exe\" --install [BruceUpgradeInstallArg]",
+        Assert.EndsWith("BruceEDR.AvBridge.exe\" --install --take-over [BruceUpgradeInstallArg] [BruceNoUndoArg]",
             Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "InstallAvBridgeService"), "Value"));
     }
 
@@ -146,8 +147,9 @@ public class InstallerUpgradeTests
         Assert.Equal("ignore", Attr(action, "Return"));     // never fatal: the install command says what it could not do
 
         var set = doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == "RestoreBruceService");
-        // after-upgrade: a service that had a config of its own keeps it (ServiceConfigTests).
-        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause --after-upgrade", Attr(set, "Value").Replace("&quot;", "\""));
+        // after-upgrade: a service that had a config of its own keeps it (ServiceConfigTests). take-over: one of another folder is noted first
+        // (ServiceUndoTests).
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause --after-upgrade --take-over [BruceNoUndoArg]", Attr(set, "Value").Replace("&quot;", "\""));
         Assert.Equal("execute", Attr(set, "Sequence"));
 
         var step = doc.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom").Single(c => Attr(c, "Action") == "RestoreBruceService");
@@ -448,6 +450,13 @@ public class InstallerUpgradeTests
         string Command(string id) => Attr(doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id), "Value");
         Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause --after-upgrade", Command("PutBackBruceService"));
         Assert.Equal("\"[InstallDir]BruceEDR.exe\" --install --no-pause", Command("PutBackBruceServicePlain"));
+        // Only for those: a later version has done the work, and the plain command would move a service of another folder to this one.
+        Assert.Equal("BRUCE_SERVICE_PATH AND WIX_UPGRADE_DETECTED", Attr(sequence.Single(s => Attr(s, "Action") == "PutBackBruceService"), "Condition"));
+        Assert.Equal("BRUCE_SERVICE_PATH AND BRUCE_BEFORE_3_11_3", Attr(sequence.Single(s => Attr(s, "Action") == "PutBackBruceServicePlain"), "Condition"));
+        var asks = Assert.Single(doc.Descendants(Wix + "UpgradeVersion"));
+        Assert.Equal(("BRUCE_BEFORE_3_11_3", "3.11.3", "no", "yes"), (Attr(asks, "Property"), Attr(asks, "Maximum"), Attr(asks, "IncludeMaximum"), Attr(asks, "OnlyDetect")));
+        Assert.Equal(Attr(doc.Descendants(Wix + "Package").Single(), "UpgradeCode"), Attr(asks.Parent!, "Id"));
+        Assert.Equal("yes", Attr(doc.Descendants(Wix + "Property").Single(p => Attr(p, "Id") == "BRUCE_BEFORE_3_11_3"), "Secure"));
         foreach (string name in new[] { "Scout", "Forwarder", "AvBridge" })
         {
             Assert.Equal($"\"[CompanionDir]BruceEDR.{name}.exe\" --install --after-upgrade", Command($"PutBack{name}Service"));
@@ -471,12 +480,13 @@ public class InstallerUpgradeTests
             string install = $"Install{name}Service", remove = $"Remove{name}Service";
             Assert.Equal(install, Attr(Step("Rollback" + install), "Before"));
             Assert.Equal(Attr(Step(install), "Condition"), Attr(Step("Rollback" + install), "Condition"));
-            Assert.EndsWith("--uninstall [BruceUpgradeUndoArg]", Command("Rollback" + install));
+            Assert.EndsWith("--uninstall --undo [BruceUpgradeUndoArg]", Command("Rollback" + install));
             // Scout's stands behind the lockdown check, so a refused removal has nothing to undo.
             if (name == "Scout") Assert.Equal("CheckScoutRemoval", Attr(Step("Rollback" + remove), "After"));
             else Assert.Equal(remove, Attr(Step("Rollback" + remove), "Before"));
             Assert.Equal($"BRUCE_{name.ToUpperInvariant()}_SERVICE AND {Attr(Step(remove), "Condition")} AND NOT UPGRADINGPRODUCTCODE", Attr(Step("Rollback" + remove), "Condition"));
-            Assert.EndsWith("--install", Command("Rollback" + remove));
+            // As it was, from the note its removal made (ServiceUndoTests).
+            Assert.EndsWith("--install --after-upgrade", Command("Rollback" + remove));
             // A program that is gone cannot remove its service: Windows does, directly after the attempt.
             Assert.Equal(remove, Attr(Step($"Sweep{name}Service"), "After"));
             Assert.Equal(Attr(Step(remove), "Condition"), Attr(Step($"Sweep{name}Service"), "Condition"));
@@ -600,8 +610,8 @@ public class InstallerUpgradeTests
         XElement Set(string id) => doc.Descendants(Wix + "SetProperty").Single(s => Attr(s, "Id") == id);
 
         // The removal half runs in the version being replaced, the install half in the new one (CompanionServiceInstaller).
-        Assert.EndsWith($"BruceEDR.{name}.exe\" --uninstall [BruceUpgradeUninstallArg]", Attr(Set("Remove" + name + "Service"), "Value"));
-        Assert.EndsWith($"BruceEDR.{name}.exe\" --install [BruceUpgradeInstallArg]", Attr(Set("Install" + name + "Service"), "Value"));
+        Assert.EndsWith($"BruceEDR.{name}.exe\" --uninstall [BruceUpgradeUninstallArg] [BruceUndoArg]", Attr(Set("Remove" + name + "Service"), "Value"));
+        Assert.EndsWith($"BruceEDR.{name}.exe\" --install --take-over [BruceUpgradeInstallArg] [BruceNoUndoArg]", Attr(Set("Install" + name + "Service"), "Value"));
 
         var remember = Set("BruceUpgradeUninstallArg");
         Assert.Equal("--remember-for-upgrade", Attr(remember, "Value"));
@@ -698,7 +708,7 @@ public class InstallerUpgradeTests
         // Whenever RestoreBruceService runs, an upgrade included: its old version is put back in the same transaction now.
         Assert.Equal(Attr(actions.Single(c => Attr(c, "Action") == "RestoreBruceService"), "Condition"), Attr(step, "Condition"));
         Assert.Equal(Attr(step, "Condition"), Attr(Set("RollbackRestoreBruceService"), "Condition"));
-        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause --remember-for-upgrade", Attr(Set("RollbackRestoreBruceService"), "Value").Replace("&quot;", "\""));
+        Assert.Equal("\"[InstallDir]BruceEDR.exe\" --uninstall --no-pause --remember-for-upgrade --undo [BruceOldReturnsArg]", Attr(Set("RollbackRestoreBruceService"), "Value").Replace("&quot;", "\""));
         // RollbackBruceRepair (create and start it again) is scheduled before StopBruceForRepair, so a rollback runs it after the files are back.
         Assert.Equal("StopBruceForRepair", Attr(actions.Single(c => Attr(c, "Action") == "RollbackBruceRepair"), "Before"));
         Assert.Equal("--install --no-pause --after-upgrade", Attr(Set("RollbackBruceRepair"), "Value").Replace("&quot;", "\"").Split("BruceEDR.exe\" ")[1]);

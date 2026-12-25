@@ -2,6 +2,46 @@
 
 All notable changes to BruceEDR. This project follows [Semantic Versioning](https://semver.org/).
 
+## [3.11.5] - 2026-12-25
+
+The last small points left after 3.11.4 (#143).
+
+### App and config
+
+- **Saving from the app keeps your config file as you wrote it.** Only the settings that changed are written. Comments, your own keys, the order, the layout and the line endings stay. When a file can only be written whole, the message says that comments and unknown settings are gone.
+- A setting name with a typo no longer blocks saving. It stays in the file, and the message says that it has no effect. A page that was open while the name was mistyped does not write over your correction.
+- **Today's VirusTotal requests are shown** on the Integrations page and in `--doctor`. The daily limit is counted once for the PC, lookups from the app and the command line included, and survives a restart.
+
+### Detection
+
+- **An unsigned Chromium browser reading its own profile is warned about and not contained.** Chromium, ungoogled-chromium and portable builds reached the contain score for opening their own passwords and cookies. Reading another program's store, an archive in Temp, an autostart entry, Telegram's bot service or an `.onion` name makes the whole profile count.
+- **A large program is no longer flagged in its own files while its signature is still being read.** On a slow start Discord could reach the contain score at sign-in. Its own stores now wait for the signature, 20 seconds at most, and count in full when no valid one comes. The wait ends early when the program packs an archive or is suspicious for another reason, and everything else is scored at once.
+- **"This program, this folder".** Stop one rule offers `credential-stores`: one program is quiet for the stores below one folder, and the same rules keep counting everywhere else.
+- Malware called `winword.exe`, `chrome.exe` or `msiexec.exe` is no longer excused by the two staging rules when it runs from outside its usual folder without a valid signature.
+- Whole buffers of events that Windows drops because BruceEDR read too slowly are counted, shown in the status bar and named in the log.
+- A group of programs can no longer fill the short-name lookup to hide a file. More wallets, Telegram, Opera and Windows' hashed short names are recognised.
+- `%win%` in a rule works with `regex` only. A rule that uses it with another operator gets a note that names it.
+- **A browser opened for remote control, or with an extension from a folder, on your real profile now scores.** Started by an unsigned program in a user's folder it warns. Selenium, Playwright and similar tools stay quiet with a profile of their own, and so does a headless browser that makes a temporary one.
+
+### Installer and service
+
+- **Cancelling an installation gives back a service that ran from another folder**, with its own path, config and state. It was taken over and then removed.
+- **After a cancelled uninstall every service is as it was**: on its own config, and stopped if you had stopped it. If the uninstall had closed the app that was monitoring, the service starts in its place.
+- A core service that cannot start tells Windows so, and Windows tries again after 5 s, 30 s, then every 5 minutes, beside the watchdog.
+- An upgrade keeps a companion on the config it was installed with, from this version on.
+- An installation that is undone no longer leaves a copy of the program behind until the next restart.
+
+### Kernel driver (optional, lab only)
+
+- A refused program could leave an empty file in a guarded store when the driver could not name the file. Such an open is refused first.
+
+### API Studio and Scout
+
+- Exported `.http` files contain multipart bodies. A request that would read a local file, or whose body a client would change, is written as comments and says why.
+- **Redacted exports hide every variable that holds a credential**, whatever it is called, and keep the names of cookies.
+- File fields of Swagger and OpenAPI forms import as files, an OpenAPI file with servers on its operations no longer warns that it has none, and bash commands that join two quoted parts import correctly.
+- Scout's boot loop breaker counts a power-off after a re-arm in the same start.
+
 ## [3.11.4] - 2026-12-24
 
 The follow-ups of the 3.11.3 audit: about 130 smaller findings, issues #136 to #141. The ones to know about: a failed or cancelled upgrade puts the old version back, links in the app no longer open with administrator rights, and the kernel driver lets other programs start a protected browser again.

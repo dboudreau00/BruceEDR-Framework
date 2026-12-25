@@ -399,6 +399,7 @@ public sealed class DetectionEngine
         MaybePrune();
         ApplyExceptionsChange(_clock.UtcNow);
         ApplyTrustChange(_clock.UtcNow);
+        if (_waiting.Count > 0) JudgeWaitingReads(s, results);
 
         if (s.Kind == SignalKind.FileCreate && string.Equals(s.Detail, "dir", StringComparison.Ordinal))
             return results;
@@ -581,6 +582,9 @@ public sealed class DetectionEngine
         _held.Clear();
         _holding = p;
         _current = p;
+        _signalKind = s.Kind;
+        _touchedStore = false;
+        _keptBack = false;
         try
         {
             switch (s.Kind)
@@ -602,7 +606,7 @@ public sealed class DetectionEngine
             EvaluateDeclarativeRules(p, s);
             MatchIndicators(p, s);
         }
-        finally { _holding = null; _current = null; }
+        finally { _holding = null; _current = null; _signalKind = null; }
 
         if (OwnsPid(p)) _deps.Surface?.Observe(s);
 
@@ -790,6 +794,7 @@ public sealed class DetectionEngine
 
     private void TakeBackExcepted(ThreatProfile p, DetectionExceptionList list, DateTime now)
     {
+        TakeBackStores(p, list, now);
         Dictionary<string, (int Points, bool Recovery)>? given = null;
         foreach (var r in p.ReasonLog)
         {
@@ -814,10 +819,57 @@ public sealed class DetectionEngine
             if (back <= 0) continue;
             p.Add(-back, $"Taken back: your exception for {rule} on this program{NoteOf(exception)}", rule, Array.Empty<string>(), now);
             if (recovery || p.FiredOnce.Contains(UndiscountedKey + rule)) p.UndiscountedPoints = Math.Max(0, p.UndiscountedPoints - back);
+            if (p.StoreReasons.RemoveAll(r => string.Equals(r.RuleId, rule, StringComparison.OrdinalIgnoreCase)) > 0) FillOwnProfile(p, now);
             taken = true;
         }
-        if (!taken) return;
+        if (taken) VerdictAfterTakingBack(p);
+    }
 
+    /// <summary>
+    /// The same for the exceptions that name a folder: what the credential rules gave for files below it is taken back, and those rules
+    /// are free again, because the exception says nothing about any other folder.
+    /// </summary>
+    private void TakeBackStores(ThreatProfile p, DetectionExceptionList list, DateTime now)
+    {
+        if (!list.NamesFolders || p.StoreReasons.Count == 0) return;
+        var subject = SubjectOf(p);
+        bool taken = false, counted = false;
+        foreach (var r in p.StoreReasons.ToList())
+        {
+            if (list.FindForStore(subject, r.Path) is not { } exception) continue;
+            p.StoreReasons.Remove(r);
+            string target = r.Path.ToLowerInvariant();
+            // Every rule this file spent, not only the one that counted: a spent one keeps the others that say the same from counting.
+            foreach (string rule in r.Spent.Append(r.RuleId))
+            {
+                p.FiredOnce.Remove(rule);
+                if (p.FiredOnce.Remove("repeat:" + rule + ":" + target) && p.RepeatCounts.TryGetValue(rule, out int n)) p.RepeatCounts[rule] = n - 1;
+            }
+            counted |= r.Counted > 0;
+            if (CredentialArtifactIn(target) is { } artifact) p.FiredOnce.Remove("credstore:" + artifact);
+            p.FiredOnce.Add(ExceptedKey + exception.RuleId);
+            taken = true;
+            int back = Math.Min(r.Counted, p.Score);
+            if (back > 0)
+                p.Add(-back, $"Taken back: your exception for this program{BelowOf(exception)}{NoteOf(exception)}", r.RuleId, Array.Empty<string>(), now);
+        }
+        if (!taken) return;
+        // Nothing it read elsewhere is left: an archive it makes later is not "staged after reading secrets".
+        if (p.StoreReasons.Count == 0 && !p.ReasonLog.Any(r => r.RuleId == "builtin-kernel-refusal")) p.CredentialAccessUtc = null;
+        FillOwnProfile(p, now);
+        // A signed, installed program is counted for one store. That one is gone: another it read takes its place, or the next one will.
+        if (counted && !p.StoreReasons.Any(r => r.Counted > 0) && p.FiredOnce.Remove(CredentialStoresCountedKey) &&
+            p.StoreReasons.FirstOrDefault(r => !r.OwnProfile && ExceptionFor(p, r.RuleId) is null) is { } next)
+        {
+            p.FiredOnce.Add(CredentialStoresCountedKey);
+            next.Counted = next.Points;
+            p.Add(next.Points, next.Reason, next.RuleId, next.Techniques, now);
+        }
+        VerdictAfterTakingBack(p);
+    }
+
+    private void VerdictAfterTakingBack(ThreatProfile p)
+    {
         int verdictScore = VerdictScoreOf(p);
         // A monitor-mode "would contain" froze nothing: when the score no longer reaches contain, the verdict goes with it.
         if (p.Contained && p.ContainmentSkipped && !p.Terminated && verdictScore < _quarantine && p.ForcedVerdict != Verdict.Quarantine)
@@ -874,6 +926,8 @@ public sealed class DetectionEngine
         }
     }
 
+    private static string BelowOf(DetectionException e) => e.Folder.Length > 0 ? " below " + e.Folder : "";
+
     private static string NoteOf(DetectionException e) => e.Note.Length > 0 ? $" ({e.Note})" : "";
 
     /// <summary>
@@ -886,11 +940,15 @@ public sealed class DetectionEngine
         return list.Find(ruleId, SubjectOf(p));
     }
 
+    /// <summary>The exception that lets this program read the credential stores below a folder <paramref name="filePath"/> is in, or null.</summary>
+    private DetectionException? StoreExceptionFor(ThreatProfile p, string? filePath)
+        => string.IsNullOrEmpty(filePath) || _deps.CurrentExceptions() is not { NamesFolders: true } list ? null : list.FindForStore(SubjectOf(p), filePath);
+
     /// <summary>One 0-point line per rule and process: the rule was not counted, and whose exception stopped it.</summary>
     private static void NoteExcepted(ThreatProfile p, DetectionException e, DateTime nowUtc)
     {
         if (!p.FiredOnce.Add(ExceptedKey + e.RuleId)) return;
-        p.Add(0, $"Not counted: your exception for {e.RuleId} on this program{NoteOf(e)}", e.RuleId, Array.Empty<string>(), nowUtc);
+        p.Add(0, $"Not counted: your exception for {e.RuleId} on this program{BelowOf(e)}{NoteOf(e)}", e.RuleId, Array.Empty<string>(), nowUtc);
     }
 
     /// <summary>
@@ -1201,16 +1259,25 @@ public sealed class DetectionEngine
         // scored 35 per file under its own User Data folder and crossed the quarantine
         // threshold in milliseconds -- suspending and firewall-blocking the user's browser.
         string? artifact = CredentialArtifactIn(file);
-        if (artifact is not null && !OwnsStore(p, s.FilePath) && p.FiredOnce.Add("credstore:" + artifact))
+        _touchedStore = artifact is not null && !OwnsStore(p, s.FilePath);
+        if (_touchedStore && WaitsForItsSignature(p, s))
         {
-            p.CredentialAccessUtc = s.TimestampUtc;
+            _touchedStore = false;
+            _keptBack = true;
+            return;
+        }
+        if (_touchedStore && StoreExceptionFor(p, s.FilePath) is { } allowedHere)
+        {
+            _touchedStore = false;
+            NoteExcepted(p, allowedHere, s.TimestampUtc);
+        }
+        if (_touchedStore && p.FiredOnce.Add("credstore:" + artifact))
+        {
+            if (!(p.CredentialAccessUtc > s.TimestampUtc)) p.CredentialAccessUtc = s.TimestampUtc;   // one that was kept back comes late
             Observe(p, 35, $"Touched sensitive credential/secret store ({artifact})",
                     "builtin-credential-store", Tech("T1555.003", "T1539"), s.TimestampUtc);
         }
 
-        string ext = Path.GetExtension(file);
-        bool isArchive = IocDatabase.ArchiveExtensions.Contains(ext);
-        bool inStaging = IocDatabase.StagingDirFragments.Any(file.Contains);
         // Gate the whole block on the de-dup insert so a repeated notification of the
         // SAME archive (e.g. two overlapping FileSystemWatchers, or ETW + watcher) can't
         // score the process twice. Read-only opens (ETW Detail == "open") of an existing
@@ -1219,8 +1286,7 @@ public sealed class DetectionEngine
         // unpacking six cabinets is staging once, not six times. A signed program that is not a
         // shell, script engine or proxy program scores half: installers and updaters unpack
         // into Temp and ProgramData all day.
-        if (isArchive && inStaging && !string.Equals(s.Detail, "open", StringComparison.Ordinal)
-            && p.StagedArchives.Add(file))
+        if (StagesArchive(s, file) && p.StagedArchives.Add(file))
         {
             p.ArchiveStagedUtc = s.TimestampUtc;
             if (p.FiredOnce.Add("builtin-archive-staged"))
@@ -1243,6 +1309,11 @@ public sealed class DetectionEngine
             ScoreBurst(p, _bursts.OnCreate(p.Pid, BurstKey(p), s.FilePath,
                                            string.Equals(s.Detail, "create", StringComparison.Ordinal), s.TimestampUtc), s.TimestampUtc);
     }
+
+    /// <summary>True when the signal is an archive being made in a staging folder; <paramref name="file"/> is its path in lower case.</summary>
+    private static bool StagesArchive(Signal s, string file)
+        => s.Kind == SignalKind.FileCreate && !string.Equals(s.Detail, "open", StringComparison.Ordinal) &&
+           IocDatabase.ArchiveExtensions.Contains(Path.GetExtension(file)) && IocDatabase.StagingDirFragments.Any(file.Contains);
 
     // ------------------------------------------------------- ransomware: mass rename and recovery switched off
 
@@ -1444,8 +1515,7 @@ public sealed class DetectionEngine
            InFamily(t, "T1555") || InFamily(t, "T1552") || InFamily(t, "T1003");
 
     /// <summary>Credentials from password stores, web session cookies, unsecured credentials in files and the registry.</summary>
-    private static bool IsCredentialStoreTechnique(string t)
-        => InFamily(t, "T1555") || t.Equals("T1539", StringComparison.OrdinalIgnoreCase) || InFamily(t, "T1552");
+    private static bool IsCredentialStoreTechnique(string t) => DetectionExceptionList.IsStoreTechnique(t);
 
     private const string CredentialStoresCountedKey = "credential-stores-counted";
 
@@ -2160,6 +2230,17 @@ public sealed class DetectionEngine
     private void EvaluateDeclarativeRules(ThreatProfile p, Signal s)
     {
         var matches = MatchRules(p, s);
+        string? file = s.Kind == SignalKind.FileCreate ? s.FilePath : null, ownProfile = null;
+        bool readsStore = file is not null && matches.Any(m => m.Rule.Score > 0 && m.Rule.Techniques.Any(IsCredentialStoreTechnique));
+        // Nothing of this signal is used up yet: it comes back whole, when the signature is known.
+        if (_keptBack || (readsStore && _held.Count == 0 && WaitsForItsSignature(p, s))) return;
+        if (readsStore && StoreExceptionFor(p, file) is { } allowedHere)
+        {
+            // Left out before a rule counts as spent: the same rule still counts for a store in any other folder.
+            matches = matches.Where(m => m.Rule.Score <= 0 || !m.Rule.Techniques.Any(IsCredentialStoreTechnique)).ToList();
+            NoteExcepted(p, allowedHere, s.TimestampUtc);
+        }
+        else if (readsStore || _touchedStore) ownProfile = OwnProfileRead(p, file!, s.TimestampUtc);
         int h = _held.Count, n = h + matches.Count;
 
         // Whether each rule may score for this signal (once per process, or once per target and a few targets).
@@ -2167,6 +2248,8 @@ public sealed class DetectionEngine
         for (int j = 0; j < matches.Count; j++)
             fresh[j] = matches[j].Rule.OncePerProcess ? p.FiredOnce.Add(matches[j].Rule.Id)
                                                       : Repeats(p, matches[j].Rule.Id, TargetOf(s));
+        _spentStoreRules = !readsStore ? Array.Empty<string>()
+            : matches.Where((m, j) => fresh[j] && m.Rule.Techniques.Any(IsCredentialStoreTechnique)).Select(m => m.Rule.Id).ToArray();
 
         // Group each built-in observation with the rules that share a technique with it.
         var root = new int[n];
@@ -2212,7 +2295,8 @@ public sealed class DetectionEngine
         {
             if (!keep[i]) continue;
             var held = _held[i];
-            ScoreNow(p, held.Points, held.Reason, held.RuleId, held.Techniques, held.TimeUtc, scriptText: s.Kind == SignalKind.ScriptContent);
+            ScoreNow(p, held.Points, held.Reason, held.RuleId, held.Techniques, held.TimeUtc, scriptText: s.Kind == SignalKind.ScriptContent,
+                     file: file, ownProfile: ownProfile);
         }
         _held.Clear();
 
@@ -2221,7 +2305,157 @@ public sealed class DetectionEngine
             if (!keep[h + j]) continue;
             var m = matches[j];
             ScoreNow(p, m.Rule.Score, m.Explanation, m.Rule.Id, m.Rule.Techniques, s.TimestampUtc, m.Rule.Undiscounted,
-                     scriptText: s.Kind == SignalKind.ScriptContent);
+                     scriptText: s.Kind == SignalKind.ScriptContent, file: file, ownProfile: ownProfile);
+        }
+    }
+
+    // ------------------------------------------------------- a program whose signature is still being read
+
+    /// <summary>
+    /// How long the opens of a program's own stores wait for its signature. This thread waits 3 s at most for one, and Discord's program
+    /// (234 MB) takes longer from a cold disk: at sign-in it was scored as a stranger in its own profile, up to the contain score. A read
+    /// that takes longer than this is given up (<see cref="Security.BoundedRead"/>), so waiting on would bring nothing.
+    /// </summary>
+    internal static readonly TimeSpan SignatureWait = TimeSpan.FromSeconds(20);
+    private readonly HashSet<ThreatProfile> _waiting = new();
+    /// <summary>The signal being read was put aside.</summary>
+    private bool _keptBack;
+
+    /// <summary>
+    /// True when <paramref name="s"/> was put aside: it opens a store that is this program's own if its signature is valid, and the
+    /// signature is still being read. Any other store, and everything else the program does, is scored at once as before. The wait is over
+    /// early when the program ends, makes an archive in a staging folder or reaches the warn score for something else; then, and when no
+    /// valid signature came in time, everything it opened is scored in full.
+    /// What this costs: a program made big or locked on purpose, put into the folder of the program it robs, that sends what it read
+    /// without an archive and ends within the wait, is reported in full but no longer frozen before it is done.
+    /// </summary>
+    private bool WaitsForItsSignature(ThreatProfile p, Signal s)
+    {
+        if (p.WaitOver || p.Exited || p.Score >= _warn || p.ArchiveStagedUtc is not null || IsHost(p) || s.FilePath is not { Length: > 0 } file) return false;
+        var standing = StandingOf(p);
+        if (!standing.Pending || !OwnStores.WouldBeImageOwn(standing.ImagePath.Length > 0 ? standing.ImagePath : p.ImagePath, file)) return false;
+        // No room: this one is scored now, and the others when their time comes.
+        if (p.WaitingReads.Count >= ThreatProfile.MaxWaitingReads && !p.WaitingReads.ContainsKey(file)) return false;
+        if (_waiting.Add(p)) p.WaitingSince = _clock.UtcNow;
+        p.WaitingReads.TryAdd(file, s);
+        return true;
+    }
+
+    /// <param name="next">The signal that is about to be read. An archive is judged after what went into it.</param>
+    /// <param name="results">Takes the verdicts.</param>
+    private void JudgeWaitingReads(Signal next, List<DetectionResult> results)
+    {
+        foreach (var p in _waiting.ToList())
+        {
+            bool packs = next.Pid == p.Pid && StagesArchive(next, (next.FilePath ?? "").ToLowerInvariant());
+            if (!packs && !p.Exited && p.Score < _warn && _clock.UtcNow - p.WaitingSince < SignatureWait && StandingOf(p).Pending) continue;
+            _waiting.Remove(p);
+            p.WaitOver = true;
+            var reads = p.WaitingReads.Values.OrderBy(r => r.TimestampUtc).ToArray();
+            p.WaitingReads.Clear();
+            if (p.Allowed) continue;
+            foreach (var s in reads)
+            {
+                _held.Clear();
+                _holding = _current = p;
+                _signalKind = s.Kind;
+                _touchedStore = _keptBack = false;
+                try
+                {
+                    RuleFileCreate(p, s);
+                    _holding = null;
+                    EvaluateDeclarativeRules(p, s);
+                }
+                finally { _holding = null; _current = null; _signalKind = null; }
+            }
+            if (Decide(p, nameof(SignalKind.FileCreate), _clock.UtcNow) is { } verdict) results.Add(verdict);
+        }
+        if (_sideResults.Count == 0) return;
+        results.AddRange(_sideResults);
+        _sideResults.Clear();
+    }
+
+    // ------------------------------------------------------- a browser nobody signed, reading its own profile
+
+    /// <summary>The kind of the signal being read, for <see cref="SaysLittleOfABrowser"/>.</summary>
+    private SignalKind? _signalKind;
+    /// <summary>The signal being read opened a credential store this program does not own, whether or not that scores again.</summary>
+    private bool _touchedStore;
+    /// <summary>The rules about credential stores that the signal being read has used up, whichever of them counted.</summary>
+    private string[] _spentStoreRules = Array.Empty<string>();
+
+    /// <summary>The most that reading its own profile adds to such a program: it warns, alone, and does not contain.</summary>
+    private int OwnProfileLimit => _warn;
+
+    private const string OwnProfileRuleId = "builtin-own-profile";
+
+    /// <summary>
+    /// The profile tree <paramref name="file"/> is in, when it looks like the program's own and is the only one it has read
+    /// (<see cref="OwnStores.OwnProfileTree"/>). A store anywhere else ends that for good, although the rules for it may be spent already:
+    /// what was left out of the score is added then.
+    /// </summary>
+    private string? OwnProfileRead(ThreatProfile p, string file, DateTime now)
+    {
+        if (p.OtherEvidence) return null;
+        string? tree = IsHost(p) ? null : OwnStores.OwnProfileTree(FullImagePathOf(p), p.CommandLine, file);
+        if (tree is not null && string.Equals(p.OwnProfile ??= tree, tree, StringComparison.Ordinal)) return tree;
+        if (p.OwnProfile is not null) CountOwnProfileInFull(p, "it also read another program's store", now);
+        return null;
+    }
+
+    /// <summary>
+    /// What a browser does all day (names it looks up, connections, polling, a document in Temp) and what its program file looks like. These
+    /// add their points, but they do not turn its own profile into evidence. Everything else does. So do, among names and connections, a
+    /// match on an indicator feed, an upload after staging, Telegram's bot service and an .onion name: nobody browses to those.
+    /// </summary>
+    private bool SaysLittleOfABrowser(string ruleId) => ruleId switch
+    {
+        "builtin-exfil-chain" or "webhook-messaging-c2" or "tor-onion-resolution" => false,
+        "builtin-pe-packed" or "builtin-pe-imports" or GuessedArchiveRuleId or "bulk-document-copy-to-staging" => true,
+        _ => _signalKind is SignalKind.DnsQuery or SignalKind.NetworkConnect && !ruleId.StartsWith("intel-", StringComparison.OrdinalIgnoreCase)
+    };
+
+    private void CountOwnProfileInFull(ThreatProfile p, string why, DateTime now)
+    {
+        p.OtherEvidence = true;
+        foreach (var r in p.StoreReasons)
+        {
+            int missing = r.OwnProfile ? r.Points - r.Counted : 0;
+            r.OwnProfile = false;
+            if (missing <= 0 || ExceptionFor(p, r.RuleId) is not null) continue;
+            r.Counted = r.Points;
+            p.Add(missing, $"Counted in full now, because {why}: {r.Reason}", r.RuleId, r.Techniques, now);
+        }
+    }
+
+    /// <summary>An exception took points of the program's own profile back: what the limit had left out of the other reasons has room now.</summary>
+    private void FillOwnProfile(ThreatProfile p, DateTime now)
+    {
+        int room = OwnProfileLimit - p.StoreReasons.Where(r => r.OwnProfile).Sum(r => r.Counted);
+        foreach (var r in p.StoreReasons)
+        {
+            int more = r.OwnProfile ? Math.Min(room, r.Points - r.Counted) : 0;
+            if (more <= 0 || ExceptionFor(p, r.RuleId) is not null) continue;
+            r.Counted += more;
+            room -= more;
+            p.Add(more, r.Reason, r.RuleId, r.Techniques, now);
+        }
+    }
+
+    /// <summary>
+    /// The program's own profile never is what takes it to contain: as many of those points as that needs are taken off again, as for an
+    /// archive nobody was seen making (<see cref="WithdrawGuess"/>). A browser that polls a page on a schedule stays at a warning.
+    /// </summary>
+    private void WithdrawOwnProfile(ThreatProfile p, DateTime now)
+    {
+        if (p.OtherEvidence || p.OwnProfile is null || p.Contained) return;
+        for (int i = p.StoreReasons.Count - 1; i >= 0 && p.Score >= _quarantine; i--)
+        {
+            var r = p.StoreReasons[i];
+            int back = r.OwnProfile ? Math.Min(r.Counted, p.Score - _quarantine + 1) : 0;
+            if (back <= 0) continue;
+            r.Counted -= back;
+            p.Add(-back, "Taken back: reading its own profile does not count towards contain", r.RuleId, Array.Empty<string>(), now);
         }
     }
 
@@ -2690,6 +2924,13 @@ public sealed class DetectionEngine
         // Common words never score for it, however many; it needs a stealer-specific string or a YARA rule, and only those
         // add to the points (#130). Another program is read as before.
         bool host = IsHost(p);
+        // A browser nobody signed that has read its own profile and nothing else holds the name of its key and the names of the keyboard
+        // functions because it is a browser. The words of a stealer (another browser's folder, its query) and YARA rules still count.
+        if (!host && p.OwnProfile is not null && !p.OtherEvidence)
+        {
+            host = true;
+            specific.RemoveAll(h => h.Equals("encrypted_key", StringComparison.OrdinalIgnoreCase));
+        }
         if (specific.Count == 0 && (host || distinct.Count < 3)) return results;
         // A signed program installed where only administrators write is not scored for what its memory holds; a shell,
         // script engine or proxy program is: its memory holds whatever script it is running.
@@ -2698,7 +2939,7 @@ public sealed class DetectionEngine
         string line = host
             ? "Memory IOC(s): " + string.Join(", ", specific.Select(DefangMemoryHit)) +
               (distinct.Count > specific.Count
-                  ? " (not counted in a script host's memory: " +
+                  ? (IsHost(p) ? " (not counted in a script host's memory: " : " (not counted in a browser's memory: ") +
                     string.Join(", ", distinct.Except(specific, StringComparer.OrdinalIgnoreCase).Select(DefangMemoryHit)) + ")"
                   : "")
             : "Memory IOC(s): " + string.Join(", ", hits.Select(DefangMemoryHit));
@@ -2736,7 +2977,8 @@ public sealed class DetectionEngine
     }
 
     private void ScoreNow(ThreatProfile p, int points, string reason, string ruleId,
-                          IReadOnlyList<string> techniques, DateTime nowUtc, bool undiscounted = false, bool scriptText = false)
+                          IReadOnlyList<string> techniques, DateTime nowUtc, bool undiscounted = false, bool scriptText = false,
+                          string? file = null, string? ownProfile = null)
     {
         // Nothing adds up for a program the operator allowed, or for a process Windows runs protected:
         // only Windows and signed security software can be one, and an antivirus writing into other
@@ -2755,6 +2997,9 @@ public sealed class DetectionEngine
         if (points > 0 && techniques.Any(IsCredentialStoreTechnique) && InstalledProgram(p) &&
             !p.FiredOnce.Add(CredentialStoresCountedKey))
         {
+            // Kept with nothing counted, so an exception for the folder that did count can put this one in its place.
+            if (file is not null && p.StoreReasons.Count < ThreatProfile.MaxStoreReasons)
+                p.StoreReasons.Add(new StorePoints { RuleId = ruleId, Reason = reason, Techniques = techniques, Path = file, Points = points, Spent = _spentStoreRules });
             p.Add(0, "Counted once for a signed program installed where only administrators write, not again: " + reason,
                   ruleId, Array.Empty<string>(), nowUtc);
             return;
@@ -2774,8 +3019,27 @@ public sealed class DetectionEngine
             }
         }
         int before = p.Score;
+        bool limited = false;
+        if (points > 0 && file is not null && techniques.Any(IsCredentialStoreTechnique) && p.StoreReasons.Count < ThreatProfile.MaxStoreReasons)
+        {
+            limited = ownProfile is not null;
+            int counted = !limited ? points
+                : Math.Clamp(OwnProfileLimit - p.StoreReasons.Where(r => r.OwnProfile).Sum(r => r.Counted), 0, points);
+            p.StoreReasons.Add(new StorePoints
+            {
+                RuleId = ruleId, Reason = reason, Techniques = techniques, Path = file, Points = points, Counted = counted, OwnProfile = limited,
+                Spent = _spentStoreRules
+            });
+            if (counted == 0) { reason = "Noted, not added: " + reason; techniques = Array.Empty<string>(); }
+            points = counted;
+        }
         p.Add(points, reason, ruleId, techniques, nowUtc);
         int added = Math.Max(0, p.Score - before);
+        if (limited && p.FiredOnce.Add(OwnProfileRuleId))
+            p.Add(0, $"This looks like the program's own profile, {file![..ownProfile!.Length].TrimEnd('\\')}. Reading only that adds at most {OwnProfileLimit} points and " +
+                     "does not contain it. Ordinary browsing adds its own points and does not change that", OwnProfileRuleId, Array.Empty<string>(), nowUtc);
+        else if (points > 0 && !limited && !p.OtherEvidence && !SaysLittleOfABrowser(ruleId))
+            CountOwnProfileInFull(p, "it did something else that counts", nowUtc);
         // Switching off Windows recovery is remembered on the process and the two above it, for the mass-rename check. Its
         // points are not taken away again for a trusted signer: vssadmin, wbadmin and bcdedit are all signed by Microsoft.
         bool recovery = points > 0 && !string.Equals(ruleId, RansomwareChainRuleId, StringComparison.Ordinal) &&
@@ -2970,6 +3234,7 @@ public sealed class DetectionEngine
         // The operator allowed this program: no verdict, whatever was scored before the entry existed.
         if (p.Allowed) return null;
         WithdrawGuess(p, nowUtc);
+        WithdrawOwnProfile(p, nowUtc);
         // Who signed it, for the analyst, once it is worth a look. Cached, so this costs one lookup.
         if (p.Score >= _warn) StandingOf(p);
 
@@ -3356,7 +3621,7 @@ public sealed class DetectionEngine
         DateTime oldest = DateTime.MaxValue;
         foreach (var kv in _profiles)
         {
-            if (HoldsContainment(kv.Value)) continue;
+            if (HoldsContainment(kv.Value) || _waiting.Contains(kv.Value)) continue;
             if (kv.Value.LastUpdatedUtc >= oldest) continue;
             oldest = kv.Value.LastUpdatedUtc;
             victim = kv.Key;
@@ -3392,7 +3657,7 @@ public sealed class DetectionEngine
         List<int>? dead = null;
         foreach (var kv in _profiles)
         {
-            if (HoldsContainment(kv.Value) || StillEncrypting(kv.Value)) continue;
+            if (HoldsContainment(kv.Value) || StillEncrypting(kv.Value) || _waiting.Contains(kv.Value)) continue;
             if (kv.Value.LastUpdatedUtc >= cutoff) continue;
             (dead ??= new List<int>()).Add(kv.Key);
         }

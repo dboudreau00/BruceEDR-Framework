@@ -23,6 +23,7 @@ public sealed class ExceptionRow
         if ((config.Parent ?? "").Trim() is { Length: > 0 } parent) 
             parts.Add("started by " + parent + ((config.ParentSigner ?? "").Trim() is { Length: > 0 } by ? ", signed by " + by : ""));
         if ((config.CommandLineContains ?? "").Trim() is { Length: > 0 } cmd) parts.Add($"command line containing \"{cmd}\"");
+        if ((config.Folder ?? "").Trim() is { Length: > 0 } folder) parts.Add("only below " + folder);
         Narrowing = parts.Count > 0 ? string.Join("; ", parts) : "only this program";
         Note = (config.Note ?? "").Trim();
         Enabled = config.Enabled;
@@ -36,7 +37,7 @@ public sealed class ExceptionRow
     public string Rule { get; }
     /// <summary>The program's full path, or its SHA-256 when the entry names it by hash only.</summary>
     public string Program { get; }
-    /// <summary>What else must hold: the signer, this build only, the parent, a part of the command line; "only this program" when nothing.</summary>
+    /// <summary>What else must hold: the signer, this build only, the parent, a part of the command line, the folder; "only this program" when nothing.</summary>
     public string Narrowing { get; }
     public string Note { get; }
     public bool HasNote => Note.Length > 0;
@@ -51,7 +52,7 @@ public sealed class ExceptionRow
 
 /// <summary>
 /// The exceptions section of the Watchlist page: every <c>detection.exceptions</c> entry, with Remove. Removing writes the config at
-/// once (read, change, write the whole file), and the engine reloads it: the rule counts for that program again.
+/// once (read, change, save), and the engine reloads it: the rule counts for that program again.
 /// </summary>
 public sealed class ExceptionList : ScoutObservable
 {
@@ -96,10 +97,11 @@ public sealed class ExceptionList : ScoutObservable
         if (Confirm is { } ask && !ask(row)) return;
         try
         {
-            bool removed = ExceptionFile.Remove(_configPath, row.Config);
+            string note = "";
+            bool removed = ExceptionFile.Remove(_configPath, row.Config, n => note = n);
             if (removed) Removed?.Invoke(row);
             Message = removed
-                ? $"{row.Rule} counts again for {row.Program}."
+                ? $"{row.Rule} counts again for {row.Program}." + note
                 : $"{row.Rule} for {row.Program} was not in the file any more.";
             Reload();
         }

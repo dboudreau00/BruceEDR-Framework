@@ -129,6 +129,11 @@ public static class BuiltinRuleText
             "A program that does not own the store opened a file where a browser, chat app or wallet keeps saved passwords, cookies or keys (Login Data, Local State, logins.json, key4.db and similar). Only the owning program has a reason to read it. Check the parent process and who signed the program. Counted at most once per file per process.",
             "Backup tools, browser-profile migration tools, password-manager importers and antivirus scans read these files for a living."),
 
+        ["builtin-own-profile"] = E(
+            "Reads what looks like its own browser profile",
+            "The program is not signed by a browser vendor, but it is installed in the folder of the product the profile is named after, or its command line names a profile folder (--user-data-dir) below its own folder or in Temp. An unsigned Chromium build looks like this. Reading only that profile warns and never contains the program. What a browser does all day adds its own points and does not change that: names it looks up, connections, polling, a document in Temp, a packed program file. As soon as it reads another program's store, makes an archive in Temp, adds itself to the autostart, asks for Telegram's bot service or an .onion name, matches an indicator feed, or is scored for anything else, everything it read counts in full.",
+            "Chromium itself, ungoogled-chromium and portable builds. If you installed it, stop the rule credential-stores for this program and its profile folder. If you did not, look at who put the file there: anybody can make a folder called Chromium."),
+
         ["builtin-short-name-flood"] = E(
             "Many short file names at once",
             "Windows keeps a second, short name for many files, such as LOGIND~1 for Login Data. The rules know the long names, so BruceEDR looks the long name up. This program opened so many different short names in one moment that not all of them could be looked up. That can hide the one open that matters. Look at what else the program did.",

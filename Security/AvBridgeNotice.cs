@@ -3,6 +3,14 @@ using BruceEDR.Configuration;
 
 namespace BruceEDR.Security;
 
+/// <summary>Today's VirusTotal requests: the number, or null with the reason in <paramref name="Why"/>.</summary>
+public sealed record VirusTotalRequestsToday(int? Used, int Limit, string Why)
+{
+    public string Text => Used is { } used
+        ? $"{used} of {Limit} requests used today (UTC)"
+        : $"Today's number of requests is not known: {Why}";
+}
+
 /// <summary>
 /// Since 3.9 the core asks no antivirus, reads no Microsoft Defender log and looks nothing up at VirusTotal: the antivirus bridge
 /// companion (BruceEDR.AvBridge.exe) does, and tells the core what it found over the local pipe. The core, the doctor and the
@@ -136,6 +144,45 @@ public static class AvBridgeNotice
             if (Message(i, (read ?? Read)()) is { } message) info(message);
         }
         catch { /* a notice must never stop the engine from starting */ }
+    }
+
+    /// <summary>
+    /// The bridge's counters for VirusTotal requests: the number, the day it is for (yyyymmdd, UTC) and the daily limit. The number's
+    /// name does not say "today": a list of a stopped bridge's counters shows it too.
+    /// </summary>
+    public const string RequestsCounter = "virusTotalRequests";
+    public const string RequestsDayCounter = "virusTotalRequestsDay";
+    public const string DailyLimitCounter = "virusTotalDailyLimit";
+
+    /// <summary>A UTC day as a counter can hold it.</summary>
+    public static long DayNumber(DateTime utc) => utc.Year * 10000L + utc.Month * 100 + utc.Day;
+
+    /// <summary>
+    /// Today's VirusTotal requests as the bridge's status file tells them. A number is given only by a running bridge and only for
+    /// today: a status file left by a stopped bridge, or one written for another day, gives a reason instead.
+    /// </summary>
+    public static VirusTotalRequestsToday VirusTotalRequests(CompanionStatusReading bridge, int configuredLimit, DateTime nowUtc)
+    {
+        string? why = bridge.Freshness switch
+        {
+            CompanionFreshness.Fresh => null,
+            CompanionFreshness.Missing => "the antivirus bridge is not installed, or has never run",
+            CompanionFreshness.Stale => "the antivirus bridge is not running",
+            CompanionFreshness.Unreadable => "this account cannot read the antivirus bridge's status file (run as administrator)",
+            _ => "the antivirus bridge's status file is damaged",
+        };
+        if (why is null)
+        {
+            var counts = bridge.Status?.Counters;
+            if (counts is not null && counts.TryGetValue(RequestsCounter, out long used) &&
+                counts.TryGetValue(RequestsDayCounter, out long day) && day == DayNumber(nowUtc))
+            {
+                long limit = counts.GetValueOrDefault(DailyLimitCounter, configuredLimit);
+                return new((int)Math.Clamp(used, 0, int.MaxValue), (int)Math.Clamp(limit, 0, int.MaxValue), "");
+            }
+            why = "the antivirus bridge has not reported today's number yet";
+        }
+        return new(null, configuredLimit, why);
     }
 
     /// <summary>Scan counters while the bridge is running, or null if unknown.</summary>

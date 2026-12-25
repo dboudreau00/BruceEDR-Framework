@@ -60,6 +60,10 @@ static void Out(_Printf_format_string_ const wchar_t* format, ...)
 
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
+// The new file of the createbelow probe, below the folder above the store.
+#define PLANTED_NAME  L"planted3.txt"
+#define PLANTED_BELOW L"Secret Store\\" PLANTED_NAME
+
 // reparsePoint: open the junction or symlink itself instead of what it points at.
 static DWORD ProbeOpen(_In_z_ const wchar_t* path, BOOL read, BOOL reparsePoint)
 {
@@ -126,6 +130,34 @@ static DWORD DestroyById(_In_z_ const wchar_t* volumeHint, _In_z_ const wchar_t*
         disposition, FILE_OPEN_BY_FILE_ID | FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
     if (NT_SUCCESS(status)) CloseHandle(file);
     CloseHandle(hint);
+    return NT_SUCCESS(status) ? ERROR_SUCCESS : RtlNtStatusToDosError(status);
+}
+
+// Makes a new file below a folder that is opened by its id alone. An id names only what is there,
+// so this is how a new file comes about under a path nobody has said.
+static DWORD CreateBelowId(_In_z_ const wchar_t* volumeHint, _In_z_ const wchar_t* idText)
+{
+    ULONGLONG id = _wcstoui64(idText, NULL, 16);
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    IO_STATUS_BLOCK io;
+    HANDLE folder = NULL, file = NULL;
+    NTSTATUS status;
+    HANDLE hint = CreateFileW(volumeHint, FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (hint == INVALID_HANDLE_VALUE) return GetLastError();
+    name.Buffer = (PWSTR)&id;
+    name.Length = name.MaximumLength = sizeof(id);
+    InitializeObjectAttributes(&attributes, &name, 0, hint, NULL);
+    status = NtCreateFile(&folder, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attributes, &io, NULL, 0, SHARE_ALL, FILE_OPEN,
+        FILE_OPEN_BY_FILE_ID | FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    CloseHandle(hint);
+    if (!NT_SUCCESS(status)) return RtlNtStatusToDosError(status);
+    RtlInitUnicodeString(&name, PLANTED_BELOW);
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, folder, NULL);
+    status = NtCreateFile(&file, GENERIC_WRITE | SYNCHRONIZE, &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL, SHARE_ALL, FILE_CREATE,
+        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (NT_SUCCESS(status)) CloseHandle(file);
+    CloseHandle(folder);
     return NT_SUCCESS(status) ? ERROR_SUCCESS : RtlNtStatusToDosError(status);
 }
 
@@ -291,6 +323,8 @@ static int Probe(int argc, _In_reads_(argc) wchar_t** argv)
     else if (wcscmp(op, L"openid") == 0) error = ProbeOpenById(argv[3], argv[4]);
     else if (wcscmp(op, L"overwriteid") == 0) error = DestroyById(argv[3], argv[4], FILE_OVERWRITE);
     else if (wcscmp(op, L"supersedeid") == 0) error = DestroyById(argv[3], argv[4], FILE_SUPERSEDE);
+    else if (wcscmp(op, L"openifid") == 0) error = DestroyById(argv[3], argv[4], FILE_OPEN_IF);
+    else if (wcscmp(op, L"createbelow") == 0) error = CreateBelowId(argv[3], argv[4]);
     else if (wcscmp(op, L"rename") == 0) error = MoveFileExW(argv[3], argv[4], 0) ? ERROR_SUCCESS : GetLastError();
     else if (wcscmp(op, L"link") == 0) error = CreateHardLinkW(argv[3], argv[4], NULL) ? ERROR_SUCCESS : GetLastError();
     else if (wcscmp(op, L"copy") == 0) error = CopyFileW(argv[3], argv[4], TRUE) ? ERROR_SUCCESS : GetLastError();
@@ -500,6 +534,7 @@ typedef struct _LAB_TREE {
     wchar_t ShadowSecret[LAB_PATH];    // secret.txt inside a Volume Shadow Copy, once one exists
     wchar_t SecretId[32];              // file id of secret.txt, hex
     wchar_t NearId[32];                // file id of near.txt, hex
+    wchar_t AboveId[32];               // file id of the folder above the store, hex
     wchar_t HeldPid[16];               // a trusted copy the harness keeps running, for the process guard
     wchar_t HeldTid[16];               //   and its first thread
     BOOL HasJunction, HasSymlink, HasDirSymlink, HasTrustedJunction, HasShortName, HasShortNear, HasTraverseDeny, HasSmb, HasShadow, HasHeld;
@@ -654,7 +689,7 @@ static BOOL DenyTraverse(_In_z_ const wchar_t* dir)
 static BOOL FileIdOf(_In_z_ const wchar_t* path, _Out_writes_(chars) wchar_t* text, size_t chars)
 {
     BY_HANDLE_FILE_INFORMATION info;
-    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     text[0] = L'\0';
     if (h == INVALID_HANDLE_VALUE) return FALSE;
     if (!GetFileInformationByHandle(h, &info))
@@ -768,7 +803,8 @@ static BOOL BuildTree(_In_z_ const wchar_t* work, _Out_ LAB_TREE* t)
     }
 
     if (!GetVolumePathNameW(work, t->VolumeRoot, LAB_PATH)) return FALSE;
-    if (!FileIdOf(t->Secret, t->SecretId, _countof(t->SecretId)) || !FileIdOf(t->NearMiss, t->NearId, _countof(t->NearId)))
+    if (!FileIdOf(t->Secret, t->SecretId, _countof(t->SecretId)) || !FileIdOf(t->NearMiss, t->NearId, _countof(t->NearId)) ||
+        !FileIdOf(t->Above, t->AboveId, _countof(t->AboveId)))
         return FALSE;
 
     Out(L"lab tree: %ls\n  junction %ls, symlink %ls, directory symlink %ls, 8.3 name %ls, file id %ls\n", t->Store,
@@ -911,6 +947,7 @@ typedef struct _LAB_SCENARIO {
     wchar_t        Exe[LAB_PATH];      // run this program instead of the trusted or untrusted copy
     wchar_t        Restore[LAB_PATH];  // where Undo puts a renamed item back (default: Arg1)
     wchar_t        Emptied[LAB_PATH];  // the file the probe tries to empty: a refusal must leave it as it was
+    wchar_t        Made[LAB_PATH];     // the file the probe tries to make: after a refusal it must not be there
     BOOL           Skip;         // what it needs could not be set up
     BOOL           BlockingOff;  // run with blocking switched off
     BOOL           NoTraverse;   // the probe's token has no bypass-traverse privilege
@@ -942,6 +979,7 @@ static void Undo(_In_ const LAB_SCENARIO* s)
     else if (wcscmp(s->Op, L"delete") == 0) WriteText(s->Arg1, gSecretText);
     else if (wcscmp(s->Op, L"shortname") == 0) SetShortName(s->Arg1, L"");
     else if (s->Emptied[0] != L'\0') WriteText(s->Emptied, gSecretText);
+    else if (s->Made[0] != L'\0') DeleteFileW(s->Made);
 }
 
 static const wchar_t* OperationName(UINT32 operation)
@@ -1019,6 +1057,12 @@ static void RunScenario(int number, _In_ const LAB_SCENARIO* s, _Inout_ LAB_TOTA
         damaged = TRUE;
         WriteText(s->Emptied, gSecretText);
     }
+    // The harness is the trusted copy, so it can see what is in the store.
+    if (s->Made[0] != L'\0' && code != ERROR_SUCCESS && FileLength(s->Made) >= 0)
+    {
+        damaged = TRUE;
+        DeleteFileW(s->Made);
+    }
 
     if (s->BlockingOff && !gDryRun) Send(BruceSetBlocking, 1, NULL, NULL, 0, NULL);
     if (code == ERROR_SUCCESS) Undo(s);
@@ -1051,7 +1095,7 @@ static void RunScenario(int number, _In_ const LAB_SCENARIO* s, _Inout_ LAB_TOTA
     Out(L"%2d  %-52ls %-9ls %-8ls %-8ls %-12ls %ls", number, s->Name, s->Trusted ? L"trusted" : L"untrusted", expected,
         code == ERROR_SUCCESS ? L"allowed" : refused ? L"refused" : L"error", report, verdict);
     if (code != ERROR_SUCCESS && !refused) Out(L"  (error %lu)", code);
-    if (damaged) Out(L"  (the file was changed although the open was refused)");
+    if (damaged) Out(s->Made[0] != L'\0' ? L"  (the file was made although the open was refused)" : L"  (the file was changed although the open was refused)");
     if (judgesReport && refused && seen == 0) Out(L"  (refused, but the driver sent no report: not by this driver)");
     if (judgesReport && refused && seen != 0 && wanted != 0 && seen != wanted)
         Out(L"  (this row expects only a %ls report)", OperationName(s->Report));
@@ -1272,6 +1316,21 @@ static int Scenarios(_In_ const LAB_TREE* t, _Out_writes_(max) LAB_SCENARIO* lis
     // The starter's later handles are judged like anyone's.
     n = AddScenario(list, n, max, L"starts the trusted copy, opens it again to write", FALSE, ExpectRefused, BruceOpProcessHandle,
         L"spawnreopen", gTrusted, NULL);
+
+    // Rows 56 and 57: an open that would make a file, under a name the driver cannot get. Cancelling it
+    // afterwards would leave the new file, so it must be refused before the file system sees it.
+    // Row 56 shows that by its report: the file is there, so nothing can be made, and an open that
+    // reaches the recheck says reopen. Row 57 really makes one, in the store, below a folder opened by its
+    // id, with an ordinary token (without the traverse right the file system refuses it by itself). Whether
+    // the filter manager can name it is the OS's, so any report will do; the file must not be there.
+    n = AddScenario(list, n, max, L"opens or makes it by id, no traverse right", FALSE, ExpectRefused, BruceOpOpen,
+        L"openifid", t->VolumeRoot, t->SecretId);
+    list[n - 1].NoTraverse = TRUE;
+    list[n - 1].Skip = !t->HasTraverseDeny;
+    wcscpy_s(list[n - 1].Emptied, LAB_PATH, t->Secret);
+    n = AddScenario(list, n, max, L"makes a file in the store below a folder's id", FALSE, ExpectRefused, 0,
+        L"createbelow", t->VolumeRoot, t->AboveId);
+    swprintf_s(list[n - 1].Made, LAB_PATH, L"%ls\\" PLANTED_NAME, t->Store);
     return n;
 }
 

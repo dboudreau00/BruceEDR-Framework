@@ -31,6 +31,7 @@ internal sealed class HeldFiles
     public IReadOnlyList<string> Held => _held;
 
     public string ReadAllText(string path) => Try(path, () => File.ReadAllText(path));
+    public byte[] ReadAllBytes(string path) => Try(path, () => File.ReadAllBytes(path));
     public string[] ReadAllLines(string path) => Try(path, () => File.ReadAllLines(path));
     public string[] GetFiles(string directory, string pattern, SearchOption option = SearchOption.TopDirectoryOnly)
         => Try(directory, () => Directory.GetFiles(directory, pattern, option));

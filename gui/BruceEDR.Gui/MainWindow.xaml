@@ -564,12 +564,12 @@
                     <TextBlock Text="{Binding IndicatorText}" Style="{StaticResource Metric.Value}"/>
 
                     <!-- Dropped telemetry is a detection gap, not a performance note -->
-                    <StackPanel Orientation="Horizontal"
+                    <StackPanel Orientation="Horizontal" ToolTip="{Binding DroppedHint}"
                                 Visibility="{Binding HasDroppedSignals, Converter={StaticResource BoolToVis}}">
                         <Border Style="{StaticResource Metric.Sep}"/>
                         <TextBlock Text="DROPPED" Style="{StaticResource Metric.Label}"
                                    Foreground="{StaticResource Brush.Watch}"/>
-                        <TextBlock Text="{Binding DroppedSignals}" Style="{StaticResource Metric.Value}"
+                        <TextBlock Text="{Binding DroppedText}" Style="{StaticResource Metric.Value}"
                                    Foreground="{StaticResource Brush.Watch}"/>
                     </StackPanel>
                 </StackPanel>

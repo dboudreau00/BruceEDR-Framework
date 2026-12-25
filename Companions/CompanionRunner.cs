@@ -127,6 +127,8 @@ public sealed class CompanionRunnerEnvironment
     public CompanionServiceInstaller.ToolRunner? ServiceTool { get; init; }
     /// <summary>Where a repair or an upgrade remembers whether the service ran. Null is the registry (<see cref="RegistryServiceMemory"/>).</summary>
     public ICompanionServiceMemory? ServiceMemory { get; init; }
+    /// <summary>What is read of a service's registration. Null is this PC, or nothing when <see cref="ServiceTool"/> is a stand-in.</summary>
+    internal BruceEDR.Hosting.ServiceMachine? ServiceRegistration { get; init; }
     /// <summary>The path of this program, for <c>--install</c>.</summary>
     public string ExePath { get; init; } = Environment.ProcessPath ?? "";
     /// <summary>The folder a default config path is looked for in.</summary>
@@ -185,8 +187,11 @@ public static class CompanionRunner
         }
         // The installer's own words: --pause-for-repair and --resume-after-repair around a repair, --stop-for-rollback when a cancelled repair
         // is undone, --remember-for-upgrade with the --uninstall of the version an upgrade replaces and --after-upgrade with the new
-        // version's --install (CompanionServiceInstaller).
-        CompanionServiceInstaller Installer() => new(env.Out, env.Error, env.ServiceTool, memory: env.ServiceMemory);
+        // version's --install, --take-over with an --install of the package, and --no-undo when that cannot be undone, --remember-for-undo with the
+        // --uninstall of a removal and --undo with the --uninstall that undoes an install (CompanionServiceInstaller).
+        CompanionServiceInstaller Installer() => env.ServiceRegistration is { } machine
+            ? new(env.Out, env.Error, env.ServiceTool, memory: env.ServiceMemory) { Machine = machine }
+            : new(env.Out, env.Error, env.ServiceTool, memory: env.ServiceMemory);
         if (Has("--pause-for-repair") || Has("--resume-after-repair"))
         {
             if (!env.IsElevated()) return 1;
@@ -200,13 +205,18 @@ public static class CompanionRunner
         if (Has("--install"))
         {
             if (!env.IsElevated()) { env.Error.WriteLine("Run as Administrator (creating a service needs it)."); return 1; }
-            return Installer().Install(d, env.ExePath, configPath, afterUpgrade: Has("--after-upgrade"),
-                firstInstall: () => new CompanionCursorStore(env.Paths.CursorFile(d.Name), env.Paths.FolderProblem).MarkEarlierInstall());
+            var installer = Installer();
+            if (Has("--after-upgrade") && !Has("--take-over") && installer.PutBack(d) is { } back) return back;
+            string config = Has("--config") ? configPath : installer.ConfigToKeep(d, configPath, Has("--after-upgrade")) ?? configPath;
+            return installer.Install(d, env.ExePath, config, afterUpgrade: Has("--after-upgrade"),
+                firstInstall: () => new CompanionCursorStore(env.Paths.CursorFile(d.Name), env.Paths.FolderProblem).MarkEarlierInstall(),
+                takeOver: Has("--take-over"), noUndo: Has("--no-undo"));
         }
         if (Has("--uninstall"))
         {
             if (!env.IsElevated()) { env.Error.WriteLine("Run as Administrator (removing a service needs it)."); return 1; }
-            return Installer().Uninstall(d, rememberForUpgrade: Has("--remember-for-upgrade"));
+            return Installer().Uninstall(d, rememberForUpgrade: Has("--remember-for-upgrade"), beside: configPath,
+                rememberForUndo: Has("--remember-for-undo"), undo: Has("--undo"));
         }
 
         bool asService = env.RunningAsService();

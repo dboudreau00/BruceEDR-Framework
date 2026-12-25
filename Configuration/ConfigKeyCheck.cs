@@ -86,7 +86,7 @@ public static class ConfigKeyCheck
     }
 
     /// <summary>The path with list indexes removed, so a removed setting is found whichever entry carries it.</summary>
-    private static string Generic(string path)
+    internal static string Generic(string path)
     {
         int open;
         while ((open = path.IndexOf('[')) >= 0)
@@ -126,8 +126,8 @@ public static class ConfigKeyCheck
     }
 
     /// <summary>
-    /// Whether an unknown name is sure enough a slip of <paramref name="near"/> to refuse a save that would drop it. The hint in the
-    /// warning may guess; this may not, because "note", "todo" and "date" are two letters from a setting and are people's own notes.
+    /// Whether an unknown name is sure enough a slip of <paramref name="near"/> to say so after every save, and to refuse one that
+    /// could not keep it. The hint in the warning may guess; this may not, because "note", "todo" and "date" are two letters from a setting and are people's own notes.
     /// So a short name counts for one slip only, and one that starts like a comment ("_", "$", "/") never does.
     /// </summary>
     private static bool LooksMistyped(string typed, string near)

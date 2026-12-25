@@ -32,6 +32,8 @@ public sealed record ExceptionTarget
     /// <summary>The score the verdict used, and the warn score it is compared with.</summary>
     public int Score { get; init; }
     public int WarnAt { get; init; }
+    /// <summary>The rules among them that are about a credential store (<see cref="DetectionExceptionList.IsAboutStores"/>).</summary>
+    public IReadOnlyCollection<string> StoreRules { get; init; } = Array.Empty<string>();
     /// <summary>Every reason the process scored, as (rule id, points, the engine's words).</summary>
     public IReadOnlyList<(string RuleId, int Points, string Text)> Reasons { get; init; } = Array.Empty<(string, int, string)>();
 }
@@ -54,6 +56,7 @@ public sealed class RuleExceptionEditor : ScoutObservable
     private readonly string _sha256 = "";
     private readonly string _date;
     private readonly bool _tooLarge;
+    private readonly string[] _storeRules = Array.Empty<string>();
     private readonly Func<string, bool> _keepsItsPoints;
     private int? _unchanged;
 
@@ -81,6 +84,17 @@ public sealed class RuleExceptionEditor : ScoutObservable
             .OrderByDescending(c => c.Points)
             .ThenBy(c => c.RuleId, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        // "This program, this folder": one entry for every rule about credential stores. Offered first when the engine itself says the
+        // folder looks like the program's own profile. Never for a program that runs scripts.
+        var stores = Rules.Where(r => target.StoreRules.Contains(r.RuleId, StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (stores.Length > 0 && !IsHost)
+        {
+            _storeRules = stores.Select(r => r.RuleId).ToArray();
+            _folder = OwnFolder(target, out bool looksOwn);
+            var choice = new RuleChoice(DetectionExceptionList.CredentialStores, stores.Sum(r => r.Points), 1,
+                                        "every rule about stored passwords and cookies, only below one folder");
+            Rules = looksOwn ? Rules.Prepend(choice).ToArray() : Rules.Append(choice).ToArray();
+        }
 
         if (HasPath)
         {
@@ -146,7 +160,19 @@ public sealed class RuleExceptionEditor : ScoutObservable
     public RuleChoice? SelectedRule
     {
         get => _selected;
-        set { if (Set(ref _selected, value)) Revalidate(); }
+        set { if (Set(ref _selected, value)) { OnPropertyChanged(nameof(NeedsFolder)); Revalidate(); } }
+    }
+
+    /// <summary>The chosen entry stops every rule about credential stores, so it must name the one folder it is for.</summary>
+    public bool NeedsFolder => IsStores(_selected?.RuleId);
+    private static bool IsStores(string? rule) => string.Equals(rule, DetectionExceptionList.CredentialStores, StringComparison.OrdinalIgnoreCase);
+
+    private string _folder = "";
+    /// <summary>The folder whose credential stores the program may read. Pre-filled with the profile it read, when that is known.</summary>
+    public string Folder
+    {
+        get => _folder;
+        set { if (Set(ref _folder, value ?? "")) Revalidate(); }
     }
 
     private string _parent = "";
@@ -191,6 +217,7 @@ public sealed class RuleExceptionEditor : ScoutObservable
             if (_selected is null) return Math.Max(0, _target.Score);
             int unexcused = _target.Reasons
                 .Where(r => r.RuleId.Trim().Length > 0 && !string.Equals(r.RuleId.Trim(), _selected.RuleId, StringComparison.OrdinalIgnoreCase)
+                            && !(NeedsFolder && _storeRules.Contains(r.RuleId.Trim(), StringComparer.OrdinalIgnoreCase))
                             && _keepsItsPoints(r.RuleId.Trim()))
                 .Sum(r => r.Points);
             return Math.Max(Math.Max(0, _target.Score - _selected.Points), Math.Min(_target.Score, unexcused));
@@ -232,6 +259,7 @@ public sealed class RuleExceptionEditor : ScoutObservable
         Parent = IsHost ? _parent.Trim() : "",
         ParentSigner = IsHost ? ParentSignerOf(_parent.Trim()) : "",
         CommandLineContains = IsHost ? _commandLinePart.Trim() : "",
+        Folder = NeedsFolder ? _folder.Trim() : "",
         Note = _note.Trim(),
         Enabled = true,
     };
@@ -268,9 +296,48 @@ public sealed class RuleExceptionEditor : ScoutObservable
         return null;
     }
 
+    // The files the reasons name: the profile the engine calls the program's own, and what a rule quotes of a path.
+    private static readonly Regex OwnProfileText = new(@"own profile, ([A-Za-z]:\\.+?)\. Reading only that", RegexOptions.CultureInvariant);
+    private static readonly Regex QuotedPath = new(@"filePath=([A-Za-z]:\\[^\];]+)", RegexOptions.CultureInvariant);
+
+    /// <summary>The files and folders of credential stores the reasons name in full, the name of the signed-in person put back in.</summary>
+    private static IEnumerable<string> StorePaths(ExceptionTarget target)
+    {
+        foreach (var (rule, _, text) in target.Reasons)
+        {
+            var found = OwnProfileText.Match(text);
+            if (!found.Success && target.StoreRules.Contains(rule.Trim(), StringComparer.OrdinalIgnoreCase)) found = QuotedPath.Match(text);
+            if (!found.Success) continue;
+            // The log leaves the user's name out. It is only a suggestion, so the person who is signed in is the best guess.
+            string home = Path.GetFileName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            string path = found.Groups[1].Value.Replace(@"\Users\<user>\", $@"\Users\{home}\", StringComparison.OrdinalIgnoreCase);
+            if (!Redacted.IsMatch(path)) yield return path;
+        }
+    }
+
+    /// <summary>The profile folder to suggest, or ""; <paramref name="looksOwn"/> is true when the engine called it the program's own.</summary>
+    private static string OwnFolder(ExceptionTarget target, out bool looksOwn)
+    {
+        looksOwn = target.Reasons.Any(r => OwnProfileText.IsMatch(r.Text));
+        if (looksOwn) return StorePaths(target with { StoreRules = Array.Empty<string>() }).FirstOrDefault() ?? "";
+        const string profiles = @"\User Data";
+        foreach (string path in StorePaths(target))
+            if (path.IndexOf(profiles + "\\", StringComparison.OrdinalIgnoreCase) is >= 0 and var at) return path[..(at + profiles.Length)];
+        return "";
+    }
+
+    /// <summary>False when the reasons name files and none of them is below the folder (a path a reason cuts short still tells its start).</summary>
+    private bool FolderFits()
+    {
+        string folder = _folder.Trim().Trim('"').Replace('/', '\\').TrimEnd('\\');
+        var known = StorePaths(_target).ToArray();
+        return known.Length == 0 || known.Any(k => (k.TrimEnd('.', '\\') + "\\").StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Whether the narrowing as written fits the process the dialog was opened for (an unknown parent cannot be checked).</summary>
     private bool FitsThisProcess()
     {
+        if (NeedsFolder) return FolderFits();
         if (!IsHost) return true;
         string part = _commandLinePart.Trim(), parent = Environment.ExpandEnvironmentVariables(_parent.Trim());
         return (part.Length == 0 || _target.CommandLine.Contains(part, StringComparison.OrdinalIgnoreCase))
@@ -296,13 +363,16 @@ public sealed class RuleExceptionEditor : ScoutObservable
     {
         Revalidate();
         if (!CanSave) return false;
-        var (ok, message, added) = ExceptionFile.Add(_configPath, Build(), _isAdminOnly, Name);
+        string note = "";
+        var (ok, message, added) = ExceptionFile.Add(_configPath, Build(), _isAdminOnly, Name, n => note = n);
         if (!ok) { Problem = message; return false; }
         bool fits = FitsThisProcess();
-        if (!fits)
+        if (!fits && NeedsFolder)
+            message = $"Saved, but no store {Name} was scored for is below that folder, so this row stays. Undo it on the Watchlist tab." + note;
+        else if (!fits)
             message = $"Saved, but {Name} as it runs now does not match the parent or command line text you gave" +
                       (Redacted.IsMatch(_target.CommandLine) ? " (the log leaves names out, so this could not be checked)" : "") +
-                      ", so it may only apply to other starts and this row stays. Undo it on the Watchlist tab.";
+                      ", so it may only apply to other starts and this row stays. Undo it on the Watchlist tab." + note;
         if (!fits || !added) _unchanged = Math.Max(_target.Score, _target.WarnAt);
         SavedMessage = message;
         return true;
@@ -361,7 +431,7 @@ public sealed class RuleExceptionEditor : ScoutObservable
 }
 
 /// <summary>
-/// The <c>detection.exceptions</c> of one bruce.config.json: read, add and remove, each a read-modify-write of the whole file like every
+/// The <c>detection.exceptions</c> of one bruce.config.json: read, add and remove, each a read-modify-write like every
 /// editor here, so what another page saved is kept. The engine reloads the file and applies the change to running processes.
 /// </summary>
 public static class ExceptionFile
@@ -370,8 +440,9 @@ public static class ExceptionFile
         => (ConfigLoader.Load(configPath).Detection.Exceptions ?? Array.Empty<DetectionExceptionConfig>()).Where(e => e is not null).ToArray();
 
     /// <summary>Adds <paramref name="entry"/> after the engine's own check. An entry that is already there is not added twice.</summary>
+    /// <param name="noted">Gets <see cref="BruceConfig.SaveNote"/>, which the message also ends with.</param>
     public static (bool Ok, string Message, bool Added) Add(string configPath, DetectionExceptionConfig entry, Func<string, bool> isAdminOnly,
-                                                           string programName)
+                                                           string programName, Action<string>? noted = null)
     {
         if (DetectionExceptionList.Problem(entry, isAdminOnly) is { } why) return (false, "Not saved: " + why + ".", false);
         var onDisk = ConfigLoader.Load(configPath);
@@ -383,11 +454,15 @@ public static class ExceptionFile
         list.Add(entry);
         onDisk.Detection.Exceptions = list.ToArray();
         ConfigLoader.Save(onDisk, configPath);
-        return (true, $"{rule} no longer counts for {programName}; every other rule still watches it. Undo it on the Watchlist tab.", true);
+        noted?.Invoke(onDisk.SaveNote);
+        if ((entry.Folder ?? "").Trim() is { Length: > 0 } folder)
+            return (true, $"{programName} may read the credential stores below {folder}; every other rule still watches it, and these count for any " +
+                          "other folder. Undo it on the Watchlist tab." + onDisk.SaveNote, true);
+        return (true, $"{rule} no longer counts for {programName}; every other rule still watches it. Undo it on the Watchlist tab." + onDisk.SaveNote, true);
     }
 
     /// <summary>Removes the first entry that names the same rule and program the same way. False when none does.</summary>
-    public static bool Remove(string configPath, DetectionExceptionConfig entry)
+    public static bool Remove(string configPath, DetectionExceptionConfig entry, Action<string>? noted = null)
     {
         var onDisk = ConfigLoader.LoadToEdit(configPath);
         var list = (onDisk.Detection.Exceptions ?? Array.Empty<DetectionExceptionConfig>()).Where(e => e is not null).ToList();
@@ -396,13 +471,15 @@ public static class ExceptionFile
         list.RemoveAt(at);
         onDisk.Detection.Exceptions = list.ToArray();
         ConfigLoader.Save(onDisk, configPath);
+        noted?.Invoke(onDisk.SaveNote);
         return true;
     }
 
     /// <summary>The same rule for the same program, named the same way and narrowed the same way (the note does not count).</summary>
     public static bool Same(DetectionExceptionConfig a, DetectionExceptionConfig b)
         => Eq(a.Rule, b.Rule) && Eq(a.Path, b.Path) && Eq(a.Signer, b.Signer) && Eq(a.Sha256, b.Sha256)
-           && Eq(a.Parent, b.Parent) && Eq(a.ParentSigner, b.ParentSigner) && Eq(a.CommandLineContains, b.CommandLineContains);
+           && Eq(a.Parent, b.Parent) && Eq(a.ParentSigner, b.ParentSigner) && Eq(a.CommandLineContains, b.CommandLineContains)
+           && Eq(a.Folder, b.Folder);
 
     private static bool Eq(string? a, string? b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 }

@@ -152,6 +152,7 @@ public sealed class WatchlistViewModel : ViewModelBase
     private BruceConfig _config = new();
     // The page shows what replaced a mistyped value, not what the file says: that must not be written once the file is corrected.
     private bool _readWithMistake;
+    private IReadOnlyList<string> _mistypedNames = Array.Empty<string>();
 
     public ObservableCollection<WatchRow> Rows { get; } = new();
 
@@ -203,6 +204,7 @@ public sealed class WatchlistViewModel : ViewModelBase
     {
         _config = c;
         _readWithMistake = ConfigLoader.EditProblem(c, _configPath, BruceConfig.ScoutRulesSetting) is not null;
+        _mistypedNames = c.MistypedNames;
         Rows.Clear();
         foreach (var e in c.Watchlist.Entries ?? Array.Empty<WatchlistEntryConfig>())
             Rows.Add(new WatchRow(e));
@@ -298,6 +300,7 @@ public sealed class WatchlistViewModel : ViewModelBase
             // object loaded from the same path; saving a stale snapshot would silently roll
             // back whatever the other one had already written.
             var onDisk = ConfigLoader.LoadToEdit(_configPath);
+            _readWithMistake |= SetupChoices.NameCorrected(_mistypedNames, onDisk.MistypedNames);
             if (_readWithMistake) { Message = "Not saved. " + SetupChoices.Corrected; return; }
             onDisk.Watchlist.Enabled = Enabled;
             onDisk.Watchlist.AlertOnEveryHit = AlertOnEveryHit;
@@ -306,9 +309,9 @@ public sealed class WatchlistViewModel : ViewModelBase
             ConfigLoader.Save(onDisk, _configPath);
             _config = onDisk;
             LoadFrom(_config);
-            Message = Enabled
+            Message = (Enabled
                 ? "Saved. The watchlist is armed within a couple of seconds, no restart needed."
-                : "Saved. The watchlist is turned off.";
+                : "Saved. The watchlist is turned off.") + onDisk.SaveNote;
         }
         catch (Exception ex)
         {

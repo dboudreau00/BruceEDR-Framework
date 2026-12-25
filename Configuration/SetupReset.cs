@@ -15,7 +15,8 @@ public static class SetupReset
     /// <summary>The start of the note the Dashboard's Allow button writes.</summary>
     public const string DashboardAllowNote = "Allowed from the dashboard";
 
-    public sealed record Result(string BackupPath, int TrustEntriesRemoved);
+    /// <param name="SaveNote">What the person should read about the save itself (<see cref="BruceConfig.SaveNote"/>).</param>
+    public sealed record Result(string BackupPath, int TrustEntriesRemoved, string SaveNote = "");
 
     /// <summary>
     /// Resets the set-up choices in <paramref name="configPath"/> and returns where the backup went. Throws if the
@@ -53,7 +54,7 @@ public static class SetupReset
         }
 
         ConfigLoader.Save(config, configPath);
-        return new Result(backup, removed);
+        return new Result(backup, removed, config.SaveNote);
     }
 
     /// <summary>An entry made by a trust choice (baseline scan, or the Allow button) rather than written by the operator.</summary>

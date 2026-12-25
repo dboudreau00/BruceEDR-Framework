@@ -511,6 +511,7 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreCreate(
     FLT_PREOP_CALLBACK_STATUS result = FLT_PREOP_SUCCESS_NO_CALLBACK;
     BOOLEAN byId = BooleanFlagOn(Data->Iopb->Parameters.Create.Options, FILE_OPEN_BY_FILE_ID);
     BOOLEAN destroys = BrucePolicyOpenDestroys(Data->Iopb->Parameters.Create.Options);
+    BOOLEAN creates = BrucePolicyOpenCreates(Data->Iopb->Parameters.Create.Options);
     BOOLEAN recheck = FALSE;
     BOOLEAN nameless = FALSE;
     ULONG match = BRUCE_NO_MATCH;
@@ -564,8 +565,9 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI BrucePreCreate(
     // clears the open is checked again against the opened file's own name.
     if (byId && match == BRUCE_NO_MATCH) recheck = TRUE;
     // The recheck can cancel an open, not undo it: FltCancelFileOpen leaves an overwritten file
-    // empty. Without a name such an open is refused now, unless the image is trusted everywhere.
-    if (nameless && destroys && match == BRUCE_NO_MATCH) match = BRUCE_ANY_PREFIX;
+    // empty and a new one where it was made. Without a name such an open is refused now, unless the
+    // image is trusted everywhere.
+    if (nameless && (destroys || creates) && match == BRUCE_NO_MATCH) match = BRUCE_ANY_PREFIX;
 
     if (match != BRUCE_NO_MATCH)
     {

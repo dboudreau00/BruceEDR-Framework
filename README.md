@@ -8,12 +8,12 @@
 recorded attacks, work incidents against the clock and write your own detections.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-8B7CF6.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-3.11.4-8B7CF6.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.11.5-8B7CF6.svg)](CHANGELOG.md)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-1B1A2E.svg)](#install)
-[![Tests](https://img.shields.io/badge/tests-7927%20passing-3FA9B8.svg)](#verifying-a-build)
+[![Tests](https://img.shields.io/badge/tests-8202%20passing-3FA9B8.svg)](#verifying-a-build)
 [![Build warnings](https://img.shields.io/badge/build%20warnings-0-3FA9B8.svg)](#verifying-a-build)
-[![Rules](https://img.shields.io/badge/rules-80%20%2B%203%20Sigma-3FA9B8.svg)](#writing-detections)
+[![Rules](https://img.shields.io/badge/rules-82%20%2B%203%20Sigma-3FA9B8.svg)](#writing-detections)
 [![Replays](https://img.shields.io/badge/replay%20scenarios-32-3FA9B8.svg)](#verifying-a-build)
 
 Integrate it into whatever you want, partially or in full, credit or none, as long as it ruins a TA's day.
@@ -40,12 +40,16 @@ ETW reports.
 | **Monitor mode** (the default) | Watches this machine for real, scores what it sees and shows what it *would* have done. It takes no action on its own; buttons you press yourself (Suspend, End process) still work. It runs elevated, and the runs it saves hold command lines and paths. | **A test VM, or a spare PC you own and can restart**, after you have tried replay. Not the PC you work on. |
 | **Enforce mode** and the **kernel driver** | Enforce suspends, firewall-blocks, vaults files and can end processes by itself, and a wrong guess can freeze software you need. The driver refuses file access inside Windows and is signed with a lab certificate only. | **A disposable VM with a snapshot**, never a machine you care about. |
 
-**New here? Replay first, then follow [`docs/FIRST_HOUR.md`](docs/FIRST_HOUR.md):** four replays, and at each
+<img src="docs/mascot.png" align="right" width="140" alt="Bruce, the BruceEDR mascot: a white floating robot with smiling violet eyes and the shield logo on his chest" />
+
+**New here? Bruce says: replay first, then follow [`docs/FIRST_HOUR.md`](docs/FIRST_HOUR.md):** four replays, and at each
 one what the attacker does, which signal fires and why, what an analyst would check next and what a false
 positive of the same signal looks like. Then open **Learn** (below). A few everyday words (contain, quarantine,
 trusted, triage, profile, covered) have exactly one meaning here, and [`docs/GLOSSARY.md`](docs/GLOSSARY.md) says
 which. How one event becomes a score, a verdict and an action is walked through in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+<br clear="right" />
 
 ## What you get
 
@@ -165,7 +169,7 @@ instance. The pages above say so where it matters.
 | --- | --- |
 | **Monitoring** | ETW kernel session (process, image, file, TCP over IPv4 and IPv6) plus user-mode sessions for DNS, AMSI script content, registry and cross-process handle access. |
 | **Detection** | One owner thread holds all process state, so there are no data races. Exfil chains, LOLBin parent and child, command-line indicators, C2 beaconing, DGA and DNS tunnelling, with score decay so a long-lived process does not trip on old noise. |
-| **Rules** | **80 JSON rules in 5 packs** plus **3 example Sigma rules**, each citing ATT&CK technique ids. No C# needed. See [Writing detections](#writing-detections). |
+| **Rules** | **82 JSON rules in 5 packs** plus **3 example Sigma rules**, each citing ATT&CK technique ids. No C# needed. See [Writing detections](#writing-detections). |
 | **Ransomware** | A built-in mass-rename check, and rules for deleting shadow copies, the backup catalog or boot repair. Together they reach the contain score. Limits are under [Security model](#security-model--honest-limitations). |
 | **Watchlist and exceptions** | Name a process, path, SHA-256 or command line and contain it on sight, warn, score, or allow it; or stop one rule for one program and keep every other rule watching it. See [Or just name the thing](#or-just-name-the-thing). |
 | **Response** | Suspend first, then an outbound firewall block and an AES-256-GCM encrypted quarantine vault, with config-driven playbooks, host isolation and forensic triage packages. Monitor mode by default. |
@@ -304,7 +308,11 @@ back, with its watchdog task, from the new files and starts it on your config; t
 `--install --config <path>` is put back on that file. An older version noted no such path, so after an upgrade from one, run that
 command once more; `--install` without `--config` then keeps the path the service is registered with. An upgrade that fails
 or that you cancel is undone: the old version, its services and the watchdog come back. A cancelled uninstall puts the service
-back on the config in the install folder. An `--install` that fails leaves a note in the Application log
+back as it was: on its own config, and stopped only if you had stopped it together with its watchdog. If the app was monitoring
+instead, the uninstall has closed it, so the service is started. A service that ran from another folder (a copy from the
+zip) is replaced by the installed one, on the config it had; if that installation fails or you cancel it, the service goes back to
+its own folder as it was, unless a standard user can change that folder (event 1002 then says what to do). Windows starts a service that crashed or could not start
+again after 5 seconds, then 30 seconds, then every 5 minutes. An `--install` that fails leaves a note in the Application log
 (source BruceEDR, event 1002), which says whether the service itself is affected or only its watchdog task. While the
 service runs, the app opens on the Dashboard, its own Start is refused (one engine per PC) and the set-up screen says
 so. The app then follows
@@ -384,6 +392,15 @@ the vault; in monitor mode, the default, it is only reported as *would contain*)
   A program in a folder a standard user can write also needs its `signer` or `sha256`, and a script host also needs
   its `parent` program or a `commandLineContains` part. A parent in a folder a standard user can write also needs its
   `parentSigner`. An entry that names too little is skipped, and the log says why.
+- **This program, this folder.** An unsigned browser (Chromium itself, ungoogled-chromium, a portable build) is warned
+  about when it reads its own saved passwords and cookies: nobody signed it, so BruceEDR cannot tell who it is. Reading
+  only its own profile never contains it. Ordinary browsing (names, connections, polling, a document in Temp) adds its own
+  points and does not change that; another program's store, an archive in Temp, an autostart entry, Telegram's bot
+  service, an .onion name or anything else that scores makes the whole profile count. To make it quiet, use the rule `credential-stores` with a `folder`:
+  `{ "rule": "credential-stores", "path": "D:\\Tools\\Chromium\\chrome.exe", "sha256": "...", "folder":
+  "C:\\Users\\alex\\AppData\\Local\\Chromium\\User Data" }`. It covers the built-in check and every pack rule about
+  stored credentials, for files below that folder only. A script host is refused, and so is a folder that many programs
+  share, such as `AppData\Local`.
 - **A path** may use `/` or `\`, and variables that are the same for every user (`%ProgramFiles%`, `%SystemRoot%`,
   `%ProgramData%`). A per-user one (`%TEMP%`, `%LOCALAPPDATA%`) is refused: write the full path.
 
@@ -441,7 +458,7 @@ undo a lockdown.
 Builds the solution, runs the full xUnit suite, validates every rule pack, and replays every detection scenario.
 As of this commit:
 
-- **7,927 tests passing**, 0 skipped
+- **8,202 tests passing**, 0 skipped
 - **0 build warnings**
 - 80 pack rules and 3 example Sigma rules loaded
 - 32/32 replay scenarios passing: 23 education incidents, 5 rule challenge replays and 4 others

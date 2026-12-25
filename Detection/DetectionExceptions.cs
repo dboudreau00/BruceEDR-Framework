@@ -27,7 +27,7 @@ public sealed class ExceptionSubject
 
 /// <summary>One compiled exception. <see cref="Matches"/> holds only when every field it names holds.</summary>
 public sealed record DetectionException(string RuleId, string ImagePath, string Signer, string Sha256, string Parent,
-                                        string CommandLineContains, string Note, string ParentSigner = "")
+                                        string CommandLineContains, string Note, string ParentSigner = "", string Folder = "")
 {
     /// <summary>Narrowed past the program itself: a parent or a part of the command line is named.</summary>
     public bool Narrowed => Parent.Length > 0 || CommandLineContains.Length > 0;
@@ -35,7 +35,7 @@ public sealed record DetectionException(string RuleId, string ImagePath, string 
     public bool Matches(ExceptionSubject s)
     {
         // A host runs whatever it is given: an exception that names only the program would cover every script.
-        if (!Narrowed && (ProgramHosts.IsHost(s.ProcessName) || ProgramHosts.IsHost(s.ImagePath))) return false;
+        if ((!Narrowed || Folder.Length > 0) && (ProgramHosts.IsHost(s.ProcessName) || ProgramHosts.IsHost(s.ImagePath))) return false;
         if (ImagePath.Length > 0 && !SamePath(ImagePath, s.ImagePath)) return false;
         if (Parent.Length > 0 && !SamePath(Parent, s.ParentImagePath)) return false;
         if (CommandLineContains.Length > 0 &&
@@ -43,6 +43,17 @@ public sealed record DetectionException(string RuleId, string ImagePath, string 
         if (Sha256.Length > 0 && !string.Equals(Sha256, s.Sha256() ?? "", StringComparison.OrdinalIgnoreCase)) return false;
         if (Signer.Length > 0 && !SignedBy(Signer, s.Signature())) return false;
         return ParentSigner.Length == 0 || SignedBy(ParentSigner, s.ParentSignature());
+    }
+
+    /// <summary>
+    /// True when <paramref name="filePath"/> lies below <see cref="Folder"/>. Judged from the text alone: the usual full path would read
+    /// the disk for a short name. A path with ".." in it, or a name Windows opens as another file, is in no folder.
+    /// </summary>
+    public bool Covers(string filePath)
+    {
+        string path = (filePath ?? "").Replace('/', '\\');
+        return Folder.Length > 0 && path.StartsWith(Folder + "\\", StringComparison.OrdinalIgnoreCase) &&
+               !path.Contains(@"\..\", StringComparison.Ordinal) && !SafePaths.OpensAnotherFile(path);
     }
 
     private static bool SignedBy(string signer, (bool Signed, string Publisher) file)
@@ -57,6 +68,7 @@ public sealed record DetectionException(string RuleId, string ImagePath, string 
         if (ImagePath.Length > 0 && Sha256.Length > 0) parts.Add("this build only");
         if (Parent.Length > 0) parts.Add("started by " + Parent + (ParentSigner.Length > 0 ? " signed by " + ParentSigner : ""));
         if (CommandLineContains.Length > 0) parts.Add($"command line containing \"{CommandLineContains}\"");
+        if (Folder.Length > 0) parts.Add("only below " + Folder);
         return string.Join(", ", parts);
     }
 
@@ -80,6 +92,9 @@ public sealed record DetectionException(string RuleId, string ImagePath, string 
 /// because the host itself runs every script on the PC;</item>
 /// <item>with a parent a standard user can write, also the parent's signer, for the same reason as the program's own.</item>
 /// </list>
+/// One entry stands for more than one rule: <see cref="CredentialStores"/> with a folder stops every rule about credential stores, the
+/// built-in check and those of the packs, for the files below that folder. It is how the owner says "this program, this folder" for a
+/// browser nobody signed. The same rules count for a store anywhere else, and a script host can never have one.
 /// An entry that names too little is skipped and the reason is reported, never widened or guessed.
 /// </summary>
 public sealed class DetectionExceptionList
@@ -95,8 +110,10 @@ public sealed class DetectionExceptionList
         Entries = entries;
         Version = Interlocked.Increment(ref _versions);
         NamesHash = entries.Any(e => e.Sha256.Length > 0);
+        NamesFolders = entries.Any(e => e.Folder.Length > 0);
         foreach (var e in entries)
         {
+            if (e.Folder.Length > 0) continue;   // these are asked with the file (FindForStore)
             if (!_byRule.TryGetValue(e.RuleId, out var list)) _byRule[e.RuleId] = list = new List<DetectionException>();
             list.Add(e);
         }
@@ -110,6 +127,12 @@ public sealed class DetectionExceptionList
     /// <summary>True when some exception names a program by its SHA-256.</summary>
     internal bool NamesHash { get; }
 
+    /// <summary>True when some exception lets a program read the credential stores below a folder.</summary>
+    public bool NamesFolders { get; }
+
+    /// <summary>What <see cref="DetectionExceptionConfig.Rule"/> says for every rule about credential stores; it needs a folder.</summary>
+    public const string CredentialStores = "credential-stores";
+
     /// <summary>True when some exception names <paramref name="ruleId"/>: the cheap test before a subject is built.</summary>
     public bool Names(string ruleId) => ruleId.Length > 0 && _byRule.ContainsKey(ruleId);
 
@@ -119,6 +142,31 @@ public sealed class DetectionExceptionList
         if (!_byRule.TryGetValue(ruleId, out var list)) return null;
         foreach (var e in list)
             if (e.Matches(subject)) return e;
+        return null;
+    }
+
+    /// <summary>Credentials from password stores, web session cookies, unsecured credentials in files and the registry.</summary>
+    internal static bool IsStoreTechnique(string t)
+        => InFamily(t, "T1555") || t.Equals("T1539", StringComparison.OrdinalIgnoreCase) || InFamily(t, "T1552");
+
+    private static bool InFamily(string technique, string family)
+        => technique.Equals(family, StringComparison.OrdinalIgnoreCase) || technique.StartsWith(family + ".", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True for a reason that <see cref="CredentialStores"/> would have stopped: the built-in check, or a rule with such a technique that
+    /// quotes the file it saw. A rule that read a command line has the technique and no file.
+    /// </summary>
+    public static bool IsAboutStores(string ruleId, string text, IEnumerable<string>? techniques)
+        => ruleId.Equals("builtin-credential-store", StringComparison.OrdinalIgnoreCase) ||
+           ((techniques ?? Array.Empty<string>()).Any(IsStoreTechnique) &&
+            (text.Contains("[filePath=", StringComparison.Ordinal) || text.Contains("[fileName=", StringComparison.Ordinal)));
+
+    /// <summary>The first exception that lets <paramref name="subject"/> read the credential store <paramref name="filePath"/>, or null.</summary>
+    public DetectionException? FindForStore(ExceptionSubject subject, string filePath)
+    {
+        if (!NamesFolders) return null;
+        foreach (var e in Entries)
+            if (e.Covers(filePath) && e.Matches(subject)) return e;
         return null;
     }
 
@@ -153,6 +201,7 @@ public sealed class DetectionExceptionList
         string parent = Expand(c.Parent, out string? parentVariable);
         string cmd = (c.CommandLineContains ?? "").Trim();
 
+        if (FolderProblem(c, rule) is { } wrongFolder) return wrongFolder;
         if (variable is not null) return $"in the path '{c.Path}', {variable}";
         if (parentVariable is not null) return $"in the parent '{c.Parent}', {parentVariable}";
         if (path.Length == 0 && sha.Length == 0) return "it names no program. Give the program's full path, or its SHA-256";
@@ -167,9 +216,42 @@ public sealed class DetectionExceptionList
             return $"the command-line part '{cmd}' is shorter than {MinCommandLinePart} characters and would match almost any command line";
         if (path.Length > 0 && sha.Length == 0 && signer.Length == 0 && !IsAdminOnly(path, isAdminOnlyPath))
             return $"{path} is in a folder a standard user can write, so the exception also needs the program's signer or its SHA-256: otherwise any file put there would match";
+        if (ProgramHosts.IsHost(path) && rule.Equals(CredentialStores, StringComparison.OrdinalIgnoreCase))
+            return $"{System.IO.Path.GetFileName(path)} runs whatever script it is given, so it cannot be excepted for credential stores: every script could read them";
         if (ProgramHosts.IsHost(path) && parent.Length == 0 && cmd.Length == 0)
             return $"{System.IO.Path.GetFileName(path)} runs whatever script it is given, so an exception for it must also name the program that starts it or a part of its command line: otherwise it would cover every script on the PC";
         return null;
+    }
+
+    // Folders that hold the data of many programs. An exception below one of them would let the program read every browser.
+    private static readonly Regex SharedFolder = new(
+        @"^[a-z]:(?:\\(?:windows|program files|program files \(x86\)|programdata|users(?:\\[^\\]+)?))?$" +
+        @"|\\appdata(?:\\(?:local|locallow|roaming)(?:\\(?:temp|programs|packages))?)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>What is wrong with the folder of an entry, or null. A folder goes with <see cref="CredentialStores"/>, and that with a folder.</summary>
+    private static string? FolderProblem(DetectionExceptionConfig c, string rule)
+    {
+        bool stores = rule.Equals(CredentialStores, StringComparison.OrdinalIgnoreCase);
+        string folder = ExpandFolder(c.Folder, out string? variable);
+        if (folder.Length == 0)
+            return stores ? $"{CredentialStores} stops every rule about stored passwords and cookies, so it must also name the folder it is for" : null;
+        if (!stores) return $"a folder goes only with the rule {CredentialStores}. Use that rule, or leave the folder out";
+        if (variable is not null) return $"in the folder '{c.Folder}', {variable}";
+        if (folder.Length < 2 || !char.IsAsciiLetter(folder[0]) || folder[1] != ':' || !System.IO.Path.IsPathFullyQualified(folder + "\\") ||
+            folder.AsSpan(2).IndexOfAny("*?<>|\":") >= 0 || SafePaths.OpensAnotherFile(folder))
+            return $"'{c.Folder}' is not the full path of a folder on this PC (no wildcards)";
+        if (folder.Split('\\').FirstOrDefault(part => Monitoring.ShortNames.IsShort(part)) is { } shortName)
+            return $"the folder '{c.Folder}' has the short name {shortName} in it, and BruceEDR sees files under their long names. Write the long name";
+        if (SharedFolder.IsMatch(folder))
+            return $"{folder} holds the data of many programs. Name the folder of this one program's own data, such as ...\\Chromium\\User Data";
+        return null;
+    }
+
+    private static string ExpandFolder(string? raw, out string? problem)
+    {
+        string folder = Expand((raw ?? "").Replace('/', '\\'), out problem);
+        return folder.TrimEnd('\\');
     }
 
     private static bool IsAdminOnly(string path, Func<string, bool> ask)
@@ -195,7 +277,7 @@ public sealed class DetectionExceptionList
             }
             list.Add(new DetectionException(
                 (c.Rule ?? "").Trim(), Expand(c.Path, out _), (c.Signer ?? "").Trim(), (c.Sha256 ?? "").Trim().ToLowerInvariant(),
-                Expand(c.Parent, out _), (c.CommandLineContains ?? "").Trim(), (c.Note ?? "").Trim(), (c.ParentSigner ?? "").Trim()));
+                Expand(c.Parent, out _), (c.CommandLineContains ?? "").Trim(), (c.Note ?? "").Trim(), (c.ParentSigner ?? "").Trim(), ExpandFolder(c.Folder, out _)));
         }
         return list.Count == 0 ? Empty : new DetectionExceptionList(list);
     }

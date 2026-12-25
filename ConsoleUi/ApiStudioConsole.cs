@@ -373,8 +373,12 @@ public sealed class ApiStudioConsole : IDisposable
             var r = Pick(parts[1]);
             // Secrets stay {{name}} in the command; the export itself only knows them by their names.
             if (r is not null)
-                Write(ApiExporters.ToCurl(r, Variables().Where(kv => !_secretNames.Contains(kv.Key))
+            {
+                // The collection's default headers and auth use variables too, and the request alone does not show it.
+                var used = ApiExporters.SecretVariables(_collection);
+                Write(ApiExporters.ToCurl(r, Variables().Where(kv => !_secretNames.Contains(kv.Key) && !used.Contains(kv.Key))
                                                         .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase)));
+            }
             return;
         }
 

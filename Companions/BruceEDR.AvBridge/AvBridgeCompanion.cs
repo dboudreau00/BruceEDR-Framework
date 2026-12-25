@@ -317,7 +317,8 @@ public sealed class AvBridgeCompanion : ICompanion
                     Api = _o.SampleApi,
                     Key = _o.SampleKey,
                     Now = _o.Now,
-                    Background = _o.Background
+                    Background = _o.Background,
+                    CountIn = ctx.Paths
                 });
                 ctx.Log(first ? "started: " + Summary(cfg) : "config loaded: " + Summary(cfg));
             }
@@ -348,6 +349,14 @@ public sealed class AvBridgeCompanion : ICompanion
         if (ctx is null) return;
         if (_opinion is { } o) { ctx.Set("scansPending", o.Pending); ctx.Set("scansDropped", o.Dropped); }
         if (_samples is { } s) { ctx.Set("lookupsPending", s.Pending); ctx.Set("lookupsDropped", s.Dropped); }
+        if (_samples is { } v && _config is { } cfg)
+        {
+            // The number and the UTC day it belongs to, so that a reader never shows yesterday's as today's.
+            var now = _o.Now();
+            ctx.Set(AvBridgeNotice.RequestsDayCounter, AvBridgeNotice.DayNumber(now));
+            ctx.Set(AvBridgeNotice.RequestsCounter, v.UsedToday(SampleService.VirusTotal));
+            ctx.Set(AvBridgeNotice.DailyLimitCounter, cfg.Integrations.Samples.VirusTotal.DailyLimit);
+        }
         if (_defender is { } d) ctx.Set("defenderEvents", d.EventsSeen);
     }
 
@@ -579,8 +588,8 @@ public sealed class AvBridgeCompanion : ICompanion
             try
             {
                 return Has("--lookup")
-                    ? SamplesCommandLine.Lookup(config, Value("--lookup") ?? "", Value("--service"), output, emit, json)
-                    : SamplesCommandLine.Submit(config, Value("--submit") ?? "", Value("--service"), Has("--yes"), output, input, emit, json, Value("--confirmed-sha256"));
+                    ? SamplesCommandLine.Lookup(config, Value("--lookup") ?? "", Value("--service"), output, emit, json, context.Paths)
+                    : SamplesCommandLine.Submit(config, Value("--submit") ?? "", Value("--service"), Has("--yes"), output, input, emit, json, Value("--confirmed-sha256"), context.Paths);
             }
             finally
             {

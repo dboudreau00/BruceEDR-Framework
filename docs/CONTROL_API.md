@@ -96,7 +96,9 @@ The fields: `product`, `version`, `startedUtc`, `uptimeSeconds`, `machine`, `mon
 and `surfaceEndpoints` are then `null`), `notMonitoring`, `monitorProblems`, `coverageGaps`, `sinkProblems`,
 `trackedProcesses`, `detectionRules`, `ruleErrors`, `indicators`, `surfaceEndpoints`, `vaultEnabled`,
 `isolationActive` (BruceEDR has this PC isolated, also after a restart), `signals`, `dropped`, `eventsLost` (events
-Windows threw away before BruceEDR could read them, not in `dropped`), `warns`, `quarantines`, `scout` (Scout's state, read
+Windows threw away before BruceEDR could read them, not in `dropped`), `buffersLost` (whole buffers of events Windows threw
+away because BruceEDR read too slowly; each held many events and Windows does not say how many, so they are not in
+`eventsLost`), `warns`, `quarantines`, `scout` (Scout's state, read
 only), `securityProducts` (the antivirus products Windows reports and their state, as
 `BruceEDR.exe --security-products` prints them) and `defenderEvents` (`reading`, `off`, or
 `not available: ...` with the reason: whether Microsoft Defender's detections are being read, see

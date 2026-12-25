@@ -5,8 +5,9 @@ path, so code running as the same user can reach a trusted browser through its p
 of through its files. Lab rows 43 to 49 passed in two VMs (Windows 10 21H2 under Driver Verifier,
 Windows 11 22H2) with the 3.4.0 driver. From 3.4.3 to 3.11.3 the guard also took rights from the
 handles of a process start, and row 43 failed in the lab runs on 3.11.1 and 3.11.2: with blocking on, no
-other program could start a trusted browser. The rule described here replaces that one and has not
-been run in a VM yet. Section 9 lists what is still unproven.
+other program could start a trusted browser. The rule described here replaces that one; rows 43 to 49
+and 55 passed with it on Windows 11 22H2, also under Driver Verifier (the 3.11.4 driver). Section 9
+lists what is still unproven, and section 12 the ways to close residual 1 that were looked at.
 
 ## 1. Threats addressed
 
@@ -195,12 +196,11 @@ Residuals:
    `CreateProcess` needs, `PROCESS_VM_OPERATION` and `PROCESS_VM_WRITE`, are all an injector needs, so
    no part of the strip can stay. What is kept closed: the starter's later handles, its other
    threads, and copies of the handle in other processes, so code that gets into Explorer afterwards
-   has no more access to the user's browser than any other program (lab row 55). Closing the rest
-   needs another signal, such as not trusting a process for the stores when a program that is not
-   trusted started it suspended.
-   - UNVERIFIED: that Windows makes exactly one process handle and one thread handle through the
-     callback during a start. The lab runs on 3.11.1 and 3.11.2 show that both come after the notify
-     routine. If there were more, row 43 would fail.
+   has no more access to the user's browser than any other program (lab row 55). No documented
+   callback closes the rest: section 12.
+   - Windows makes exactly one process handle and one thread handle through the callback during a
+     start, both after the notify routine: row 43 would fail otherwise, and it passed on Windows 11 22H2.
+     Not shown on other builds.
    - Row P17 (Chrome and Edge started from Explorer, a pinned taskbar icon, a protocol link and
      Task Scheduler) must be run.
    - `NtCreateProcessEx`, which makes a process with no thread, is unchanged (P14).
@@ -236,8 +236,6 @@ Shown in the lab VMs with the 3.4.0 driver (Windows 10 21H2 under Driver Verifie
 - the agent service runs end to end with the guard on.
 
 Still to show:
-
-- the whole lab on the current source, rows 43, 44 and 55 above all;
 
 - the real access a handle gets for each mask in section 3 (an `access` verb that reads the
   granted mask);
@@ -299,3 +297,31 @@ The lab policy trusts the trusted copy for the lab store.
 | `test\PolicyTests.c` | 145 more checks (masks against the SDK, trust masks, every branch of the access decision) |
 | `lab\BruceLab.c` | `status` prints the process guard state; rows 43 to 49 and 55 and their probe verbs |
 | `Driver/MinifilterClient.cs`, `Hosting/Hosting.cs`, `tests/BruceEDR.Tests/MinifilterClientTests.cs` | the two operations, the status field, the event text |
+
+## 12. Residual 1: what was looked at, and why each way fails
+
+The question: an untrusted program starts a trusted one suspended, writes into it and resumes it (row
+44). Can the driver refuse that, or stop trusting that process, while a start from Explorer, the
+taskbar, Task Scheduler or a program that opens a link keeps working?
+
+Two facts decide most of it. The rights are checked when a handle is made, and
+[ObRegisterCallbacks](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-_ob_operation_registration)
+reports the making and the duplicating of a handle, never its use: no documented kernel callback tells of
+a write, a mapped view, a queued APC or a changed context, and none can take rights from a handle that
+exists. And `CreateProcess` itself uses its handle as an injector would: it always makes the first thread
+suspended, writes into the new process, and resumes it.
+
+| Way | Why it fails |
+|-----|--------------|
+| Mark a process that somebody wrote or mapped into before its first thread ran | Nothing reports the write. The image-load callback sees only mapped images, so code written with `WriteProcessMemory` is never reported |
+| Look at the new process in the thread notify routine of its first thread ([PsSetCreateThreadNotifyRoutineEx](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/nf-ntddk-pssetcreatethreadnotifyroutineex) runs it on the new thread, before user code) and end the trust when memory was changed | The starter still holds its handle and writes a moment later, after the look. The look itself is a guess as well: Windows (parameters, compatibility data) and security products (their hooks in `ntdll`) change a new process at the same point, so ordinary browsers would lose their own profile |
+| End the trust of a process that is still suspended after its starter got its handles | Every start is, for a moment that has no upper limit on a busy PC. `CREATE_SUSPENDED` is also an ordinary flag: a program sets it to put the new process into a job before it runs. An injector that is quick, or that writes after the resume, is not caught |
+| Trust a process only when a trusted program started it | Explorer, Task Scheduler and every program that opens a link are not trusted for the store, and must be able to start a browser. Trusting Explorer and Windows' own hosts by path moves the hole: a program of the same user can write into Explorer, or start its own copy of it and write into that |
+| Let the start handles through without `PROCESS_VM_WRITE` or `PROCESS_VM_OPERATION`, or only for a time | `CreateProcess` needs both, and fails (3.4.3 to 3.11.3, row 43). Rights cannot be taken back later |
+| When a store is opened, look for a process that holds a handle with write access to the opener | There is no documented way to list handles for a driver, the injector may have closed its handle by then, and Explorer may hold one for good reasons |
+| Learn of the write from the threat-intelligence events of Windows | They go to a protected antimalware process only, which needs a Microsoft-signed early-launch driver, and they arrive after the write |
+| Refuse the start and have the agent start the browser in its place | It would work for a link, but the starter gets a refused start, and loses the process handle, the exit code, the inherited handles and the job it asked for. That is another design, not a callback |
+
+Closing it would also gain less than it seems: the program that starts a browser chooses its command
+line and environment as well, and can ask for an extension or a debugging port without writing
+into it. Against both only detection is left: the agent sees the parent and the command line of every start.

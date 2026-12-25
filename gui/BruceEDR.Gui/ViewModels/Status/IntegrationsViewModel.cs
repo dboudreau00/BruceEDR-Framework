@@ -53,10 +53,23 @@ public sealed record IntegrationsFacts
 }
 
 /// <summary>One sample service as the page shows it. <paramref name="UsedToday"/> is null when nothing here can tell: the AvBridge companion counts.</summary>
-public sealed record SampleServiceFacts(SampleService Service, SampleServiceState State, string Problem, int? UsedToday);
+public sealed record SampleServiceFacts(SampleService Service, SampleServiceState State, string Problem, int? UsedToday, string UsageUnknown = "");
 
 /// <summary>The four switches of <c>integrations.scan</c> the page edits.</summary>
-public sealed record ScanSwitches(bool OnVerdict, bool UseAmsi, bool UseDefender, int DetectedScore);
+public sealed record ScanSwitches(bool OnVerdict, bool UseAmsi, bool UseDefender, int DetectedScore)
+{
+    /// <summary>
+    /// Puts the switches into <paramref name="scan"/>, and of them only those that differ from what the page <paramref name="read"/>:
+    /// the others may have been changed or corrected in the file since. Null writes all four.
+    /// </summary>
+    public void ApplyTo(ScanConfig scan, ScanSwitches? read)
+    {
+        if (OnVerdict != read?.OnVerdict) scan.SecondOpinion = OnVerdict ? SecondOpinionModes.OnVerdict : SecondOpinionModes.Off;
+        if (UseAmsi != read?.UseAmsi) scan.UseAmsi = UseAmsi;
+        if (UseDefender != read?.UseDefender) scan.UseDefender = UseDefender;
+        if (DetectedScore != read?.DetectedScore) scan.DetectedScore = DetectedScore;
+    }
+}
 
 /// <summary>One press of "Send test event": the marker to search for and what each output did, or why nothing was sent.</summary>
 public sealed record OutputTestRun(string Marker, IReadOnlyList<OutputTestResult> Results, string Refusal = "");
@@ -75,6 +88,10 @@ public interface IIntegrationsSource
     OutputTestRun SendTestEvent();
     /// <summary>Writes the switches to the config file. Null, or why it could not.</summary>
     string? SaveScanSwitches(ScanSwitches switches);
+    /// <summary>The same, but only the switches that differ from what the page <paramref name="read"/> (<see cref="ScanSwitches.ApplyTo"/>).</summary>
+    string? SaveScanSwitches(ScanSwitches switches, ScanSwitches? read) => SaveScanSwitches(switches);
+    /// <summary>What to add to "Saved." after the last <see cref="SaveScanSwitches"/> (<see cref="BruceConfig.SaveNote"/>), or "".</summary>
+    string ScanSaveNote => "";
 }
 
 public sealed class SecurityProductRow
@@ -242,6 +259,7 @@ public sealed class IntegrationsViewModel : ScoutObservable
     private int _reading;
     private DateTime _readUtc = DateTime.MinValue;
     private bool _switchesEdited;
+    private ScanSwitches? _switchesRead;
     private bool _applying;
     private bool _isSaving;
 
@@ -496,6 +514,7 @@ public sealed class IntegrationsViewModel : ScoutObservable
         try
         {
             var scan = f.ScanInFile ?? f.Integrations.Scan;
+            _switchesRead = new ScanSwitches(scan.ScansOnVerdict, scan.UseAmsi, scan.UseDefender, scan.DetectedScore);
             OnVerdict = scan.ScansOnVerdict;
             UseAmsi = scan.UseAmsi;
             UseDefender = scan.UseDefender;
@@ -524,7 +543,7 @@ public sealed class IntegrationsViewModel : ScoutObservable
         _isSaving = true;
         RaiseCommands();
         string? problem;
-        try { problem = await Task.Run(() => _source.SaveScanSwitches(switches)); }
+        try { problem = await Task.Run(() => _source.SaveScanSwitches(switches, _switchesRead)); }
         catch (Exception ex) { problem = ex.Message; }
         _isSaving = false;
         if (problem is not null)
@@ -535,8 +554,9 @@ public sealed class IntegrationsViewModel : ScoutObservable
             return;
         }
         _switchesEdited = false;
+        _switchesRead = switches;
         ScanSaveFailed = false;
-        ScanSaveMessage = "Saved. A running engine reads the config again within a few seconds and uses the new switches.";
+        ScanSaveMessage = "Saved. A running engine reads the config again within a few seconds and uses the new switches." + _source.ScanSaveNote;
         RaiseCommands();
         await RefreshAsync();
     }

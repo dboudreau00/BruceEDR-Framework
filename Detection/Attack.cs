@@ -153,6 +153,7 @@ public static class AttackCatalog
         T("T1074", "Data Staged", "Collection");
         T("T1074.001", "Data Staged: Local Data Staging", "Collection");
         T("T1119", "Automated Collection", "Collection");
+        T("T1185", "Browser Session Hijacking", "Collection");
         T("T1560", "Archive Collected Data", "Collection");
         T("T1560.001", "Archive Collected Data: Archive via Utility", "Collection");
         T("T1113", "Screen Capture", "Collection");

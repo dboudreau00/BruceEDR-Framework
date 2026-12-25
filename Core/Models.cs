@@ -362,6 +362,26 @@ public sealed class ThreatProfile
     /// </summary>
     public int UndiscountedPoints;
 
+    /// <summary>What the rules about credential stores gave for a file, with the file: an exception for one folder takes back exactly those.</summary>
+    internal readonly List<StorePoints> StoreReasons = new();
+    internal const int MaxStoreReasons = 64;
+    /// <summary>
+    /// Opens of credential stores that are this program's own if its signature is valid, kept unscored while that signature is still being
+    /// read (<see cref="Detection.DetectionEngine.SignatureWait"/>). Once for each file, by its path.
+    /// </summary>
+    internal readonly Dictionary<string, Signal> WaitingReads = new(StringComparer.OrdinalIgnoreCase);
+    internal const int MaxWaitingReads = 1024;
+    internal DateTime WaitingSince;
+    /// <summary>It had its wait: nothing it opens is kept back again.</summary>
+    internal bool WaitOver;
+    /// <summary>The one profile tree that looks like this program's own (<see cref="Detection.OwnStores.OwnProfileTree"/>), once it read there.</summary>
+    internal string? OwnProfile;
+    /// <summary>
+    /// It was scored for something other than reading its own profile and what any browser's traffic looks like. Then nothing it read is
+    /// limited any more, and nothing it reads later is.
+    /// </summary>
+    internal bool OtherEvidence;
+
     public DateTime? SuspiciousSpawnUtc;
     public DateTime? CredentialAccessUtc;
     public DateTime? ArchiveStagedUtc;
@@ -543,6 +563,21 @@ public sealed class ThreatProfile
         foreach (var t in techniques) Techniques.Add(t);
         LastUpdatedUtc = nowUtc;
     }
+}
+
+/// <summary>One reason about a credential store: the file, what the rule gives for it, and how much of that is in the score.</summary>
+internal sealed class StorePoints
+{
+    public required string RuleId { get; init; }
+    public required string Reason { get; init; }
+    public required IReadOnlyList<string> Techniques { get; init; }
+    public required string Path { get; init; }
+    public required int Points { get; init; }
+    public int Counted;
+    /// <summary>Every rule about credential stores this file used up, the ones that did not count included.</summary>
+    public IReadOnlyList<string> Spent { get; init; } = Array.Empty<string>();
+    /// <summary>The file is in the program's own profile, so what it adds is limited.</summary>
+    public bool OwnProfile;
 }
 
 /// <summary>

@@ -666,7 +666,7 @@ public class GuiIntegrationsTests
         Assert.Contains("await Task.Run(_source.Read)", vm);
         Assert.Contains("await Task.Run(() => _source.Scan(filePath, CancellationToken.None))", vm);
         Assert.Contains("await Task.Run(_source.SendTestEvent)", vm);
-        Assert.Contains("await Task.Run(() => _source.SaveScanSwitches(switches))", vm);
+        Assert.Contains("await Task.Run(() => _source.SaveScanSwitches(switches, _switchesRead))", vm);
         // Each source call appears once: there is no second, unguarded path to a scan or a send.
         Assert.Single(Regex.Matches(vm, @"_source\.Scan\b"));
         Assert.Single(Regex.Matches(vm, @"_source\.SendTestEvent\b"));

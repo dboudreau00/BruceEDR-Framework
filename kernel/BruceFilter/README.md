@@ -10,6 +10,7 @@ the driver reports back.
 row in a Windows 11 VM (54 passed, 0 failed, 3 observed), also under Driver Verifier straight after
 a restart: see [the lab's results](lab/README.md#results-so-far). From 3.4.3 to 3.11.3 a program
 that is not trusted could not start a trusted browser while blocking was on (row 43).
+Refusing an open that would create a file under a name the driver cannot get is newer than that run (rows 56 and 57).
 The driver is signed with a lab certificate only, so a production install needs a
 Microsoft-signed build.
 `detection.kernelBlocking` stays off by default.
@@ -28,8 +29,10 @@ Microsoft-signed build.
   name cannot be read beforehand, is decided after the file system opens it, on the
   normalized name, and cancelled with `FltCancelFileOpen` if the store is guarded. A name
   that cannot be resolved even then is refused unless the image is trusted for every store.
-  A cancelled open does not give back what it overwrote, so an open that would overwrite,
-  supersede or delete a file the filter cannot name is refused before the file system sees it.
+  A cancelled open does not give back what it overwrote and does not take away what it made, so an
+  open that would overwrite, supersede, delete or create a file or stream the filter cannot name is
+  refused before the file system sees it. An 8.3 path whose folder is missing, or that a junction
+  takes to another volume, is not: the file system makes nothing there.
 - **Renames and hard links.** The destination is resolved with
   `FltGetDestinationFileNameInformation`. Renaming a directory is refused when it is a
   guarded store or a folder above one (`...\Google\Chrome`), since moving it would carry

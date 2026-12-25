@@ -217,6 +217,15 @@ static void TestDestructiveOpens(void)
     // Unless the file goes when the handle closes.
     CHECK(BrucePolicyOpenDestroys((1u << 24) | BRUCE_OPTION_DELETE_ON_CLOSE) == TRUE);
     CHECK(BrucePolicyOpenDestroys((3u << 24) | byId | BRUCE_OPTION_DELETE_ON_CLOSE) == TRUE);
+    // FILE_SUPERSEDE, FILE_CREATE, FILE_OPEN_IF and FILE_OVERWRITE_IF make what is not there.
+    CHECK(BrucePolicyOpenCreates((0u << 24) | anyOption) == TRUE);
+    CHECK(BrucePolicyOpenCreates((2u << 24) | byId) == TRUE);
+    CHECK(BrucePolicyOpenCreates(3u << 24) == TRUE);
+    CHECK(BrucePolicyOpenCreates((5u << 24) | synchronous) == TRUE);
+    // FILE_OPEN and FILE_OVERWRITE do not, whatever the options say. Neither does a disposition that does not exist.
+    CHECK(BrucePolicyOpenCreates((1u << 24) | anyOption | BRUCE_OPTION_DELETE_ON_CLOSE) == FALSE);
+    CHECK(BrucePolicyOpenCreates((4u << 24) | anyOption) == FALSE);
+    CHECK(BrucePolicyOpenCreates((6u << 24) | anyOption) == FALSE);
 }
 
 static void TestFragmentRules(void)

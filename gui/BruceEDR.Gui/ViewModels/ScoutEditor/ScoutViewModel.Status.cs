@@ -587,10 +587,10 @@ public sealed partial class ScoutViewModel
         {
             try
             {
-                WriteOne(c => c.AllowCustomCommands = false);
+                string note = WriteOne(c => c.AllowCustomCommands = false);
                 _allowCustom = false;
                 _disk.AllowCustomCommands = false;
-                Say("Custom commands are off. RunCommand steps are skipped.", good: true);
+                Say("Custom commands are off. RunCommand steps are skipped." + note, good: true);
             }
             catch (Exception ex)
             {
@@ -628,7 +628,8 @@ public sealed partial class ScoutViewModel
         }
         string typed = _typedPhrase;
 
-        try { WriteOne(c => c.AllowCustomCommands = true); }
+        string saveNote;
+        try { saveNote = WriteOne(c => c.AllowCustomCommands = true); }
         catch (Exception ex)
         {
             Fail("scout custom commands on", ex);
@@ -663,7 +664,7 @@ public sealed partial class ScoutViewModel
 
         _allowCustom = true;
         _disk.AllowCustomCommands = true;
-        Say($"Custom commands are on and acknowledged. RunCommand steps will run as {AccountShort}.", good: true);
+        Say($"Custom commands are on and acknowledged. RunCommand steps will run as {AccountShort}." + saveNote, good: true);
         AfterCustomChange();
         return true;
     }

@@ -1,3 +1,4 @@
+using BruceEDR.Companions;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using BruceEDR.Api;
@@ -25,6 +26,8 @@ public sealed class SampleSubmissionOptions
     /// <summary>The key of a service, or null with the reason. Null reads it with <see cref="SampleKeys.Read(SampleService, SamplesConfig, out string?, Func{string, string?}?, Func{string, string?}?)"/>.</summary>
     public Func<SampleService, SamplesConfig, (string? Key, string? Problem)>? Key { get; init; }
     public Func<DateTime> Now { get; init; } = () => DateTime.UtcNow;
+    /// <summary>Where the day's request count that this PC's processes share is kept (<see cref="SampleDayCount"/>). Null: this one counts for itself.</summary>
+    public CompanionPaths? CountIn { get; init; }
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = (t, ct) => Task.Delay(t, ct);
     /// <summary>False in tests: verdict lookups run only when <see cref="SampleSubmission.RunPending"/> is called.</summary>
     public bool Background { get; init; } = true;
@@ -76,7 +79,7 @@ public sealed class SampleSubmission : IDisposable
         _o = options;
         _ownsApi = options.Api is null;
         _api = options.Api ?? new ApiClient(VirusTotalApi.Policy);
-        _limiter = new SampleRateLimiter(options.Now, options.Delay);
+        _limiter = new SampleRateLimiter(options.Now, options.Delay, options.CountIn is null ? null : new SampleDayCount(options.CountIn));
         if (!options.Background) return;
         _worker = new Thread(WorkLoop) { IsBackground = true, Name = "Bruce-SampleLookup" };
         _worker.Start();
@@ -87,7 +90,7 @@ public sealed class SampleSubmission : IDisposable
     /// <summary>Verdict lookups thrown away because the queue was full.</summary>
     public long Dropped => Interlocked.Read(ref _dropped);
 
-    /// <summary>Requests counted today (UTC) against VirusTotal's daily limit, in this process.</summary>
+    /// <summary>Requests counted today (UTC) against VirusTotal's daily limit, by this process and those it shares the count with.</summary>
     public int UsedToday(SampleService service) => service == SampleService.VirusTotal ? _limiter.UsedToday : 0;
 
     /// <summary>The service's state now: off, on without a usable key (and why), ready, or not available in this version.</summary>

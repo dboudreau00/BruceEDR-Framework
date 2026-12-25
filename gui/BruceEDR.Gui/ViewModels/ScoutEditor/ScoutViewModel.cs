@@ -1101,10 +1101,10 @@ public sealed partial class ScoutViewModel : ScoutObservable
             // A running program refuses the whole file for one error anywhere in it, and keeps the settings it had.
             if (written.Issues.FirstOrDefault(i => i.IsError) is { } refused)
             {
-                Say("Saved, but the running programs refuse this file until it is corrected, so Scout keeps its old settings: " + refused.Message, error: true);
+                Say("Saved, but the running programs refuse this file until it is corrected, so Scout keeps its old settings: " + refused.Message + (onDisk.SaveNote.Length > 0 ? "." + onDisk.SaveNote : ""), error: true);
                 return true;
             }
-            Say("Saved. Scout applies it within a couple of seconds, no restart needed.", good: true);
+            Say("Saved. Scout applies it within a couple of seconds, no restart needed." + onDisk.SaveNote, good: true);
             return true;
         }
         catch (Exception ex)
@@ -1115,13 +1115,14 @@ public sealed partial class ScoutViewModel : ScoutObservable
         }
     }
 
-    /// <summary>Changes one Scout setting in the file at once, without the rest of the editor. Used by the custom commands switch.</summary>
-    private void WriteOne(Action<ScoutConfig> change)
+    /// <summary>Changes one Scout setting in the file at once, without the rest of the editor. Used by the custom commands switch. Returns what to say about the save.</summary>
+    private string WriteOne(Action<ScoutConfig> change)
     {
         var onDisk = ConfigLoader.LoadToEdit(_configPath, BruceConfig.ScoutRulesSetting);
         onDisk.Scout ??= new ScoutConfig();
         change(onDisk.Scout);
         ConfigLoader.Save(onDisk, _configPath);
+        return onDisk.SaveNote;
     }
 
     // -------------------------------------------------------------- modals

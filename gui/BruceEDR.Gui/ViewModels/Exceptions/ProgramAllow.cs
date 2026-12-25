@@ -142,7 +142,7 @@ public static class ProgramAllow
            "Nothing was allowed. Stop one rule for this program instead: the exception names the rule, and what starts the program or part of its command line.";
 
     /// <summary>
-    /// Adds the planned entry to the watchlist in <paramref name="configPath"/> (read, change, write the whole file, like every editor here,
+    /// Adds the planned entry to the watchlist in <paramref name="configPath"/> (read, change, save, like every editor here,
     /// so what another page saved is kept). An entry that is already there is not added twice. <c>Saved</c> is the config as written,
     /// or null when nothing was written.
     /// </summary>
@@ -164,9 +164,9 @@ public static class ProgramAllow
         ConfigLoader.Save(onDisk, configPath);
         string older = overruled is null ? ""
             : $" It comes before your older {overruled.Action} entry for {overruled.Value}, which no longer applies to this file.";
-        return (true, onDisk.Watchlist.Enabled
+        return (true, (onDisk.Watchlist.Enabled
             ? $"{name} is allowed {plan.How}.{older} Undo it on the Watchlist tab."
-            : $"{name} is allowed {plan.How}, but the watchlist is turned off, so the entry is not in force yet. Turn it on in the Watchlist tab.",
+            : $"{name} is allowed {plan.How}, but the watchlist is turned off, so the entry is not in force yet. Turn it on in the Watchlist tab.") + onDisk.SaveNote,
             entry, onDisk);
     }
 

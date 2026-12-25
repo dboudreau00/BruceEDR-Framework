@@ -5,9 +5,9 @@ namespace BruceEDR.Security.Samples;
 /// request that would break the minute cap waits for a free slot (and says so); one that would break the day cap is
 /// dropped (and says so). Every request counts: a lookup, an upload, and each poll of an upload's analysis.
 /// <para>
-/// The honest limits of it: the count lives in this process, so the agent, the desktop app and a command line run each
-/// keep their own; and the day is the UTC day. The service's own quota is the one that finally decides, and a refusal
-/// from it is reported as such.
+/// The honest limits of it: the day count is shared through <see cref="SampleDayCount"/> where this process may write it and is
+/// its own otherwise; the minute count lives in this process; and the day is the UTC day. The service's own quota is the one
+/// that finally decides, and a refusal from it is reported as such.
 /// </para>
 /// </summary>
 public sealed class SampleRateLimiter
@@ -18,9 +18,14 @@ public sealed class SampleRateLimiter
     private readonly Queue<DateTime> _lastMinute = new();
     private DateTime _day = DateTime.MinValue;
     private int _usedToday;
+    private readonly SampleDayCount? _shared;
 
     /// <param name="now">UTC now. A test clock in tests.</param>
     /// <param name="delay">Waits; a test advances its clock instead of sleeping.</param>
+    /// <param name="shared">The day count this PC's processes share; null keeps this process's own.</param>
+    internal SampleRateLimiter(Func<DateTime>? now, Func<TimeSpan, CancellationToken, Task>? delay, SampleDayCount? shared) : this(now, delay)
+        => _shared = shared;
+
     public SampleRateLimiter(Func<DateTime>? now = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _now = now ?? (() => DateTime.UtcNow);
@@ -48,14 +53,20 @@ public sealed class SampleRateLimiter
             {
                 var now = _now();
                 Roll(now);
-                if (_usedToday >= perDay)
-                    return $"the {service} limit of {perDay} requests a day (UTC) that BruceEDR keeps to is reached, so this request " +
-                           "was not sent. It can be made again tomorrow, or raise dailyLimit for a paid key";
+                if (_usedToday >= perDay) return DayFull(service, perDay);
                 while (_lastMinute.Count > 0 && now - _lastMinute.Peek() >= TimeSpan.FromMinutes(1)) _lastMinute.Dequeue();
                 if (_lastMinute.Count < perMinute)
                 {
+                    bool taken = false;
+                    int Take(int counted)
+                    {
+                        int used = Math.Max(counted, _usedToday);
+                        taken = used < perDay;
+                        return taken ? used + 1 : used;
+                    }
+                    _usedToday = _shared?.Change(_day, Take) ?? Take(_usedToday);
+                    if (!taken) return DayFull(service, perDay);
                     _lastMinute.Enqueue(now);
-                    _usedToday++;
                     return null;
                 }
                 wait = _lastMinute.Peek() + TimeSpan.FromMinutes(1) - now;
@@ -70,10 +81,18 @@ public sealed class SampleRateLimiter
         }
     }
 
+    private static string DayFull(string service, int perDay)
+        => $"the {service} limit of {perDay} requests a day (UTC) that BruceEDR keeps to is reached, so this request " +
+           "was not sent. It can be made again tomorrow, or raise dailyLimit for a paid key";
+
+    /// <summary>Starts a new day's count, and takes in what other processes counted today.</summary>
     private void Roll(DateTime now)
     {
-        if (now.Date == _day) return;
-        _day = now.Date;
-        _usedToday = 0;
+        if (now.Date != _day)
+        {
+            _day = now.Date;
+            _usedToday = 0;
+        }
+        _usedToday = Math.Max(_usedToday, _shared?.Read(_day) ?? 0);
     }
 }

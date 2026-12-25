@@ -71,8 +71,13 @@ if (mode == LaunchMode.VerifyCertificate)
 
 // An --install that names no config keeps the one the service is registered with, or was until the installer's upgrade or repair removed it
 // a moment ago: the config beside the program would drop the operator's settings without a word.
+bool afterUpgrade = args.Contains("--after-upgrade", StringComparer.OrdinalIgnoreCase);
+bool takeOver = args.Contains("--take-over", StringComparer.OrdinalIgnoreCase);
+// The installer undoes something: the service comes back as it was noted, and one of another folder is not this program's to change.
+if (mode == LaunchMode.Install && afterUpgrade && !takeOver && IsElevated() && ServiceControl.PutBack(configPath) is { } putBack)
+    return putBack;
 if (mode == LaunchMode.Install && OptionValue(args, "--config") is null && IsElevated())
-    configPath = ServiceControl.ConfigToKeep(configPath, afterUpgrade: args.Contains("--after-upgrade", StringComparer.OrdinalIgnoreCase)) ?? configPath;
+    configPath = ServiceControl.ConfigToKeep(configPath, afterUpgrade) ?? configPath;
 
 // A config that does not parse: say which line and why, in every mode that cannot work without it. (The modes that
 // must run anyway, such as --uninstall, --watchdog and --cleanup, load it leniently; --selftest and --doctor report it
@@ -96,7 +101,8 @@ if (mode == LaunchMode.Install)
         return 1;
     }
     int rc = ServiceControl.ReportInstall(
-        ServiceControl.Install(ConfigLoader.Load(configPath, m => Console.Error.WriteLine("config: " + m)), configPath, out bool serviceRuns), serviceRuns: serviceRuns);
+        ServiceControl.Install(ConfigLoader.Load(configPath, m => Console.Error.WriteLine("config: " + m)), configPath, out bool serviceRuns, takeOver,
+            noUndo: args.Contains("--no-undo", StringComparer.OrdinalIgnoreCase)), serviceRuns: serviceRuns);
     WaitForKeyIfOwnConsole();
     return rc;
 }
@@ -106,7 +112,10 @@ if (mode == LaunchMode.Uninstall)
     // Not strict: a broken config must not leave a service and a SYSTEM task registered
     // against an exe the uninstaller is about to delete.
     int rc = ServiceControl.Uninstall(ConfigLoader.Load(configPath, strict: false),
-        rememberForUpgrade: args.Contains("--remember-for-upgrade", StringComparer.OrdinalIgnoreCase));
+        rememberForUpgrade: args.Contains("--remember-for-upgrade", StringComparer.OrdinalIgnoreCase),
+        rememberForUndo: args.Contains("--remember-for-undo", StringComparer.OrdinalIgnoreCase),
+        undo: args.Contains("--undo", StringComparer.OrdinalIgnoreCase),
+        oldVersionReturns: args.Contains("--old-version-returns", StringComparer.OrdinalIgnoreCase));
     WaitForKeyIfOwnConsole();
     return rc;
 }
