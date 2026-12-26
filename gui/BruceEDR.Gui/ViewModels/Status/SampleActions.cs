@@ -38,8 +38,10 @@ public sealed class SampleServiceRow
         {
             var vt = c.VirusTotal;
             Usage = f.UsedToday is { } used
-                ? $"{used} of {vt.DailyLimit} requests today (UTC), at most {vt.MinutelyLimit} a minute. Counted by the AvBridge companion."
-                : $"At most {vt.DailyLimit} requests a day and {vt.MinutelyLimit} a minute. The AvBridge companion counts them and refuses a request over the limit.";
+                ? $"{used} of {vt.DailyLimit} requests used today (UTC), at most {vt.MinutelyLimit} a minute. Counted by the AvBridge companion."
+                : $"At most {vt.DailyLimit} requests a day and {vt.MinutelyLimit} a minute. " + (f.UsageUnknown.Length > 0
+                    ? $"Today's number of requests is not known: {f.UsageUnknown}."
+                    : "The AvBridge companion counts them and refuses a request over the limit.");
         }
         Uploads = SampleServices.AllowUpload(c, f.Service)
             ? "Uploads are ALLOWED: Submit sample... sends a file you confirm. It is shared and cannot be taken back."

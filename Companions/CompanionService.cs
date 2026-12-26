@@ -116,6 +116,10 @@ public sealed class RegistryServiceMemory : ICompanionServiceMemory
 /// <c>--install --after-upgrade</c> in the new one. Anything less certain than "it was stopped" starts it. A repair that is cancelled
 /// after its services were started again is undone with <c>--stop-for-rollback</c> before the old files come back (#108).
 /// </para>
+/// <para>
+/// An uninstall that Windows Installer can still undo (<c>--remember-for-undo</c>) and the take-over of a service that runs from another
+/// folder (<c>--take-over</c>) note how the service was registered (<see cref="ServiceUndo"/>); the rollback puts it back that way.
+/// </para>
 /// </summary>
 public sealed class CompanionServiceInstaller
 {
@@ -145,6 +149,9 @@ public sealed class CompanionServiceInstaller
     private readonly ICompanionServiceMemory _memory;
     private readonly Func<DateTime> _utcNow;
 
+    /// <summary>What is read of a service's registration. With a stand-in for sc.exe (a test) nothing is, unless the test says what is there.</summary>
+    internal ServiceMachine Machine { get; init; }
+
     public CompanionServiceInstaller(TextWriter output, TextWriter error, ToolRunner? runner = null, Func<TimeSpan, bool>? waitCheck = null,
         ICompanionServiceMemory? memory = null, Func<DateTime>? utcNow = null)
     {
@@ -154,6 +161,7 @@ public sealed class CompanionServiceInstaller
         _waitCheck = waitCheck ?? (_ => true);
         _memory = memory ?? new RegistryServiceMemory();
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        Machine = runner is null ? new ServiceMachine() : new ServiceMachine { CommandLine = _ => null, Deleted = _ => false };
     }
 
     /// <summary>The name of the record an upgrade leaves for one service, beside the repair's own (which is the service name).</summary>
@@ -161,13 +169,13 @@ public sealed class CompanionServiceInstaller
 
     /// <summary>The sc.exe calls that create (or, when the service exists, update) the service, in order. Public so the test can read them.</summary>
     public static IReadOnlyList<string[]> CreateCommands(CompanionDescriptor d, string exe, string configPath, bool alreadyExists)
+        => CreateCommands(d, $"\"{exe}\" --config \"{configPath}\"", alreadyExists, "delayed-auto");
+
+    private static IReadOnlyList<string[]> CreateCommands(CompanionDescriptor d, string binPath, bool alreadyExists, string startType)
     {
-        string binPath = $"\"{exe}\" --config \"{configPath}\"";
         var commands = new List<string[]>
         {
-            alreadyExists
-                ? new[] { "config", d.ServiceName, "binPath=", binPath, "start=", "delayed-auto", "DisplayName=", d.DisplayName }
-                : new[] { "create", d.ServiceName, "binPath=", binPath, "start=", "delayed-auto", "DisplayName=", d.DisplayName },
+            new[] { alreadyExists ? "config" : "create", d.ServiceName, "binPath=", binPath, "start=", startType, "DisplayName=", d.DisplayName },
             new[] { "description", d.ServiceName, d.Description },
             // Restart after 5 s, then 30 s, then 5 min, and forget the count after a day.
             new[] { "failure", d.ServiceName, "reset=", "86400", "actions=", "restart/5000/restart/30000/restart/300000" },
@@ -182,8 +190,10 @@ public sealed class CompanionServiceInstaller
     /// replaced version left is read once: a service that was stopped is set up and left stopped. Without it any such record is dropped, so
     /// a fresh install and a first enable of the feature always start the service. <paramref name="firstInstall"/> is called before the service
     /// is made when there was none and this is no upgrade: whatever the companion left on this PC is from an install that was removed.
+    /// <paramref name="takeOver"/> is the package's word for an install of its own: a service that runs from another folder is noted first.
     /// </summary>
-    public int Install(CompanionDescriptor d, string exe, string configPath, bool afterUpgrade = false, Action? firstInstall = null)
+    public int Install(CompanionDescriptor d, string exe, string configPath, bool afterUpgrade = false, Action? firstInstall = null, bool takeOver = false,
+        bool noUndo = false)
     {
         string fileName = Path.GetFileName(exe).ToLowerInvariant();
         if (string.IsNullOrEmpty(exe) || fileName is "dotnet.exe" or "dotnet")
@@ -206,32 +216,24 @@ public sealed class CompanionServiceInstaller
             return 1;
         }
 
-        int? before = QueryState(d.ServiceName);
+        // One that is only waiting to disappear answers "stopped" and has no owner's wish left to keep: what its removal noted counts.
+        int? before = Machine.Deleted(d.ServiceName) ? null : QueryState(d.ServiceName);
         if (firstInstall is not null && !afterUpgrade && before is null) firstInstall();
-        int rc = SetUp(d, exe, fullConfig, out bool existed);
-        // An upgrade deletes the old service just before this, and Windows removes it only once every program that has it open (the
-        // Services window, a monitoring tool) lets go. Until then it can be neither changed nor created.
-        var waited = Stopwatch.StartNew();
-        if (rc == ErrorServiceMarkedForDelete)
-            _out.WriteLine($"Service '{d.ServiceName}' is still being removed because another program has it open. Waiting up to {DeleteWait.TotalSeconds:0} seconds...");
-        while (rc == ErrorServiceMarkedForDelete && waited.Elapsed < DeleteWait && _waitCheck(waited.Elapsed))
+        // With no service, a note stays in an upgrade: it is of the removal before this install, which was the installer's too.
+        string? commandLine = Machine.CommandLine(d.ServiceName);
+        bool elsewhere = before is not null && ServiceUndo.Elsewhere(commandLine, Path.GetDirectoryName(exe) ?? "");
+        if (elsewhere)
         {
-            Thread.Sleep(500);
-            rc = SetUp(d, exe, fullConfig, out existed);
+            _out.WriteLine($"Service '{d.ServiceName}' ran from {ServiceUndo.ProgramOf(commandLine)}. From now on it runs from this folder.");
+            if (takeOver) RememberForUndo(d, before!.Value, commandLine!);
+            StopIfActive(d, before);                // it goes on with the other folder's program until it is started again
         }
-        if (rc == ErrorServiceMarkedForDelete)
-        {
-            _err.WriteLine($"Service '{d.ServiceName}' could not be installed: another program keeps the old one open. Close the Services window and any tool that " +
-                           $"watches services, then run from an administrator prompt: \"{exe}\" --install");
-            return rc;
-        }
-        if (rc != 0)
-        {
-            _out.WriteLine($"Service '{d.ServiceName}' could not be set up (sc exit {rc}); see the sc output above.");
-            return rc;
-        }
+        if (!takeOver || noUndo || (!elsewhere && (before is not null || !afterUpgrade))) ServiceUndo.Forget(_memory, ServiceUndo.NoteOf(d), _out);
+        int rc = SetUpAndWait(d, $"\"{exe}\" --config \"{fullConfig}\"", "delayed-auto", exe, out bool existed);
+        if (rc != 0) return rc;
 
-        bool keepStopped = afterUpgrade ? WasStoppedBeforeUpgrade(d, untouchedAndStopped: existed && before == StateStopped) : ForgetQuietly(UpgradeRecordName(d));
+        bool keepStopped = (afterUpgrade ? WasStoppedBeforeUpgrade(d, untouchedAndStopped: existed && before == StateStopped) : ForgetQuietly(UpgradeRecordName(d))) ||
+                           (elsewhere && takeOver && before == StateStopped);
         if (keepStopped)
         {
             _out.WriteLine($"Service '{d.ServiceName}' installed and left stopped, as it was before the upgrade. It starts again at the next boot " +
@@ -247,11 +249,78 @@ public sealed class CompanionServiceInstaller
         return running ? 0 : start != 0 ? start : 1;
     }
 
-    private int SetUp(CompanionDescriptor d, string exe, string fullConfig, out bool exists)
+    /// <summary>
+    /// The installer's <c>--install --after-upgrade</c> when it undoes something: registers the service as it was noted, running or stopped,
+    /// and leaves one that runs from another folder alone. Null when there is neither, or when the noted program may not run as SYSTEM.
+    /// </summary>
+    /// <param name="next">For the message in that case: what comes after it (<see cref="ServiceUndo.RefusedMessage"/>).</param>
+    internal int? PutBack(CompanionDescriptor d, string next = ServiceUndo.OwnServiceNext)
+    {
+        if (ServiceUndo.Take(_memory, ServiceUndo.NoteOf(d), _utcNow(), _out) is not { } before)
+        {
+            string? now = Machine.CommandLine(d.ServiceName);
+            if (!ServiceUndo.Elsewhere(now, Machine.ProgramFolder)) return null;
+            _out.WriteLine($"Service '{d.ServiceName}' runs from {ServiceUndo.ProgramOf(now)} and is left as it is.");
+            return 0;
+        }
+        if (ServiceUndo.Refusal(before, Machine.WriteRisk) is { } why)
+        {
+            _err.WriteLine(ServiceUndo.RefusedMessage(before, why, next));
+            return null;
+        }
+        ForgetQuietly(UpgradeRecordName(d));
+        ServiceConfigRecord.Forget(_memory, d.ServiceName, _out);
+        bool disableAgain = before.Running && before.Start == "disabled";       // it ran although it was disabled
+        int rc = SetUpAndWait(d, before.CommandLine, disableAgain ? "demand" : before.Start, before.Program, out _);
+        if (rc != 0) return rc;
+        int start = before.Running ? StartService(d.ServiceName) : 0;
+        bool asBefore = start == 0 && (!before.Running || WaitForState(d.ServiceName, StateRunning, TimeSpan.FromSeconds(30)));
+        if (disableAgain) _run("sc", new[] { "config", d.ServiceName, "start=", "disabled" });
+        _out.WriteLine(asBefore
+            ? $"Service '{d.ServiceName}' is back as it was: {before.CommandLine}, {(before.Running ? "running" : "stopped")}."
+            : $"Service '{d.ServiceName}' is back as it was registered ({before.CommandLine}) but NOT running (sc start exit {start}).");
+        return asBefore ? 0 : start != 0 ? start : 1;
+    }
+
+    private bool RememberForUndo(CompanionDescriptor d, int state, string commandLine)
+        => ServiceUndo.Remember(_memory, ServiceUndo.NoteOf(d),
+            new ServiceBefore(d.ServiceName, commandLine, Machine.StartType(d.ServiceName), Running: state != StateStopped), _utcNow(), _out);
+
+    /// <summary>
+    /// The config for an <c>--install</c> that names none, or null for the one the program finds by itself (<paramref name="beside"/>): the
+    /// service keeps the one it is registered with, or was until the installer took it away, as the core does.
+    /// </summary>
+    public string? ConfigToKeep(CompanionDescriptor d, string beside, bool afterUpgrade)
+        => ServiceConfigRecord.Choose(_memory, d.ServiceName, Machine.CommandLine(d.ServiceName), afterUpgrade, beside, _utcNow(), p => ConfigLoader.TrustProblem(p), _out, d.ExeName);
+
+    /// <summary>
+    /// Creates the service or changes the one that is there. An upgrade deletes the old service just before this, and Windows removes it only
+    /// once every program that has it open (the Services window, a monitoring tool) lets go. Until then it can be neither changed nor created.
+    /// </summary>
+    private int SetUpAndWait(CompanionDescriptor d, string binPath, string startType, string exe, out bool existed)
+    {
+        int rc = SetUp(d, binPath, startType, out existed);
+        var waited = Stopwatch.StartNew();
+        if (rc == ErrorServiceMarkedForDelete)
+            _out.WriteLine($"Service '{d.ServiceName}' is still being removed because another program has it open. Waiting up to {DeleteWait.TotalSeconds:0} seconds...");
+        while (rc == ErrorServiceMarkedForDelete && waited.Elapsed < DeleteWait && _waitCheck(waited.Elapsed))
+        {
+            Thread.Sleep(500);
+            rc = SetUp(d, binPath, startType, out existed);
+        }
+        if (rc == ErrorServiceMarkedForDelete)
+            _err.WriteLine($"Service '{d.ServiceName}' could not be installed: another program keeps the old one open. Close the Services window and any tool that " +
+                           $"watches services, then run from an administrator prompt: \"{exe}\" --install");
+        else if (rc != 0)
+            _out.WriteLine($"Service '{d.ServiceName}' could not be set up (sc exit {rc}); see the sc output above.");
+        return rc;
+    }
+
+    private int SetUp(CompanionDescriptor d, string binPath, string startType, out bool exists)
     {
         exists = QueryState(d.ServiceName) is not null;
         int rc = 0;
-        foreach (var args in CreateCommands(d, exe, fullConfig, exists))
+        foreach (var args in CreateCommands(d, binPath, exists, startType))
         {
             var (code, output) = _run("sc", args);
             if (!string.IsNullOrWhiteSpace(output) && code != ErrorServiceMarkedForDelete) _out.WriteLine(output.Trim());
@@ -328,17 +397,51 @@ public sealed class CompanionServiceInstaller
     /// Stops and deletes the service. With <paramref name="rememberForUpgrade"/> (the MSI passes it when an upgrade removes this version) it
     /// first records whether the service was stopped or running, for the new version's <c>--install --after-upgrade</c>.
     /// </summary>
-    public int Uninstall(CompanionDescriptor d, bool rememberForUpgrade = false)
+    /// <param name="beside">The config a plain install would use. A service on another one has it noted for the upgrade too.</param>
+    /// <param name="rememberForUndo">The MSI passes it on a removal that can still be undone: how the service is registered is noted, and the
+    /// package deletes the note when the removal has succeeded.</param>
+    /// <param name="undo">The MSI undoes an install: a service that install took over from another folder is put back there.</param>
+    public int Uninstall(CompanionDescriptor d, bool rememberForUpgrade = false, string? beside = null, bool rememberForUndo = false, bool undo = false)
     {
         int? before = QueryState(d.ServiceName);
-        if (rememberForUpgrade) RememberForUpgrade(d, before);
-        else ForgetRecords(d);       // a removal that is not an upgrade leaves nothing recorded for this service, and no key behind (#109)
-        if (before is int active && active != StateStopped)
+        // Removed already, and only waiting to disappear: the notes of that removal are the ones that count.
+        bool deleted = Machine.Deleted(d.ServiceName);
+        string? commandLine = Machine.CommandLine(d.ServiceName);
+        bool elsewhere = ServiceUndo.Elsewhere(commandLine, Machine.ProgramFolder);
+        if (undo && elsewhere)
         {
-            _run("sc", new[] { "stop", d.ServiceName });
-            if (!WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20)))
-                ForceKill(d.ServiceName);
+            // Cancelled before the install had taken it over.
+            ServiceUndo.Forget(_memory, ServiceUndo.NoteOf(d), _out);
+            _out.WriteLine($"Service '{d.ServiceName}' runs from {ServiceUndo.ProgramOf(commandLine)} and is left as it is.");
+            return 0;
         }
+        if (rememberForUpgrade)
+        {
+            if (!deleted) RememberForUpgrade(d, before);
+            if (beside is not null) ServiceConfigRecord.Remember(_memory, d.ServiceName, commandLine, beside, _utcNow(), _out, d.ExeName);
+        }
+        else ForgetRecords(d);       // a removal that is not an upgrade leaves nothing recorded for this service, and no key behind (#109)
+        bool noted = !deleted && before is int state && commandLine is not null && (rememberForUndo || (rememberForUpgrade && elsewhere)) && RememberForUndo(d, state, commandLine);
+        if (!noted && !undo && !(deleted && (rememberForUndo || rememberForUpgrade))) ServiceUndo.Forget(_memory, ServiceUndo.NoteOf(d), _out);
+        if (rememberForUndo && !noted && !deleted) RememberForUpgrade(d, before);       // at least whether it ran
+        StopIfActive(d, before);
+        int rc = Delete(d);
+        // Only an upgrade has an old version that comes back after this (the package passes the word for one).
+        string next = rememberForUpgrade ? ServiceUndo.OwnServiceNext
+            : $"Install the BruceEDR package again with {d.Name} selected: it sets up its service.";
+        return undo && PutBack(d, next) is { } back ? back : rc;
+    }
+
+    private void StopIfActive(CompanionDescriptor d, int? state)
+    {
+        if (state is null or StateStopped) return;
+        _run("sc", new[] { "stop", d.ServiceName });
+        if (!WaitForState(d.ServiceName, StateStopped, TimeSpan.FromSeconds(20)))
+            ForceKill(d.ServiceName);
+    }
+
+    private int Delete(CompanionDescriptor d)
+    {
         var (rc, output) = _run("sc", new[] { "delete", d.ServiceName });
         if (!string.IsNullOrWhiteSpace(output)) _out.WriteLine(output.Trim());
         if (rc == ErrorServiceDoesNotExist)
@@ -360,6 +463,7 @@ public sealed class CompanionServiceInstaller
     {
         ForgetQuietly(d.ServiceName);
         ForgetQuietly(UpgradeRecordName(d));
+        ServiceConfigRecord.Forget(_memory, d.ServiceName, _out);
     }
 
     /// <summary>Records "stopped" only for a service that is stopped; any other state is "running", so a doubt starts it again.</summary>

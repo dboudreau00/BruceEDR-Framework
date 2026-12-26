@@ -986,6 +986,26 @@ public class ScoutGuiViewModelTests
     }
 
     [Fact]
+    public void Saving_Keeps_Comments_And_Unknown_Settings_And_Names_A_Probable_Typo()
+    {
+        using var env = new Env(Scout(FiveSteps()));
+        string text = env.DiskText().Replace("\"CooldownSeconds\"", "\"CooldwnSeconds\"");
+        int rules = text.IndexOf("\"Id\"", StringComparison.Ordinal);
+        File.WriteAllText(env.ConfigPath, "// ours\n" + text[..rules] + "/* why this rule */ \"_ticket\": 12, " + text[rules..]);
+        var vm = new ScoutViewModel(env.ConfigPath) { CurrentAccountName = @"LAB\admin" };
+        vm.AttachService(env.Service);
+        vm.SelectedRule!.Note = "scout edit";
+        Assert.True(vm.Save(), vm.Message);
+        Assert.Contains("probably a typo and has no effect", vm.Message);
+        Assert.Contains("CooldwnSeconds", vm.Message);
+
+        string after = env.DiskText();
+        Assert.StartsWith("// ours", after);
+        Assert.Contains("/* why this rule */ \"_ticket\": 12, ", after);
+        Assert.Contains("scout edit", after);
+    }
+
+    [Fact]
     public void Saving_Is_Read_Modify_Write_So_Another_Tabs_Edit_Made_After_Loading_Is_Kept()
     {
         using var env = new Env(Scout(FiveSteps()), other: c => c.Response.Mode = ResponseModes.Monitor);

@@ -15,6 +15,7 @@ public sealed class SettingsViewModel : ViewModelBase
     private BruceConfig _config = new();
     // What this page read: see SetupChoices.Stale.
     private bool _readWithMistake, _loadedEnforce;
+    private IReadOnlyList<string> _mistypedNames = Array.Empty<string>();
     private UiState? _ui;
 
     public SettingsViewModel(string configPath)
@@ -339,6 +340,7 @@ public sealed class SettingsViewModel : ViewModelBase
     {
         _config = c;
         _readWithMistake = ConfigLoader.EditProblem(c, _configPath, BruceConfig.ScoutRulesSetting) is not null;
+        _mistypedNames = c.MistypedNames;
         Enforce = _loadedEnforce = c.Response.IsEnforcing;
         WarnThreshold = c.Detection.WarnThreshold;
         QuarantineThreshold = c.Detection.QuarantineThreshold;
@@ -391,6 +393,7 @@ public sealed class SettingsViewModel : ViewModelBase
             // config object loaded from the same path, so writing this editor's snapshot
             // wholesale would silently roll back entries it had already saved.
             var onDisk = ConfigLoader.LoadToEdit(_configPath);
+            _readWithMistake |= SetupChoices.NameCorrected(_mistypedNames, onDisk.MistypedNames);
             if (SetupChoices.Stale(_readWithMistake, Enforce, _loadedEnforce, onDisk.Response.IsEnforcing) is { } stale)
             {
                 SaveFailed = true;
@@ -453,14 +456,14 @@ public sealed class SettingsViewModel : ViewModelBase
             // Kernel blocking only "applies live" when this engine has the driver: it admits the
             // BruceEDR service only, so from the desktop app it never does.
             bool kernelLive = KernelConnected?.Invoke() == true;
-            SaveMessage = declined
+            SaveMessage = (declined
                 ? "Saved, still in monitor mode: enforce mode was not turned on."
                 : leftReported > 0 ? EnforcePrompt.LeftReported(leftReported)
                 : KernelBlocking && !kernelLive
                     ? "Saved. Response mode, thresholds and allowlist apply live; alert forwarding applies within a few seconds; the scan engine takes effect on restart. " +
                       "Kernel blocking is NOT active here: the BruceFilter driver is not connected to this engine (it only " +
                       "talks to the BruceEDR service, and must be loaded)."
-                    : "Saved. Response mode, thresholds, kernel blocking and allowlist apply live; alert forwarding applies within a few seconds; the scan engine takes effect on restart.";
+                    : "Saved. Response mode, thresholds, kernel blocking and allowlist apply live; alert forwarding applies within a few seconds; the scan engine takes effect on restart.") + onDisk.SaveNote;
         }
         catch (Exception ex)
         {

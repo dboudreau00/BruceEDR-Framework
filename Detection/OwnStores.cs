@@ -12,6 +12,9 @@ namespace BruceEDR.Detection;
 /// folder it is installed in). A program that reads a folder named after a different program, or a browser's store
 /// (<see cref="BrowserStores"/>), is not exempt. A stealer named after the folder it reads is, but only for a folder that
 /// belongs to none of those.
+///
+/// A third, weaker answer, <see cref="OwnProfileTree"/>, is for a browser nobody signed: it never makes the program the owner, it
+/// limits what reading that one profile adds.
 /// </summary>
 public static class OwnStores
 {
@@ -187,6 +190,116 @@ public static class OwnStores
             if (mine.Contains(key)) return true;
 
         return IsNamedLike(exe, imagePath, filePath, browsersToo: true);   // a pinned store has met its vendor's signature above
+    }
+
+    /// <summary>
+    /// True when <see cref="IsImageOwn"/> would say yes if a valid signature of the right publisher turned up: only where the program is
+    /// installed is judged. It excuses nothing. It says whether the answer is worth waiting for while the signature is still being read.
+    /// </summary>
+    public static bool WouldBeImageOwn(string? imagePath, string? filePath)
+    {
+        if (string.IsNullOrEmpty(filePath)) return false;
+        string store = BelowTheProfile(filePath.ToLowerInvariant());
+        return IsImageOwn(imagePath, PinnedStores.FirstOrDefault(p => store.Contains(p.Fragment, StringComparison.Ordinal)).Publisher, filePath);
+    }
+
+    /// <summary>Folders of the vendors that sign their browsers: a store there is never the own profile of a program without that signature.</summary>
+    private static readonly string[] SignedVendorFolders = PinnedStores.Select(p => p.Fragment)
+        .Concat(new[] { @"\google\", @"\microsoft\", @"\yandex\" }).ToArray();
+
+    // What Chromium's own snapshot archives unpack to. They keep their profile in the same place as an installed Chromium.
+    private static readonly HashSet<string> ChromiumArchiveFolders = new(StringComparer.OrdinalIgnoreCase) { "chrome-win", "chrome-win32", "chrome-win64" };
+
+    // The parts of a profile a store rule reads, below the folder of one profile ("Default", "Profile 1").
+    private static readonly string[] ProfileParts =
+        { "login data", "cookies", "network", "local extension settings", "local storage", "web data" };
+
+    private const string UserData = @"\user data\";
+
+    /// <summary>
+    /// The profile tree (lower case, with a separator at the end) that <paramref name="filePath"/> lies in, when that tree looks like the
+    /// own profile of the program at <paramref name="imagePath"/>; else null. For a browser nobody signed, such as Chromium itself, no
+    /// signature can say so. Two things about where the files are can:
+    /// the program is in a folder of the product the profile is named after (<c>Chromium\Application\chrome.exe</c> or
+    /// <c>D:\Tools\ungoogled-chromium_131\chrome.exe</c> for <c>Chromium\User Data</c>), or its command line names the folder
+    /// (<c>--user-data-dir</c>) and the folder is below the program's own or in the user's Temp. Whoever starts a program writes its command
+    /// line, so it may not point at a profile that was there before, wherever that is.
+    ///
+    /// This never makes a program the owner of a store. Anybody can put a file in a folder called Chromium, so it only limits what reading
+    /// that one tree adds to the score (<see cref="DetectionEngine"/>): it still warns, and everything else the program does counts in
+    /// full. A store of a vendor that signs its browser is never in such a tree.
+    /// </summary>
+    public static string? OwnProfileTree(string? imagePath, string? commandLine, string? filePath)
+    {
+        if (string.IsNullOrEmpty(imagePath) || string.IsNullOrEmpty(filePath) || !Path.IsPathFullyQualified(imagePath) ||
+            !Path.IsPathFullyQualified(filePath) || Security.SafePaths.OpensAnotherFile(imagePath) || Security.SafePaths.OpensAnotherFile(filePath))
+            return null;
+        string file = filePath.Replace('/', '\\').ToLowerInvariant();
+        if (file.Contains(@"\..\", StringComparison.Ordinal)) return null;
+        string store = BelowTheProfile(file);
+        if (SignedVendorFolders.Any(v => store.Contains(v, StringComparison.Ordinal))) return null;
+
+        int at = file.IndexOf(UserData, StringComparison.Ordinal);
+        if (at > 0 && file.IndexOf(UserData, at + 1, StringComparison.Ordinal) < 0 && InstalledInFolderOf(imagePath, Path.GetFileName(file[..at])))
+            return file[..(at + UserData.Length)];
+
+        string? given = ProfileFolderOn(commandLine, imagePath);
+        return given is not null && file.StartsWith(given, StringComparison.Ordinal) && IsPartOfAProfile(file[given.Length..]) ? given : null;
+    }
+
+    /// <summary>True when a folder above the program carries the name of the product, "Chromium" in "ungoogled-chromium_131" too.</summary>
+    private static bool InstalledInFolderOf(string imagePath, string product)
+    {
+        string key = Key(product);
+        bool chromium = key == "chromium";
+        if (!chromium && (key.Length < 4 || Generic.Contains(key) || SharedFolders.Contains(key))) return false;
+        string folder = Path.GetDirectoryName(BelowTheProfile(imagePath.ToLowerInvariant())) ?? "";
+        return folder.Split('\\', StringSplitOptions.RemoveEmptyEntries)
+            .Any(f => Key(f).Contains(key, StringComparison.Ordinal) || (chromium && ChromiumArchiveFolders.Contains(f)));
+    }
+
+    /// <summary>
+    /// The one folder <c>--user-data-dir</c> names, lower case with a separator at the end; null when it names none that can be used. Temp
+    /// is where test tools make their profiles. A junction there does not help to reach a real one: the event of a read through it carries
+    /// the real path (seen on Windows 11 with a junction in Temp to Chrome's User Data).
+    /// </summary>
+    private static string? ProfileFolderOn(string? commandLine, string imagePath)
+    {
+        const string name = "--user-data-dir=";
+        string line = commandLine ?? "";
+        int at = line.IndexOf(name, StringComparison.OrdinalIgnoreCase);
+        // Given twice, one of them is what the browser uses and the other what the reader was meant to see.
+        if (at < 0 || line.IndexOf(name, at + 1, StringComparison.OrdinalIgnoreCase) >= 0) return null;
+        // "--user-data-dir=C:\a b", --user-data-dir="C:\a b" and --user-data-dir=C:\a.
+        bool whole = at > 0 && line[at - 1] == '"';
+        string rest = line[(at + name.Length)..];
+        bool quoted = !whole && rest.StartsWith('"');
+        if (quoted) rest = rest[1..];
+        int end = whole || quoted ? rest.IndexOf('"') : rest.IndexOfAny(new[] { ' ', '\t' });
+        string folder = (end < 0 ? rest : rest[..end]).Trim().Replace('/', '\\');
+        if (folder.Length < 4 || folder[1] != ':' || folder[2] != '\\' || Security.SafePaths.OpensAnotherFile(folder.TrimEnd('\\'))) return null;
+        try { folder = Security.SafePaths.SpelledFullPath(folder); } catch { return null; }
+        folder = folder.TrimEnd('\\').ToLowerInvariant() + "\\";
+        if (folder.Length < 4) return null;   // a whole drive
+        return BelowTheProfile(folder).StartsWith(@"\appdata\local\temp\", StringComparison.Ordinal) || IsBelowOwnFolder(folder, imagePath) ? folder : null;
+    }
+
+    /// <summary>True for a folder below the one the program is in, unless that is a drive, a user's folder or one that everybody shares.</summary>
+    private static bool IsBelowOwnFolder(string folder, string imagePath)
+    {
+        string own = (Path.GetDirectoryName(imagePath.Replace('/', '\\')) ?? "").TrimEnd('\\').ToLowerInvariant();
+        string name = Key(Path.GetFileName(own));
+        return own.Length > 3 && name.Length > 0 && !Generic.Contains(name) && !SharedFolders.Contains(name) &&
+               !Path.GetFileName(Path.GetDirectoryName(own) ?? "").Equals("users", StringComparison.Ordinal) &&
+               folder.StartsWith(own + "\\", StringComparison.Ordinal);
+    }
+
+    /// <summary>"Local State", or a part of one profile below its folder: a tree that holds other programs' folders has neither.</summary>
+    private static bool IsPartOfAProfile(string below)
+    {
+        if (below.StartsWith("local state", StringComparison.Ordinal)) return !below.Contains('\\');
+        int profile = below.IndexOf('\\');
+        return profile > 0 && ProfileParts.Any(part => below.AsSpan(profile + 1).StartsWith(part, StringComparison.Ordinal));
     }
 
     /// <summary>

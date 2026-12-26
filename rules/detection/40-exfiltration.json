@@ -22,14 +22,28 @@
           ],
           "none": [
             { "field": "detail", "op": "in", "values": ["open", "dir"] },
-            { "field": "processName", "op": "in", "values": ["msiexec.exe", "trustedinstaller.exe", "tiworker.exe", "setup.exe", "wusa.exe"] },
+            { "field": "processName", "op": "in", "values": ["msiexec.exe", "trustedinstaller.exe", "tiworker.exe", "wusa.exe"] },
+            { "field": "signedProgram", "op": "equals", "value": "true" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "fileExtension", "op": "in", "values": [".zip", ".7z", ".rar", ".tar", ".gz", ".cab", ".arj", ".lzh", ".xz", ".zst"] },
+            { "field": "filePath", "op": "regex", "value": "(?i)\\\\(?:temp|appdata\\\\local\\\\temp|programdata|users\\\\public|windows\\\\temp|perflogs)\\\\" },
+            { "field": "processName", "op": "in", "values": ["msiexec.exe", "trustedinstaller.exe", "tiworker.exe", "wusa.exe"] },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:[a-z]:\\\\|\\\\\\\\)" },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?!%win%\\\\(?:(?:system32|syswow64)\\\\[^\\\\]+$|servicing\\\\|winsxs\\\\))" }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["open", "dir"] },
             { "field": "signedProgram", "op": "equals", "value": "true" }
           ]
         }
       ],
       "falsePositives": [
         "Installers, updaters and browsers unpack and produce archives in temp directories constantly. Any build system does the same. This rule is designed to contribute to a score, not to alert alone.",
-        "It scores once per process however many archives are made, and not at all for a signed program that is not a shell, script engine or proxy program: the built-in staging check counts that one, at a lower score."
+        "It scores once per process however many archives are made, and not at all for a signed program that is not a shell, script engine or proxy program: the built-in staging check counts that one, at a lower score.",
+        "Windows' own installer programs are left out by name while they run from the Windows folder. A program that only has such a name, or is called setup.exe, is not."
       ]
     },
 
@@ -437,12 +451,27 @@
           "none": [
             { "field": "detail", "op": "in", "values": ["open", "dir"] },
             { "field": "processName", "op": "in", "values": ["winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "acrord32.exe", "acrobat.exe", "chrome.exe", "msedge.exe", "firefox.exe", "spoolsv.exe", "msiexec.exe", "notepad.exe", "wordpad.exe"] },
+            { "field": "browser", "op": "equals", "value": "true" },
             { "field": "installedProgram", "op": "equals", "value": "true" }
+          ]
+        },
+        {
+          "all": [
+            { "field": "fileExtension", "op": "in", "values": [".docx", ".doc", ".xlsx", ".xls", ".pptx", ".pdf", ".rtf", ".csv", ".kdbx", ".ovpn", ".rdp"] },
+            { "field": "filePath", "op": "regex", "value": "(?i)\\\\(?:appdata\\\\local\\\\temp|programdata|users\\\\public|windows\\\\temp|perflogs)\\\\" },
+            { "field": "processName", "op": "in", "values": ["winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "acrord32.exe", "acrobat.exe", "chrome.exe", "msedge.exe", "firefox.exe", "spoolsv.exe", "msiexec.exe", "notepad.exe", "wordpad.exe"] },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?:[a-z]:\\\\|\\\\\\\\)" },
+            { "field": "imagePath", "op": "regex", "value": "(?i)^(?!(?:%win%|c:\\\\program files(?: \\(x86\\))?)\\\\)" }
+          ],
+          "none": [
+            { "field": "detail", "op": "in", "values": ["open", "dir"] },
+            { "field": "browser", "op": "equals", "value": "true" },
+            { "field": "signedProgram", "op": "equals", "value": "true" }
           ]
         }
       ],
       "falsePositives": [
-        "Office autosave, print spooling and PDF printing all write documents to temp paths; the exclusion list covers the obvious producers but not every viewer or converter installed on a machine.",
+        "Office autosave, print spooling and PDF printing all write documents to temp paths; the exclusion list covers the obvious producers but not every viewer or converter installed on a machine. A listed name counts when its file is outside the Windows and Program Files folders and is not validly signed.",
         "Email clients write attachments to temp when the user opens them. One that is signed and installed where only administrators can write is left out (installedProgram); one installed per user is not."
       ]
     }

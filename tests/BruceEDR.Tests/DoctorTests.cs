@@ -747,6 +747,7 @@ public sealed class DoctorTests : IDisposable
         var pc = new FakePc { Bridge = new(CompanionFreshness.Fresh, status, null), EngineHolder = EngineHolder.Service };
         var finding = Assert.Single(Findings<AvBridgeCheck>(pc, Config("{ \"integrations\": { \"samples\": { \"virusTotal\": { \"enabled\": true } } } }")));
         Assert.Equal(warns ? DoctorLevel.Warning : DoctorLevel.Ok, finding.Level);
+        if (!warns) Assert.Contains("VirusTotal: Today's number of requests is not known", finding.Text);
     }
 
     // ------------------------------------------------------------------ driver

@@ -246,6 +246,8 @@ public sealed class SetupViewModel : ViewModelBase
         try
         {
             var c = ConfigLoader.Load(_configPath);
+            _readWithMistake = ConfigLoader.EditProblem(c, _configPath, BruceConfig.ScoutRulesSetting) is not null;
+            _mistypedNames = c.MistypedNames;
             // What was chosen here and not saved yet stays on screen (SetupChoices.AfterRead).
             Enforce = SetupChoices.AfterRead(Enforce, _loadedEnforce, c.Response.IsEnforcing);
             _loadedEnforce = c.Response.IsEnforcing;
@@ -568,9 +570,13 @@ public sealed class SetupViewModel : ViewModelBase
         return null;
     }
 
+    // The two scores and the publishers are written together, so one that only replaced a mistake would go over its correction.
+    private bool _readWithMistake;
+    private IReadOnlyList<string> _mistypedNames = Array.Empty<string>();
+
     /// <summary>
     /// Writes the set-up choices back (read-modify-write, like Settings). Unchanged choices
-    /// are not written: a rewrite drops the file's comments, and a read-only file would
+    /// are not written: a read-only file would
     /// otherwise block Start for nothing. False on failure.
     /// </summary>
     public bool Save()
@@ -587,6 +593,12 @@ public sealed class SetupViewModel : ViewModelBase
         {
             // A mistake in a Scout rule stays as typed, and Start runs without that rule: it must not keep the PC from being monitored.
             var onDisk = ConfigLoader.LoadToEdit(_configPath, BruceConfig.ScoutRulesSetting);
+            if (_readWithMistake || SetupChoices.NameCorrected(_mistypedNames, onDisk.MistypedNames))
+            {
+                Load();
+                Message = "Not saved. " + SetupChoices.CorrectedHere;
+                return false;
+            }
             // Only what was chosen here: the file may have been corrected or changed since this page read it, and a page that still
             // shows "monitor" must not turn an enforcing PC off by saving something else.
             if (Enforce != _loadedEnforce) onDisk.Response.Mode = Enforce ? ResponseModes.Enforce : ResponseModes.Monitor;
@@ -616,6 +628,7 @@ public sealed class SetupViewModel : ViewModelBase
             if (_proposal.Saved(onDisk.Allowlist.Publishers)) MarkBaselineInitialized();
             CommitShown();
             Load();   // show any clamping the save applied
+            if (onDisk.SaveNote.Length > 0) Message = "Saved." + onDisk.SaveNote;
             Saved?.Invoke();
             return LoadError.Length == 0;
         }
@@ -657,9 +670,9 @@ public sealed class SetupViewModel : ViewModelBase
             Load();
             Saved?.Invoke();
             _ = ScanBaselineAsync(autoPrepopulatePublishers: true);
-            Message = result.TrustEntriesRemoved > 0
+            Message = (result.TrustEntriesRemoved > 0
                 ? $"Set up again, and {result.TrustEntriesRemoved} trust mark{(result.TrustEntriesRemoved == 1 ? "" : "s")} cleared. The old config is saved as {Path.GetFileName(result.BackupPath)}."
-                : $"Set up again. The old config is saved as {Path.GetFileName(result.BackupPath)}.";
+                : $"Set up again. The old config is saved as {Path.GetFileName(result.BackupPath)}.") + result.SaveNote;
         }
         catch (Exception ex)
         {

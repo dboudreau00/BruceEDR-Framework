@@ -48,6 +48,9 @@ public sealed class ShortNamesTests : IDisposable
         _ => null
     };
 
+    /// <summary>As the monitor does it: what is not taken goes on as it came.</summary>
+    private void Pass(ShortNames names, Signal s) { if (!names.Take(s)) _out.Enqueue(s); }
+
     private bool Got(int count) => SpinWait.SpinUntil(() => _out.Count >= count, 60_000);
 
     [Theory]
@@ -145,6 +148,88 @@ public sealed class ShortNamesTests : IDisposable
     }
 
     [Fact]
+    public void Programs_that_each_stay_below_their_share_cannot_take_every_place()
+    {
+        using var hold = new ManualResetEventSlim(false);
+        var names = New(p => { hold.Wait(60_000); return Known(p); });
+        // Nine programs, 63 names each: one below the share, and more than there are places.
+        for (int i = 0; i < 63; i++)
+            for (int pid = 5000; pid < 5009; pid++) Pass(names, Open($@"C:\flood\{(char)('A' + pid - 5000)}{i}~1", pid));
+        for (int pid = 6000; pid < 6020; pid++)
+            Assert.True(names.Take(Open(Chrome + $@"P{pid}~1\LOGIND~1", pid)), $"{pid} found no place");
+        Assert.True(names.Take(Open(Chrome + @"USERDA~1\Default\LOGIND~1", pid: 7000)));
+        hold.Set();
+        Assert.True(SpinWait.SpinUntil(() => _out.Any(s => s.Pid == 7000), 60_000));
+        Assert.Equal(Chrome + @"User Data\Default\Login Data", _out.Single(s => s.Pid == 7000).FilePath);
+        Assert.True(SpinWait.SpinUntil(() => _out.Count(s => s.Detail == "open") == 9 * 63 + 21, 60_000));   // nothing is lost, and nothing twice
+
+        // The log names the ones that filled it, never the ones that came to it full. The engine hears of none: each kept to its share.
+        Assert.DoesNotContain(_out, s => s.Detail == ShortNames.FloodDetail);
+        Assert.All(_warnings, w => Assert.DoesNotMatch(@"\(pid [67]\d{3}\)", w));
+        Assert.Contains("(pid 500", Assert.Single(_warnings));
+    }
+
+    [Fact]
+    public void Two_programs_with_a_busy_folder_each_leave_room_for_the_events_of_a_third()
+    {
+        using var hold = new ManualResetEventSlim(false);
+        var names = New(p => { hold.Wait(60_000); return Known(p); });
+        for (int pid = 5000; pid < 5004; pid++)
+            for (int i = 0; i < 448; i++) Pass(names, Open($@"C:\B{pid}~1\file{i}", pid));
+        Assert.True(names.Take(Open(Chrome + @"USERDA~1\Default\LOGIND~1", pid: 7000)));
+        hold.Set();
+        Assert.True(SpinWait.SpinUntil(() => _out.Count == 4 * 448 + 1, 60_000));
+        Assert.Contains(_out, s => s.Pid == 7000 && s.FilePath == Chrome + @"User Data\Default\Login Data");
+        Assert.DoesNotContain(_out, s => s.Detail == ShortNames.FloodDetail);   // one name each is no flood
+    }
+
+    [Fact]
+    public void A_name_another_program_waits_for_is_not_given_up()
+    {
+        using var hold = new ManualResetEventSlim(false);
+        var names = New(p => { hold.Wait(60_000); return Known(p); });
+        names.Take(Open(@"C:\first\F~1", 4999));                                         // what the worker hangs on
+        const string store = Chrome + @"USERDA~1\Default\LOGIND~1";
+        Assert.True(names.Take(Open(store, 5000)));                                       // the helper asks first
+        Assert.True(names.Take(Open(store, 7000)));                                       // the other one waits on its lookup
+        for (int i = 0; i < 62; i++) Assert.True(names.Take(Open($@"C:\h\H{i}~1", 5000)));
+        for (int pid = 5001; pid < 5010; pid++)
+            for (int i = 0; i < 60; i++) Pass(names, Open($@"C:\flood\{(char)('A' + pid - 5001)}{i}~1", pid));
+        for (int pid = 6000; pid < 6010; pid++) Assert.True(names.Take(Open($@"C:\n\N{pid - 6000}~1", pid)));
+        Assert.DoesNotContain(_out, s => s.FilePath == store);
+        Assert.Contains(_out, s => s.Pid == 5000);                                        // it did give up others
+        hold.Set();
+        Assert.True(SpinWait.SpinUntil(() => _out.Any(s => s.Pid == 7000), 60_000));
+        Assert.EndsWith(@"\Login Data", _out.Single(s => s.Pid == 7000).FilePath);
+    }
+
+    [Fact]
+    public void The_programs_take_turns()
+    {
+        using var hold = new ManualResetEventSlim(false);
+        var names = New(p => { hold.Wait(60_000); return null; });
+        for (int i = 0; i < 60; i++) names.Take(Open($@"C:\flood\A{i}~1", 5000));
+        names.Take(Open(@"C:\other\B~1", 6000));
+        hold.Set();
+        Assert.True(Got(61));
+        Assert.InRange(_out.ToList().FindIndex(s => s.Pid == 6000), 0, 3);
+    }
+
+    [Fact]
+    public void Any_number_of_programs_leaves_it_bounded_and_working()
+    {
+        using var hold = new ManualResetEventSlim(false);
+        var names = New(p => { hold.Wait(60_000); return Known(p); });
+        int waiting = 0;
+        for (int pid = 10_000; pid < 13_000; pid++) if (names.Take(Open($@"C:\m\M{pid - 10_000}~1", pid))) waiting++;
+        Assert.InRange(waiting, ShortNames.MaxWaiting, ShortNames.MaxWaiting + 1);
+        hold.Set();
+        Assert.True(Got(waiting));
+        Assert.True(names.Take(Open(Chrome + @"USERDA~1\Default\LOGIND~1", pid: 7000)));
+        Assert.True(SpinWait.SpinUntil(() => _out.Any(s => s.Pid == 7000), 60_000));
+    }
+
+    [Fact]
     public void Many_files_in_one_short_named_folder_wait_for_the_one_lookup()
     {
         using var hold = new ManualResetEventSlim(false);
@@ -232,6 +317,23 @@ public sealed class ShortNamesTests : IDisposable
     [InlineData(@"C:\Users\LONGNA~1\AppData\Roaming\DISCOR~1\LOCALS~1\leveldb\1.ldb", @"C:\Users\LONGNA~1\AppData\Roaming\discordcanary\Local Storage\leveldb\1.ldb")]
     [InlineData(@"C:\Users\a\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\LOGINS~1.JSO", @"C:\Users\a\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\logins.json")]
     [InlineData(Roaming + @"STARTM~1\Programs\Startup\a.lnk", Roaming + @"Start Menu\Programs\Startup\a.lnk")]
+    [InlineData(Chrome + @"USERDA~1\Default\LOCALE~1\NKBIHF~1\000003.log", Chrome + @"User Data\Default\Local Extension Settings\nkbihfbeogaeaoehlefnkodbefgpgknn\000003.log")]
+    [InlineData(@"C:\Users\a\AppData\Roaming\OPERAS~1\OPERAS~1\LOGIND~1", @"C:\Users\a\AppData\Roaming\Opera Software\Opera Stable\Login Data")]
+    [InlineData(@"C:\Users\a\AppData\Roaming\Opera Software\OPERAG~1\Default\LOGIND~1", @"C:\Users\a\AppData\Roaming\Opera Software\Opera GX Stable\Default\Login Data")]
+    [InlineData(Roaming + @"COMLIB~1.JAX\x", Roaming + @"com.liberty.jaxx\x")]
+    [InlineData(Roaming + @"TELEGR~1\tdata\key_datas", Roaming + @"Telegram Desktop\tdata\key_datas")]
+    [InlineData(Roaming + @"Vendor\KEYSTO~1.JSO", Roaming + @"Vendor\keystore.json")]
+    [InlineData(Roaming + @"Vendor\CREDEN~1.JSO", Roaming + @"Vendor\credentials.json")]
+    // The form with a hash, only at the exact place of the store.
+    [InlineData(Chrome + @"US3F2A~1\Default\LO1A2B~1", Chrome + @"User Data\Default\Login Data")]
+    [InlineData(Chrome + @"User Data\LO1A2B~1", Chrome + @"User Data\Local State")]
+    [InlineData(Chrome + @"User Data\Default\LO1A2B~1\leveldb\1.ldb", Chrome + @"User Data\Default\Local Storage\leveldb\1.ldb")]
+    [InlineData(Chrome + @"User Data\Default\LO1A2B~1\EJBALB~1\1.log", Chrome + @"User Data\Default\Local Extension Settings\ejbalbakoplchlghecdalmeeeajnimhm\1.log")]
+    [InlineData(@"C:\Users\a\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\CO12AB~1.SQL", @"C:\Users\a\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\cookies.sqlite")]
+    [InlineData(Chrome + @"User Data\Default\Cache\LO1A2B~1", null)]
+    [InlineData(@"C:\Users\a\AppData\Local\Vendor\LO1A2B~1", null)]
+    [InlineData(@"C:\Users\a\AppData\Local\Vendor\US1A2B~1\x", null)]
+    [InlineData(@"C:\Users\a\Documents\KEYSTO~1.JSO", null)]
     [InlineData(@"C:\Users\a\Documents\LOGIND~1", null)]
     [InlineData(@"C:\Users\a\AppData\Local\Vendor\LOCALS~1", null)]
     [InlineData(@"C:\Users\a\AppData\Local\Temp\ABCDEF~1", null)]

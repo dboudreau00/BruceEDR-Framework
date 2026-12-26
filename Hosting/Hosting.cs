@@ -27,7 +27,10 @@ public sealed record WorkerOptions(string ConfigPath);
 /// </summary>
 public sealed class EngineStartRefusedException : InvalidOperationException
 {
-    public EngineStartRefusedException(string message) : base(message) { }
+    public EngineStartRefusedException(string message, EngineHolder? holder = null) : base(message) => Holder = holder;
+
+    /// <summary>The engine that runs already, or null when that is not the reason or it cannot be told which one it is.</summary>
+    public EngineHolder? Holder { get; }
 }
 
 /// <summary>
@@ -220,7 +223,7 @@ public sealed partial class Composition : IDisposable
         string guardName, Func<string, string?> trustProblem, Func<string, string?>? packWriteRisk = null)
     {
         var guard = EngineGuard.TryAcquire(holder, out string refusal, guardName)
-                    ?? throw new EngineStartRefusedException(refusal);
+                    ?? throw new EngineStartRefusedException(refusal, EngineGuard.CurrentHolder(guardName));
         try
         {
             if (trustProblem(configPath) is { } trust)
@@ -741,7 +744,7 @@ public sealed partial class Composition : IDisposable
     {
         var list = DetectionExceptionList.Compile(d.Exceptions, DetectionExceptionList.AdminOnly, m => log.Warn("exceptions: " + m));
         if (list.Count > 0)
-            log.Info($"exceptions: {list.Count} in force, each stopping one rule for one program");
+            log.Info($"exceptions: {list.Count} in force, each stopping one rule for one program, or the credential rules for one program below one folder");
         return list;
     }
 
@@ -1890,15 +1893,35 @@ public sealed class BruceWorker : BackgroundService
 {
     private readonly WorkerOptions _options;
     private readonly IHostApplicationLifetime _lifetime;
+    private readonly IHostLifetime _service;
     private readonly Microsoft.Extensions.Logging.ILogger<BruceWorker> _logger;
     private Composition? _composition;
 
-    public BruceWorker(WorkerOptions options, IHostApplicationLifetime lifetime,
+    /// <summary>Builds the engine from the config's path. Tests pass one that fails.</summary>
+    internal Func<string, Composition> Build { get; init; } = path => Composition.BuildForMonitoring(path, EngineHolder.Service);
+
+    public BruceWorker(WorkerOptions options, IHostApplicationLifetime lifetime, IHostLifetime service,
                        Microsoft.Extensions.Logging.ILogger<BruceWorker> logger)
     {
         _options = options;
         _lifetime = lifetime;
+        _service = service;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Ends a service that could not start, with an error code of its own. Windows runs the recovery actions (again after 5 s, 30 s, then
+    /// every 5 minutes, see <see cref="ServiceControl"/>) for a service that stops with one; with
+    /// code 0, which a host that ends itself reports whatever <see cref="Environment.ExitCode"/> says, nobody but the watchdog tried again.
+    /// Two ends are no failure of the service: a stop that was asked for while it started, and another engine of this PC that monitors
+    /// already. That one the watchdog waits for (<see cref="Watchdog.Decide"/>); Windows would only be refused every 5 minutes.
+    /// </summary>
+    private void EndUnstarted(CancellationToken stopping, EngineHolder? otherEngine)
+    {
+        if (stopping.IsCancellationRequested) return;
+        Environment.ExitCode = 1;
+        if (otherEngine is null or EngineHolder.Service && _service is System.ServiceProcess.ServiceBase service) service.ExitCode = 1;
+        _lifetime.StopApplication();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -1906,18 +1929,16 @@ public sealed class BruceWorker : BackgroundService
         // The service runs as SYSTEM on whatever this file says. One a standard user can write
         // (or create) would let them disarm it or arm its control plane with their own token,
         // so BuildForMonitoring refuses it, as it refuses a second engine on this PC. The Windows
-        // Service logger writes the reason to the event log, and the failing exit code makes the
-        // SCM report an error instead of "the service did not report an error".
+        // Service logger writes the reason to the event log.
         try
         {
-            _composition = Composition.BuildForMonitoring(_options.ConfigPath, EngineHolder.Service);
+            _composition = Build(_options.ConfigPath);
         }
         catch (Exception ex)
         {
             Microsoft.Extensions.Logging.LoggerExtensions.LogCritical(_logger,
                 ex is EngineStartRefusedException ? "{Reason}" : "BruceEDR could not start: {Reason}", ex.Message);
-            Environment.ExitCode = 1;
-            _lifetime.StopApplication();
+            EndUnstarted(stoppingToken, (ex as EngineStartRefusedException)?.Holder);
             return;
         }
         _composition.SessionDirectory = _composition.ConfiguredSessionDirectory;
@@ -1926,8 +1947,7 @@ public sealed class BruceWorker : BackgroundService
             string problem = _composition.Host.StartProblem;
             _composition.Log.Error("startup", new InvalidOperationException(problem));
             Microsoft.Extensions.Logging.LoggerExtensions.LogCritical(_logger, "BruceEDR did not start: {Reason}", problem);
-            Environment.ExitCode = 1;
-            _lifetime.StopApplication();
+            EndUnstarted(stoppingToken, otherEngine: null);
             return;
         }
 
@@ -2267,14 +2287,113 @@ public static class ServiceControl
     /// </summary>
     public static string? ConfigToKeep(string beside, bool afterUpgrade)
     {
-        string svc = ConfigLoader.Load(beside, strict: false).Service.ServiceName;
         var pc = ServiceMachine.Current;
-        return ServiceConfigRecord.Choose(pc.Memory, svc, pc.CommandLine(svc), afterUpgrade, beside, DateTime.UtcNow,
+        string svc = InstalledName(pc, ConfigLoader.Load(beside, strict: false).Service.ServiceName);
+        return ServiceConfigRecord.Choose(pc.Memory, svc, ServiceUndo.WithConfig(pc.CommandLine(svc), pc.ProgramFolder), afterUpgrade, beside, DateTime.UtcNow,
             p => ConfigLoader.TrustProblem(p), Console.Out);
     }
 
+    /// <summary>
+    /// The name of the service the installer deals with: <paramref name="configured"/>, unless a service of another folder is installed under
+    /// a name of its own, which only its own config and the note of its install know (<see cref="ServiceConfigRecord.NoteInstalled"/>).
+    /// </summary>
+    /// <param name="own">Also when that service runs this folder's program: the take-over that is undone had moved it here.</param>
+    private static string InstalledName(ServiceMachine pc, string configured, bool own = false)
+    {
+        try
+        {
+            if (pc.Memory.Read(ServiceConfigRecord.OtherNameValue) is string { Length: > 0 } other && pc.CommandLine(other) is { } commandLine &&
+                (own || ServiceUndo.Elsewhere(commandLine, pc.ProgramFolder))) return other;
+        }
+        catch { /* a note that cannot be read or trusted names nothing */ }
+        return configured;
+    }
+
+    /// <summary>How a service that is there is registered, for a note.</summary>
+    private static ServiceBefore Before(ServiceMachine pc, string svc, string commandLine)
+        => new(svc, commandLine, pc.StartType(svc), IsNotStopped(svc), pc.TaskState(WatchdogTask), AppMonitored: pc.Engine() == EngineHolder.DesktopApp);
+
+    /// <summary>
+    /// The installer's <c>--install --after-upgrade</c> when it undoes an installation, an upgrade or an uninstall. Puts the service back as
+    /// it was noted (<see cref="ServiceUndo"/>), and leaves one that runs from another folder alone. Null when there is neither, or when the noted
+    /// one may not come back: the caller then sets up the service of this folder, as ever.
+    /// </summary>
+    public static int? PutBack(string beside)
+    {
+        var pc = ServiceMachine.Current;
+        if (ServiceUndo.Take(pc.Memory, ServiceUndo.CoreNote, DateTime.UtcNow, Console.Out) is { } before)
+        {
+            if (PutBack(pc, before, ServiceUndo.OwnServiceNext) is { } rc) return rc;
+            ServiceConfigRecord.Remember(pc.Memory, before.Service, before.CommandLine, beside, DateTime.UtcNow, Console.Out);
+            return null;
+        }
+        string svc = InstalledName(pc, ConfigLoader.Load(beside, strict: false).Service.ServiceName);
+        if (!ServiceUndo.Elsewhere(pc.CommandLine(svc), pc.ProgramFolder)) return null;
+        Console.WriteLine($"Service '{svc}' runs from {ServiceUndo.ProgramOf(pc.CommandLine(svc))} and is left as it is.");
+        return 0;
+    }
+
+    /// <summary>
+    /// Registers a service as it was noted, with its watchdog task, and starts what ran. One that was stopped because the desktop app
+    /// monitored is started too when the app is gone: an uninstall ends it, and nothing would monitor this PC. Null when its program may not
+    /// run as SYSTEM.
+    /// </summary>
+    /// <param name="next">For the message in that case: what comes after it (<see cref="ServiceUndo.RefusedMessage"/>).</param>
+    private static int? PutBack(ServiceMachine pc, ServiceBefore before, string next)
+    {
+        void Report(string text)
+        {
+            Console.Error.WriteLine(text);
+            try { pc.ReportError(text); } catch (Exception ex) { Console.Error.WriteLine($"Could not write that to the Application log: {ex.Message}"); }
+        }
+        if (ServiceUndo.Refusal(before, pc.WriteRisk) is { } why)
+        {
+            Report(ServiceUndo.RefusedMessage(before, why, next));
+            return null;
+        }
+        string svc = before.Service;
+        bool appGone = !before.Running && before.AppMonitored && pc.Engine() is null;
+        bool run = before.Running || (appGone && before.Start != "disabled");
+        if (appGone && !run)
+            Report($"The BruceEDR desktop app monitored this PC and was closed by the uninstall that was undone. The service '{svc}' is disabled, so nothing monitors this PC until the app is started again.");
+        // A service that ran although it was disabled has to be startable for a moment.
+        bool disableAgain = before.Running && before.Start == "disabled";
+        int rc = Register(svc, before.CommandLine, disableAgain ? "demand" : before.Start, before.Program, out bool exists, out bool changed);
+        if (rc != 0) return ReportInstall(rc);
+        ServiceConfigRecord.NoteInstalled(pc.Memory, svc, Console.Out);
+        Sc("description", svc, ServiceDescription);
+        SetRecovery(svc);
+
+        int task = 0;
+        bool watchdog = before.Watchdog != DoctorTaskState.NotFound;
+        if (exists || !watchdog) Capture("schtasks", "/End", "/TN", WatchdogTask);
+        if (!watchdog) Capture("schtasks", "/Delete", "/TN", WatchdogTask, "/F");
+        else
+        {
+            // The definition is written into this program's own folder: the other one may be gone.
+            task = WatchdogTaskXml.Create(WatchdogTask, before.Program, before.Config, args => RunTool("schtasks", args), pc.DefinitionFolder ?? pc.ProgramFolder);
+            if (task == 0 && before.Watchdog == DoctorTaskState.Disabled) task = RunTool("schtasks", "/Change", "/TN", WatchdogTask, "/DISABLE");
+            else if (task == 0 && (run || before.WatchdogRan)) task = RunTool("schtasks", "/Run", "/TN", WatchdogTask);
+        }
+
+        if (changed || !run) Stop(svc);
+        int start = run ? Sc("start", svc) : 0;
+        if (start == ErrorServiceAlreadyRunning) start = 0;
+        bool done = start == 0 && (!run || WaitForState(svc, StateRunning, TimeSpan.FromSeconds(30)));
+        if (disableAgain) Sc("config", svc, "start=", "disabled");
+        Console.WriteLine(!done
+            ? $"Service '{svc}' is back as it was registered ({before.CommandLine}) but NOT running (sc start exit {start})."
+            : appGone && run
+                ? $"Service '{svc}' is back ({before.CommandLine}) and running: the desktop app that monitored this PC was closed."
+                : $"Service '{svc}' is back as it was: {before.CommandLine}, {(run ? "running" : before.WatchdogRan ? "stopped, with its watchdog running" : "stopped")}.");
+        return ReportInstall(done ? task : start != 0 ? start : 1, serviceRuns: done && run);
+    }
+
     /// <param name="serviceRuns">Whether the service runs at the end, also when the exit code says that something else failed.</param>
-    public static int Install(BruceConfig cfg, string configPath, out bool serviceRuns) => Install(cfg, configPath, Environment.ProcessPath ?? "", out serviceRuns);
+    /// <param name="takeOver">The installer passes it: a service that runs from another folder is noted first, so that a cancel can put it back.</param>
+    /// <param name="noUndo">The installer passes it when Windows Installer will not undo this installation: then nothing is noted.</param>
+    public static int Install(BruceConfig cfg, string configPath, out bool serviceRuns, bool takeOver = false, bool noUndo = false)
+        => Install(cfg, configPath, Environment.ProcessPath ?? "", out serviceRuns, takeOver, noUndo);
 
     /// <summary>
     /// Leaves an <c>--install</c> that failed in the Application log, as a failed clean-up is. The MSI runs the command without a console and
@@ -2300,7 +2419,7 @@ public static class ServiceControl
 
     internal static int Install(BruceConfig cfg, string configPath, string exe) => Install(cfg, configPath, exe, out _);
 
-    internal static int Install(BruceConfig cfg, string configPath, string exe, out bool serviceRuns)
+    internal static int Install(BruceConfig cfg, string configPath, string exe, out bool serviceRuns, bool takeOver = false, bool noUndo = false)
     {
         serviceRuns = false;
         string fileName = Path.GetFileName(exe).ToLowerInvariant();
@@ -2344,39 +2463,13 @@ public static class ServiceControl
         // The config path travels with it so the service loads the file the operator
         // installed with, not whatever bruce.config.json sits next to the exe.
         string binPath = $"\"{exe}\" --config \"{fullConfig}\"";
-        // A service that is there is set up again. --install is how a lost watchdog task is put back (the doctor says so), and it used to
-        // do that and then report that the service could not be created.
-        bool exists, changed;
-        int Register()
-        {
-            exists = QueryState(svc) is not null;
-            changed = exists && !string.Equals(ServiceMachine.Current.CommandLine(svc), binPath, StringComparison.OrdinalIgnoreCase);
-            var (code, said) = Capture("sc", exists ? "config" : "create", svc, "binPath=", binPath, "start=", "auto", "DisplayName=", "BruceEDR EDR");
-            if (code != ErrorServiceMarkedForDelete && !string.IsNullOrWhiteSpace(said)) Console.WriteLine(said.Trim());
-            return code;
-        }
-        int rc = Register();
-        // An upgrade deletes the old service just before this, and Windows removes it only once every program that has it open (the
-        // Services window, a monitoring tool) lets go. Until then it can be neither changed nor created. One try left the PC without the
-        // service as soon as that program was closed. The companions wait in the same way (CompanionServiceInstaller).
-        var deleteWait = ServiceMachine.Current.DeleteWait;
-        var waited = Stopwatch.StartNew();
-        if (rc == ErrorServiceMarkedForDelete)
-            Console.WriteLine($"Service '{svc}' is still being removed because another program has it open. Waiting up to {deleteWait.TotalSeconds:0} seconds...");
-        while (rc == ErrorServiceMarkedForDelete && waited.Elapsed < deleteWait)
-        {
-            Thread.Sleep(500);
-            rc = Register();
-        }
-        if (rc == ErrorServiceMarkedForDelete)
-        {
-            Console.Error.WriteLine($"Service '{svc}' could not be installed: another program keeps the old one open. Close the Services window and any tool that " +
-                                    $"watches services, then run from an administrator prompt: \"{exe}\" --install");
-            return rc;
-        }
+        if (takeOver) NoteTakeOver(svc);
+        if (!takeOver || noUndo) ServiceUndo.Forget(ServiceMachine.Current.Memory, ServiceUndo.CoreNote, Console.Out);
+        int rc = Register(svc, binPath, "auto", exe, out bool exists, out bool changed);
+        if (rc == ErrorServiceMarkedForDelete) return rc;
         if (rc == 0) ServiceConfigRecord.NoteInstalled(ServiceMachine.Current.Memory, svc, Console.Out);
-        Sc("description", svc, "User-mode behavioural EDR agent for RAT / infostealer IOCs");
-        Sc("failure", svc, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/5000");
+        Sc("description", svc, ServiceDescription);
+        SetRecovery(svc);
 
         // Register the watchdog as a SYSTEM scheduled task that starts at boot, and start it
         // now: a task with a boot trigger alone left the PC with no watchdog until the next reboot.
@@ -2395,6 +2488,73 @@ public static class ServiceControl
         if (rc == 0 && !running) rc = start != 0 ? start : 1;
         if (rc == 0 && taskRun != 0) rc = taskRun;
         return rc;
+    }
+
+    private const string ServiceDescription = "User-mode behavioural EDR agent for RAT / infostealer IOCs";
+
+    /// <summary>
+    /// Creates the service, or sets one that is there up again. --install is how a lost watchdog task is put back (the doctor says so), and
+    /// it used to do that and then report that the service could not be created.
+    /// </summary>
+    /// <param name="changed">The service was there with another command line, so one that runs goes on with the old one until it is stopped.</param>
+    private static int Register(string svc, string binPath, string startType, string exe, out bool exists, out bool changed)
+    {
+        (int Code, bool Exists, bool Changed) Once()
+        {
+            bool there = QueryState(svc) is not null;
+            bool differs = there && !string.Equals(ServiceMachine.Current.CommandLine(svc), binPath, StringComparison.OrdinalIgnoreCase);
+            var (code, said) = Capture("sc", there ? "config" : "create", svc, "binPath=", binPath, "start=", startType, "DisplayName=", "BruceEDR EDR");
+            if (code != ErrorServiceMarkedForDelete && !string.IsNullOrWhiteSpace(said)) Console.WriteLine(said.Trim());
+            return (code, there, differs);
+        }
+        (int rc, exists, changed) = Once();
+        // An upgrade deletes the old service just before this, and Windows removes it only once every program that has it open (the
+        // Services window, a monitoring tool) lets go. Until then it can be neither changed nor created. One try left the PC without the
+        // service as soon as that program was closed. The companions wait in the same way (CompanionServiceInstaller).
+        var deleteWait = ServiceMachine.Current.DeleteWait;
+        var waited = Stopwatch.StartNew();
+        if (rc == ErrorServiceMarkedForDelete)
+            Console.WriteLine($"Service '{svc}' is still being removed because another program has it open. Waiting up to {deleteWait.TotalSeconds:0} seconds...");
+        while (rc == ErrorServiceMarkedForDelete && waited.Elapsed < deleteWait)
+        {
+            Thread.Sleep(500);
+            (rc, exists, changed) = Once();
+        }
+        if (rc == ErrorServiceMarkedForDelete)
+            Console.Error.WriteLine($"Service '{svc}' could not be installed: another program keeps the old one open. Close the Services window and any tool that " +
+                                    $"watches services, then run from an administrator prompt: \"{exe}\" --install");
+        return rc;
+    }
+
+    /// <summary>
+    /// The package installs over a service. One that runs from another folder is noted before it is changed, for the rollback. With no
+    /// service the note of the removal before this install stays: that removal was the installer's too. One of this folder needs none.
+    /// </summary>
+    private static void NoteTakeOver(string svc)
+    {
+        var pc = ServiceMachine.Current;
+        string found = InstalledName(pc, svc);
+        if (pc.CommandLine(found) is not { } commandLine) return;
+        if (!ServiceUndo.Elsewhere(commandLine, pc.ProgramFolder)) { ServiceUndo.Forget(pc.Memory, ServiceUndo.CoreNote, Console.Out); return; }
+        Console.WriteLine($"The service '{found}' ran from {ServiceUndo.ProgramOf(commandLine)}. From now on it runs from this folder.");
+        ServiceUndo.Remember(pc.Memory, ServiceUndo.CoreNote, Before(pc, found, commandLine), DateTime.UtcNow, Console.Out);
+        // Its config could not be kept, so the new service has the usual name: two of them would fight for the one engine of this PC.
+        if (string.Equals(found, svc, StringComparison.OrdinalIgnoreCase)) return;
+        // Its watchdog first: that one would start it again, and one that runs is not replaced by the new one.
+        Capture("schtasks", "/End", "/TN", WatchdogTask);
+        Stop(found);
+        Sc("delete", found);
+    }
+
+    /// <summary>
+    /// What Windows does when the service crashes or stops with an error code (the failure flag): start it again after 5 s, 30 s, then
+    /// every 5 minutes, and forget the count after a day. The waits grow because the last one repeats for as long as a start fails, beside
+    /// a watchdog that tries too.
+    /// </summary>
+    private static void SetRecovery(string svc)
+    {
+        Sc("failure", svc, "reset=", "86400", "actions=", "restart/5000/restart/30000/restart/300000");
+        Sc("failureflag", svc, "1");
     }
 
     /// <summary>
@@ -2472,22 +2632,50 @@ public static class ServiceControl
     private const int ErrorServiceAlreadyRunning = 1056;
 
     /// <param name="rememberForUpgrade">The installer passes it when it puts the service back afterwards: the config it runs on is noted first.</param>
-    public static int Uninstall(BruceConfig cfg, bool rememberForUpgrade = false)
+    /// <param name="rememberForUndo">The installer passes it on an uninstall that Windows Installer can still undo: how the service is set up is noted
+    /// first, and the package deletes the note when the uninstall has succeeded.</param>
+    /// <param name="undo">The installer undoes an install: a service that install took over from another folder is put back there.</param>
+    /// <param name="oldVersionReturns">With <paramref name="undo"/>, after an upgrade or a repair: the version in the install folder sets up a
+    /// service again after this. After a cancelled first install nothing does, so nothing is left noted either (#109).</param>
+    public static int Uninstall(BruceConfig cfg, bool rememberForUpgrade = false, bool rememberForUndo = false, bool undo = false, bool oldVersionReturns = false)
     {
-        string svc = cfg.Service.ServiceName;
         var pc = ServiceMachine.Current;
+        string svc = undo ? InstalledName(pc, cfg.Service.ServiceName, own: true) : cfg.Service.ServiceName;
+        string? commandLine = pc.CommandLine(svc);
+        bool elsewhere = ServiceUndo.Elsewhere(commandLine, pc.ProgramFolder);
+        if (undo && elsewhere)
+        {
+            // Cancelled before the install had taken it over.
+            ServiceUndo.Forget(pc.Memory, ServiceUndo.CoreNote, Console.Out);
+            Console.WriteLine($"Service '{svc}' runs from {ServiceUndo.ProgramOf(commandLine)} and is left as it is.");
+            return 0;
+        }
         if (rememberForUpgrade)
-            ServiceConfigRecord.Remember(pc.Memory, svc, pc.CommandLine(svc), Path.Combine(AppContext.BaseDirectory, "bruce.config.json"), DateTime.UtcNow, Console.Out);
+            ServiceConfigRecord.Remember(pc.Memory, svc, ServiceUndo.WithConfig(commandLine, pc.ProgramFolder),
+                Path.Combine(pc.ProgramFolder, "bruce.config.json"), DateTime.UtcNow, Console.Out);
         else
             ServiceConfigRecord.Forget(pc.Memory, svc, Console.Out);     // nothing is left behind for a service that does not come back (#109)
+        if (commandLine is not null && (rememberForUndo || (rememberForUpgrade && elsewhere)))
+            ServiceUndo.Remember(pc.Memory, ServiceUndo.CoreNote, Before(pc, svc, commandLine), DateTime.UtcNow, Console.Out);
+        else if (!undo && !(rememberForUpgrade && commandLine is null))
+            ServiceUndo.Forget(pc.Memory, ServiceUndo.CoreNote, Console.Out);
         // The watchdog restarts a stopped service, and schtasks /Delete does not end an
         // instance that is already running, so end it first: otherwise it races the removal
         // and keeps BruceEDR.exe locked while an uninstaller tries to delete it.
         RunTool("schtasks", "/End", "/TN", WatchdogTask);
         RunTool("schtasks", "/Delete", "/TN", WatchdogTask, "/F");
         Stop(svc);
+        if (pc.AwaitExit(Path.Combine(pc.ProgramFolder, "BruceEDR.exe"), TimeSpan.FromSeconds(10)) is { } waited) Console.WriteLine(waited);
         int rc = Sc("delete", svc);
         if (rc is 0 or ErrorServiceDoesNotExist or ErrorServiceMarkedForDelete) ServiceConfigRecord.NoteRemoved(pc.Memory, Console.Out);
+        if (undo && ServiceUndo.Take(pc.Memory, ServiceUndo.CoreNote, DateTime.UtcNow, Console.Out) is { } before)
+        {
+            int? back = PutBack(pc, before, oldVersionReturns ? ServiceUndo.OwnServiceNext
+                : "Nothing monitors this PC now. Install the BruceEDR package again and then run from an administrator prompt: BruceEDR.exe --install");
+            // The service that note is for is back already, or no version is left that would read it.
+            if (back is not null || !oldVersionReturns) ServiceConfigRecord.Forget(pc.Memory, svc, Console.Out);
+            if (back is { } rcBack) return rcBack;
+        }
         if (rc == ErrorServiceDoesNotExist)
         {
             Console.WriteLine($"Service '{svc}' is not installed; nothing to remove.");

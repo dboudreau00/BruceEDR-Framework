@@ -56,17 +56,21 @@ public sealed class ServiceConfigTests : IDisposable
         public readonly List<string> Reported = new();
         public readonly Notes Notes = new();
         public readonly List<string> Calls = new();
+        public readonly List<string[]> Sc = new();
 
         public Pc(TimeSpan? deleteWait = null) => ServiceMachine.Test.Value = new ServiceMachine
         {
             DeleteWait = deleteWait ?? TimeSpan.FromSeconds(60),
             Tool = Run, CommandLine = _ => CommandLine, Memory = Notes, ReportError = Reported.Add,
             DefinitionFolder = Path.GetTempPath(),                      // the program folder of these tests does not exist
+            ProgramFolder = Path.GetDirectoryName(Exe)!, StartType = _ => "auto", WriteRisk = _ => null,
+            Deleted = _ => false, TaskState = _ => DoctorTaskState.NotFound, Engine = () => null,
         };
 
         private (int, string) Run(string tool, string[] args)
         {
             Calls.Add(tool + " " + args[0].TrimStart('/').ToLowerInvariant());
+            if (tool == "sc") Sc.Add(args);
             string After(string name) => args[Array.IndexOf(args, name) + 1];
             if (HeldOpen > 0 && tool == "sc" && args[0] is "create" or "config" or "start")
             {
@@ -292,6 +296,61 @@ public sealed class ServiceConfigTests : IDisposable
         Assert.Equal(4, pc.State);
         Assert.DoesNotContain("sc config", pc.Calls);
         Assert.DoesNotContain("sc stop", pc.Calls);
+        // Windows starts it again after a crash and after a start that failed, less and less often: the last wait repeats.
+        Assert.Equal("restart/5000/restart/30000/restart/300000", pc.Sc.Single(a => a[0] == "failure").Last());
+        Assert.Equal(new[] { "failureflag", Service, "1" }, pc.Sc.Single(a => a[0] == "failureflag"));
+    }
+
+    // ------------------------------------------------------------------ a start that fails
+
+    private sealed class FakeServiceLifetime : System.ServiceProcess.ServiceBase, Microsoft.Extensions.Hosting.IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class FakeApplicationLifetime : Microsoft.Extensions.Hosting.IHostApplicationLifetime
+    {
+        public int Stops;
+        public CancellationToken ApplicationStarted => default;
+        public CancellationToken ApplicationStopping => default;
+        public CancellationToken ApplicationStopped => default;
+        public void StopApplication() => Interlocked.Increment(ref Stops);
+    }
+
+    [Theory]
+    [InlineData("config", 1)]                   // the config is refused or does not load
+    [InlineData("hung service", 1)]             // an older service process still holds the engine: Windows tries again
+    [InlineData("desktop app", 0)]              // the app monitors: the watchdog starts the service when that ends
+    [InlineData("asked to stop", 0)]            // the owner stopped it while it started
+    public async Task A_core_that_could_not_start_stops_with_an_error_code_unless_nothing_failed(string kind, int expected)
+    {
+        int before = Environment.ExitCode;
+        try
+        {
+            using var service = new FakeServiceLifetime();
+            var application = new FakeApplicationLifetime();
+            using var stopping = new CancellationTokenSource();
+            using var worker = new BruceWorker(new WorkerOptions(_own), application, service,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<BruceWorker>.Instance)
+            {
+                Build = _ =>
+                {
+                    if (kind == "asked to stop") stopping.Cancel();
+                    throw kind switch
+                    {
+                        "hung service" => new EngineStartRefusedException("busy", BruceEDR.Core.EngineHolder.Service),
+                        "desktop app" => new EngineStartRefusedException("busy", BruceEDR.Core.EngineHolder.DesktopApp),
+                        _ => new EngineStartRefusedException("the config is not admin-only"),
+                    };
+                }
+            };
+            await worker.StartAsync(stopping.Token);
+            await worker.StopAsync(CancellationToken.None);
+            Assert.Equal(expected, service.ExitCode);
+            Assert.Equal(kind == "asked to stop" ? 0 : 1, application.Stops);
+        }
+        finally { Environment.ExitCode = before; }
     }
 
     [Fact]
@@ -391,9 +450,12 @@ public sealed class ServiceConfigTests : IDisposable
             foreach (bool upgrade in new[] { false, true })
                 Assert.Null(LaunchModes.Problem(Arguments(id, upgrade)));
 
-        // Taken away: by an upgrade, by a repair, and by the rollback of a repair that had put it back. A plain uninstall keeps no note.
+        // Taken away: by an upgrade, by a repair, and by the rollback of a repair that had put it back. An uninstall keeps no note for an
+        // upgrade; the one it makes for its own rollback goes when it has succeeded (ServiceUndoTests).
         Assert.Contains("--remember-for-upgrade", Arguments("RemoveBruceService", upgrade: true));
         Assert.DoesNotContain("--remember-for-upgrade", Arguments("RemoveBruceService", upgrade: false));
+        Assert.EndsWith("[BruceUndoArg]", set["RemoveBruceService"]);
+        Assert.Equal("--remember-for-undo", set["BruceUndoArg"]);
         foreach (string id in new[] { "RemoveBruceService", "StopBruceForRepair", "RollbackRestoreBruceService" })
             Assert.Equal(LaunchMode.Uninstall, LaunchModes.Resolve(Arguments(id, upgrade: true), runningAsService: false));
         Assert.Contains("--remember-for-upgrade", Arguments("StopBruceForRepair", upgrade: false));

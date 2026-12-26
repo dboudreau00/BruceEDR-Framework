@@ -278,6 +278,29 @@ public sealed class StrictRuleInputTests : IDisposable
         Assert.Equal(0, engine.BudgetExhaustedCount);
     }
 
+    [Theory]
+    [InlineData("imagePath", "startsWith", @"""%win%\\system32\\""", true)]
+    [InlineData("imagePath", "contains", @"""%WIN%""", true)]
+    [InlineData("imagePath", "regex", @"""^%win%\\\\system32""", false)]
+    [InlineData("imagePath", "contains", @"""%windir%""", false)]
+    public void The_windows_folder_token_is_noted_where_it_is_plain_text(string field, string op, string value, bool noted)
+    {
+        var set = Parse(Rule("X-40", All(Condition(field, op, value))));
+        Assert.Single(set.Rules);
+        Assert.Empty(set.BlockingErrors);
+        var notes = set.Errors.Where(e => e.Message.Contains("%win%")).ToArray();
+        Assert.Equal(noted ? 1 : 0, notes.Length);
+        if (noted) Assert.Equal("X-40", notes[0].RuleId);
+    }
+
+    [Fact]
+    public void The_windows_folder_token_in_a_list_is_noted_too()
+    {
+        var condition = new RuleCondition { Field = "imagePath", Op = MatchOp.In, Values = new[] { "a", @"%win%\explorer.exe" } };
+        var rule = new DetectionRule { Id = "X-41", Title = "t", Score = 5, Detection = new[] { new RuleClause { All = new[] { condition } } } };
+        Assert.Contains(RuleEngine.Validate(rule), e => !e.IsBlocking && e.Message.Contains("%win%") && e.Message.Contains("with in"));
+    }
+
     // ================================================================ something missing, or written twice
 
     [Fact]

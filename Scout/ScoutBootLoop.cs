@@ -182,7 +182,7 @@ public sealed class ScoutBootLoop
     /// <summary>
     /// Pure: the log with any new holds, and those holds. A rule is held when, counting back from the boot before
     /// <paramref name="currentBoot"/>, it powered the machine off within 10 minutes of boot on at least its limit of
-    /// consecutive boots (boots before its last re-arm do not count).
+    /// consecutive boots (a power-off recorded before its last re-arm does not count; one later in the same boot does).
     /// </summary>
     internal static (Log Log, IReadOnlyList<Hold> Added) Evaluate(Log log, DateTime currentBoot, IReadOnlyDictionary<string, int> limits, DateTime nowUtc)
     {
@@ -211,7 +211,8 @@ public sealed class ScoutBootLoop
         int count = 0;
         foreach (var boot in previousBootsNewestFirst)
         {
-            if (boot + SameBoot <= rearmed) break;
+            // Only a power-off recorded after the re-arm counts (record times only go up, whatever the clock does), so a boot from
+            // before it has none and ends the run, while the boot the operator re-armed in counts when the rule powered off again.
             bool poweredOff = log.PowerOffs.Any(p => string.Equals(p.RuleId, rule, StringComparison.OrdinalIgnoreCase) &&
                                                      (p.BootUtc - boot).Duration() < SameBoot && p.MinutesSinceBoot < EarlyMinutes &&
                                                      p.TimeUtc > rearmed);

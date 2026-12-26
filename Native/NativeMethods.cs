@@ -120,6 +120,45 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool CancelSynchronousIo(IntPtr hThread);
 
+    /// <summary>
+    /// EVENT_TRACE_PROPERTIES of evntrace.h with its WNODE_HEADER written out, as ControlTrace fills it for a query. Two names follow it
+    /// in the buffer, at the offsets the last two members give.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct EVENT_TRACE_PROPERTIES
+    {
+        public uint WnodeBufferSize;
+        public uint WnodeProviderId;
+        public ulong WnodeHistoricalContext;
+        public long WnodeTimeStamp;
+        public Guid WnodeGuid;
+        public uint WnodeClientContext;
+        public uint WnodeFlags;
+        public uint BufferSize;
+        public uint MinimumBuffers;
+        public uint MaximumBuffers;
+        public uint MaximumFileSize;
+        public uint LogFileMode;
+        public uint FlushTimer;
+        public uint EnableFlags;
+        public int AgeLimit;
+        public uint NumberOfBuffers;
+        public uint FreeBuffers;
+        public uint EventsLost;
+        public uint BuffersWritten;
+        public uint LogBuffersLost;
+        public uint RealTimeBuffersLost;
+        public IntPtr LoggerThreadId;
+        public uint LogFileNameOffset;
+        public uint LoggerNameOffset;
+    }
+
+    public const uint EVENT_TRACE_CONTROL_QUERY = 0;
+
+    /// <summary>Returns the Win32 error itself, 0 when it worked.</summary>
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint ControlTraceW(ulong traceHandle, string instanceName, IntPtr properties, uint controlCode);
+
     public const uint TOKEN_QUERY = 0x0008;
     public const int TokenUser = 1;
 

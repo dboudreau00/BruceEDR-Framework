@@ -23,6 +23,20 @@ public static class SetupChoices
     public const string Corrected = "bruce.config.json had a mistake in it when this page read it, and was corrected since. " +
                                     "Press Reload, then make your change again.";
 
+    /// <summary>The same on the set-up page, which has read the file again by then.</summary>
+    public const string CorrectedHere = "bruce.config.json had a mistake in it when this page read it, and was corrected since. " +
+                                        "The page shows it as it is now. Check your choices, the trusted publishers too, then try again.";
+
+    /// <summary>
+    /// Whether a setting name that was mistyped when a page read the file is gone from it. The page shows the default for that setting
+    /// (an empty watchlist for "entris"), so saving it would write over the correction. While the typo is still there nothing is lost.
+    /// </summary>
+    public static bool NameCorrected(IReadOnlyList<string> whenRead, IReadOnlyList<string> inFile)
+    {
+        var now = inFile.GroupBy(n => n, StringComparer.Ordinal).ToDictionary(n => n.Key, n => n.Count(), StringComparer.Ordinal);
+        return whenRead.GroupBy(n => n, StringComparer.Ordinal).Any(n => now.GetValueOrDefault(n.Key) < n.Count());
+    }
+
     /// <summary>
     /// Why the Settings page must not write what it shows, or null. A page that read a mistyped value shows what replaced it
     /// (<paramref name="readWithMistake"/>), and one that read "monitor" would turn enforcement off again on a PC where the file was

@@ -588,7 +588,8 @@ public static class ApiReports
         string v = value ?? "";
         if (v.Length == 0) return v;
 
-        if (IsCookieHeader(name)) return RedactCookie(v);
+        if (IsCookieHeader(name))
+            return RedactCookie(v, RedactionPlaceholder, string.Equals(name, "Set-Cookie", StringComparison.OrdinalIgnoreCase));
         // These carry addresses, and an address carries OAuth codes, tokens and signatures whatever the header is called.
         if (name?.ToLowerInvariant() is "location" or "content-location" or "referer" or "refresh") return RedactUrl(v);
         if (string.Equals(name, "Link", StringComparison.OrdinalIgnoreCase)) return RedactUrlsIn(v);
@@ -610,23 +611,84 @@ public static class ApiReports
 
     // Cookie:      a=1; b=2          -> a=[redacted]; b=[redacted]
     // Set-Cookie:  a=1; Path=/; Secure -> a=[redacted]; Path=/; Secure
-    private static string RedactCookie(string value)
+    /// <summary>
+    /// Each cookie's name with <paramref name="placeholder"/> for its value, so a re-imported export still says which cookies
+    /// a request needs. A value that is only {{variables}} holds no secret and is kept. Whatever cannot be told apart from a value
+    /// is replaced whole: text without "=", a name that is not a cookie name, and everything after a quote that is not closed
+    /// where a value ends (a ";" inside quotes must not turn part of a value into a name).
+    /// </summary>
+    /// <param name="setCookie">
+    /// A response's Set-Cookie, whose attributes (Path, Secure, ...) are kept after the first part. An attribute ends at the next
+    /// ";" whatever its quotes; one whose quotes do not pair, and every value after it, is replaced.
+    /// </param>
+    internal static string RedactCookie(string value, string placeholder, bool setCookie)
     {
-        string[] parts = value.Split(';');
-        var sb = new StringBuilder();
-        for (int i = 0; i < parts.Length; i++)
+        var parts = new List<string>();
+        bool unclear = false;   // an attribute with a stray quote was passed: what reads as an attribute after it may be a value
+        for (int start = 0, end; start < value.Length; start = end + 1)
         {
-            string part = parts[i];
-            string trimmed = part.Trim();
-            if (i > 0) sb.Append("; ");
+            end = start;
+            while (end < value.Length && value[end] is not (';' or '=')) end++;
+            string name = value[start..end].Trim();
+            bool first = parts.Count == 0;
+            bool attribute = setCookie && !first && IsCookieAttribute(name);
+            if (end == value.Length || value[end] == ';')
+            {
+                if (name.Length > 0) parts.Add(attribute || VariablesOnly.IsMatch(name) ? name : placeholder);
+                continue;
+            }
 
-            int eq = trimmed.IndexOf('=');
-            bool isAttribute = i > 0 && IsCookieAttribute(eq >= 0 ? trimmed[..eq] : trimmed);
-            if (eq > 0 && !isAttribute) sb.Append(trimmed[..eq]).Append('=').Append(RedactionPlaceholder);
-            else sb.Append(trimmed);
+            int from = end + 1;
+            if (attribute)
+            {
+                int semicolon = value.IndexOf(';', from);
+                end = semicolon < 0 ? value.Length : semicolon;
+                string setting = value[from..end].Trim();
+                unclear |= !QuotesPair(setting);
+                parts.Add(name + "=" + (unclear ? placeholder : setting));
+                continue;
+            }
+
+            end = CookieValueEnd(value, from);
+            string held = value[from..end].Trim();
+            if (!CookieName.IsMatch(name) && !VariablesOnly.IsMatch(name)) parts.Add(placeholder);
+            else if (VariablesOnly.IsMatch(held)) parts.Add(name + "=" + held);
+            // "dG9rZW4=" without a name reads as a name with nothing in it: a request's cookie like that is not shown.
+            else if (held.Trim('=').Length == 0) parts.Add(setCookie && first ? name + "=" : placeholder);
+            else parts.Add(name + "=" + placeholder);
         }
-        return sb.ToString();
+        return string.Join("; ", parts);
     }
+
+    /// <summary>No quote, or one at each end.</summary>
+    private static bool QuotesPair(string text)
+    {
+        int quotes = text.Count(c => c == '"');
+        return quotes == 0 || quotes == 2 && text.StartsWith('"') && text.EndsWith('"');
+    }
+
+    /// <summary>Where the value that starts at <paramref name="from"/> ends: the next ";", or the end of the text when its quotes do not add up.</summary>
+    private static int CookieValueEnd(string text, int from)
+    {
+        int i = from;
+        while (i < text.Length && text[i] == ' ') i++;
+        if (i < text.Length && text[i] == '"')
+        {
+            for (i++; i < text.Length && text[i] != '"'; i++)
+                if (text[i] == '\\') i++;
+            if (i >= text.Length) return text.Length;
+            for (i++; i < text.Length && text[i] == ' '; i++) { }
+            return i >= text.Length || text[i] == ';' ? i : text.Length;
+        }
+        int semicolon = text.IndexOf(';', from);
+        int end = semicolon < 0 ? text.Length : semicolon;
+        return text.AsSpan(from, end - from).Contains('"') ? text.Length : end;
+    }
+
+    private static readonly Regex CookieName = new(@"^[A-Za-z0-9!#$%&'*+\-.^_`|~\[\]]+$", RegexOptions.CultureInvariant);
+
+    private static readonly Regex VariablesOnly = new(@"^(?:(\{\{[A-Za-z0-9_.$ -]+\}\})+|""(\{\{[A-Za-z0-9_.$ -]+\}\})+"")$",
+        RegexOptions.CultureInvariant);
 
     private static bool IsCookieAttribute(string name) => name.Trim().ToLowerInvariant() switch
     {

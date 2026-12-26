@@ -42,7 +42,7 @@ public sealed class GuiConfigMistakeTests : IDisposable
 
     [Theory]
     [InlineData("\"enforce\"", "\"enforse\"", "'response.mode' is 'enforse'")]
-    [InlineData("\"Mode\": \"enforce\"", "\"Mdoe\": \"enforce\"", "unknown setting")]
+    [InlineData("\"udp\"", "\"tsl\"", "'telemetry.syslog.protocol' is 'tsl'")]
     public void Allow_and_an_exception_leave_a_mistyped_setting_as_it_was_typed_and_name_it(string right, string wrong, string named)
     {
         string before = Mistype(right, wrong);
@@ -127,10 +127,17 @@ public sealed class GuiConfigMistakeTests : IDisposable
     [InlineData("mod")]
     [InlineData("modes")]
     [InlineData("quarantineVualtPth")]
-    public void A_slip_in_a_settings_name_still_refuses_the_save(string name)
+    public void A_slip_in_a_settings_name_is_kept_by_a_save_which_says_that_it_has_no_effect(string name)
     {
-        Mistype("\"Mode\": \"enforce\"", "\"" + name + "\": \"enforce\"");
-        Assert.Contains(name, Assert.Throws<InvalidOperationException>(() => ConfigLoader.LoadToEdit(_config)).Message);
+        string before = Mistype("\"Mode\": \"enforce\"", "\"" + name + "\": \"enforce\"");
+        var added = ExceptionFile.Add(_config, Exception, AdminOnly, "agent.exe");
+        Assert.True(added.Ok);
+        Assert.Contains("probably a typo and has no effect", added.Message);
+        Assert.Contains(name, added.Message);
+        string after = File.ReadAllText(_config);
+        Assert.Contains("\"" + name + "\": \"enforce\"", after);
+        Assert.NotEqual(before, after);
+        Assert.Equal(ResponseModes.Monitor, ConfigLoader.Load(_config).Response.Mode);      // as before the save: the name does nothing
     }
 
     [Fact]
@@ -162,6 +169,81 @@ public sealed class GuiConfigMistakeTests : IDisposable
         Assert.Equal(files, Directory.GetFiles(_dir).Length);       // and no backup of nothing
     }
 
+    [Fact]
+    public void A_page_that_read_a_mistyped_name_does_not_write_over_its_correction()
+    {
+        const string typo = """{ "watchlist": { "entris": [ { "value": "badtool", "action": "warn" } ] }, "detection": { "kernelBlockng": true } }""";
+        IReadOnlyList<string> Names(string text) { File.WriteAllText(_config, text); return ConfigLoader.LoadToEdit(_config).MistypedNames; }
+        var read = Names(typo);
+        Assert.Equal(new[] { "watchlist.entris", "detection.kernelBlockng" }, read.OrderByDescending(n => n));
+        Assert.False(SetupChoices.NameCorrected(read, Names(typo)));                          // still there: nothing is lost by a save
+        Assert.True(SetupChoices.NameCorrected(read, Names(typo.Replace("entris", "entries"))));
+        Assert.True(SetupChoices.NameCorrected(read, Names(typo.Replace("kernelBlockng", "kernelBlocking"))));
+        Assert.False(SetupChoices.NameCorrected(Names("{}"), Names(typo)));
+
+        // Entries that only moved are no correction; one of two that was corrected is.
+        const string two = """{ "watchlist": { "entries": [ { "value": "a", "actoin": "warn" }, { "value": "b", "actoin": "warn" } ] } }""";
+        read = Names(two);
+        Assert.False(SetupChoices.NameCorrected(read, Names(two.Replace("[ {", "[ { \"value\": \"new\", \"action\": \"warn\" }, {"))));
+        Assert.True(SetupChoices.NameCorrected(read, Names(two.Replace("\"b\", \"actoin\"", "\"b\", \"action\""))));
+
+        // After a page's own save the names are the ones left in the file: taking a row with a typo out blocks no later save.
+        File.WriteAllText(_config, two);
+        var cfg = ConfigLoader.LoadToEdit(_config);
+        cfg.Watchlist.Entries = cfg.Watchlist.Entries.Take(1).ToArray();
+        ConfigLoader.Save(cfg, _config);
+        Assert.Equal(new[] { "watchlist.entries.actoin" }, cfg.MistypedNames);
+        Assert.Equal(cfg.MistypedNames, ConfigLoader.Load(_config).MistypedNames);
+
+        // The three pages that write what they showed before ask this first; the Scout page compares its whole section instead.
+        foreach (string page in new[] { "SettingsViewModel.cs", "WatchlistViewModel.cs", "SetupViewModel.cs" })
+        {
+            string source = File.ReadAllText(TeachingFixtures.RepoFile("gui", "BruceEDR.Gui", "ViewModels", page));
+            Assert.Contains("_mistypedNames = c.MistypedNames;", source);
+            int asked = source.IndexOf("SetupChoices.NameCorrected(_mistypedNames, onDisk.MistypedNames)", StringComparison.Ordinal);
+            Assert.InRange(asked, 0, source.IndexOf("ConfigLoader.Save(onDisk", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void The_scan_switches_write_only_what_was_switched_on_the_page()
+    {
+        var read = new ScanSwitches(false, true, true, 30);                                    // "secondOpnion" in the file: shown as off
+        var scan = new ScanConfig { SecondOpinion = SecondOpinionModes.OnVerdict, UseAmsi = true, UseDefender = true, DetectedScore = 45 };
+        (read with { UseAmsi = false }).ApplyTo(scan, read);
+        Assert.Equal((SecondOpinionModes.OnVerdict, false, true, 45), (scan.SecondOpinion, scan.UseAmsi, scan.UseDefender, scan.DetectedScore));
+        read.ApplyTo(scan, null);
+        Assert.Equal((SecondOpinionModes.Off, true, true, 30), (scan.SecondOpinion, scan.UseAmsi, scan.UseDefender, scan.DetectedScore));
+    }
+
+    [Fact]
+    public void Allow_an_exception_and_set_up_again_keep_comments_and_unknown_settings()
+    {
+        File.WriteAllText(_config, """
+            {
+              // ours
+              "_owner": "desk 4",
+              "response": { "mode": "enforce" /* since March */ },
+              "watchlist": { "entries": [
+                { "match": "name", "value": "badtool", "action": "warn", "ref": 7 } // seen twice
+              ] }
+            }
+            """);
+        Assert.True(ProgramAllow.Write(_config, "agent.exe",
+            ProgramAllow.Plan(Agent, "agent.exe", new GuiAllowTests.FakeFacts(), new DateTime(2026, 12, 24))).Ok);
+        string note = "not called";
+        Assert.True(ExceptionFile.Add(_config, Exception, AdminOnly, "agent.exe", n => note = n).Ok);
+        Assert.Equal("", note);
+        Assert.True(ExceptionFile.Remove(_config, Exception));
+        Assert.Equal("", SetupReset.Run(_config, clearTrustMarks: true).SaveNote);
+
+        string text = File.ReadAllText(_config);
+        foreach (string kept in new[] { "// ours", "\"_owner\": \"desk 4\"", "/* since March */", "\"ref\": 7", "// seen twice" })
+            Assert.Contains(kept, text);
+        Assert.Equal(ResponseModes.Monitor, ConfigLoader.Load(_config).Response.Mode);
+        Assert.Equal("badtool", Assert.Single(ConfigLoader.Load(_config).Watchlist.Entries).Value);
+    }
+
     [Theory]
     [InlineData(true, false, false, true, true)]        // read "enforse" as monitor; the file is corrected to enforce
     [InlineData(true, false, false, false, true)]
@@ -182,6 +264,10 @@ public sealed class GuiConfigMistakeTests : IDisposable
         Assert.All(writers, w => Assert.True(
             Regex.Matches(w.Text, @"ConfigLoader\.Save\(").Count
             == Regex.Matches(w.Text, @"ConfigLoader\.LoadToEdit\(|EditProblem\(onDisk").Count, w.Name));
+
+        // And each one tells the person what the save could not keep, or found.
+        Assert.All(writers, w => Assert.True(
+            Regex.Matches(w.Text, @"ConfigLoader\.Save\(").Count <= Regex.Matches(w.Text, @"onDisk\.SaveNote").Count, w.Name));
 
         // The two editors that need the window: set-up writes only what was chosen there, Settings asks whether what it shows still holds.
         Assert.Contains("if (Enforce != _loadedEnforce) onDisk.Response.Mode", writers.Single(w => w.Name == "SetupViewModel.cs").Text);

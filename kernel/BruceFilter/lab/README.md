@@ -87,9 +87,13 @@ stays installed until `uninstall -RemoveAgent`.
 
 ## Results so far
 
-**The 3.11.4 driver passes every row** on Windows 11 Pro 22H2 (22621): 54 passed (four of them known
+Rows 56 and 57 are newer than these runs, and so is what they test; until a run is written down here, they
+have only passed the dry run without a driver.
+
+**The 3.11.4 driver passes every row there was then** on Windows 11 Pro 22H2 (22621): 54 passed (four of them known
 limits or by design), 0 failed, 0 skipped, 3 observed (rows 27, 30 and 31). It did so once without and
-twice under Driver Verifier, each of those straight after a restart, and unloaded clean afterwards.
+twice under Driver Verifier, each of those straight after a restart, and unloaded clean afterwards. The unload and
+detach checks were rows 56 and 57 then.
 
 One run in between failed row 12, an open by file id that was let through. That was the lab's doing:
 row 23's hard link outside the store led to the same file. When Windows has the file open under no name
@@ -100,7 +104,7 @@ README names the limit.
 The drivers of 3.11.1 and 3.11.2 ended with 45 passed, 2 failed and 4 observed. Row 43 failed because the
 start of the trusted copy was refused, which it had been since 3.4.3. Row 41 failed because the lab also
 counted a handle report that had nothing to do with the open. The unload and detach checks were rows
-50 and 51 then and are rows 56 and 57 now.
+50 and 51 then and are rows 58 and 59 now.
 
 The rest of this section is about the 3.4.0 driver and the runs before it.
 
@@ -222,7 +226,7 @@ the probes are not. Their reports are `process` (a process handle) and `thread` 
 | 48 | the trusted copy writes into it | allowed | | an image trusted for the same stores keeps every right |
 | 49 | writes into it with blocking off | allowed | | the guard acts only while blocking is on |
 
-Rows 50 to 54 test that a refusal comes before any damage, and that ordinary work is left alone:
+Rows 50 to 54, 56 and 57 test that a refusal comes before any damage, and that ordinary work is left alone:
 
 | # | Scenario | Expected | Report | What it exercises |
 |---|----------|----------|--------|-------------------|
@@ -232,19 +236,21 @@ Rows 50 to 54 test that a refusal comes before any damage, and that ordinary wor
 | 53 | replaces `near.txt` through its 8.3 path (`CREATE_ALWAYS`) | allowed | | the alias expands to a name that is not guarded (needs 8.3 names) |
 | 54 | renames an empty folder called `BruceLab` elsewhere | allowed | | the driver looks for `Secret Store` inside and does not find it (row 19 is the folder that has it) |
 | 55 | starts the trusted copy, opens it again by its process id and writes into it | refused | process | only the two handles of the start itself stay whole; the starter's next handle is stripped like anyone's |
+| 56 | opens the file by id without the traverse right, or makes it if it is missing (`FILE_OPEN_IF`) | refused | open | the open of row 29 with a disposition that can make a file: refused in pre-create, because `FltCancelFileOpen` would leave the new file. A `reopen` report means that it went through to the recheck |
+| 57 | makes `planted3.txt` in the store, below the folder above it opened by its id (`FILE_CREATE`) | refused, and the file is not there | any | a new file under a path nobody has said. The row fails if the file is there afterwards, whatever the probe was told |
 
 Two more rows follow the scenarios, run as SYSTEM while blocking is on:
 
 | # | Check | Expected | What it exercises |
 |---|-------|----------|-------------------|
-| 56 | `FilterUnload` (what `fltmc unload` calls) | refused, 0x801F0010 | the unload callback refuses a non-mandatory unload |
-| 57 | `FilterDetach` on the system volume (what `fltmc detach` calls) | refused, 0x801F0010 | the instance-teardown callback refuses a manual detach |
+| 58 | `FilterUnload` (what `fltmc unload` calls) | refused, 0x801F0010 | the unload callback refuses a non-mandatory unload |
+| 59 | `FilterDetach` on the system volume (what `fltmc detach` calls) | refused, 0x801F0010 | the instance-teardown callback refuses a manual detach |
 
 Neither is ever allowed to succeed in a run: that would remove the filter mid-run, and the row
 fails. A mandatory unload (`sc stop BruceFilter`) cannot be refused and is not tried.
 
 Scenarios whose set-up could not be made show SKIP: no 8.3 names on the volume (11, 27, 28, 53), no symlink privilege (10, 33), no junction (9, 32, 34, 37), a traverse
-deny that does not stop a token without the privilege (29 to 31, 50, 51), no SMB loopback (40, 41), no shadow
+deny that does not stop a token without the privilege (29 to 31, 50, 51, 56), no SMB loopback (40, 41), no shadow
 copy (38, 39), no trusted copy held (45 to 49). The `observed` rows are recorded in the report, not judged; their output says what
 the OS did.
 
@@ -262,7 +268,7 @@ The open itself is allowed: the file's own ACL is all it needs. The row sets exa
 
 - the folder above the store (`...\BruceLab`) gets an ACE denying `FILE_TRAVERSE` to Everyone (only
   a token without `SeChangeNotifyPrivilege`, "bypass traverse checking", is ever checked for it;
-  every ordinary token has the privilege, so every other row but 50 and 51 is unaffected);
+  every ordinary token has the privilege, so every other row but 50, 51 and 56 is unaffected);
 - the probe runs with a copy of the harness's own token from which that one privilege was removed
   (`CreateRestrictedToken`, `CreateProcessAsUser`);
 - before the driver is armed, the harness opens the secret by path with that token and requires

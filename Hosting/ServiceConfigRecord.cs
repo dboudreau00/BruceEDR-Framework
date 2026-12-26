@@ -15,14 +15,38 @@ internal sealed class ServiceMachine
     /// <summary>Runs sc, schtasks or taskkill: the exit code and what it printed. Null runs the real one.</summary>
     public Func<string, string[], (int Code, string Output)>? Tool { get; init; }
 
-    /// <summary>The command line a service is registered with, or null when there is no such service or it cannot be read.</summary>
+    /// <summary>
+    /// True for a service that is deleted and stays in the list only until every program that has it open lets go. It still answers, as
+    /// stopped, but it says nothing any more about what its owner had.
+    /// </summary>
+    public Func<string, bool> Deleted { get; init; } = MarkedForDeletion;
+
+    /// <summary>The state of the watchdog task.</summary>
+    public Func<string, DoctorTaskState> TaskState { get; init; } = name => new WindowsDoctorSystem().ScheduledTask(name);
+
+    /// <summary>The kind of BruceEDR process that runs the engine now, or null for none.</summary>
+    public Func<Core.EngineHolder?> Engine { get; init; } = () => new WindowsDoctorSystem().EngineHolder;
+
+    /// <summary>The command line a service is registered with, or null when there is no such service, it is deleted or it cannot be read.</summary>
     public Func<string, string?> CommandLine { get; init; } = Registered;
+
+    /// <summary>The start type of a service in the word sc.exe takes for it; "auto", what an install sets, when it cannot be read.</summary>
+    public Func<string, string> StartType { get; init; } = RegisteredStart;
+
+    /// <summary>The folder of this program. A service registered on a program in another one is not the package's own.</summary>
+    public string ProgramFolder { get; init; } = AppContext.BaseDirectory;
+
+    /// <summary>Who besides administrators can change a program or what is above it, or null for nobody.</summary>
+    public Func<string, string?> WriteRisk { get; init; } = Driver.KernelPolicy.WriteRiskOfNearest;
 
     /// <summary>Where the installer's notes are kept, for the minutes between a removal and the install after it.</summary>
     public ICompanionServiceMemory Memory { get; init; } = new RegistryServiceMemory();
 
     /// <summary>Where the watchdog task's definition is written for schtasks to read. Null is the program's own folder.</summary>
     public string? DefinitionFolder { get; init; }
+
+    /// <summary>Waits until no other process runs a program, for the time given at most, and says what it waited for, or null when there was none.</summary>
+    public Func<string, TimeSpan, string?> AwaitExit { get; init; } = OthersEnded;
 
     /// <summary>How long an install waits for a service that is still being removed. Tests shorten it.</summary>
     public TimeSpan DeleteWait { get; init; } = TimeSpan.FromSeconds(60);
@@ -32,15 +56,68 @@ internal sealed class ServiceMachine
 
     public static ServiceMachine Current => Test.Value ?? new ServiceMachine();
 
+    /// <summary>
+    /// Windows reports a service as stopped while its process is still ending, and that process holds its program file: an uninstaller that
+    /// deletes the file right then has to leave it until the next restart.
+    /// </summary>
+    internal static string? OthersEnded(string program, TimeSpan limit)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var waitedFor = new List<int>();
+        bool ended = true;
+        foreach (var p in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(program)))
+        {
+            using (p)
+            {
+                try
+                {
+                    if (p.Id == Environment.ProcessId || p.HasExited) continue;
+                    string? image = null;
+                    try { image = p.MainModule?.FileName; }
+                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }    // ending: it may be ours, so wait
+                    if (image is not null && !string.Equals(image, program, StringComparison.OrdinalIgnoreCase)) continue;
+                    waitedFor.Add(p.Id);
+                    var left = limit - clock.Elapsed;
+                    ended &= p.WaitForExit(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }        // it has ended, or cannot be waited for
+            }
+        }
+        if (waitedFor.Count == 0) return null;
+        string who = $"{Path.GetFileName(program)} (process {string.Join(", ", waitedFor)})";
+        return ended ? $"Waited {clock.ElapsedMilliseconds} ms for {who} to end."
+                     : $"{who} still runs after {limit.TotalSeconds:0} s; Windows may keep its file until the next restart.";
+    }
+
     /// <summary>Read from the registry and not from <c>sc qc</c>, whose output loses letters of a path that the console's code page does not have.</summary>
     private static string? Registered(string service)
     {
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + service);
-            return key?.GetValue("ImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            return key?.GetValue("DeleteFlag") is 1 ? null : key?.GetValue("ImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
         }
         catch { return null; }
+    }
+
+    private static bool MarkedForDeletion(string service)
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + service);
+            return key?.GetValue("DeleteFlag") is 1;
+        }
+        catch { return false; }
+    }
+
+    private static string RegisteredStart(string service)
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + service);
+            return key?.GetValue("Start") switch { 3 => "demand", 4 => "disabled", _ => key?.GetValue("DelayedAutostart") is 1 ? "delayed-auto" : "auto" };
+        }
+        catch { return "auto"; }
     }
 }
 
@@ -95,7 +172,8 @@ internal static class ServiceConfigRecord
     /// (<paramref name="beside"/>), which is what a plain install uses anyway. With no service (<paramref name="commandLine"/> is null) the
     /// note of an earlier removal stays: a cancelled repair runs a second one, and the install that follows still needs it.
     /// </summary>
-    public static void Remember(ICompanionServiceMemory memory, string service, string? commandLine, string beside, DateTime utcNow, TextWriter output)
+    public static void Remember(ICompanionServiceMemory memory, string service, string? commandLine, string beside, DateTime utcNow, TextWriter output,
+        string program = "BruceEDR.exe")
     {
         if (commandLine is null) return;
         if (ConfigOf(commandLine) is not { } config || Same(config, beside)) { Forget(memory, service, output); return; }
@@ -107,7 +185,7 @@ internal static class ServiceConfigRecord
         catch (Exception ex)
         {
             output.WriteLine($"The config of the service '{service}' could not be noted ({ex.Message}). To put the service back on it afterwards: " +
-                             $"BruceEDR.exe --install --config \"{config}\"");
+                             $"{program} --install --config \"{config}\"");
         }
     }
 
@@ -123,7 +201,7 @@ internal static class ServiceConfigRecord
     /// with (<paramref name="commandLine"/>) when there is a service, and after the installer's removal the one it noted. The note is dropped.
     /// </summary>
     public static string? Choose(ICompanionServiceMemory memory, string service, string? commandLine, bool afterUpgrade, string beside, DateTime utcNow,
-        Func<string, string?> trustProblem, TextWriter output)
+        Func<string, string?> trustProblem, TextWriter output, string program = "BruceEDR.exe")
     {
         string? config = ConfigOf(commandLine);
         if (commandLine is null && afterUpgrade)
@@ -140,10 +218,10 @@ internal static class ServiceConfigRecord
         if (Problem(config, trustProblem) is { } why)
         {
             output.WriteLine($"The service '{service}' had the config {config}, which is not used: {why}. It is set up on {beside} instead. " +
-                             $"Once that is put right: BruceEDR.exe --install --config \"{config}\"");
+                             $"Once that is put right: {program} --install --config \"{config}\"");
             return null;
         }
-        output.WriteLine($"The service '{service}' keeps its config {config}. For another one: BruceEDR.exe --install --config <path>.");
+        output.WriteLine($"The service '{service}' keeps its config {config}. For another one: {program} --install --config <path>.");
         return config;
     }
 

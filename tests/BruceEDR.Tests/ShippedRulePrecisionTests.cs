@@ -162,6 +162,124 @@ public sealed class ShippedRulePrecisionTests
         Reported("builtin-exfil-chain", ("a dropped program doing the same", Attachments(Dropped())));
     }
 
+    [Fact]
+    public void The_staging_rules_leave_out_programs_and_not_their_names()
+    {
+        const string bulk = "bulk-document-copy-to-staging", staged = "archive-staged-in-temp";
+        Sim Writes3(Sim s, string file) { s.File(P, Temp + file, "create"); return s; }
+        Sim Doc(Sim s) => Writes3(s, @"x\report.docx");
+        Sim Zip(Sim s) => Writes3(s, @"x\data.xz");   // the built-in check does not know this extension, so the rule stands alone
+        Sim PerUser(string image, string publisher) => Live(Path.GetFileName(image), image, SignedUser(publisher, image), "x");
+        const string office = @"C:\Program Files\Microsoft Office\root\Office16\", local = Alex + @"\AppData\Local\";
+
+        Quiet(bulk, ("Word", Doc(Installed(office + "WINWORD.EXE", "Microsoft Corporation"))),
+            ("Word whose signature could not be read", Doc(Live("WINWORD.EXE", office + "WINWORD.EXE", Unsigned(true, office + "WINWORD.EXE"), "x"))),
+            ("Office on another drive", Doc(PerUser(@"D:\Office\EXCEL.EXE", "Microsoft Corporation"))),
+            ("Chrome for one user", Doc(PerUser(local + @"Google\Chrome\Application\chrome.exe", "Google LLC"))),
+            ("the print spooler", Doc(Ms("spoolsv.exe", "spoolsv.exe"))), ("msiexec", Doc(Ms("msiexec.exe", "msiexec.exe /V"))),
+            ("Notepad", Doc(Ms("notepad.exe", "notepad.exe"))));
+        Reported(bulk, ("winword.exe in Temp", Doc(Dropped("winword.exe"))), ("chrome.exe in Temp", Doc(Dropped("chrome.exe"))),
+            ("spoolsv.exe in Temp", Doc(Dropped("spoolsv.exe"))), ("any other program", Doc(Dropped())));
+
+        Quiet(staged, ("msiexec", Zip(Ms("msiexec.exe", "msiexec.exe /V"))), ("a signed setup.exe", Zip(PerUser(Alex + @"\Downloads\setup.exe", "Vendor Ltd"))),
+            ("Chrome for one user", Zip(PerUser(local + @"Google\Chrome\Application\chrome.exe", "Google LLC"))),
+            ("a backup client", Zip(Installed(@"C:\Program Files\Vendor\backup.exe", "Vendor Ltd"))));
+        Reported(staged, ("msiexec.exe in Temp", Zip(Dropped("msiexec.exe"))), ("setup.exe nobody signed", Zip(Dropped("setup.exe"))));
+
+        // An unsigned installer that unpacks cabinets counts as before: the rule and the built-in check are one observation.
+        var setup = Dropped("setup.exe");
+        for (int i = 0; i < 4; i++) setup.File(P, Temp + $@"is-1.tmp\data{i}.cab", "create");
+        Assert.Equal(30, setup.Score(P));
+        BelowWarn(("an unsigned setup.exe", setup));
+    }
+
+    // ------------------------------------------------------------------ a browser started for remote control
+
+    [Fact]
+    public void A_browser_opened_for_remote_control_on_the_real_profile_counts_and_test_tools_do_not()
+    {
+        const string any = "browser-debugging-on-real-profile", user = "browser-debugging-from-user-folder";
+        const string chrome = @"C:\Program Files\Google\Chrome\Application\chrome.exe", exe = "\"" + chrome + "\" ", local = Alex + @"\AppData\Local\";
+        const string port = "--remote-debugging-port=9222", real = local + @"Google\Chrome\User Data", node = Alex + @"\AppData\Roaming\nvm\v20\node.exe";
+        Sim From(string parent, ImageStanding standing, string args, string name = "chrome.exe", string image = chrome)
+        {
+            var s = new Sim(Neutral);
+            s.StartLive(900, 800, Path.GetFileName(parent), parent, standing, "x");
+            s.StartLive(P, 900, name, image, SignedAdmin("Google LLC", image), exe + args);
+            return s;
+        }
+        ImageStanding Ok(string p) => SignedAdmin("Vendor Ltd", p);
+        Sim Tool(string parent, string args) => From(parent, Unsigned(false, parent), args);
+        const string driver = Alex + @"\work\node_modules\bin\chromedriver.exe", drop = Temp + "x.exe", cypress = local + @"Cypress\Cache\13.0\Cypress\Cypress.exe";
+        const string explorer = @"C:\Windows\explorer.exe", code = local + @"Programs\Microsoft VS Code\Code.exe", cmd = Sys + "cmd.exe";
+
+        var quiet = new (string What, Sim S)[]
+        {
+            ("Selenium", Tool(driver, port + $" --user-data-dir=\"{Temp}scoped_dir123_456\"")),
+            ("Playwright", Tool(node, $"--remote-debugging-pipe --user-data-dir={Temp}playwright_chromiumdev_profile-a1")),
+            ("Puppeteer", Tool(node, $"--remote-debugging-port=0 --load-extension={Alex}\\ext --user-data-dir={Temp}puppeteer_dev_chrome_profile-a1")),
+            ("Cypress", Tool(cypress, $"--load-extension=C:\\e \"--user-data-dir={Alex}\\AppData\\Roaming\\Cypress\\cy\\production\\browsers\\chrome-stable\\interactive\" {port}")),
+            ("VS Code", From(code, SignedUser("Microsoft Corporation", code), $"{port} --user-data-dir={Alex}\\AppData\\Roaming\\Code\\User\\workspaceStorage\\a\\ms-vscode.js-debug\\.profile")),
+            ("VS Code on the real profile", From(code, SignedUser("Microsoft Corporation", code), port)),
+            ("Visual Studio", From(@"C:\Program Files\Microsoft Visual Studio\devenv.exe", Ok(@"C:\Program Files\Microsoft Visual Studio\devenv.exe"), $"{port} --user-data-dir=\"{local}Microsoft\\VisualStudio\\17.0_a\\WebTools\\x\"")),
+            ("a shortcut", From(explorer, SignedAdmin("Microsoft Windows", explorer), port)),
+            ("the browser itself", From(chrome, Ok(chrome), port)),
+            ("a child of the browser", Tool(drop, "--type=renderer " + port)),
+            ("an ordinary start", Tool(drop, "https://example.com/?q=--remote-debugging-port")),
+            // Seen with Chrome 159: headless without a profile makes Temp\HeadlessChrome<number>, whatever the switch says and also when the
+            // profile named is empty, and never opens the person's own.
+            ("headless", Tool(drop, port + " --headless=new about:blank")), ("headless first", Tool(drop, "--headless " + port)), ("headless last", Tool(drop, port + " --headless")),
+            ("headless=true", Tool(drop, port + " --headless=true")), ("headless=\"new\"", Tool(drop, port + " --headless=\"new\" about:blank")), ("quoted headless", Tool(drop, port + " \"--headless=new\"")),
+            ("headless with an empty profile", Tool(drop, port + " --headless --user-data-dir= about:blank")),
+            ("a profile with a space", Tool(drop, port + " --user-data-dir=\"C:\\a b\\p\"")), ("a profile quoted whole", Tool(drop, port + " \"--user-data-dir=C:\\a b\\p\" https://a.example//x/../y")),
+            ("a short Temp path", Tool(drop, port + @" --user-data-dir=C:\Users\ALEXAN~1\AppData\Local\Temp\scoped_dir1")), ("a profile with slashes", Tool(drop, port + " --user-data-dir=C:/tmp/p")),
+            ("a profile below the root", Tool(drop, port + " --user-data-dir=/tmp/p")),
+            ("an address like a switch", Tool(drop, "https://example.com/remote-debugging-port=1")),
+        };
+        foreach (string rule in new[] { any, user }) Quiet(rule, quiet);
+
+        // Something to add to other evidence.
+        foreach (var (what, sim) in new[] { ("a terminal", Tool(cmd, port)), ("node for one user", Tool(node, port)),
+                                            ("a driver told to use the real profile, installed", From(@"C:\Tools\d.exe", Unsigned(false, @"C:\Tools\d.exe"), $"{port} --user-data-dir=\"{real}\"")) })
+        {
+            Assert.True(Points(sim, any) == 25 && Points(sim, user) == 0, what + ": " + Told(sim));
+            Assert.DoesNotContain(sim.Verdicts, v => v.Snapshot.Pid == P);
+        }
+
+        // A warning.
+        foreach (var (what, sim) in new[] { ("no profile named", Tool(drop, port)), ("a pipe", Tool(drop, "--remote-debugging-pipe")),
+            // Chrome on Windows takes a switch with one dash or a slash too, an empty profile is no profile, and what an address or a quoted word says is no switch.
+            ("one dash", Tool(drop, "-remote-debugging-port=9222")), ("a slash", Tool(drop, "/remote-debugging-port=9222")), ("an empty profile", Tool(drop, port + " --user-data-dir=")),
+            ("an empty quoted profile", Tool(drop, port + " --user-data-dir=\"\"")), ("a profile in an address", Tool(drop, port + " https://a.example/#--user-data-dir=C:\\x")),
+            ("headless after the switches end", Tool(drop, port + " -- --headless")), ("headless inside a quoted word", Tool(drop, port + " --user-agent=\"a --headless b\"")),
+            ("the end of the switches in quotes", Tool(drop, port + " \"--\" --headless")), ("all one argument", Tool(drop, port + " --single-argument --headless")),
+            ("an escaped quote", Tool(drop, port + " --user-agent=\"a\\\" --headless b\"")), ("a child's switch in a quoted word", Tool(drop, port + " --user-agent=\"--type=a\"")),
+            ("a child's switch after the end", Tool(drop, port + " -- --type=a")), ("two profiles", Tool(drop, port + $" --user-data-dir=C:\\x \"--user-data-dir={real}\"")),
+            // Chrome does not read this switch with one dash: it opens the person's profile. The other spellings are all the same folder to Windows.
+            ("a profile with one dash", Tool(drop, port + " -user-data-dir=C:\\x")), ("the real one with one dash", Tool(drop, port + $" -user-data-dir=\"{real}\"")),
+            ("a dot at the end", Tool(drop, port + $" --user-data-dir=\"{real}.\"")), ("the same folder", Tool(drop, port + $" --user-data-dir=\"{real}\\.\"")),
+            ("up and down again", Tool(drop, port + $" --user-data-dir=\"{local}Google\\Chrome\\Application\\..\\User Data\"")), ("a short name", Tool(drop, port + $" --user-data-dir={local}Google\\Chrome\\USERDA~1")),
+            ("a short vendor name", Tool(drop, port + $" --user-data-dir={local}BRAVES~1\\BRAVE-~1\\USERDA~1")), ("two separators", Tool(drop, port + $" --user-data-dir=\"{local}Google\\Chrome\\\\User Data\"")),
+            ("the long form", Tool(drop, port + $" --user-data-dir=\"\\\\?\\{real}\"")), ("the old name of AppData", Tool(drop, port + $" --user-data-dir=\"{Alex}\\Local Settings\\Google\\Chrome\\User Data\"")),
+            ("a short name of the old one", Tool(drop, port + $" --user-data-dir={Alex}\\LOCALS~1\\Google\\Chrome\\USERDA~1")), ("a stream of a folder", Tool(drop, port + $" --user-data-dir={Alex}\\AppData::$INDEX_ALLOCATION\\Local\\x")),
+            // Windows splits these otherwise than they look.
+            ("headless in one word with another", Tool(drop, port + " \"--headless x\"")), ("an empty quoted start", Tool(drop, port + " \"\"-- --headless")), ("the end in pieces", Tool(drop, port + " -\"-\" --headless")),
+            ("one argument in pieces", Tool(drop, port + " --single-\"argument\" --headless")), ("a space that is none", Tool(drop, port + " --user-agent=a\u00a0--headless")),
+            ("a second profile in pieces", Tool(drop, port + $" --user-data-dir=C:\\x --user-\"data-dir={real}\"")), ("the port in pieces", Tool(drop, "--remote-debugg\"ing\"-port=9222")),
+            ("a relative folder", Tool(drop, port + " --user-data-dir=\"User Data\"")), ("a value in pieces", Tool(drop, port + $" --user-data-dir=\"{local}Google\\Chrome\\User \"Data")),
+            ("headless on the real one, spelled otherwise", Tool(drop, port + $" --headless --user-data-dir=\"{real}\\.\"")),
+            ("headless on the real profile", Tool(drop, $"{port} --headless=new --user-data-dir=\"{real}\"")),
+            ("an extension", Tool(drop, $"--load-extension={Temp}e")),
+            ("the real profile named", Tool(drop, $"{port} --user-data-dir=\"{real}\"")), ("quoted whole", Tool(drop, $"\"--user-data-dir={real}\" {port}")),
+            ("Edge's", Tool(drop, $"--user-data-dir=\"{local}Microsoft\\Edge\\User Data\\\" {port}")), ("a node.exe in Temp", Tool(Temp + "node.exe", port)),
+            ("Opera's", Tool(drop, $"--user-data-dir=\"{Alex}\\AppData\\Roaming\\Opera Software\\Opera Stable\" {port}")) })
+        {
+            Assert.True(Points(sim, any) == 25 && Points(sim, user) == 25, what + ": " + Told(sim));
+            Assert.Contains(sim.Verdicts, v => v.Snapshot.Pid == P && v.Verdict == Verdict.Warn);
+            Assert.DoesNotContain(sim.Verdicts, v => v.Verdict == Verdict.Quarantine);
+        }
+    }
+
     // ------------------------------------------------------------------ registry
 
     [Fact]

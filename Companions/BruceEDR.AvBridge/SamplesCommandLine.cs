@@ -86,14 +86,15 @@ public static class SamplesCommandLine
     /// --lookup &lt;file|sha256&gt; [--service virustotal] [--json]: one hash lookup. Exit 0 not flagged or unknown, 3 detected, 2 not sent or failed.
     /// <paramref name="emit"/> records the lookup as an event (the bridge sends it to the core); null writes it to the event log file.
     /// </summary>
-    public static int Lookup(string configPath, string target, string? serviceWord, TextWriter output, Action<BruceEvent>? emit = null, bool json = false)
+    public static int Lookup(string configPath, string target, string? serviceWord, TextWriter output, Action<BruceEvent>? emit = null, bool json = false,
+        CompanionPaths? countIn = null)
     {
         var reply = new Reply(output, json);
         if (Prepare(configPath, serviceWord, defaultService: true, reply, out var config, out var service) is { } refused) return refused;
         using var fallback = emit is null ? LocalLog(config, reply) : null;
         using var samples = new SampleSubmission(new SampleSubmissionOptions
         {
-            Config = () => config.Integrations.Samples, Emit = emit ?? fallback!.Emit, Background = false,
+            Config = () => config.Integrations.Samples, Emit = emit ?? fallback!.Emit, Background = false, CountIn = countIn,
         });
         return Lookup(samples, service, target, output, json);
     }
@@ -117,14 +118,14 @@ public static class SamplesCommandLine
     /// <c>--yes</c> is given, which is for a caller that has already shown the confirmation to a person.
     /// </summary>
     public static int Submit(string configPath, string file, string? serviceWord, bool yes, TextWriter output, TextReader input,
-        Action<BruceEvent>? emit = null, bool json = false, string? confirmedHash = null)
+        Action<BruceEvent>? emit = null, bool json = false, string? confirmedHash = null, CompanionPaths? countIn = null)
     {
         var reply = new Reply(output, json);
         if (Prepare(configPath, serviceWord, defaultService: false, reply, out var config, out var service) is { } refused) return refused;
         using var fallback = emit is null ? LocalLog(config, reply) : null;
         using var samples = new SampleSubmission(new SampleSubmissionOptions
         {
-            Config = () => config.Integrations.Samples, Emit = emit ?? fallback!.Emit, Background = false,
+            Config = () => config.Integrations.Samples, Emit = emit ?? fallback!.Emit, Background = false, CountIn = countIn,
         });
         return Submit(samples, config.Integrations.Samples, service, file, yes, output, input, json, confirmedHash);
     }

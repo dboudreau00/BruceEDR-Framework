@@ -51,6 +51,16 @@
                            FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}" Foreground="{StaticResource Brush.Paper}"/>
                 <TextBlock Text="{Binding Identity}" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"/>
 
+                <!-- Every rule about credential stores: only for the files below one folder -->
+                <StackPanel Visibility="{Binding NeedsFolder, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="ONLY BELOW THIS FOLDER" Style="{StaticResource Field.Label}"/>
+                    <TextBox Style="{StaticResource Field}" FontFamily="{StaticResource Font.Data}" FontSize="{StaticResource Size.Data}"
+                             Text="{Binding Folder, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"
+                             AutomationProperties.Name="Only below this folder: full path of the program's own data folder"/>
+                    <TextBlock Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
+                               Text="The folder that holds this program's own data, for example a browser's User Data folder. These rules still count when the program reads passwords or cookies anywhere else."/>
+                </StackPanel>
+
                 <!-- A program that runs scripts: the narrowing the engine requires, pre-filled where the process tree knows it -->
                 <StackPanel Visibility="{Binding IsHost, Converter={StaticResource BoolToVis}}">
                     <Border Style="{StaticResource Notice.Watch}" Margin="0,16,0,0">

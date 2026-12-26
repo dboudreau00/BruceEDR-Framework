@@ -33,6 +33,7 @@ public sealed class ExplainerKindTests
         ["registry-hive-dump-to-file"] = Kind.AccountStore, ["ntds-database-access"] = Kind.AccountStore,
         ["credential-file-on-disk"] = Kind.CredentialStore, ["credential-enumeration-utility"] = Kind.Other,
         ["keylogging-api-in-script"] = Kind.Script, ["chat-app-token-store-access"] = Kind.CredentialStore,
+        ["browser-debugging-on-real-profile"] = Kind.Other, ["browser-debugging-from-user-folder"] = Kind.Other,
 
         ["run-key-write"] = Kind.Persistence, ["run-key-write-from-lolbin"] = Kind.Persistence, ["startup-folder-drop"] = Kind.Persistence,
         ["service-imagepath-write"] = Kind.Persistence, ["service-create-from-command-line"] = Kind.Persistence,

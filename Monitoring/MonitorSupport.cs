@@ -1039,6 +1039,29 @@ internal static class EtwSessionSupport
     }
 
     /// <summary>
+    /// How many whole buffers of a session Windows threw away because they were not read in time; null when it cannot say (no such
+    /// session, no rights). The library gives only the number of lost events, which does not include these.
+    /// </summary>
+    public static long? BuffersLost(string sessionName)
+    {
+        const int nameBytes = 1024 * sizeof(char);   // room for each of the two names Windows writes behind the structure
+        int fixedPart = System.Runtime.InteropServices.Marshal.SizeOf<Native.NativeMethods.EVENT_TRACE_PROPERTIES>(), size = fixedPart + 2 * nameBytes;
+        IntPtr buffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
+        try
+        {
+            unsafe { new Span<byte>((void*)buffer, size).Clear(); }
+            var ask = new Native.NativeMethods.EVENT_TRACE_PROPERTIES
+            {
+                WnodeBufferSize = (uint)size, LogFileNameOffset = (uint)fixedPart, LoggerNameOffset = (uint)(fixedPart + nameBytes)
+            };
+            System.Runtime.InteropServices.Marshal.StructureToPtr(ask, buffer, fDeleteOld: false);
+            if (Native.NativeMethods.ControlTraceW(0, sessionName, buffer, Native.NativeMethods.EVENT_TRACE_CONTROL_QUERY) != 0) return null;
+            return System.Runtime.InteropServices.Marshal.PtrToStructure<Native.NativeMethods.EVENT_TRACE_PROPERTIES>(buffer).RealTimeBuffersLost;
+        }
+        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(buffer); }
+    }
+
+    /// <summary>
     /// Puts a live session's event times back in step with the system clock when that has moved (<see cref="EventClock"/>). Called for
     /// every event, on the thread that reads the session, before the event's time is read.
     /// </summary>

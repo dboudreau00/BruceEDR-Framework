@@ -477,6 +477,12 @@ public static class ApiImporters
         return string.Join(separator, parts);
     }
 
+    private const string FileUploadNote = "was a file upload; not imported";
+    private const string FileReadNote = "was read from a file; not imported";
+
+    /// <summary>True for a form field that was a file where it came from: kept, disabled, so an export can say the file is missing.</summary>
+    internal static bool WasAFile(ApiKeyValue field) => !field.Enabled && field.Description is FileUploadNote or FileReadNote;
+
     /// <summary>Reads a Postman key/value array (header, query, urlencoded, formdata).</summary>
     private static List<ApiKeyValue> PostmanKeyValues(JsonElement owner, string name)
     {
@@ -511,7 +517,7 @@ public static class ApiImporters
                 Name = key,
                 Value = file ? "" : Jx.Str(e, "value"),
                 Enabled = !file && !Jx.Bool(e, "disabled"),
-                Description = file ? "was a file upload; not imported" : Jx.Description(e)
+                Description = file ? FileUploadNote : Jx.Description(e)
             });
         }
         return list;
@@ -884,7 +890,11 @@ public static class ApiImporters
                     description = Jx.Description(info);
                 }
 
-                string baseUrl = v3 ? Oas3Server(root, vars, warnings) : Swagger2Server(root, vars, warnings);
+                // What there is to say about the document's own address is kept aside until a request turns out to need it.
+                var aboutDocumentServer = new List<string>();
+                int documentServerAt = warnings.Count;
+                string baseUrl = v3 ? Oas3Server(root, vars, aboutDocumentServer) : Swagger2Server(root, vars, aboutDocumentServer);
+                bool documentServerUsed = false;
 
                 var groups = new List<(string Name, List<ApiRequest> Items)>();
                 foreach (var pathProp in paths.EnumerateObject())
@@ -900,8 +910,9 @@ public static class ApiImporters
                         if (opProp.Value.ValueKind != JsonValueKind.Object) continue;
 
                         // The nearest 'servers' says where an operation goes: its own, else the path's, else the document's.
-                        string server = (v3 ? OwnServer(opProp.Value, vars, warnings) ?? OwnServer(pathItem, vars, warnings) : null)
-                                        ?? baseUrl;
+                        string? own = v3 ? OwnServer(opProp.Value, vars, warnings) ?? OwnServer(pathItem, vars, warnings) : null;
+                        documentServerUsed |= own is null;
+                        string server = own ?? baseUrl;
                         var request = OpenApiOperation(root, v3, server, rawPath, opProp.Name,
                                                        pathItem, opProp.Value, vars, warnings);
 
@@ -914,6 +925,11 @@ public static class ApiImporters
 
                 if (groups.Count == 0)
                     warnings.Add("the document declares no operations; the imported collection is empty");
+
+                if (documentServerUsed) warnings.InsertRange(documentServerAt, aboutDocumentServer.Where(w => !warnings.Contains(w)).ToList());
+                else if (vars.TryGetValue("baseUrl", out var unused) && unused.Length == 0 &&
+                         !groups.SelectMany(g => g.Items).Any(r => r.Url.Contains("{{baseUrl}}", StringComparison.Ordinal)))
+                    vars.Remove("baseUrl");
 
                 var unfilled = groups.SelectMany(g => g.Items)
                     .SelectMany(r => Placeholder.Matches(r.Url).Select(m => m.Groups[1].Value))
@@ -1086,7 +1102,12 @@ public static class ApiImporters
                     if (value.Length > 0) SetVar(vars, PathVariableName(pname), value);
                     break;
                 case "formdata":
-                    formData.Add(new ApiKeyValue { Name = pname, Value = value, Enabled = required, Description = pdesc });
+                    if (Jx.Str(p, "type").Equals("file", StringComparison.OrdinalIgnoreCase))
+                    {
+                        warnings.Add($"{method} {rawPath} uploads a file in form field '{pname}': files are not imported, so the field is disabled");
+                        formData.Add(new ApiKeyValue { Name = pname, Enabled = false, Description = FileUploadNote });
+                    }
+                    else formData.Add(new ApiKeyValue { Name = pname, Value = value, Enabled = required, Description = pdesc });
                     break;
                 case "body":
                     if (Jx.Prop(p, "schema", out var bodySchema))
@@ -1100,7 +1121,8 @@ public static class ApiImporters
 
         if (formData.Count > 0 && body.Kind == ApiBodyKind.None)
         {
-            bool multipart = Jx.Arr(op, "consumes").Concat(Jx.Arr(root, "consumes"))
+            // A file can only travel as multipart, whether or not the document says what it consumes.
+            bool multipart = formData.Any(WasAFile) || Jx.Arr(op, "consumes").Concat(Jx.Arr(root, "consumes"))
                 .Any(c => (Jx.AsString(c) ?? "").IndexOf("multipart", StringComparison.OrdinalIgnoreCase) >= 0);
             body = new ApiBody { Kind = multipart ? ApiBodyKind.Multipart : ApiBodyKind.UrlEncoded, Form = formData };
         }
@@ -1179,6 +1201,7 @@ public static class ApiImporters
             chosen.IndexOf("multipart/form-data", StringComparison.OrdinalIgnoreCase) >= 0)
         {
             var form = new List<ApiKeyValue>();
+            bool multipart = chosen.IndexOf("multipart", StringComparison.OrdinalIgnoreCase) >= 0;
             if (Jx.Prop(media, "schema", out var schema))
             {
                 var s = Deref(root, schema, warnings);
@@ -1187,14 +1210,22 @@ public static class ApiImporters
                     StringComparer.Ordinal);
                 if (Jx.Prop(s, "properties", out var props) && props.ValueKind == JsonValueKind.Object)
                     foreach (var p in props.EnumerateObject())
+                    {
+                        var property = Deref(root, p.Value, warnings);
+                        // "format: binary" is how a multipart form says that a field is a file, alone or as a list of them.
+                        bool file = multipart && (Jx.Str(property, "format").Equals("binary", StringComparison.OrdinalIgnoreCase) ||
+                            Jx.Prop(property, "items", out var items) && Jx.Str(items, "format").Equals("binary", StringComparison.OrdinalIgnoreCase));
+                        if (file)
+                            warnings.Add($"a request uploads a file in form field '{p.Name}': files are not imported, so the field is disabled");
                         form.Add(new ApiKeyValue
                         {
                             Name = p.Name,
-                            Value = ScalarPlaceholder(Deref(root, p.Value, warnings)),
-                            Enabled = required.Count == 0 || required.Contains(p.Name)
+                            Value = file ? "" : ScalarPlaceholder(property),
+                            Enabled = !file && (required.Count == 0 || required.Contains(p.Name)),
+                            Description = file ? FileUploadNote : ""
                         });
+                    }
             }
-            bool multipart = chosen.IndexOf("multipart", StringComparison.OrdinalIgnoreCase) >= 0;
             return new ApiBody { Kind = multipart ? ApiBodyKind.Multipart : ApiBodyKind.UrlEncoded, Form = form };
         }
 
@@ -1671,7 +1702,7 @@ public static class ApiImporters
                 Name = pn,
                 Value = file ? "" : Jx.Str(p, "value"),
                 Enabled = !file,
-                Description = file ? "was a file upload; not imported" : ""
+                Description = file ? FileUploadNote : ""
             });
         }
 
@@ -1872,7 +1903,7 @@ public static class ApiImporters
                     // --form-string is literal; -F reads '@' and '<' as files and ';type=' and the like as settings of the part.
                     if (name != "--form-string" && (content.StartsWith('@') || content.StartsWith('<')))
                     {
-                        form.Add(new ApiKeyValue { Name = field, Enabled = false, Description = "was read from a file; not imported" });
+                        form.Add(new ApiKeyValue { Name = field, Enabled = false, Description = FileReadNote });
                         notes.Add($"form field '{field}' is a file: files are not imported or sent, so the field is disabled.");
                         break;
                     }
@@ -2232,11 +2263,12 @@ public static class ApiImporters
 
     /// <summary>
     /// Splits a command line: single quotes (literal), $'...' (with its escapes), double quotes (backslash escapes, and ""
-    /// for a quote as Windows writes it), backslash/caret line continuations, # comments and the caret escaping of the cmd
-    /// form of "Copy as cURL". It is not a shell: no expansion, no substitution.
+    /// for a quote as Windows writes it; in a command bash wrote, two parts side by side), backslash/caret line continuations,
+    /// # comments and the caret escaping of the cmd form of "Copy as cURL". It is not a shell: no expansion, no substitution.
     /// </summary>
     internal static List<string> TokenizeShell(string command)
     {
+        bool bash = IsBashCommand(command);
         if (IsCmdQuoted(command)) command = UndoCmdCarets(command);
 
         var tokens = new List<string>();
@@ -2298,8 +2330,9 @@ public static class ApiImporters
                     {
                         if (i + 1 >= command.Length || command[i + 1] != '"') break;
                         // In bash "$HOST""/path" is two parts side by side. A quoted part that is only a variable is taken for
-                        // that; anywhere else "" is Windows' way of writing a quote.
-                        if (LoneVariable.IsMatch(cur.ToString(from, cur.Length - from))) break;
+                        // that, and so is any "" in a command only bash would have written; elsewhere "" is Windows' way of writing
+                        // a quote.
+                        if (bash || LoneVariable.IsMatch(cur.ToString(from, cur.Length - from))) break;
                         cur.Append('"');
                         i += 2;
                         continue;
@@ -2335,6 +2368,42 @@ public static class ApiImporters
     }
 
     private static readonly Regex LoneVariable = new(@"^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$", RegexOptions.CultureInvariant);
+
+    // What only a Windows command holds: a ^ that joins lines, or doubled quotes around the names of a JSON value.
+    private static readonly Regex WindowsMarks = new(@"\^\r?\n|\{\s*""""|\[\s*""""|""""[^""\s]{0,64}""""\s*:", RegexOptions.CultureInvariant);
+
+    // $NAME as environment variables are written, or ${name}. Not $filter or $top, which are the words of an OData address.
+    private static readonly Regex BashVariable = new(@"\G\$(?:\{[A-Za-z_]\w*\}|[A-Z_][A-Z0-9_]*(?![A-Za-z0-9_]))", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// True when the command carries what only bash would have written: a single-quoted part ($'...' included), a backslash
+    /// that joins lines or a variable, and nothing that marks it as a Windows command. Every quote opens or closes a part in
+    /// both readings, so what is inside quotes does not depend on the answer.
+    /// </summary>
+    private static bool IsBashCommand(string command)
+    {
+        if (IsCmdQuoted(command) || WindowsMarks.IsMatch(command)) return false;
+        bool bash = false, quoted = false;
+        for (int i = 0; i < command.Length; i++)
+        {
+            char c = command[i];
+            if (c == '\\')
+            {
+                bash |= !quoted && i + 1 < command.Length && command[i + 1] is '\n' or '\r';
+                i++;
+            }
+            else if (c == '"') quoted = !quoted;
+            else if (c == '\'' && !quoted)
+            {
+                int end = command.IndexOf('\'', i + 1);
+                if (end < 0) continue;
+                bash = true;
+                i = end;
+            }
+            else if (c == '$') bash |= BashVariable.IsMatch(command, i);
+        }
+        return bash;
+    }
 
     /// <summary>Reads the inside of bash's $'...' from <paramref name="i"/> and returns the position after its closing quote.</summary>
     private static int ReadAnsiQuoted(string s, int i, StringBuilder cur)

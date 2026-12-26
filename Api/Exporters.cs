@@ -49,6 +49,85 @@ public static class ApiExporters
     private static string RedactByName(string name, string value) =>
         value.Length > 0 && IsSecretName(name) ? RedactedPlaceholder : value;
 
+    /// <summary>As <see cref="RedactByName"/> for a header: a Cookie header keeps each cookie's name and loses each value.</summary>
+    private static string RedactHeader(string name, string value) =>
+        string.Equals(name, "Cookie", StringComparison.OrdinalIgnoreCase)
+            ? ApiReports.RedactCookie(value, RedactedPlaceholder, setCookie: false)
+            : RedactByName(name, value);
+
+    /// <summary>
+    /// The variables whose values a redacted export must not print: those a Cookie, Authorization or key header, an auth block or
+    /// a secret-named field uses, those named like a credential, and every variable such a value refers to in turn. Without this
+    /// a request keeps {{sid}} while the list of variables beside it says what sid is.
+    /// </summary>
+    internal static HashSet<string> SecretVariables(ApiCollection collection) =>
+        SecretVariables(collection.Requests(), collection.DefaultHeaders, collection.Auth, collection.Variables);
+
+    private static HashSet<string> SecretVariables(IEnumerable<ApiRequest> requests, IEnumerable<ApiKeyValue> defaultHeaders,
+        ApiAuth collectionAuth, IEnumerable<KeyValuePair<string, string>> variables)
+    {
+        var secret = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Queue<string>();
+        void Use(string? text)
+        {
+            foreach (Match m in VariableUse.Matches(text ?? ""))
+            {
+                string name = m.Groups[1].Value.Trim();
+                if (name.Length > 0 && secret.Add(name)) pending.Enqueue(name);
+            }
+        }
+        void Named(IEnumerable<ApiKeyValue> fields)
+        {
+            foreach (var f in fields)
+                if (IsSecretName(f.Name)) Use(f.Value);
+        }
+        void Login(ApiAuth auth)
+        {
+            Use(auth.Username); Use(auth.Password); Use(auth.Token); Use(auth.KeyValue); Use(auth.RawValue);
+        }
+
+        Named(defaultHeaders);
+        Login(collectionAuth);
+        foreach (var r in requests)
+        {
+            Named(r.Headers);
+            Named(r.Query);
+            Named(r.Body.Form);
+            Login(r.Auth);
+            foreach (Match m in UrlLogin.Matches(r.Url)) Use(m.Groups[1].Value);
+            foreach (var written in new[] { r.Url, r.Body.Text })
+                foreach (Match m in NamedInText.Matches(written))
+                    if (IsSecretName(m.Groups["name"].Value)) Use(m.Groups["value"].Value);
+        }
+
+        var all = variables.ToList();
+        foreach (var kv in all)
+            if (IsSecretName(kv.Key) && secret.Add(kv.Key)) pending.Enqueue(kv.Key);
+        while (pending.TryDequeue(out var next))
+            foreach (var kv in all)
+                if (string.Equals(kv.Key, next, StringComparison.OrdinalIgnoreCase)) Use(kv.Value);
+        return secret;
+    }
+
+    private static readonly Regex VariableUse = new(@"\{\{([^{}]*)\}\}", RegexOptions.CultureInvariant);
+
+    private static readonly Regex UrlLogin = new(@"://([^/?#]*)@", RegexOptions.CultureInvariant);
+
+    // name=value of an address or a form written as text, "name": value of JSON, <name>value of XML.
+    private static readonly Regex NamedInText = new(
+        @"(?:^|[?&#])(?<name>[^=&#?\s""<>]+)=(?<value>[^&#\r\n]*)" +
+        @"|""(?<name>[^""\\\r\n]*)""\s*:\s*(?<value>""(?:\\.|[^""\\])*""|[^,}\]\r\n]*)" +
+        @"|<(?<name>[A-Za-z_][\w:.-]*)(?:\s[^<>]*)?>(?<value>[^<]*)",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>A variable's value as a redacted list shows it. One that only names other variables says nothing by itself.</summary>
+    private static string ShownVariable(string name, string value, HashSet<string> secret)
+    {
+        if (value.Length == 0) return value;
+        if (IsSecretName(name)) return RedactedPlaceholder;
+        return secret.Contains(name) && VariableUse.Replace(value, "").Length > 0 ? RedactedPlaceholder : value;
+    }
+
     // ---------------------------------------------------------------- postman
 
     /// <summary>
@@ -79,13 +158,14 @@ public static class ApiExporters
 
             if (collection.Variables.Count > 0)
             {
+                var secret = SecretVariables(collection);
                 w.WriteStartArray("variable");
                 // Sorted so the output does not depend on dictionary insertion order.
                 foreach (var kv in collection.Variables.OrderBy(k => k.Key, StringComparer.Ordinal))
                 {
                     w.WriteStartObject();
                     w.WriteString("key", kv.Key);
-                    w.WriteString("value", IsSecretName(kv.Key) && kv.Value.Length > 0 ? RedactedPlaceholder : kv.Value);
+                    w.WriteString("value", ShownVariable(kv.Key, kv.Value, secret));
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
@@ -98,7 +178,7 @@ public static class ApiExporters
                 // BruceEDR round trip keeps them and other tools simply lose them.
                 w.WriteStartObject("_bruceedr");
                 w.WriteStartArray("defaultHeaders");
-                foreach (var h in collection.DefaultHeaders) WritePostmanKeyValue(w, h, redact: true);
+                foreach (var h in collection.DefaultHeaders) WritePostmanKeyValue(w, h, redact: true, header: true);
                 w.WriteEndArray();
                 w.WriteEndObject();
             }
@@ -134,7 +214,7 @@ public static class ApiExporters
         if (r.Description.Length > 0) w.WriteString("description", r.Description);
 
         w.WriteStartArray("header");
-        foreach (var h in r.Headers) WritePostmanKeyValue(w, h, redact: true);
+        foreach (var h in r.Headers) WritePostmanKeyValue(w, h, redact: true, header: true);
         w.WriteEndArray();
 
         WritePostmanUrl(w, r);
@@ -147,11 +227,11 @@ public static class ApiExporters
         w.WriteEndObject();   // item
     }
 
-    private static void WritePostmanKeyValue(Utf8JsonWriter w, ApiKeyValue kv, bool redact)
+    private static void WritePostmanKeyValue(Utf8JsonWriter w, ApiKeyValue kv, bool redact, bool header = false)
     {
         w.WriteStartObject();
         w.WriteString("key", kv.Name);
-        w.WriteString("value", redact ? RedactByName(kv.Name, kv.Value) : kv.Value);
+        w.WriteString("value", !redact ? kv.Value : header ? RedactHeader(kv.Name, kv.Value) : RedactByName(kv.Name, kv.Value));
         if (!kv.Enabled) w.WriteBoolean("disabled", true);
         if (kv.Description.Length > 0) w.WriteString("description", kv.Description);
         w.WriteEndObject();
@@ -411,8 +491,12 @@ public static class ApiExporters
     {
         var parts = new List<string>();
 
-        // Variables named like a credential stay as {{name}}: a token in a path or a password in a body would be printed in clear.
-        vars = vars?.Where(kv => !IsSecretName(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        // Variables that hold a credential stay as {{name}}: a token in a path or a password in a body would be printed in clear.
+        if (vars is not null)
+        {
+            var secret = SecretVariables(new[] { request }, Array.Empty<ApiKeyValue>(), ApiAuth.None, vars);
+            vars = vars.Where(kv => !secret.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        }
 
         string url = RedactUrlQuery(Sub(request.Url, vars));
         var enabledQuery = request.Query.Where(q => q.Enabled).ToList();
@@ -444,7 +528,10 @@ public static class ApiExporters
         {
             if (!h.Enabled) continue;
             if (string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase)) hasContentType = true;
-            string value = RedactByName(h.Name, Sub(h.Value, vars));
+            // A cookie header is redacted as written: a variable in it stays a variable instead of becoming its value.
+            string value = string.Equals(h.Name, "Cookie", StringComparison.OrdinalIgnoreCase)
+                ? RedactHeader(h.Name, h.Value)
+                : RedactByName(h.Name, Sub(h.Value, vars));
             parts.Add("-H " + ShQuote(SingleLine(h.Name) + ": " + SingleLine(value)));
         }
 
@@ -648,6 +735,7 @@ public static class ApiExporters
 
     private static void WriteOpenApiServers(Utf8JsonWriter w, IReadOnlyList<string> servers, ApiCollection collection)
     {
+        var secret = SecretVariables(collection);
         w.WriteStartArray("servers");
         foreach (var server in servers)
         {
@@ -660,7 +748,7 @@ public static class ApiExporters
                 foreach (var v in serverVars)
                 {
                     w.WriteStartObject(v);
-                    w.WriteString("default", collection.Variables.TryGetValue(v, out var dv) && !IsSecretName(v) ? dv : "");
+                    w.WriteString("default", collection.Variables.TryGetValue(v, out var dv) && !secret.Contains(v) ? dv : "");
                     w.WriteEndObject();
                 }
                 w.WriteEndObject();
@@ -769,7 +857,7 @@ public static class ApiExporters
         w.WriteStartObject("schema");
         w.WriteString("type", "string");
         w.WriteEndObject();
-        string example = RedactByName(kv.Name, kv.Value);
+        string example = location == "header" ? RedactHeader(kv.Name, kv.Value) : RedactByName(kv.Name, kv.Value);
         if (example.Length > 0) w.WriteString("example", example);
         w.WriteEndObject();
     }
@@ -957,8 +1045,9 @@ public static class ApiExporters
         Line("# Request bodies are exported verbatim and may still contain sensitive data.");
         Line();
 
+        var secret = SecretVariables(collection);
         foreach (var kv in collection.Variables.OrderBy(k => k.Key, StringComparer.Ordinal))
-            Line("@" + SingleLine(kv.Key) + " = " + SingleLine(IsSecretName(kv.Key) && kv.Value.Length > 0 ? RedactedPlaceholder : kv.Value));
+            Line("@" + SingleLine(kv.Key) + " = " + SingleLine(ShownVariable(kv.Key, kv.Value, secret)));
         if (collection.Variables.Count > 0) Line();
 
         var values = collection.Variables.ToDictionary(kv => kv.Key, kv => SingleLine(kv.Value), StringComparer.OrdinalIgnoreCase);
@@ -980,8 +1069,13 @@ public static class ApiExporters
             var request = new List<(string Text, bool Off)> { (SingleLine(r.Method) + " " + SingleLine(url), false) };
             void Add(string text) => request.Add((text, false));
 
+            // A multipart body brings its own Content-Type, with the boundary the parts below are written with.
+            bool multipart = r.Body.Kind == ApiBodyKind.Multipart;
+            bool upload = multipart && (r.Body.FilePart is not null || r.Body.Form.Any(ApiImporters.WasAFile));
+
             foreach (var h in r.Headers)
-                request.Add((SingleLine(h.Name) + ": " + SingleLine(RedactByName(h.Name, h.Value)), !h.Enabled));
+                if (!(multipart && h.Enabled && string.Equals(h.Name, "Content-Type", StringComparison.OrdinalIgnoreCase)))
+                    request.Add((SingleLine(h.Name) + ": " + SingleLine(RedactHeader(h.Name, h.Value)), !h.Enabled));
 
             // A header written on the request wins over the auth block, as it does when BruceEDR sends it.
             bool Has(string name) => r.Headers.Any(h => h.Enabled && string.Equals(h.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -1002,8 +1096,32 @@ public static class ApiExporters
             else if (r.Auth.Kind == ApiAuthKind.ApiKeyHeader && r.Auth.KeyName.Length > 0 && !Has(r.Auth.KeyName))
                 Add(SingleLine(r.Auth.KeyName) + ": " + RedactedPlaceholder);
 
-            string body = HttpBodyText(r.Body, out string? contentType);
-            if (contentType is not null && !Has("Content-Type")) Add("Content-Type: " + SingleLine(contentType));
+            string body;
+            string? contentType;
+            if (multipart)
+            {
+                string boundary = HttpBoundary(r.Body, values);
+                string declared = r.Headers.FirstOrDefault(h => h.Enabled && string.Equals(h.Name, "Content-Type",
+                    StringComparison.OrdinalIgnoreCase))?.Value ?? r.Body.EffectiveContentType();
+                string type = declared.Split(';')[0].Trim();
+                if (!type.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase)) type = "multipart/form-data";
+                body = HttpMultipartText(r.Body, boundary);
+                Add("Content-Type: " + SingleLine(type) + "; boundary=" + boundary);
+                if (upload) UploadNote(text => Line(text), r.Body, boundary);
+            }
+            else
+            {
+                body = HttpBodyText(r.Body, out contentType);
+                if (contentType is not null && !Has("Content-Type")) Add("Content-Type: " + SingleLine(contentType));
+            }
+
+            // REST Client drops every line of a request that begins with # or //, the body's too, and nothing escapes one.
+            bool dropped = body.Length > 0 && SplitLines(body).Any(l => DroppedByAnHttpClient.IsMatch(l));
+            if (dropped)
+            {
+                Line("# Not runnable as written: the body has lines that begin with # or //, which an HTTP client takes for comments");
+                Line("# and leaves out, so it would send another body.");
+            }
 
             if (body.Length > 0)
             {
@@ -1023,17 +1141,59 @@ public static class ApiExporters
             // A disabled request is commented out rather than dropped so the operator can
             // see it exists; the query parameters of a disabled request are still redacted.
             foreach (var (text, off) in request)
-                Line(r.Disabled || acts || off ? "# " + text : text);
+                Line(r.Disabled || acts || upload || dropped || off ? "# " + text : text);
             Line();
         }
 
         return sb.ToString();
     }
 
+    private static readonly Regex DroppedByAnHttpClient = new(@"^\s*(?:#|//)", RegexOptions.CultureInvariant);
+
     // What VS Code REST Client and the JetBrains client act on inside a request: a new request, a file read in place of a
     // line, a response script or output file, and the variables that read the user's environment or sign them in.
     private static readonly Regex ActsInAnHttpFile = new(
         @"^\s*(?:###|<(?=[\s@.>])|>(?=\s+\S|>))|\{\{\s*\$(?:dotenv|processEnv|env\b|aad|oidc)", RegexOptions.CultureInvariant);
+
+    /// <summary>A boundary that no name or value holds, as written or with the file's variables filled in, so no value can end its part.</summary>
+    private static string HttpBoundary(ApiBody body, IReadOnlyDictionary<string, string> values)
+    {
+        var texts = body.Form.SelectMany(f => new[] { f.Name, f.Value, Sub(f.Name, values), Sub(f.Value, values) }).ToList();
+        string boundary = "BruceEDRFormBoundary";
+        for (int n = 1; texts.Any(t => t.Contains(boundary, StringComparison.OrdinalIgnoreCase)); n++) boundary = "BruceEDRFormBoundary" + n;
+        return boundary;
+    }
+
+    /// <summary>The text parts of a form as REST Client and the JetBrains client read them, up to the closing boundary.</summary>
+    private static string HttpMultipartText(ApiBody body, string boundary)
+    {
+        var lines = new List<string>();
+        foreach (var f in body.Form.Where(f => f.Enabled && f.Name.Length > 0))
+        {
+            lines.Add("--" + boundary);
+            lines.Add("Content-Disposition: form-data; name=\"" + ApiClient.SanitizeMultipartName(f.Name) + "\"");
+            lines.Add("");
+            lines.Add(RedactByName(f.Name, f.Value));
+        }
+        lines.Add("--" + boundary + "--");
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>Why a form that uploads a file is commented out, and the lines that add the file by hand.</summary>
+    private static void UploadNote(Action<string> line, ApiBody body, string boundary)
+    {
+        var fields = body.Form.Where(ApiImporters.WasAFile).Select(f => f.Name).ToList();
+        if (body.FilePart is { } part) fields.Add(part.FieldName);
+        line("# Not runnable as written: this request uploads a file, and the export never names or reads one.");
+        line("# Put these lines before the closing boundary, with your own file, then remove the leading '# ' from the request:");
+        foreach (var field in fields)
+        {
+            line("#     --" + boundary);
+            line("#     Content-Disposition: form-data; name=\"" + ApiClient.SanitizeMultipartName(field) + "\"; filename=\"your-file\"");
+            line("#     (an empty line)");
+            line("#     < ./your-file");
+        }
+    }
 
     private static string HttpBodyText(ApiBody body, out string? contentType)
     {
@@ -1048,12 +1208,6 @@ public static class ApiExporters
             case ApiBodyKind.UrlEncoded:
                 return string.Join("&", body.Form.Where(f => f.Enabled)
                     .Select(f => Encode(f.Name) + "=" + Encode(RedactByName(f.Name, f.Value))));
-            case ApiBodyKind.Multipart:
-                // Multipart needs an explicit boundary the exporter cannot know; listing
-                // the fields is more useful than emitting a body that will not parse.
-                contentType = null;
-                return "# multipart fields (add a boundary by hand): " +
-                       string.Join(", ", body.Form.Select(f => f.Name + "=" + RedactByName(f.Name, f.Value)));
             case ApiBodyKind.File:
                 return "< " + body.FilePath;
             default:
@@ -1086,9 +1240,9 @@ public static class ApiExporters
             Line();
             Line("| Name | Value |");
             Line("| --- | --- |");
+            var secret = SecretVariables(collection);
             foreach (var kv in collection.Variables.OrderBy(k => k.Key, StringComparer.Ordinal))
-                Line("| `" + kv.Key + "` | " +
-                     Cell(IsSecretName(kv.Key) && kv.Value.Length > 0 ? RedactedPlaceholder : kv.Value) + " |");
+                Line("| `" + kv.Key + "` | " + Cell(ShownVariable(kv.Key, kv.Value, secret)) + " |");
             Line();
         }
 
@@ -1160,8 +1314,11 @@ public static class ApiExporters
         line("| Name | Value | Enabled |");
         line("| --- | --- | --- |");
         foreach (var kv in items)
-            line("| `" + Cell(kv.Name) + "` | " + Cell(RedactByName(kv.Name, kv.Value)) + " | " +
+        {
+            string shown = heading == "Headers" ? RedactHeader(kv.Name, kv.Value) : RedactByName(kv.Name, kv.Value);
+            line("| `" + Cell(kv.Name) + "` | " + Cell(shown) + " | " +
                  (kv.Enabled ? "yes" : "no") + " |");
+        }
         line("");
     }
 

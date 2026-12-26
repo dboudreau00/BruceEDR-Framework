@@ -488,6 +488,11 @@ public sealed class RuleEngine
             return;
         }
 
+        if (c.Op != MatchOp.Regex && c.Values.Append(c.Value).Any(v => v?.Contains(WindowsToken, StringComparison.OrdinalIgnoreCase) == true))
+            errors.Add(new RuleValidationError(ruleId, RuleValidationError.NotePrefix +
+                $"{where} uses {WindowsToken} with {c.Op.ToString().ToLowerInvariant()}, where it is plain text and stands for no folder; " +
+                @"use regex, for example ^%win%\\system32\\"));
+
         if (!RuleFields.TryResolve(c.Field, out _))
         {
             errors.Add(new RuleValidationError(ruleId,
@@ -1074,6 +1079,7 @@ public sealed class RuleEngine
         return new Regex(ExpandWindowsFolder(c.Value, WindowsFolder), options, RegexBudget);
     }
 
+    private const string WindowsToken = "%win%";
     private static readonly string WindowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 
     /// <summary>
@@ -1083,7 +1089,7 @@ public sealed class RuleEngine
     /// </summary>
     internal static string ExpandWindowsFolder(string? pattern, string windowsFolder)
     {
-        const string token = "%win%", usual = @"C:\Windows";
+        const string token = WindowsToken, usual = @"C:\Windows";
         if (pattern is null || !pattern.Contains(token, StringComparison.OrdinalIgnoreCase)) return pattern ?? "";
         string real = windowsFolder.TrimEnd('\\'), folders = Regex.Escape(usual);
         if (real.Length > 0 && !real.Equals(usual, StringComparison.OrdinalIgnoreCase)) folders += "|" + Regex.Escape(real);

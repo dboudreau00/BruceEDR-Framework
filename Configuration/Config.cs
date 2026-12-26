@@ -72,6 +72,20 @@ public sealed class BruceConfig
     public IReadOnlyList<ConfigIssue> Issues { get; internal set; } = Array.Empty<ConfigIssue>();
 
     /// <summary>
+    /// What the person should read after "Saved." about the last <see cref="ConfigLoader.Save"/> of this config, starting with a space,
+    /// or "": comments that could not be kept, a name in the file that is probably a typo. Never written to the file.
+    /// </summary>
+    [JsonIgnore]
+    public string SaveNote { get; internal set; } = "";
+
+    /// <summary>
+    /// The names in the file that are probably typos ("watchlist.entris"), without list positions, as it was read or last saved. A page
+    /// that shows the default for such a setting must not write it once the name was corrected. Never written to the file.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> MistypedNames { get; internal set; } = Array.Empty<string>();
+
+    /// <summary>
     /// Makes the config safe to use: fills what the file left null, trims what it padded, and pulls
     /// out-of-range values back into range. Nothing is changed without saying so: each adjustment is
     /// added to <paramref name="issues"/> (when given) with the setting's name and what is used instead.
@@ -508,7 +522,10 @@ public sealed class WatchlistEntryConfig
 /// <summary>One exception: <see cref="Rule"/> stops counting for the program the other fields name.</summary>
 public sealed class DetectionExceptionConfig
 {
-    /// <summary>The id of the rule or built-in check, as a reason shows it (for example <c>builtin-beacon</c>).</summary>
+    /// <summary>
+    /// The id of the rule or built-in check, as a reason shows it (for example <c>builtin-beacon</c>). <c>credential-stores</c> stands for
+    /// every rule about credential stores and needs <see cref="Folder"/>.
+    /// </summary>
     public string Rule { get; set; } = "";
     /// <summary>The program's full image path. Variables that are the same for every user expand (<c>%ProgramFiles%</c>); per-user ones (<c>%TEMP%</c>) are refused. Required unless <see cref="Sha256"/> is given.</summary>
     public string Path { get; set; } = "";
@@ -522,6 +539,11 @@ public sealed class DetectionExceptionConfig
     public string ParentSigner { get; set; } = "";
     /// <summary>Optional: text its command line must contain (case is ignored).</summary>
     public string CommandLineContains { get; set; } = "";
+    /// <summary>
+    /// With the rule <c>credential-stores</c>: the full path of the one folder whose credential stores the program may read, for example the
+    /// profile folder of an unsigned browser. The rules count for every other folder.
+    /// </summary>
+    public string Folder { get; set; } = "";
     /// <summary>Why the exception exists. Shown on the Watchlist page and in the reason the engine records.</summary>
     public string Note { get; set; } = "";
     public bool Enabled { get; set; } = true;
@@ -895,6 +917,7 @@ public static class ConfigLoader
         issues.AddRange(SampleSettings.InspectJson(json));
         cfg.ClampAndValidate(issues);
         cfg.Issues = issues;
+        cfg.MistypedNames = NamesIn(issues);
     }
 
     /// <summary>Hands every issue to the caller's callback. A callback that throws must not fail the load.</summary>
@@ -957,7 +980,7 @@ public static class ConfigLoader
     /// The config for a read-change-write editor, or a refusal. A value that could not be used is already replaced in what
     /// <see cref="Load"/> returns, so writing it back put the replacement into the file: response.mode "enforse" became "monitor", the
     /// running engine then took the file, and enforcement was off without a word. Such a file is not written; the person is told what
-    /// to correct in it.
+    /// to correct in it. A mistyped NAME does not refuse: a save leaves it where it is, and says that it has no effect.
     /// </summary>
     /// <param name="rewritten">Settings the editor writes itself, or that are kept as typed; what is wrong with those does not refuse.</param>
     public static BruceConfig LoadToEdit(string path, params string[] rewritten)
@@ -968,7 +991,7 @@ public static class ConfigLoader
 
     /// <summary>Why a config read from <paramref name="path"/> must not be written back, or null (<see cref="LoadToEdit"/>).</summary>
     public static string? EditProblem(BruceConfig config, string path, params string[] rewritten)
-        => config.Issues.FirstOrDefault(i => (i.IsError || i.NameMistyped) && !rewritten.Contains(i.Setting, StringComparer.Ordinal)) is not { } issue
+        => config.Issues.FirstOrDefault(i => i.IsError && !rewritten.Contains(i.Setting, StringComparer.Ordinal)) is not { } issue
             ? null
             // A rule stays in the file as typed, so nothing would be lost, but the change would not take effect either.
             : issue.Setting == BruceConfig.ScoutRulesSetting
@@ -984,15 +1007,19 @@ public static class ConfigLoader
     }
 
     /// <summary>
-    /// Persist a config to disk (used by the GUI settings editor). Throws on failure. The text goes into a new file beside the config,
+    /// Persist a config to disk (used by every editor in the app). Throws on failure. Only what differs from the file is changed in it
+    /// (<see cref="ConfigPatch"/>); a file that cannot be changed that way is written whole, and <see cref="BruceConfig.SaveNote"/> says
+    /// that its comments and unknown settings are gone. The text goes into a new file beside the config,
     /// is flushed to the disk and then takes the config's place in one step, keeping its permissions. Writing into the file itself
     /// emptied it first: a crash or power cut during a save lost the operator's policy, and a program reading it then saw nothing.
     /// </summary>
     public static void Save(BruceConfig config, string path)
     {
         config.ClampAndValidate();
-        byte[] content = new System.Text.UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(config, Options));
         string full = Path.GetFullPath(path);
+        // A file that cannot be read now fails the save: writing over it would drop comments nobody was told about.
+        byte[]? file = File.Exists(full) ? new BruceEDR.Security.HeldFiles(TimeSpan.FromSeconds(2)).ReadAllBytes(full) : null;
+        var (content, note) = Content(config, file, Path.GetFileName(full));
         string temp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -1007,6 +1034,8 @@ public static class ConfigLoader
                 {
                     if (File.Exists(full)) File.Replace(temp, full, destinationBackupFileName: null);
                     else File.Move(temp, full);
+                    config.SaveNote = note;
+                    config.MistypedNames = NamesIn(ConfigKeyCheck.Inspect(ConfigPatch.Decode(content)));
                     return;
                 }
                 // Somebody is reading the config at this moment (the engine, the app, a scanner): that passes.
@@ -1017,6 +1046,45 @@ public static class ConfigLoader
         {
             try { File.Delete(temp); } catch { /* left beside the config; nothing reads it */ }
         }
+    }
+
+    /// <summary>
+    /// What a save of a checked config writes: <paramref name="file"/> with the changes put in, or the whole config, and what to tell the
+    /// person about it.
+    /// </summary>
+    internal static (byte[] Content, string Note) Content(BruceConfig config, byte[]? file, string name)
+    {
+        string whole = JsonSerializer.Serialize(config, Options);
+        byte[] fresh = new System.Text.UTF8Encoding(false).GetBytes(whole);
+        if (file is null) return (fresh, "");
+        if (ConfigPatch.Apply(file, Read(whole), Read) is { } content) return (content, MistypedNames(ConfigPatch.Decode(content)));
+
+        string old = ConfigPatch.Decode(file);
+        if (old.Trim('\0', ' ', '\t', '\r', '\n').Length == 0) return (fresh, "");
+        if (MistypedNames(old) is { Length: > 0 } names)
+            throw new InvalidOperationException($"{name} can only be written anew, which would drop a name that looks " +
+                                                $"mistyped.{names} Correct it in the file first.");
+        return (fresh, " The file could not be changed in place, so it was written anew: its comments and any settings BruceEDR does not know are gone.");
+
+        static ConfigPatch.Reading Read(string json)
+        {
+            var read = JsonSerializer.Deserialize<BruceConfig>(json, Options) ?? throw new JsonException("document is empty or null");
+            var raw = JsonSerializer.SerializeToNode(read, Options)!;
+            Settle(read, json);
+            return new(raw, JsonSerializer.SerializeToNode(read, Options)!, read.Issues.Where(i => i.IsError).ToArray());
+        }
+    }
+
+    private static string[] NamesIn(IEnumerable<ConfigIssue> issues)
+        => issues.Where(i => i.NameMistyped).Select(i => ConfigKeyCheck.Generic(i.Setting)).ToArray();
+
+    /// <summary>A sentence, starting with a space, about names in the file that are probably typos, or "". It has names in it, never values.</summary>
+    private static string MistypedNames(string json)
+    {
+        var typos = ConfigKeyCheck.Inspect(json).Where(i => i.NameMistyped).ToList();
+        return typos.Count == 0 ? ""
+            : typos.Count == 1 ? $" One name in the file is probably a typo and has no effect: {typos[0].Message}."
+            : $" {typos.Count} names in the file are probably typos and have no effect. The first: {typos[0].Message}.";
     }
 
     /// <summary>What tells one version of the config file from the next: when it was written and how long it is. Zeroes for no file.</summary>

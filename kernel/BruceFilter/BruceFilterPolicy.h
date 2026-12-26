@@ -63,6 +63,8 @@ BOOLEAN BrucePolicyMayHaveShortName(_In_reads_(Chars) const WCHAR* Path, _In_ SI
 
 // IRP_MJ_CREATE's Options: the disposition in the top byte, the create options below it.
 #define BRUCE_DISPOSITION_SUPERSEDE    0u
+#define BRUCE_DISPOSITION_CREATE       2u
+#define BRUCE_DISPOSITION_OPEN_IF      3u
 #define BRUCE_DISPOSITION_OVERWRITE    4u
 #define BRUCE_DISPOSITION_OVERWRITE_IF 5u
 #define BRUCE_OPTION_DELETE_ON_CLOSE   0x00001000u
@@ -71,6 +73,12 @@ BOOLEAN BrucePolicyMayHaveShortName(_In_reads_(Chars) const WCHAR* Path, _In_ SI
 // open afterwards does not bring the contents back, so it has to be refused beforehand or not
 // at all.
 BOOLEAN BrucePolicyOpenDestroys(_In_ ULONG CreateOptions);
+
+// TRUE when the open makes a file, a folder or a stream that is not there yet. Cancelling such an
+// open afterwards leaves the new, empty item behind. Taking it away again is not an option: a file
+// and a stream made by one open cannot be told from a stream added to a file that was there, and a
+// new file that is marked read-only cannot be deleted.
+BOOLEAN BrucePolicyOpenCreates(_In_ ULONG CreateOptions);
 
 // Applies one staged-policy command (clear, add fragment, add trusted image).
 BRUCE_APPLY_RESULT BrucePolicyApply(_Inout_ BRUCE_POLICY* Staged, _In_ const BRUCE_MESSAGE* Message);

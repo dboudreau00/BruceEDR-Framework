@@ -105,6 +105,8 @@ internal sealed class ControlBackend : IControlBackend
             dropped = m.Dropped,
             // Thrown away by Windows before BruceEDR could read them, and so not in "dropped".
             eventsLost = host.EventsLost(),
+            // Whole buffers of them. Each held many events; how many is not known, so it is never added to a count of events.
+            buffersLost = host.BuffersLost(),
             warns = m.Warns,
             quarantines = m.Quarantines,
             // Read only: the control API can see Scout and dry-run a rule; it can never arm, edit, acknowledge or unlock.

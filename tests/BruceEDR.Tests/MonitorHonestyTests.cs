@@ -138,10 +138,55 @@ public sealed class MonitorHonestyTests : IDisposable
         Assert.Equal(525, pump.Health.EventsLost);
     }
 
+    [Fact]
+    public void Whole_buffers_are_counted_apart_and_said_in_the_same_warning()
+    {
+        var sink = new Sink();
+        var pump = new EtwPump("X", new Logger(sink, TextWriter.Null, null));
+        pump.CheckLost(() => 0, () => 0);
+        Assert.Empty(sink.Warnings);
+        pump.CheckLost(() => 0, () => 3);
+        pump.CheckLost(() => 40, () => 5);
+        pump.CheckLost(() => 40, () => 1);                                      // a new session
+        pump.CheckLost(() => 40, () => throw new COMException("no answer"));    // the events are still read
+        Assert.Equal((40, 6), (pump.Health.EventsLost, pump.Health.BuffersLost));
+        string warning = Assert.Single(sink.Warnings);
+        Assert.Contains("3 whole buffer(s)", warning);
+        Assert.Contains("does not say how many", warning);
+        Assert.DoesNotContain("event(s)", warning);
+
+        for (int i = 0; i < EtwPump.QuietChecks; i++) pump.CheckLost(() => 40, () => 1);
+        pump.CheckLost(() => 41, () => 2);
+        Assert.Contains("1 event(s) that came faster than they could be read (41 since monitoring began) and 1 whole buffer(s)", sink.Warnings[1]);
+    }
+
+    [Fact]
+    public void The_query_reads_the_member_Windows_fills_and_a_missing_session_is_no_answer()
+    {
+        // evntrace.h on x64: the 48 bytes of WNODE_HEADER, then the counters.
+        int At(string member) => (int)Marshal.OffsetOf<BruceEDR.Native.NativeMethods.EVENT_TRACE_PROPERTIES>(member);
+        Assert.Equal((48, 88, 100, 104, 116), (At("BufferSize"), At("EventsLost"), At("RealTimeBuffersLost"), At("LoggerThreadId"), At("LoggerNameOffset")));
+        Assert.Equal(120, Marshal.SizeOf<BruceEDR.Native.NativeMethods.EVENT_TRACE_PROPERTIES>());
+        Assert.Null(EtwSessionSupport.BuffersLost("BruceEDR-Test-" + Guid.NewGuid().ToString("N")));
+    }
+
+    [Theory]
+    [InlineData(1204, 0, "1,204")]
+    [InlineData(0, 1, "1 buffer")]
+    [InlineData(12, 3, "12 + 3 buffers")]
+    public void The_status_bar_never_adds_buffers_to_events(long events, long buffers, string text)
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        try { Assert.Equal(text, BruceEDR.Gui.ViewModels.DroppedEvents.Text(events, buffers)); }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
+        Assert.Equal(buffers > 0, BruceEDR.Gui.ViewModels.DroppedEvents.Hint(buffers).Contains("whole buffers"));
+    }
+
     private sealed class LossyMonitor : IMonitorHealth
     {
         private int _checks;
-        public MonitorHealth Health => new("lossy", MonitorState.Running, "", null, false) { EventsLost = _checks * 7 };
+        public MonitorHealth Health => new("lossy", MonitorState.Running, "", null, false) { EventsLost = _checks * 7, BuffersLost = _checks };
         public void CheckLostEvents() => _checks++;
     }
 
@@ -155,7 +200,8 @@ public sealed class MonitorHonestyTests : IDisposable
         host.CheckLostEvents();
         Assert.Equal(14, host.StatsSnapshot().EventsLost);
         Assert.Equal(0, host.StatsSnapshot().SignalsDropped);
-        Assert.Contains("eventsLost=14", host.Stats());
+        Assert.Equal(2, host.StatsSnapshot().BuffersLost);
+        Assert.Contains("eventsLost=14 buffersLost=2", host.Stats());
     }
 
     // ------------------------------------------------------------------ the registry monitor on its fallback

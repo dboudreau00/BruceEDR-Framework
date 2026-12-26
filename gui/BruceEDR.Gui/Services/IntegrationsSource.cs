@@ -115,7 +115,11 @@ internal sealed class IntegrationsSource : IIntegrationsSource
                 var state = !SampleServices.Enabled(cfg, service) ? SampleServiceState.Off
                     : !SampleServices.Available(service) ? SampleServiceState.NotAvailable
                     : SampleKeys.Read(service, cfg, out problem) is null ? SampleServiceState.NoKey : SampleServiceState.Ready;
-                list.Add(new SampleServiceFacts(service, state, problem ?? "", null));
+                // Today's number is the bridge's to tell; there is nothing to say about a service that is off.
+                var today = service == SampleService.VirusTotal && state != SampleServiceState.Off
+                    ? AvBridgeNotice.VirusTotalRequests(AvBridgeNotice.Read(), cfg.VirusTotal.DailyLimit, DateTime.UtcNow)
+                    : null;
+                list.Add(new SampleServiceFacts(service, state, problem ?? "", today?.Used, today?.Why ?? ""));
             }
             catch (Exception ex)
             {
@@ -160,18 +164,19 @@ internal sealed class IntegrationsSource : IIntegrationsSource
         return new OutputTestRun(report.Marker, report.Results);
     }
 
+    public string ScanSaveNote { get; private set; } = "";
+
     /// <summary>Read, change, write against the file, as the Settings page does, so nothing another page saved is rolled back.</summary>
-    public string? SaveScanSwitches(ScanSwitches switches)
+    public string? SaveScanSwitches(ScanSwitches switches) => SaveScanSwitches(switches, null);
+
+    public string? SaveScanSwitches(ScanSwitches switches, ScanSwitches? read)
     {
         try
         {
             var onDisk = ConfigLoader.LoadToEdit(_configPath);
-            var scan = onDisk.Integrations.Scan;
-            scan.SecondOpinion = switches.OnVerdict ? SecondOpinionModes.OnVerdict : SecondOpinionModes.Off;
-            scan.UseAmsi = switches.UseAmsi;
-            scan.UseDefender = switches.UseDefender;
-            scan.DetectedScore = switches.DetectedScore;
+            switches.ApplyTo(onDisk.Integrations.Scan, read);
             ConfigLoader.Save(onDisk, _configPath);
+            ScanSaveNote = onDisk.SaveNote;
             return null;
         }
         catch (Exception ex)

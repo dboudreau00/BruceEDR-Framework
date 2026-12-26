@@ -17,6 +17,12 @@ public sealed record MonitorHealth(string Name, MonitorState State, string Probl
 
     /// <summary>Events Windows threw away before this source could read them, since it was started: what they said was never scored.</summary>
     public long EventsLost { get; init; }
+
+    /// <summary>
+    /// Whole buffers Windows threw away because this source read too slowly. Each held many events and Windows does not say how many, so
+    /// they are counted apart from <see cref="EventsLost"/>.
+    /// </summary>
+    public long BuffersLost { get; init; }
 }
 
 /// <summary>Implemented by every monitor that can stop on its own after a successful start.</summary>
@@ -59,6 +65,7 @@ public sealed class EtwPump
     internal const int QuietChecks = 10;
 
     private long _lost, _lostSeen;      // all sessions of this pump, and what the present session said last
+    private long _buffers, _buffersSeen;
     private int _lossyFor;              // checks left until the episode counts as over; 0 when none is open
     private int _checkingLost;
 
@@ -75,7 +82,14 @@ public sealed class EtwPump
         _health = new MonitorHealth(name, MonitorState.Running, "", null, core);
     }
 
-    public MonitorHealth Health => Interlocked.Read(ref _lost) is > 0 and var lost ? _health with { EventsLost = lost } : _health;
+    public MonitorHealth Health
+    {
+        get
+        {
+            long lost = Interlocked.Read(ref _lost), buffers = Interlocked.Read(ref _buffers);
+            return lost > 0 || buffers > 0 ? _health with { EventsLost = lost, BuffersLost = buffers } : _health;
+        }
+    }
 
     /// <summary>Restarts attempted since the last healthy run.</summary>
     internal int Restarts => Volatile.Read(ref _restarts);
@@ -91,32 +105,45 @@ public sealed class EtwPump
     /// Adds what Windows threw away since the last check to the count, and warns once for each episode. A session's buffers fill when
     /// events come faster than they are read, which a flood made on purpose does too, and until now the source read as healthy while
     /// process starts or Run key writes were missing. <paramref name="read"/> gives the session's own total, which begins again at 0
-    /// with a new session.
+    /// with a new session. <paramref name="readBuffers"/> gives the same for whole buffers that were full and never read: a different
+    /// count, because nobody knows how many events were in them.
     /// </summary>
-    public void CheckLost(Func<long?> read)
+    public void CheckLost(Func<long?> read, Func<long?>? readBuffers = null)
     {
         if (Interlocked.Exchange(ref _checkingLost, 1) == 1) return;   // the last check still waits for Windows
         try
         {
-            long? now;
-            try { now = read(); }
+            long? events, buffers = null;
+            try { events = read(); }
             catch { return; }   // the session is ending or restarting: the pump reports that
-            if (now is not { } total) return;
-            long more = total >= _lostSeen ? total - _lostSeen : total;
-            _lostSeen = total;
-            if (more <= 0)
+            try { buffers = readBuffers?.Invoke(); } catch { }
+            if (events is null && buffers is null) return;
+            long more = Grown(events, ref _lostSeen), moreBuffers = Grown(buffers, ref _buffersSeen);
+            if (more <= 0 && moreBuffers <= 0)
             {
                 if (_lossyFor > 0) _lossyFor--;
                 return;
             }
-            long all = Interlocked.Add(ref _lost, more);
+            long all = Interlocked.Add(ref _lost, more), allBuffers = Interlocked.Add(ref _buffers, moreBuffers);
             bool said = _lossyFor > 0;
             _lossyFor = QuietChecks;
             if (!said)
-                _log.Warn($"{_name}: Windows threw away {more} event(s) that came faster than they could be read ({all} since monitoring began). " +
-                          "What happened in that time may be missing. The status shows the count as it grows.");
+                _log.Warn($"{_name}: Windows threw away " +
+                          (more > 0 ? $"{more} event(s) that came faster than they could be read ({all} since monitoring began)" : "") +
+                          (more > 0 && moreBuffers > 0 ? " and " : "") +
+                          (moreBuffers > 0 ? $"{moreBuffers} whole buffer(s) that were not read in time ({allBuffers} since monitoring began); each held " +
+                                             "many events, and Windows does not say how many" : "") +
+                          ". What happened in that time may be missing. The status shows the count as it grows.");
         }
         finally { Volatile.Write(ref _checkingLost, 0); }
+    }
+
+    private static long Grown(long? now, ref long seen)
+    {
+        if (now is not { } total) return 0;
+        long more = total >= seen ? total - seen : total;
+        seen = total;
+        return more;
     }
 
     /// <summary>
